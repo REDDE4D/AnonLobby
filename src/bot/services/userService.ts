@@ -326,14 +326,31 @@ export function validateAlias(alias: string): {
     };
   }
 
-  // Only allow letters, numbers, underscores, and hyphens
-  if (!/^[a-zA-Z0-9_-]+$/.test(alias)) {
+  // Disallow colons (used as separators in callback data)
+  if (/:/.test(alias)) {
     return {
       valid: false,
-      error:
-        "Alias can only contain letters, numbers, underscores, and hyphens",
+      error: "Alias cannot contain colons",
     };
   }
+
+  // Disallow newlines and tabs for security/UX
+  if (/[\n\r\t]/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias cannot contain line breaks or tabs",
+    };
+  }
+
+  // Disallow leading/trailing whitespace
+  if (alias !== alias.trim()) {
+    return {
+      valid: false,
+      error: "Alias cannot start or end with spaces",
+    };
+  }
+
+  // Note: Emoji and spaces are now allowed!
 
   // Basic profanity filter (extend as needed)
   const bannedWords = ["admin", "mod", "moderator", "system", "bot"];
