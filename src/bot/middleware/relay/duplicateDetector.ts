@@ -40,6 +40,7 @@ export interface MediaGroupBuffer {
   timer: NodeJS.Timeout;
   userId: number;
   messageType: import("../../../types/database").MessageType;
+  ctx?: any; // Store context for processing
 }
 
 /**
@@ -165,12 +166,17 @@ export function addToMediaGroupBuffer(
   mediaGroupId: string,
   message: any,
   userId: number,
-  messageType: MessageType
+  messageType: MessageType,
+  ctx?: any
 ): boolean {
   const existing = mediaGroupBuffers.get(mediaGroupId);
 
   if (existing) {
     existing.messages.push(message);
+    // Update ctx to use the latest one
+    if (ctx) {
+      existing.ctx = ctx;
+    }
     return false;
   }
 
@@ -180,6 +186,7 @@ export function addToMediaGroupBuffer(
     timer: null as any, // Will be set by caller
     userId,
     messageType,
+    ctx,
   });
 
   return true;
