@@ -27,11 +27,9 @@ import {
   checkForDuplicateMedia,
   isForwardedFromBot,
   registerAlbum,
-  markMediaGroupAsProcessed,
   addToMediaGroupBuffer,
   getMediaGroupBuffer,
   clearMediaGroupBuffer,
-  setMediaGroupBufferTimer,
 } from "./duplicateDetector";
 import {
   updateUserQuota,
@@ -45,7 +43,6 @@ import {
   sendBatchedMediaConfirmation,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
-import { RELAY_CONFIG } from "./types";
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -132,7 +129,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 };
 
 /**
- * Handle media group (album) messages - buffers messages and sends as batch
+ * Handle media group (album) messages - collects all items then processes as batch
+ * Only the FIRST message sets the processing timer to avoid race conditions
  */
 async function handleMediaGroup(
   ctx: BotContext,
@@ -155,29 +153,34 @@ async function handleMediaGroup(
       `isFirstMessage=${isFirstMessage}, messageType=${messageType}`
   );
 
-  // Set timeout to process the complete group after all messages arrive
-  // Using 1.5s timeout to ensure all media items in the group are received
-  const timer = setTimeout(async () => {
-    const buffer = getMediaGroupBuffer(mediaGroupId);
-    if (buffer) {
-      logger.info(
-        `Processing media group: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
-          `bufferedMessages=${buffer.messages.length}`
-      );
-    }
-    await processCompleteMediaGroup(ctx, mediaGroupId, user.id);
-  }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
-
-  setMediaGroupBufferTimer(mediaGroupId, timer);
-
-  // Only register album once for the first message
+  // Only the first message should trigger processing
   if (isFirstMessage) {
     const albumNumber = registerAlbum(user.id, mediaGroupId);
-    markMediaGroupAsProcessed(mediaGroupId);
 
     logger.debug(
-      `handleMediaGroup: Starting buffer for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}, timeout=${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms`
+      `handleMediaGroup: Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
+        `mediaGroupId=${mediaGroupId}`
+    );
+
+    // Wait briefly for all messages to arrive (Telegram sends them rapidly)
+    // Then process the complete group
+    setTimeout(async () => {
+      try {
+        const buffer = getMediaGroupBuffer(mediaGroupId);
+        if (buffer) {
+          logger.info(
+            `Processing media group: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+              `bufferedMessages=${buffer.messages.length}`
+          );
+        }
+        await processCompleteMediaGroup(ctx, mediaGroupId, user.id);
+      } catch (error) {
+        logger.error(`Error processing media group ${mediaGroupId}:`, error);
+      }
+    }, 200); // 200ms delay - Telegram sends media groups rapidly in succession
+  } else {
+    logger.debug(
+      `Added to existing buffer: mediaGroupId=${mediaGroupId}, user=${user.id}`
     );
   }
 }
