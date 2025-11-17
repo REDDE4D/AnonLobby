@@ -11,6 +11,7 @@ import {
   getInactiveMembersForList,
   getBannedMembers,
   UserRole,
+  findSimilarAliases,
 } from "../services/userService";
 import {
   issueWarning,
@@ -38,6 +39,30 @@ export const moderationHandler = new Composer<BotContext>();
  */
 function isMod(ctx: BotContext): boolean {
   return ctx.dbUser?.role === "mod" || ctx.dbUser?.role === "admin";
+}
+
+/**
+ * Helper function to extract alias and remaining args from command
+ * Tries to match the longest possible alias from the database
+ */
+async function extractAliasAndArgs(
+  parts: string[]
+): Promise<{ alias: string | null; remainingArgs: string[]; searchedAlias?: string }> {
+  // Try matching from longest to shortest (greedy matching)
+  for (let i = parts.length; i >= 1; i--) {
+    const potentialAlias = parts.slice(0, i).join(" ");
+    const user = await getUserByAlias(potentialAlias);
+    if (user) {
+      return {
+        alias: potentialAlias,
+        remainingArgs: parts.slice(i),
+      };
+    }
+  }
+
+  // No match found - return the full search term for suggestion purposes
+  const searchedAlias = parts.join(" ");
+  return { alias: null, remainingArgs: [], searchedAlias };
 }
 
 /**
@@ -72,7 +97,17 @@ moderationHandler.command("user", async (ctx) => {
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -111,12 +146,40 @@ moderationHandler.command("warn", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
-  const reason = parts.slice(2).join(" ") || "No reason provided";
+  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
+    parts.slice(1)
+  );
+
+  if (!targetAlias) {
+    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    let message = `❌ User not found. Make sure the alias is correct.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  const reason = remainingArgs.join(" ") || "No reason provided";
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -182,12 +245,40 @@ moderationHandler.command("kick", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
-  const reason = parts.slice(2).join(" ") || "No reason provided";
+  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
+    parts.slice(1)
+  );
+
+  if (!targetAlias) {
+    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    let message = `❌ User not found. Make sure the alias is correct.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  const reason = remainingArgs.join(" ") || "No reason provided";
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -253,12 +344,40 @@ moderationHandler.command("ban", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
-  const reason = parts.slice(2).join(" ") || "No reason provided";
+  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
+    parts.slice(1)
+  );
+
+  if (!targetAlias) {
+    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    let message = `❌ User not found. Make sure the alias is correct.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  const reason = remainingArgs.join(" ") || "No reason provided";
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -325,11 +444,21 @@ moderationHandler.command("unban", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -382,11 +511,21 @@ moderationHandler.command("delwarn", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -433,11 +572,21 @@ moderationHandler.command("delkick", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -484,11 +633,21 @@ moderationHandler.command("delban", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -757,8 +916,9 @@ moderationHandler.command("promote", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
-  const newRole = parts[2] as UserRole;
+  // Last word is the role, everything else is the alias
+  const newRole = parts[parts.length - 1] as UserRole;
+  const targetAlias = parts.slice(1, -1).join(" ");
 
   if (!["user", "mod", "admin"].includes(newRole)) {
     await ctx.reply("❌ Invalid role. Must be: user, mod, or admin");
@@ -767,7 +927,17 @@ moderationHandler.command("promote", async (ctx) => {
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -830,11 +1000,21 @@ moderationHandler.command("whitelist", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
@@ -887,11 +1067,21 @@ moderationHandler.command("unwhitelist", async (ctx) => {
     return;
   }
 
-  const targetAlias = parts[1];
+  const targetAlias = parts.slice(1).join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 
