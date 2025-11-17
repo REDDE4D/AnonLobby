@@ -30,6 +30,8 @@ import {
   addToMediaGroupBuffer,
   getMediaGroupBuffer,
   clearMediaGroupBuffer,
+  isMediaGroupProcessed,
+  markMediaGroupAsProcessed,
 } from "./duplicateDetector";
 import {
   updateUserQuota,
@@ -43,6 +45,7 @@ import {
   sendBatchedMediaConfirmation,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
+import { RELAY_CONFIG } from "./types";
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -140,47 +143,76 @@ async function handleMediaGroup(
   const mediaGroupId = msg.media_group_id;
   const user = ctx.dbUser!;
 
-  // Add message to buffer
+  // Check if this media group was already processed (prevent late arrivals from reprocessing)
+  if (isMediaGroupProcessed(mediaGroupId)) {
+    logger.warn(
+      `Late message arrival for already processed media group: ` +
+        `user=${user.id}, mediaGroupId=${mediaGroupId}, messageId=${msg.message_id}. ` +
+        `This message will be ignored.`
+    );
+    // Delete the late message since we can't process it
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
+    } catch (e) {
+      logger.warn(`Could not delete late message ${msg.message_id}: ${e}`);
+    }
+    return;
+  }
+
+  // Add message to buffer (store context for processing)
   const isFirstMessage = addToMediaGroupBuffer(
     mediaGroupId,
     msg,
     user.id,
-    messageType
+    messageType,
+    ctx
   );
 
   logger.debug(
     `handleMediaGroup: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
-      `isFirstMessage=${isFirstMessage}, messageType=${messageType}`
+      `isFirstMessage=${isFirstMessage}, messageType=${messageType}, messageId=${msg.message_id}`
   );
 
   // Only the first message should trigger processing
   if (isFirstMessage) {
     const albumNumber = registerAlbum(user.id, mediaGroupId);
 
-    logger.debug(
+    logger.info(
       `handleMediaGroup: Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}`
+        `mediaGroupId=${mediaGroupId}, starting ${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms timeout`
     );
 
-    // Wait briefly for all messages to arrive (Telegram sends them rapidly)
-    // Then process the complete group
+    // Wait for all messages to arrive (Telegram sends them with variable delays)
+    // Using configured timeout to ensure even slow connections get all messages
     setTimeout(async () => {
       try {
         const buffer = getMediaGroupBuffer(mediaGroupId);
         if (buffer) {
           logger.info(
-            `Processing media group: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+            `Processing media group after timeout: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
               `bufferedMessages=${buffer.messages.length}`
           );
+        } else {
+          logger.warn(
+            `No buffer found for media group ${mediaGroupId} when timeout fired (already processed?)`
+          );
+          return;
         }
-        await processCompleteMediaGroup(ctx, mediaGroupId, user.id);
+
+        // Mark as processed BEFORE processing to prevent late messages from starting new buffers
+        markMediaGroupAsProcessed(mediaGroupId);
+
+        // Use stored context from buffer if available (most recent), otherwise use closure context
+        const contextToUse = buffer.ctx || ctx;
+        await processCompleteMediaGroup(contextToUse, mediaGroupId, user.id);
       } catch (error) {
         logger.error(`Error processing media group ${mediaGroupId}:`, error);
       }
-    }, 200); // 200ms delay - Telegram sends media groups rapidly in succession
+    }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
   } else {
     logger.debug(
-      `Added to existing buffer: mediaGroupId=${mediaGroupId}, user=${user.id}`
+      `Added to existing buffer: mediaGroupId=${mediaGroupId}, user=${user.id}, ` +
+        `messageId=${msg.message_id}`
     );
   }
 }
