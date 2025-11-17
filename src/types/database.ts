@@ -1,0 +1,136 @@
+/**
+ * Database entity type definitions
+ * These interfaces match the PostgreSQL schema defined in db/migrations/
+ */
+
+export type UserRole = "user" | "mod" | "admin";
+
+export type MessageType =
+  | "text"
+  | "photo"
+  | "video"
+  | "document"
+  | "audio"
+  | "voice"
+  | "animation"
+  | "sticker"
+  | "video_note";
+
+export type FlagStatus = "open" | "reviewing" | "resolved" | "dismissed";
+
+export interface User {
+  id: number;
+  telegram_id: number;
+  alias: string | null;
+  created_at: Date;
+  joined_at: Date | null;
+  last_active_at: Date;
+  role: UserRole;
+  is_banned: boolean;
+  ban_reason: string | null;
+  is_whitelisted: boolean;
+  reputation: number;
+  initial_media_count: number;
+  initial_window_expires_at: Date | null;
+  weekly_media_count: number;
+  weekly_period_start: Date | null;
+  alias_changed_at?: Date | null; // Optional: only exists after migration 004
+  last_media_at?: Date | null; // Optional: only exists after migration 006
+  first_name?: string | null; // Optional: only exists after migration 007
+  last_name?: string | null; // Optional: only exists after migration 007
+  username?: string | null; // Optional: only exists after migration 007
+  language_code?: string | null; // Optional: only exists after migration 007
+}
+
+export interface Message {
+  id: number;
+  sender_user_id: number;
+  original_message_id: number;
+  media_group_id: string | null;
+  type: MessageType;
+  caption: string | null;
+  created_at: Date;
+  reply_to_message_id: number | null;
+  replied_to_alias: string | null;
+  file_data: FileData | null;
+  is_deleted?: boolean; // Optional: only exists after migration 008
+  deleted_at?: Date | null; // Optional: only exists after migration 008
+  deleted_by_user_id?: number | null; // Optional: only exists after migration 008
+}
+
+export interface FileData {
+  file_id?: string;
+  file_unique_id?: string;
+  file_size?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  length?: number; // For video_note
+  thumb?: {
+    file_id: string;
+    file_unique_id: string;
+    width: number;
+    height: number;
+    file_size?: number;
+  };
+  thumbnail?: any; // Telegram thumbnail object
+  mime_type?: string;
+  file_name?: string;
+}
+
+export interface Block {
+  id: number;
+  blocker_user_id: number;
+  blocked_user_id: number;
+  created_at: Date;
+}
+
+export interface Warning {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+export interface Ban {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+export interface Kick {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+export interface Flag {
+  id: number;
+  flagged_by_user_id: number;
+  message_id: number;
+  reason: string | null;
+  created_at: Date;
+  status: FlagStatus;
+}
+
+export interface PendingApproval {
+  id: number;
+  user_id: number;
+  message_ids: string;
+  created_at: Date;
+  status: string;
+}
+
+export interface LobbyRule {
+  id: number;
+  rule_text: string;
+  created_at: Date;
+}

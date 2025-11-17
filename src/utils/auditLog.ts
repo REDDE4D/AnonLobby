@@ -1,0 +1,275 @@
+import { config } from "./config";
+import { logger } from "./logger";
+
+let botInstance: any = null;
+
+/**
+ * Set the bot instance for audit logging
+ */
+export function setAuditBotInstance(bot: any) {
+  botInstance = bot;
+}
+
+/**
+ * Send audit log to admin/mod channel
+ */
+export async function sendAuditLog(message: string, context?: any) {
+  try {
+    if (!botInstance) {
+      logger.warn("Audit log: Bot instance not set, logging to console only");
+      logger.info(`AUDIT: ${message}`, context);
+      return;
+    }
+
+    const timestamp = new Date().toISOString();
+    let auditMessage = `🔍 <b>Audit Log</b>\n`;
+    auditMessage += `📅 ${timestamp}\n\n`;
+    auditMessage += message;
+
+    if (context && Object.keys(context).length > 0) {
+      auditMessage += `\n\n<b>Details:</b>\n`;
+      for (const [key, value] of Object.entries(context)) {
+        auditMessage += `• ${key}: <code>${value}</code>\n`;
+      }
+    }
+
+    const sendOptions: any = { parse_mode: "HTML" };
+
+    // If using a forum/topics group, specify the audit log topic ID
+    if (config.auditLogTopicId) {
+      sendOptions.message_thread_id = config.auditLogTopicId;
+    }
+
+    await botInstance.telegram.sendMessage(
+      config.adminGroupChatId,
+      auditMessage,
+      sendOptions
+    );
+
+    logger.info(`AUDIT: ${message}`, context);
+  } catch (error) {
+    logger.error("Failed to send audit log", { error, message, context });
+  }
+}
+
+/**
+ * Log user action to audit channel
+ */
+export async function auditUserAction(
+  alias: string,
+  userId: number,
+  action: string,
+  details?: string
+) {
+  const message =
+    `👤 <b>User Action</b>\n` +
+    `User: <b>${alias}</b> (ID: ${userId})\n` +
+    `Action: ${action}` +
+    (details ? `\nDetails: ${details}` : "");
+
+  await sendAuditLog(message);
+}
+
+/**
+ * Log moderation action to audit channel
+ */
+export async function auditModAction(
+  modAlias: string,
+  targetAlias: string,
+  action: string,
+  reason?: string,
+  targetUserId?: number
+) {
+  const message =
+    `⚖️ <b>Moderation Action</b>\n` +
+    `${"═".repeat(30)}\n\n` +
+    `<b>👤 Target User:</b>\n` +
+    `├ Alias: <code>${targetAlias}</code>\n` +
+    `${targetUserId ? `└ User ID: <code>${targetUserId}</code>\n` : ""}` +
+    `\n<b>🛡️ Moderator:</b>\n` +
+    `└ <b>${modAlias}</b>\n\n` +
+    `<b>⚠️ Action Taken:</b>\n` +
+    `├ Type: <b>${action.toUpperCase()}</b>\n` +
+    `${reason ? `├ Reason: <i>${reason}</i>\n` : ""}` +
+    `└ Time: ${new Date().toLocaleString()}`;
+
+  await sendAuditLog(message);
+}
+
+/**
+ * Log admin action to audit channel
+ */
+export async function auditAdminAction(
+  adminAlias: string,
+  action: string,
+  details?: string
+) {
+  const message =
+    `🔧 <b>Admin Action</b>\n` +
+    `Admin: <b>${adminAlias}</b>\n` +
+    `Action: ${action}` +
+    (details ? `\nDetails: ${details}` : "");
+
+  await sendAuditLog(message);
+}
+
+/**
+ * Log system event to audit channel
+ */
+export async function auditSystemEvent(event: string, details?: string) {
+  const message =
+    `⚙️ <b>System Event</b>\n` +
+    `Event: ${event}` +
+    (details ? `\nDetails: ${details}` : "");
+
+  await sendAuditLog(message);
+}
+
+/**
+ * Log approval action to audit channel
+ */
+export async function auditApprovalAction(
+  adminAlias: string,
+  userId: number,
+  action: "approved" | "rejected",
+  userAlias?: string,
+  userTelegramId?: number
+) {
+  const icon = action === "approved" ? "✅" : "❌";
+  const actionText = action === "approved" ? "APPROVED" : "REJECTED";
+
+  let message =
+    `${icon} <b>User ${actionText}</b>\n` +
+    `${"═".repeat(30)}\n\n` +
+    `<b>👤 User Details:</b>\n` +
+    `├ Alias: <code>${userAlias || "Not set"}</code>\n` +
+    `├ User ID: <code>${userId}</code>\n` +
+    `└ Telegram ID: <code>${userTelegramId || "Unknown"}</code>\n\n` +
+    `<b>⚖️ Action Details:</b>\n` +
+    `├ Decision: <b>${actionText}</b>\n` +
+    `├ Admin: <b>${adminAlias}</b>\n` +
+    `└ Time: ${new Date().toLocaleString()}\n\n`;
+
+  if (action === "approved") {
+    message += `<i>✓ User can now participate in the lobby</i>`;
+  } else {
+    message += `<i>✗ User remains blocked from lobby</i>`;
+  }
+
+  await sendAuditLog(message);
+}
+
+/**
+ * Send operational bot log to admin group (bot log topic)
+ * This is separate from audit logs - used for bot operations, cron jobs, stats, etc.
+ */
+export async function sendBotLog(message: string, context?: any) {
+  try {
+    if (!botInstance) {
+      logger.warn("Bot log: Bot instance not set, logging to console only");
+      logger.info(`BOT_LOG: ${message}`, context);
+      return;
+    }
+
+    // Only send to Telegram if BOT_LOG_TOPIC_ID is configured
+    if (!config.botLogTopicId) {
+      logger.debug("Bot log topic not configured, skipping Telegram notification");
+      logger.info(`BOT_LOG: ${message}`, context);
+      return;
+    }
+
+    const timestamp = new Date().toISOString();
+    let logMessage = `🤖 <b>Bot Operational Log</b>\n`;
+    logMessage += `📅 ${timestamp}\n\n`;
+    logMessage += message;
+
+    if (context && Object.keys(context).length > 0) {
+      logMessage += `\n\n<b>Details:</b>\n`;
+      for (const [key, value] of Object.entries(context)) {
+        logMessage += `• ${key}: <code>${value}</code>\n`;
+      }
+    }
+
+    const sendOptions: any = {
+      parse_mode: "HTML",
+      message_thread_id: config.botLogTopicId,
+    };
+
+    await botInstance.telegram.sendMessage(
+      config.adminGroupChatId,
+      logMessage,
+      sendOptions
+    );
+
+    logger.info(`BOT_LOG: ${message}`, context);
+  } catch (error) {
+    logger.error("Failed to send bot log", { error, message, context });
+  }
+}
+
+/**
+ * Log bot startup
+ */
+export async function logBotStartup(version?: string) {
+  const message =
+    `🚀 <b>Bot Started</b>\n` +
+    `Status: Online\n` +
+    (version ? `Version: ${version}\n` : "") +
+    `Environment: ${config.nodeEnv}`;
+
+  await sendBotLog(message);
+}
+
+/**
+ * Log bot shutdown
+ */
+export async function logBotShutdown(reason?: string) {
+  const message =
+    `🛑 <b>Bot Shutting Down</b>\n` +
+    (reason ? `Reason: ${reason}` : "Reason: Normal shutdown");
+
+  await sendBotLog(message);
+}
+
+/**
+ * Log scheduled job execution
+ */
+export async function logScheduledJob(
+  jobName: string,
+  status: "started" | "completed" | "failed",
+  details?: string
+) {
+  const icons = {
+    started: "▶️",
+    completed: "✅",
+    failed: "❌",
+  };
+
+  const message =
+    `${icons[status]} <b>Scheduled Job: ${jobName}</b>\n` +
+    `Status: ${status.toUpperCase()}` +
+    (details ? `\nDetails: ${details}` : "");
+
+  await sendBotLog(message);
+}
+
+/**
+ * Log quota enforcement results
+ */
+export async function logQuotaEnforcement(bannedCount: number, details?: string) {
+  const message =
+    `⏰ <b>Quota Enforcement Completed</b>\n` +
+    `Users banned: ${bannedCount}` +
+    (details ? `\n${details}` : "");
+
+  await sendBotLog(message);
+}
+
+/**
+ * Log critical errors to bot log topic
+ */
+export async function logCriticalError(errorMessage: string, context?: any) {
+  const message = `🚨 <b>Critical Error</b>\n\n` + errorMessage;
+
+  await sendBotLog(message, context);
+}

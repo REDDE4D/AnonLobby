@@ -1,0 +1,204 @@
+import { Markup } from "telegraf";
+
+/**
+ * Telegram utility functions for message formatting and keyboards
+ */
+
+/**
+ * Format a message header with rank emoji and alias
+ */
+export function formatAlias(rankEmoji: string, alias: string): string {
+  return `${rankEmoji} ${alias}`;
+}
+
+/**
+ * Format a text message for relay
+ */
+export function formatTextMessage(
+  rankEmoji: string,
+  alias: string,
+  text: string,
+  replyToAlias?: string
+): string {
+  const escapedAlias = escapeHtml(alias);
+  const header = `${rankEmoji} <b>${escapedAlias}</b>`;
+
+  if (replyToAlias) {
+    const escapedReplyAlias = escapeHtml(replyToAlias);
+    return `${header}\n↪ <i>in reply to ${escapedReplyAlias}</i>\n\n${text}`;
+  }
+
+  return `${header}\n\n${text}`;
+}
+/**
+ * Format a media caption
+ */
+export function formatMediaCaption(
+  rankEmoji: string,
+  alias: string,
+  originalCaption?: string,
+  replyToAlias?: string
+): string {
+  const escapedAlias = escapeHtml(alias);
+  const header = `${rankEmoji} <b>${escapedAlias}</b>`;
+
+  let caption = header;
+
+  if (replyToAlias) {
+    const escapedReplyAlias = escapeHtml(replyToAlias);
+    caption += `\n↪ <i>in reply to ${escapedReplyAlias}</i>`;
+  }
+
+  if (originalCaption) {
+    caption += `\n\n${originalCaption}`;
+  }
+
+  return caption;
+}
+/**
+ * Create inline keyboard for user info with moderation actions
+ */
+export function createUserInfoKeyboard(
+  alias: string,
+  isBlocked: boolean = false,
+  showBackButton: boolean = false,
+  backPage?: number,
+  currentTab: "active" | "inactive" | "banned" = "active"
+) {
+  const buttons = [
+    [
+      Markup.button.callback("⚠️ Warn", `warn:${alias}`),
+      Markup.button.callback("👢 Kick", `kick:${alias}`),
+    ],
+    [
+      Markup.button.callback("🚫 Ban", `ban:${alias}`),
+      Markup.button.callback(
+        isBlocked ? "✅ Unblock" : "🚷 Block",
+        `block:${alias}`
+      ),
+    ],
+  ];
+
+  // Add back button if requested
+  if (showBackButton) {
+    buttons.push([
+      Markup.button.callback("⬅️ Back to Members", `back_to_members:${currentTab}:${backPage || 0}`),
+    ]);
+  }
+
+  return Markup.inlineKeyboard(buttons);
+}
+
+/**
+ * Create inline keyboard for member pagination
+ * Shows 1 user per row for cleaner display
+ */
+export function createMemberListKeyboard(
+  members: Array<{ alias: string }>,
+  page: number,
+  totalPages: number,
+  currentTab: "active" | "inactive" | "banned" = "active"
+) {
+  const buttons = [];
+
+  // Show 10 members per page, 1 per row
+  const startIdx = page * 10;
+  const endIdx = Math.min(startIdx + 10, members.length);
+
+  for (let i = startIdx; i < endIdx; i++) {
+    buttons.push([
+      Markup.button.callback(
+        `👤 ${members[i].alias}`,
+        `userinfo_from_list:${members[i].alias}:${page}:${currentTab}`
+      ),
+    ]);
+  }
+
+  // Navigation buttons
+  const navButtons = [];
+  if (page > 0) {
+    navButtons.push(
+      Markup.button.callback("◀️ Previous", `members:${currentTab}:${page - 1}`)
+    );
+  }
+  navButtons.push(Markup.button.callback(`${page + 1}/${totalPages}`, "noop"));
+  if (page < totalPages - 1) {
+    navButtons.push(Markup.button.callback("Next ▶️", `members:${currentTab}:${page + 1}`));
+  }
+
+  if (navButtons.length > 1) {
+    buttons.push(navButtons);
+  }
+
+  return Markup.inlineKeyboard(buttons);
+}
+
+/**
+ * Create inline keyboard for blocking/unblocking
+ */
+export function createBlockKeyboard(alias: string, isBlocked: boolean) {
+  return Markup.inlineKeyboard([
+    [
+      Markup.button.callback(
+        isBlocked ? "✅ Unblock" : "🚷 Block",
+        `block:${alias}`
+      ),
+    ],
+  ]);
+}
+
+/**
+ * Create inline keyboard for flagging
+ */
+export function createFlagKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("🚩 Flag Content", "flag")],
+  ]);
+}
+
+/**
+ * Escape HTML special characters to prevent XSS
+ */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+/**
+ * Escape markdown special characters
+ */
+export function escapeMarkdown(text: string): string {
+  return text.replace(/[_*[\]()~`>#+\-=|{}.!]/g, "\\$&");
+}
+
+/**
+ * Truncate text to a maximum length
+ */
+export function truncateText(text: string, maxLength: number = 100): string {
+  if (text.length <= maxLength) {
+    return text;
+  }
+  return text.substring(0, maxLength - 3) + "...";
+}
+
+/**
+ * Create approval keyboard for admin group
+ */
+export function createApprovalKeyboard(userId: number, approvalId: string) {
+  return Markup.inlineKeyboard([
+    [
+      Markup.button.callback("✅ Approve", `approve:${approvalId}`),
+      Markup.button.callback("❌ Reject", `reject:${approvalId}`),
+    ],
+    [
+      Markup.button.callback(
+        "👁️ View Media",
+        `viewmedia:${userId}:${approvalId}`
+      ),
+    ],
+  ]);
+}

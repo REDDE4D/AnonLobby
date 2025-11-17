@@ -1,0 +1,433 @@
+import { query, queryOne, queryMany } from "../../db";
+import { addMinutes } from "../../utils/time";
+import { config } from "../../utils/config";
+import { User, UserRole } from "../../types/database";
+
+// Re-export for backward compatibility
+export type { User, UserRole };
+
+/**
+ * Get user by Telegram ID
+ */
+export async function getUserByTelegramId(
+  telegramId: number
+): Promise<User | null> {
+  return queryOne<User>("SELECT * FROM users WHERE telegram_id = $1", [
+    telegramId,
+  ]);
+}
+
+/**
+ * Get user by ID
+ */
+export async function getUserById(id: number): Promise<User | null> {
+  return queryOne<User>("SELECT * FROM users WHERE id = $1", [id]);
+}
+
+/**
+ * Get user by alias
+ */
+export async function getUserByAlias(alias: string): Promise<User | null> {
+  return queryOne<User>("SELECT * FROM users WHERE alias = $1", [alias]);
+}
+
+/**
+ * Create a new user
+ */
+export async function createUser(
+  telegramId: number,
+  firstName?: string,
+  lastName?: string,
+  username?: string,
+  languageCode?: string
+): Promise<User> {
+  const now = new Date();
+  const initialWindowExpires = addMinutes(
+    now,
+    config.initialMediaWindowMinutes
+  );
+
+  // Check if this user should be the initial admin
+  const isInitialAdmin =
+    config.initialAdminTelegramId &&
+    telegramId.toString() === config.initialAdminTelegramId;
+
+  const role = isInitialAdmin ? "admin" : "user";
+
+  const user = await queryOne<User>(
+    `INSERT INTO users (
+      telegram_id,
+      created_at,
+      last_active_at,
+      initial_window_expires_at,
+      weekly_period_start,
+      role,
+      first_name,
+      last_name,
+      username,
+      language_code
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    RETURNING *`,
+    [
+      telegramId,
+      now,
+      now,
+      initialWindowExpires,
+      now,
+      role,
+      firstName || null,
+      lastName || null,
+      username || null,
+      languageCode || null,
+    ]
+  );
+
+  if (!user) {
+    throw new Error("Failed to create user");
+  }
+
+  return user;
+}
+
+/**
+ * Set user alias
+ */
+export async function setUserAlias(
+  userId: number,
+  alias: string
+): Promise<User> {
+  // Check if alias_changed_at column exists (migration 004)
+  // This ensures backwards compatibility
+  const columnCheck = await query(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_name = 'users'
+     AND column_name = 'alias_changed_at'`
+  );
+
+  const hasAliasChangedAt = columnCheck.rows.length > 0;
+
+  const updateQuery = hasAliasChangedAt
+    ? `UPDATE users
+       SET alias = $1,
+           joined_at = COALESCE(joined_at, NOW()),
+           alias_changed_at = NOW()
+       WHERE id = $2
+       RETURNING *`
+    : `UPDATE users
+       SET alias = $1,
+           joined_at = COALESCE(joined_at, NOW())
+       WHERE id = $2
+       RETURNING *`;
+
+  const user = await queryOne<User>(updateQuery, [alias, userId]);
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Update user's last active timestamp
+ */
+export async function updateLastActive(userId: number): Promise<void> {
+  await query("UPDATE users SET last_active_at = NOW() WHERE id = $1", [
+    userId,
+  ]);
+}
+
+/**
+ * Update user's Telegram information (name, username)
+ */
+export async function updateTelegramInfo(
+  userId: number,
+  firstName?: string,
+  lastName?: string,
+  username?: string,
+  languageCode?: string
+): Promise<void> {
+  await query(
+    `UPDATE users
+     SET first_name = $2,
+         last_name = $3,
+         username = $4,
+         language_code = $5
+     WHERE id = $1`,
+    [userId, firstName || null, lastName || null, username || null, languageCode || null]
+  );
+}
+
+/**
+ * Update user's last media timestamp
+ */
+export async function updateLastMediaAt(userId: number): Promise<void> {
+  await query("UPDATE users SET last_media_at = NOW() WHERE id = $1", [
+    userId,
+  ]);
+}
+
+/**
+ * Ban a user
+ */
+export async function banUser(userId: number, reason: string): Promise<User> {
+  const user = await queryOne<User>(
+    `UPDATE users 
+     SET is_banned = TRUE, ban_reason = $1 
+     WHERE id = $2 
+     RETURNING *`,
+    [reason, userId]
+  );
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Unban a user
+ */
+export async function unbanUser(userId: number): Promise<User> {
+  const user = await queryOne<User>(
+    `UPDATE users 
+     SET is_banned = FALSE, ban_reason = NULL 
+     WHERE id = $1 
+     RETURNING *`,
+    [userId]
+  );
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Set user role
+ */
+export async function setUserRole(
+  userId: number,
+  role: UserRole
+): Promise<User> {
+  const user = await queryOne<User>(
+    `UPDATE users SET role = $1 WHERE id = $2 RETURNING *`,
+    [role, userId]
+  );
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Set whitelist status
+ */
+export async function setWhitelist(
+  userId: number,
+  isWhitelisted: boolean
+): Promise<User> {
+  const user = await queryOne<User>(
+    `UPDATE users SET is_whitelisted = $1 WHERE id = $2 RETURNING *`,
+    [isWhitelisted, userId]
+  );
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Get all active users (not banned, has alias)
+ */
+export async function getActiveUsers(): Promise<User[]> {
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE is_banned = FALSE
+     AND alias IS NOT NULL
+     ORDER BY last_active_at DESC`
+  );
+}
+
+/**
+ * Get recipients for relay (excludes sender, users who blocked sender, users awaiting approval, rejected users, and users still in initial onboarding)
+ * Optimized to avoid N+1 query problem
+ */
+export async function getRecipientsForRelay(senderUserId: number): Promise<User[]> {
+  const { config } = await import("../../utils/config");
+
+  return queryMany<User>(
+    `SELECT u.* FROM users u
+     LEFT JOIN blocks b ON (b.blocker_user_id = u.id AND b.blocked_user_id = $1)
+     LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
+     LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
+     WHERE u.is_banned = FALSE
+       AND u.alias IS NOT NULL
+       AND u.id != $1
+       AND b.id IS NULL
+       AND pa_pending.id IS NULL
+       AND pa_rejected.id IS NULL
+       AND (u.initial_media_count >= $2 OR u.is_whitelisted = TRUE)
+     ORDER BY u.last_active_at DESC`,
+    [senderUserId, config.initialMediaRequirement]
+  );
+}
+
+/**
+ * Get all users for admin/mod panel
+ */
+export async function getAllUsers(): Promise<User[]> {
+  return queryMany<User>("SELECT * FROM users ORDER BY created_at DESC");
+}
+
+/**
+ * Check if alias is taken
+ */
+export async function isAliasTaken(
+  alias: string,
+  excludeUserId?: number
+): Promise<boolean> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM users 
+     WHERE alias = $1 AND ($2::INTEGER IS NULL OR id != $2)`,
+    [alias, excludeUserId || null]
+  );
+
+  return parseInt(result?.count || "0") > 0;
+}
+
+/**
+ * Validate alias format
+ */
+export function validateAlias(alias: string): {
+  valid: boolean;
+  error?: string;
+} {
+  if (!alias || alias.length < 3) {
+    return { valid: false, error: "Alias must be at least 3 characters long" };
+  }
+
+  if (alias.length > 24) {
+    return { valid: false, error: "Alias must be at most 24 characters long" };
+  }
+
+  // Check for HTML/script characters (security)
+  if (/<|>|&|"|'/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias cannot contain HTML special characters",
+    };
+  }
+
+  // Only allow letters, numbers, underscores, and hyphens
+  if (!/^[a-zA-Z0-9_-]+$/.test(alias)) {
+    return {
+      valid: false,
+      error:
+        "Alias can only contain letters, numbers, underscores, and hyphens",
+    };
+  }
+
+  // Basic profanity filter (extend as needed)
+  const bannedWords = ["admin", "mod", "moderator", "system", "bot"];
+  const lowerAlias = alias.toLowerCase();
+  for (const word of bannedWords) {
+    if (lowerAlias.includes(word)) {
+      return { valid: false, error: "This alias is not allowed" };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Check if user can change alias (7-day cooldown)
+ */
+export function canChangeAlias(user: User): {
+  canChange: boolean;
+  reason?: string;
+  daysRemaining?: number;
+} {
+  if (!user.alias_changed_at) {
+    // First time setting alias or old user without tracking
+    return { canChange: true };
+  }
+
+  const now = new Date();
+  const lastChanged = new Date(user.alias_changed_at);
+  const daysSinceChange = (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60 * 24);
+  const cooldownDays = 7;
+
+  if (daysSinceChange < cooldownDays) {
+    const daysRemaining = Math.ceil(cooldownDays - daysSinceChange);
+    return {
+      canChange: false,
+      reason: `You can change your alias again in ${daysRemaining} day${daysRemaining !== 1 ? 's' : ''}`,
+      daysRemaining,
+    };
+  }
+
+  return { canChange: true };
+}
+
+/**
+ * Get active members for member list (users who can receive messages)
+ * These are users who are fully onboarded, not banned, not awaiting approval, and have met quotas
+ */
+export async function getActiveMembersForList(): Promise<User[]> {
+  const { config } = await import("../../utils/config");
+
+  return queryMany<User>(
+    `SELECT u.* FROM users u
+     LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
+     LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
+     WHERE u.is_banned = FALSE
+       AND u.alias IS NOT NULL
+       AND pa_pending.id IS NULL
+       AND pa_rejected.id IS NULL
+       AND (u.initial_media_count >= $1 OR u.is_whitelisted = TRUE)
+     ORDER BY u.alias ASC`,
+    [config.initialMediaRequirement]
+  );
+}
+
+/**
+ * Get inactive members for member list (users who were onboarded but no longer qualify as active)
+ * Includes users with pending/rejected approval or who haven't met initial quota (excluding banned)
+ */
+export async function getInactiveMembersForList(): Promise<User[]> {
+  const { config } = await import("../../utils/config");
+
+  return queryMany<User>(
+    `SELECT DISTINCT u.* FROM users u
+     LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
+     LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
+     WHERE u.is_banned = FALSE
+       AND u.alias IS NOT NULL
+       AND (
+         pa_pending.id IS NOT NULL
+         OR pa_rejected.id IS NOT NULL
+         OR (u.initial_media_count < $1 AND u.is_whitelisted = FALSE)
+       )
+     ORDER BY u.alias ASC`,
+    [config.initialMediaRequirement]
+  );
+}
+
+/**
+ * Get banned members for member list
+ */
+export async function getBannedMembers(): Promise<User[]> {
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE is_banned = TRUE
+     ORDER BY alias ASC NULLS LAST`
+  );
+}

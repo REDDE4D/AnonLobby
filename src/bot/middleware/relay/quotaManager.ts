@@ -1,0 +1,129 @@
+/**
+ * Quota Manager Module
+ *
+ * Handles quota validation and tracking for initial media requirements
+ * and approval status checks.
+ */
+
+import { BotContext } from "../auth";
+import { MessageType } from "../../../types/database";
+import { isMediaType, getRecentMediaMessages } from "../../services/mediaService";
+import {
+  incrementWeeklyMediaCount,
+  hasMetInitialQuota,
+  incrementInitialMediaCount,
+  isAwaitingApproval,
+} from "../../services/quotaService";
+import { hasBeenRejected } from "../../services/approvalService";
+import { updateLastMediaAt, updateLastActive } from "../../services/userService";
+import { logger } from "../../../utils/logger";
+import { config } from "../../../utils/config";
+
+export interface QuotaUpdateResult {
+  shouldContinue: boolean;
+  shouldSendApproval: boolean;
+  allInitialMediaIds?: number[];
+  newCount?: number;
+}
+
+/**
+ * Update user quotas based on message type
+ * Returns information about whether to continue processing and if approval is needed
+ */
+export async function updateUserQuota(
+  ctx: BotContext,
+  userId: number,
+  messageType: MessageType,
+  currentInitialCount: number,
+  mediaCount: number = 1
+): Promise<QuotaUpdateResult> {
+  // Update quotas if media
+  if (isMediaType(messageType)) {
+    await incrementWeeklyMediaCount(userId, mediaCount);
+    await updateLastMediaAt(userId);
+    await updateLastActive(userId);
+
+    logger.debug(`User ${userId} initial count before increment: ${currentInitialCount}`);
+
+    if (!hasMetInitialQuota(ctx.dbUser!)) {
+      const newCount = await incrementInitialMediaCount(userId, mediaCount);
+      logger.debug(`User ${userId} initial count after increment: ${newCount}`);
+
+      // Check if user just completed their initial requirement
+      if (
+        newCount >= config.initialMediaRequirement &&
+        currentInitialCount < config.initialMediaRequirement
+      ) {
+        logger.info(
+          `User ${userId} completed initial requirement (${newCount}/${config.initialMediaRequirement})`
+        );
+
+        // Get ALL initial media message IDs from the user's recent submissions
+        const allInitialMedia = await getRecentMediaMessages(userId, 35);
+        const allMessageIds = allInitialMedia.map(msg => msg.id);
+        logger.debug(`Collected ${allMessageIds.length} initial media IDs for approval`);
+
+        return {
+          shouldContinue: false,
+          shouldSendApproval: true,
+          allInitialMediaIds: allMessageIds,
+          newCount,
+        };
+      } else if (newCount < config.initialMediaRequirement) {
+        logger.debug(
+          `User ${userId} still collecting initial media: ${newCount}/${config.initialMediaRequirement}`
+        );
+
+        return {
+          shouldContinue: false,
+          shouldSendApproval: false,
+          newCount,
+        };
+      }
+    }
+  } else {
+    // Non-media message (text) - update last active
+    await updateLastActive(userId);
+  }
+
+  return {
+    shouldContinue: true,
+    shouldSendApproval: false,
+  };
+}
+
+/**
+ * Check if user can send text messages
+ * Returns true if allowed, false if blocked
+ */
+export function canSendTextMessage(ctx: BotContext): boolean {
+  return hasMetInitialQuota(ctx.dbUser!);
+}
+
+/**
+ * Check if user is in a state where they cannot send messages
+ * Returns error message if blocked, undefined if allowed
+ */
+export async function checkUserMessagePermission(
+  userId: number
+): Promise<string | undefined> {
+  // Check if user was rejected
+  if (await hasBeenRejected(userId)) {
+    return (
+      `❌ <b>Application Rejected</b>\n\n` +
+      `Your previous submission was rejected.\n` +
+      `Please review the rules with /rules and contact an admin.`
+    );
+  }
+
+  // Check if user is awaiting approval
+  if (await isAwaitingApproval(userId)) {
+    return (
+      `⏳ <b>Awaiting Approval</b>\n\n` +
+      `Your submission is still pending admin review.\n` +
+      `You cannot send messages until you are approved.`
+    );
+  }
+
+  return undefined;
+}

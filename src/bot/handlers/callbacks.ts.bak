@@ -1,0 +1,646 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../middleware/auth";
+import { getUserByAlias, getAllUsers, getUserById } from "../services/userService";
+import {
+  issueWarning,
+  issueKick,
+  issueBan,
+  deleteLastWarning,
+  deleteLastKick,
+  deleteLastBan,
+} from "../services/moderationService";
+import { toggleBlock } from "../services/blockService";
+import { getUserInfoForMod } from "../services/statsService";
+import {
+  createUserInfoKeyboard,
+  createMemberListKeyboard,
+} from "../../utils/telegram";
+import { logger, logModAction } from "../../utils/logger";
+import {
+  getPendingApproval,
+  updateApprovalStatus,
+} from "../services/approvalService";
+import { config } from "../../utils/config";
+
+export const callbacksHandler = new Composer<BotContext>();
+
+/**
+ * Handle warn callback
+ */
+callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  // Prompt for reason (simplified - just use default)
+  const reason = "Warning issued via moderation panel";
+
+  try {
+    await issueWarning(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `⚠️ **Warning Issued**\n\n` +
+          `Reason: ${reason}\n\n` +
+          `Please review the rules with /rules`
+      );
+    } catch (e) {
+      // User may have blocked bot
+    }
+
+    await ctx.answerCbQuery(`✅ Warning issued to ${alias}`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+  } catch (error) {
+    logger.error("Error in warn callback", { error });
+    await ctx.answerCbQuery("❌ Error issuing warning");
+  }
+});
+
+/**
+ * Handle kick callback
+ */
+callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Kicked via moderation panel";
+
+  try {
+    await issueKick(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `👢 **You Have Been Kicked**\n\n` +
+          `Reason: ${reason}\n\n` +
+          `You can rejoin by sending /start`
+      );
+    } catch (e) {
+      // Ignore
+    }
+
+    await ctx.answerCbQuery(`✅ ${alias} has been kicked`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
+  } catch (error) {
+    logger.error("Error in kick callback", { error });
+    await ctx.answerCbQuery("❌ Error issuing kick");
+  }
+});
+
+/**
+ * Handle ban callback
+ */
+callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Banned via moderation panel";
+
+  try {
+    await issueBan(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `🚫 **You Have Been Banned**\n\n` + `Reason: ${reason}`
+      );
+    } catch (e) {
+      // Ignore
+    }
+
+    await ctx.answerCbQuery(`✅ ${alias} has been banned`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+  } catch (error) {
+    logger.error("Error in ban callback", { error });
+    await ctx.answerCbQuery("❌ Error issuing ban");
+  }
+});
+
+/**
+ * Handle block/unblock callback
+ */
+callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  if (targetUser.id === user.id) {
+    await ctx.answerCbQuery("❌ Cannot block yourself");
+    return;
+  }
+
+  try {
+    const nowBlocked = await toggleBlock(user.id, targetUser.id);
+
+    if (nowBlocked) {
+      await ctx.answerCbQuery(`🚷 Blocked ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`✅ Unblocked ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in block callback", { error });
+    await ctx.answerCbQuery("❌ Error toggling block");
+  }
+});
+
+/**
+ * Handle delete warning callback
+ */
+callbacksHandler.action(/^delwarn:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastWarning(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Warning deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No warnings found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delwarn callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting warning");
+  }
+});
+
+/**
+ * Handle delete kick callback
+ */
+callbacksHandler.action(/^delkick:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastKick(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Kick deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No kicks found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delkick callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting kick");
+  }
+});
+
+/**
+ * Handle delete ban callback
+ */
+callbacksHandler.action(/^delban:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastBan(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Ban deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No bans found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delban callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting ban");
+  }
+});
+
+/**
+ * Handle user info callback (from member list)
+ */
+callbacksHandler.action(/^userinfo:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const userInfo = await getUserInfoForMod(targetUser.id);
+  if (!userInfo) {
+    await ctx.answerCbQuery("Error retrieving user info");
+    return;
+  }
+
+  try {
+    await ctx.editMessageText(userInfo, {
+      reply_markup: createUserInfoKeyboard(alias).reply_markup,
+    });
+    await ctx.answerCbQuery();
+  } catch (error) {
+    logger.error("Error in userinfo callback", { error });
+    await ctx.answerCbQuery("Error displaying user info");
+  }
+});
+
+/**
+ * Handle member list pagination
+ */
+callbacksHandler.action(/^members:(\d+)$/, async (ctx) => {
+  const page = parseInt(ctx.match[1]);
+
+  const allUsers = await getAllUsers();
+  const users = allUsers
+    .filter((u) => u.alias !== null)
+    .map((u) => ({ alias: u.alias! }));
+  const totalPages = Math.ceil(users.length / 10);
+
+  try {
+    await ctx.editMessageReplyMarkup(
+      createMemberListKeyboard(users, page, totalPages).reply_markup
+    );
+    await ctx.answerCbQuery(`Page ${page + 1}/${totalPages}`);
+  } catch (error) {
+    logger.error("Error in members pagination", { error });
+    await ctx.answerCbQuery("Error loading page");
+  }
+});
+
+/**
+ * Handle approve user callback
+ */
+callbacksHandler.action(/^approve:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1]);
+  const approvalId = parseInt(ctx.match[2]);
+
+  try {
+    const approval = await getPendingApproval(approvalId);
+    if (!approval || approval.status !== 'pending') {
+      await ctx.answerCbQuery("❌ Approval request not found or already processed");
+      return;
+    }
+
+    const user = await getUserById(userId);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    // Update approval status
+    await updateApprovalStatus(approvalId, 'approved');
+
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `✅ <b>Welcome to ${config.lobbyName}!</b>\n\n` +
+        `Your initial media has been approved. You now have full access to the lobby.\n\n` +
+        `Use /help to see available commands.`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      logger.error('Failed to notify approved user', { userId, error: e });
+    }
+
+    // Update button message
+    await ctx.editMessageText(
+      `✅ <b>Approval Processed</b>\n\n` +
+      `👤 User: ${user.alias}\n` +
+      `🆔 User ID: ${user.id}\n\n` +
+      `<b>Status:</b> Approved by ${ctx.from?.first_name || 'Admin'}`,
+      { parse_mode: 'HTML' }
+    );
+
+    await ctx.answerCbQuery(`✅ User ${user.alias} approved`);
+    logger.info(`User ${user.alias} (${user.id}) approved by ${ctx.from?.id}`);
+  } catch (error) {
+    logger.error('Error in approve callback', { error });
+    await ctx.answerCbQuery('❌ Error processing approval');
+  }
+});
+
+/**
+ * Handle reject user callback
+ */
+callbacksHandler.action(/^reject:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1]);
+  const approvalId = parseInt(ctx.match[2]);
+
+  try {
+    const approval = await getPendingApproval(approvalId);
+    if (!approval || approval.status !== 'pending') {
+      await ctx.answerCbQuery("❌ Approval request not found or already processed");
+      return;
+    }
+
+    const user = await getUserById(userId);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    // Update approval status
+    await updateApprovalStatus(approvalId, 'rejected');
+
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `❌ <b>Approval Rejected</b>\n\n` +
+        `Your initial media submission was not approved. Please ensure your content follows the lobby rules.\n\n` +
+        `You can try again by sending /start and submitting new media.`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      logger.error('Failed to notify rejected user', { userId, error: e });
+    }
+
+    // Update button message
+    await ctx.editMessageText(
+      `❌ <b>Approval Rejected</b>\n\n` +
+      `👤 User: ${user.alias}\n` +
+      `🆔 User ID: ${user.id}\n\n` +
+      `<b>Status:</b> Rejected by ${ctx.from?.first_name || 'Admin'}`,
+      { parse_mode: 'HTML' }
+    );
+
+    await ctx.answerCbQuery(`❌ User ${user.alias} rejected`);
+    logger.info(`User ${user.alias} (${user.id}) rejected by ${ctx.from?.id}`);
+  } catch (error) {
+    logger.error('Error in reject callback', { error });
+    await ctx.answerCbQuery('❌ Error processing rejection');
+  }
+});
+
+/**
+ * Handle view media callback
+ */
+callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1]);
+  const approvalId = parseInt(ctx.match[2]);
+
+  try {
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+
+    const user = await getUserById(userId);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    const messageIds = JSON.parse(approval.message_ids) as number[];
+    
+    await ctx.answerCbQuery(`📱 Viewing ${messageIds.length} media items from ${user.alias}`);
+    
+    // Send info message
+    await ctx.telegram.sendMessage(
+      ctx.chat!.id,
+      `📱 <b>Media from ${user.alias}</b>\n\n` +
+      `Total items: ${messageIds.length}\n` +
+      `User ID: ${user.id}\n\n` +
+      `<i>Note: Media files are stored in the database and cannot be forwarded. This is a summary of their submission.</i>`,
+      { parse_mode: 'HTML' }
+    );
+  } catch (error) {
+    logger.error('Error in viewmedia callback', { error });
+    await ctx.answerCbQuery('❌ Error viewing media');
+  }
+});
+
+/**
+ * Handle noop (for display-only buttons)
+ */
+callbacksHandler.action("noop", async (ctx) => {
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle approve user callback
+ * Format: approve:approvalId
+ */
+callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+  
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+    
+    if (approval.status !== 'pending') {
+      await ctx.answerCbQuery(`Already ${approval.status}`);
+      return;
+    }
+    
+    // Get user
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+    
+    // Update approval status
+    await updateApprovalStatus(approvalId, 'approved');
+    
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `✅ <b>Welcome to the Lobby!</b>\n\n` +
+        `Your initial media submissions have been approved.\n\n` +
+        `You can now choose an alias with /alias <name>`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      logger.error('Failed to notify approved user', { userId: user.id, error: e });
+    }
+    
+    // Update the message
+    try {
+      await ctx.editMessageText(
+        `✅ <b>Approved</b>\n\n` +
+        `👤 User: ${user.alias || 'Not set'}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `Approved by: @${ctx.from?.username || ctx.from?.id}`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      // Message might be old
+    }
+    
+    await ctx.answerCbQuery("✅ User approved");
+    logger.info(`User ${user.id} approved by ${ctx.from?.id}`);
+    
+  } catch (error) {
+    logger.error("Error in approve callback", { error });
+    await ctx.answerCbQuery("❌ Error approving user");
+  }
+});
+
+/**
+ * Handle reject user callback
+ * Format: reject:approvalId
+ */
+callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+  
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+    
+    if (approval.status !== 'pending') {
+      await ctx.answerCbQuery(`Already ${approval.status}`);
+      return;
+    }
+    
+    // Get user
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+    
+    // Update approval status
+    await updateApprovalStatus(approvalId, 'rejected');
+    
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `❌ <b>Application Rejected</b>\n\n` +
+        `Your initial media submissions were rejected.\n` +
+        `Please review the rules with /rules and try again.`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      logger.error('Failed to notify rejected user', { userId: user.id, error: e });
+    }
+    
+    // Update the message
+    try {
+      await ctx.editMessageText(
+        `❌ <b>Rejected</b>\n\n` +
+        `👤 User: ${user.alias || 'Not set'}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      // Message might be old
+    }
+    
+    await ctx.answerCbQuery("❌ User rejected");
+    logger.info(`User ${user.id} rejected by ${ctx.from?.id}`);
+    
+  } catch (error) {
+    logger.error("Error in reject callback", { error });
+    await ctx.answerCbQuery("❌ Error rejecting user");
+  }
+});
+
+/**
+ * Handle view media callback
+ * Format: viewmedia:approvalId
+ */
+callbacksHandler.action(/^viewmedia:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+  
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+    
+    // Get user
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+    
+    // Parse message IDs
+    const messageIds: number[] = JSON.parse(approval.message_ids);
+    
+    // Send media info
+    let mediaInfo = `📱 <b>Media from User ${user.id}</b>\n`;
+    mediaInfo += `🆔 Telegram ID: ${user.telegram_id}\n`;
+    mediaInfo += `📊 Total submissions: ${messageIds.length}\n\n`;
+    
+    // Get message details
+    for (let i = 0; i < messageIds.length; i++) {
+      const message = await getMessageById(messageIds[i]);
+      if (message) {
+        mediaInfo += `${i + 1}. Type: ${message.type}`;
+        if (message.caption) {
+          const shortCaption = message.caption.length > 50 
+            ? message.caption.substring(0, 50) + '...' 
+            : message.caption;
+          mediaInfo += ` - "${shortCaption}"`;
+        }
+        mediaInfo += `\n`;
+      }
+    }
+    
+    mediaInfo += `\n<i>Note: Media files are stored in the database but cannot be previewed here. Review the submission count and types.</i>`;
+    
+    await ctx.telegram.sendMessage(
+      ctx.chat!.id,
+      mediaInfo,
+      { parse_mode: 'HTML' }
+    );
+    
+    await ctx.answerCbQuery("Media info shown above");
+    
+  } catch (error) {
+    logger.error("Error in viewmedia callback", { error });
+    await ctx.answerCbQuery("❌ Error loading media");
+  }
+});
+

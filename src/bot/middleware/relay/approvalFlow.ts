@@ -1,0 +1,132 @@
+/**
+ * Approval Flow Module
+ *
+ * Handles the approval workflow for new users who have submitted
+ * their initial media requirements.
+ */
+
+import { BotContext } from "../auth";
+import { createPendingApproval } from "../../services/approvalService";
+import { createApprovalKeyboard } from "../../../utils/telegram";
+import { logger, logError } from "../../../utils/logger";
+import { config } from "../../../utils/config";
+
+/**
+ * Send approval request to admin group
+ */
+export async function sendApprovalRequest(
+  ctx: BotContext,
+  user: any,
+  messageIds: number[]
+): Promise<void> {
+  logger.debug(
+    `sendApprovalRequest called for user ${user.id}, messageIds ${messageIds.join(", ")}`
+  );
+
+  try {
+    // Create pending approval
+    const approval = await createPendingApproval(user.id, messageIds);
+    logger.info(
+      `✅ Created pending approval ${approval.id} for user ${user.id} (alias: ${user.alias}) with ${messageIds.length} media items`
+    );
+
+    // Notify user that submission is pending approval
+    try {
+      await ctx.reply(
+        `📤 <b>Submitted for Approval</b>\n\n` +
+          `Your initial media has been sent to the admins for review.\n` +
+          `You'll be notified once they approve or reject your submission.`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${user.id} about pending approval`);
+    } catch (error) {
+      logger.error("Failed to notify user about approval submission", {
+        userId: user.id,
+        error: error instanceof Error ? error.message : error,
+      });
+    }
+
+    // Send notification to admin group - this is critical, so we log any errors
+    try {
+      logger.info(
+        `📤 Attempting to send approval notification to admin group chat ID: ${config.adminGroupChatId}`
+      );
+      logger.debug(
+        `Admin notification details: userId=${user.id}, alias=${user.alias}, approvalId=${approval.id}`
+      );
+
+      const notificationMessage =
+        `🔔 <b>New User Approval Request</b>\n\n` +
+        `👤 User: ${user.alias || "Not set"}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `User has completed their initial ${config.initialMediaRequirement} media submissions.\n` +
+        `Click "View Media" to see their submissions, then approve or reject.`;
+
+      logger.debug(`Notification message length: ${notificationMessage.length} chars`);
+
+      const keyboard = createApprovalKeyboard(user.id, approval.id.toString());
+      logger.debug(
+        `Created approval keyboard with ${keyboard.reply_markup.inline_keyboard.length} rows`
+      );
+
+      const sendOptions: any = {
+        parse_mode: "HTML",
+        reply_markup: keyboard.reply_markup,
+      };
+
+      // If using a forum/topics group, specify the topic ID
+      if (config.approvalTopicId) {
+        sendOptions.message_thread_id = config.approvalTopicId;
+        logger.debug(`Using approval topic ID: ${config.approvalTopicId}`);
+      }
+
+      const result = await ctx.telegram.sendMessage(
+        config.adminGroupChatId,
+        notificationMessage,
+        sendOptions
+      );
+
+      logger.info(
+        `✅ SUCCESS: Approval notification sent to admin group! Message ID: ${result.message_id}`
+      );
+      logger.info(
+        `Approval request #${approval.id} sent for user ${user.alias} (${user.id})`
+      );
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
+      logger.error("❌ CRITICAL: Failed to send approval notification to admin group", {
+        userId: user.id,
+        userAlias: user.alias,
+        userTelegramId: user.telegram_id,
+        approvalId: approval.id,
+        adminGroupChatId: config.adminGroupChatId,
+        errorMessage: errorMsg,
+        errorStack: errorStack,
+        errorType: error instanceof Error ? error.constructor.name : typeof error,
+      });
+
+      // Notify user that there was an error
+      try {
+        await ctx.reply(
+          `⚠️ <b>Error</b>\n\n` +
+            `Your submission was recorded (Approval #${approval.id}), but we couldn't notify the admins.\n` +
+            `Please contact an administrator directly and provide this approval ID.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        logger.error("Failed to notify user about notification error", { error: e });
+      }
+    }
+  } catch (error) {
+    logger.error("Failed to create approval request", {
+      userId: user.id,
+      messageIds: messageIds,
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+    logError(error as Error, { userId: user.id });
+  }
+}

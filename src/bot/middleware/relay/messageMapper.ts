@@ -1,0 +1,134 @@
+/**
+ * Message Mapper Module
+ *
+ * Handles message mapping between relayed messages and original messages.
+ * Stores mappings in both database (persistent) and cache (fast lookup).
+ */
+
+import { query } from "../../../db";
+import { logger } from "../../../utils/logger";
+import { LRUCache } from "../../../utils/lruCache";
+import { RELAY_CONFIG, CACHE_CONFIG } from "./types";
+
+/**
+ * Store for mapping relayed messages back to original messages
+ * Key: `${recipientTelegramId}:${relayedMessageId}` -> originalMessageDbId
+ */
+export const messageMapping = new LRUCache<string, number>({
+  maxSize: CACHE_CONFIG.DEFAULT_MAX_SIZE,
+  ttlMs: CACHE_CONFIG.DEFAULT_TTL_MS, // 24 hours
+});
+
+// Start automatic cleanup (runs every hour)
+messageMapping.startAutoCleanup();
+
+/**
+ * Store relayed message in database for reliable lookup with retry logic
+ * This provides persistent storage with retry logic and exponential backoff
+ */
+async function storeRelayedMessage(
+  messageId: number,
+  recipientUserId: number,
+  telegramMessageId: number,
+  retries: number = RELAY_CONFIG.MAX_RETRIES
+): Promise<boolean> {
+  const maxRetries = retries;
+  let lastError: any;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      await query(
+        `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
+        [messageId, recipientUserId, telegramMessageId]
+      );
+
+      // Success - log on retry attempts
+      if (attempt > 0) {
+        logger.info("Successfully stored relayed message after retry", {
+          messageId,
+          recipientUserId,
+          telegramMessageId,
+          attempt: attempt + 1,
+        });
+      }
+
+      return true;
+    } catch (error) {
+      lastError = error;
+
+      // Exponential backoff: 100ms, 200ms, 400ms
+      if (attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * RELAY_CONFIG.DB_BACKOFF_BASE_MS;
+        logger.warn("Failed to store relayed message, retrying", {
+          messageId,
+          recipientUserId,
+          telegramMessageId,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          error,
+        });
+        await new Promise(resolve => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed
+  logger.error("Failed to store relayed message after all retries", {
+    messageId,
+    recipientUserId,
+    telegramMessageId,
+    maxRetries,
+    error: lastError,
+  });
+
+  return false;
+}
+
+/**
+ * Atomically store message mapping in both DB and cache
+ * DB is written first, cache is only updated on success
+ * This prevents race conditions where cache expires before DB write
+ */
+export async function storeMessageMapping(
+  recipientTelegramId: number,
+  relayedMessageId: number,
+  originalMessageDbId: number,
+  recipientUserId: number
+): Promise<boolean> {
+  // Store in database first with retry logic
+  const dbSuccess = await storeRelayedMessage(
+    originalMessageDbId,
+    recipientUserId,
+    relayedMessageId
+  );
+
+  if (!dbSuccess) {
+    logger.error("Failed to store message mapping in database", {
+      recipientTelegramId,
+      relayedMessageId,
+      originalMessageDbId,
+      recipientUserId,
+    });
+    return false;
+  }
+
+  // Only set cache if DB succeeded
+  const key = `${recipientTelegramId}:${relayedMessageId}`;
+  messageMapping.set(key, originalMessageDbId);
+
+  return true;
+}
+
+/**
+ * Get original message ID from a relayed message
+ */
+export function getOriginalMessageId(
+  recipientTelegramId: number,
+  relayedMessageId: number
+): number | undefined {
+  const key = `${recipientTelegramId}:${relayedMessageId}`;
+  return messageMapping.get(key);
+}

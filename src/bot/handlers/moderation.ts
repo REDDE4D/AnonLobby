@@ -1,0 +1,1161 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../middleware/auth";
+import {
+  getUserByAlias,
+  banUser,
+  unbanUser,
+  setUserRole,
+  setWhitelist,
+  getAllUsers,
+  getActiveMembersForList,
+  getInactiveMembersForList,
+  getBannedMembers,
+  UserRole,
+} from "../services/userService";
+import {
+  issueWarning,
+  issueKick,
+  issueBan,
+  deleteLastWarning,
+  deleteLastKick,
+  deleteLastBan,
+} from "../services/moderationService";
+import { getUserInfoForMod } from "../services/statsService";
+import {
+  createUserInfoKeyboard,
+  createMemberListKeyboard,
+  escapeHtml,
+} from "../../utils/telegram";
+import { logModAction, logger } from "../../utils/logger";
+import { auditModAction, auditAdminAction, logCriticalError } from "../../utils/auditLog";
+import { config } from "../../utils/config";
+import { sendMessageRateLimited } from "../services/rateLimitService";
+
+export const moderationHandler = new Composer<BotContext>();
+
+/**
+ * Check if user is mod or admin
+ */
+function isMod(ctx: BotContext): boolean {
+  return ctx.dbUser?.role === "mod" || ctx.dbUser?.role === "admin";
+}
+
+/**
+ * Check if user is admin
+ */
+function isAdmin(ctx: BotContext): boolean {
+  return ctx.dbUser?.role === "admin";
+}
+
+/**
+ * /user command - show user info with moderation actions
+ */
+moderationHandler.command("user", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const args = ctx.message.text.split(" ").slice(1);
+  if (args.length === 0) {
+    await ctx.reply(
+      "❓ <b>User Info</b>\n\n" +
+        "Usage: `/user <alias>`\n\n" +
+        "Shows detailed information about a user with moderation actions."
+    );
+    return;
+  }
+
+  const targetAlias = args.join(" ");
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  const userInfo = await getUserInfoForMod(targetUser.id);
+  if (!userInfo) {
+    await ctx.reply("❌ Could not retrieve user information.");
+    return;
+  }
+
+  await ctx.reply(userInfo, {
+    parse_mode: "HTML",
+    reply_markup: createUserInfoKeyboard(targetAlias).reply_markup,
+  });
+});
+
+/**
+ * /warn command
+ */
+moderationHandler.command("warn", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Warn User</b>\n\n" +
+        "Usage: `/warn <alias> [reason]`\n\n" +
+        "Issues a warning to a user."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const reason = parts.slice(2).join(" ") || "No reason provided";
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  if (targetUser.role === "mod" || targetUser.role === "admin") {
+    if (user.role !== "admin") {
+      await ctx.reply("❌ You cannot warn moderators or admins.");
+      return;
+    }
+  }
+
+  try {
+    await issueWarning(targetUser.id, user.id, reason);
+
+    // Notify target user
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `⚠️ <b>Warning Issued</b>\n\n` +
+        `Reason: ${reason}\n\n` +
+        `Please review the rules with /rules`,
+      { parse_mode: "HTML" }
+    );
+
+    await ctx.reply(`✅ Warning issued to ${targetAlias}.`);
+
+    logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+    await auditModAction(user.alias!, targetAlias, "Warning Issued", reason);
+  } catch (error) {
+    logger.error("Error issuing warning", { error });
+    await logCriticalError(
+      `Failed to issue warning to ${targetAlias}`,
+      {
+        moderator: user.alias,
+        targetAlias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /kick command
+ */
+moderationHandler.command("kick", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Kick User</b>\n\n" +
+        "Usage: `/kick <alias> [reason]`\n\n" +
+        "Kicks a user from the lobby (they can rejoin)."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const reason = parts.slice(2).join(" ") || "No reason provided";
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  if (targetUser.role === "mod" || targetUser.role === "admin") {
+    if (user.role !== "admin") {
+      await ctx.reply("❌ You cannot kick moderators or admins.");
+      return;
+    }
+  }
+
+  try {
+    await issueKick(targetUser.id, user.id, reason);
+
+    // Notify target user
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `👢 <b>You Have Been Kicked</b>\n\n` +
+        `Reason: ${reason}\n\n` +
+        `You can rejoin by sending /start`,
+      { parse_mode: "HTML" }
+    );
+
+    await ctx.reply(`✅ ${targetAlias} has been kicked.`);
+
+    logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
+    await auditModAction(user.alias!, targetAlias, "User Kicked", reason);
+  } catch (error) {
+    logger.error("Error kicking user", { error });
+    await logCriticalError(
+      `Failed to kick user ${targetAlias}`,
+      {
+        moderator: user.alias,
+        targetAlias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /ban command
+ */
+moderationHandler.command("ban", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Ban User</b>\n\n" +
+        "Usage: `/ban <alias> [reason]`\n\n" +
+        "Permanently bans a user from the lobby."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const reason = parts.slice(2).join(" ") || "No reason provided";
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  if (targetUser.role === "mod" || targetUser.role === "admin") {
+    if (user.role !== "admin") {
+      await ctx.reply("❌ You cannot ban moderators or admins.");
+      return;
+    }
+  }
+
+  try {
+    await issueBan(targetUser.id, user.id, reason);
+    await banUser(targetUser.id, reason);
+
+    // Notify target user
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `🚫 <b>You Have Been Banned</b>\n\n` +
+        `Reason: ${reason}\n\n` +
+        `You can no longer access ${config.lobbyName}.`,
+      { parse_mode: "HTML" }
+    );
+
+    await ctx.reply(`✅ ${targetAlias} has been banned.`);
+
+    logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+    await auditModAction(user.alias!, targetAlias, "User Banned", reason);
+  } catch (error) {
+    logger.error("Error banning user", { error });
+    await logCriticalError(
+      `Failed to ban user ${targetAlias}`,
+      {
+        moderator: user.alias,
+        targetAlias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /unban command
+ */
+moderationHandler.command("unban", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Unban User</b>\n\n" +
+        "Usage: `/unban <alias>`\n\n" +
+        "Removes a ban from a user."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    await unbanUser(targetUser.id);
+
+    await ctx.reply(`✅ ${targetAlias} has been unbanned.`);
+
+    logModAction(user.telegram_id, targetUser.telegram_id, "unban");
+    await auditModAction(
+      user.alias!,
+      targetAlias,
+      "User Unbanned",
+      "Ban lifted"
+    );
+  } catch (error) {
+    logger.error("Error unbanning user", { error });
+    await logCriticalError(
+      `Failed to unban user ${targetAlias}`,
+      {
+        moderator: user.alias,
+        targetAlias,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /delwarn command
+ */
+moderationHandler.command("delwarn", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Delete Warning</b>\n\n" +
+        "Usage: `/delwarn <alias>`\n\n" +
+        "Deletes the most recent warning for a user."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    const success = await deleteLastWarning(targetUser.id);
+
+    if (success) {
+      await ctx.reply(`✅ Warning deleted for ${targetAlias}.`);
+      await auditModAction(
+        user.alias!,
+        targetAlias,
+        "Warning Deleted",
+        "Warning record removed"
+      );
+    } else {
+      await ctx.reply(`❌ No active warnings found for ${targetAlias}.`);
+    }
+  } catch (error) {
+    logger.error("Error deleting warning", { error });
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /delkick command
+ */
+moderationHandler.command("delkick", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Delete Kick</b>\n\n" +
+        "Usage: `/delkick <alias>`\n\n" +
+        "Deletes the most recent kick for a user."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    const success = await deleteLastKick(targetUser.id);
+
+    if (success) {
+      await ctx.reply(`✅ Last kick deleted for ${targetAlias}.`);
+      await auditModAction(
+        user.alias!,
+        targetAlias,
+        "Kick Deleted",
+        "Kick record removed"
+      );
+    } else {
+      await ctx.reply(`❌ No active kicks found for ${targetAlias}.`);
+    }
+  } catch (error) {
+    logger.error("Error deleting kick", { error });
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /delban command
+ */
+moderationHandler.command("delban", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Delete Ban</b>\n\n" +
+        "Usage: `/delban <alias>`\n\n" +
+        "Deletes the most recent ban record for a user (different from unban)."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    const success = await deleteLastBan(targetUser.id);
+
+    if (success) {
+      await ctx.reply(`✅ Last ban record deleted for ${targetAlias}.`);
+      await auditModAction(
+        user.alias!,
+        targetAlias,
+        "Ban Deleted",
+        "Ban record removed"
+      );
+    } else {
+      await ctx.reply(`❌ No active ban records found for ${targetAlias}.`);
+    }
+  } catch (error) {
+    logger.error("Error deleting ban", { error });
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * Helper function to get member counts for all tabs
+ */
+async function getMemberCounts(): Promise<{ active: number; inactive: number; banned: number }> {
+  const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
+    getActiveMembersForList(),
+    getInactiveMembersForList(),
+    getBannedMembers(),
+  ]);
+
+  return {
+    active: activeMembers.length,
+    inactive: inactiveMembers.length,
+    banned: bannedMembers.length,
+  };
+}
+
+/**
+ * Helper function to get members by tab type
+ */
+async function getMembersByTab(tab: "active" | "inactive" | "banned") {
+  let members;
+  switch (tab) {
+    case "active":
+      members = await getActiveMembersForList();
+      break;
+    case "inactive":
+      members = await getInactiveMembersForList();
+      break;
+    case "banned":
+      members = await getBannedMembers();
+      break;
+  }
+
+  return members
+    .filter((u) => u.alias !== null)
+    .map((u) => ({ alias: u.alias! }))
+    .sort((a, b) => a.alias.localeCompare(b.alias)); // Sort alphabetically
+}
+
+/**
+ * /members command - paginated member list with tabs (admin only)
+ */
+moderationHandler.command("members", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const currentTab: "active" | "inactive" | "banned" = "active"; // Default tab
+  const page = 0;
+
+  // Get members for current tab
+  const users = await getMembersByTab(currentTab);
+
+  const totalPages = Math.ceil(users.length / 10);
+
+  if (users.length === 0) {
+    await ctx.reply("No members found in this category.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+  const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+
+  // Create tab buttons
+  const tabButtons = await createTabButtons(currentTab);
+
+  // Create letter range buttons (all in one row since we have at most 5)
+  const letterGroups = getLetterGroups(users);
+  const letterButtons = letterGroups.length > 0 ? [
+    letterGroups.map(lg =>
+      Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
+    )
+  ] : [];
+
+  // Tab label for header
+  const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
+
+  // Add all buttons together
+  const allButtons = [
+    tabButtons,
+    ...letterButtons,
+    ...keyboard.reply_markup.inline_keyboard,
+    [Markup.button.callback("🔍 Search Members", "search_members")],
+  ];
+
+  await ctx.reply(
+    `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
+      `Quick jump by letter or click an alias:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: allButtons,
+      },
+    }
+  );
+});
+
+/**
+ * Helper function to create tab buttons for members list
+ */
+async function createTabButtons(currentTab: "active" | "inactive" | "banned") {
+  const { Markup } = await import("telegraf");
+  const counts = await getMemberCounts();
+
+  return [
+    Markup.button.callback(
+      `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+      `members_tab:active:0`
+    ),
+    Markup.button.callback(
+      `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+      `members_tab:inactive:0`
+    ),
+    Markup.button.callback(
+      `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+      `members_tab:banned:0`
+    ),
+  ];
+}
+
+/**
+ * Helper function to get letter range groups for quick navigation
+ */
+function getLetterGroups(users: Array<{ alias: string }>): Array<{ label: string; page: number }> {
+  // Define letter ranges
+  const ranges = [
+    { label: "A-E", start: "A", end: "E" },
+    { label: "F-J", start: "F", end: "J" },
+    { label: "K-O", start: "K", end: "O" },
+    { label: "P-T", start: "P", end: "T" },
+    { label: "U-Z", start: "U", end: "Z" },
+  ];
+
+  const rangeGroups: Array<{ label: string; page: number }> = [];
+
+  ranges.forEach(range => {
+    // Find the first user whose alias starts with a letter in this range
+    for (let i = 0; i < users.length; i++) {
+      const firstLetter = users[i].alias[0].toUpperCase();
+      if (firstLetter >= range.start && firstLetter <= range.end) {
+        rangeGroups.push({
+          label: range.label,
+          page: Math.floor(i / 10),
+        });
+        break; // Only add the first occurrence of this range
+      }
+    }
+  });
+
+  return rangeGroups;
+}
+
+/**
+ * /announce command - send announcement to all users (admin only)
+ */
+moderationHandler.command("announce", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ").slice(1);
+
+  if (parts.length === 0) {
+    await ctx.reply(
+      "❓ <b>Announce</b>\n\n" +
+        "Usage: `/announce <message>`\n\n" +
+        "Sends an announcement to all lobby members."
+    );
+    return;
+  }
+
+  const announcement = parts.join(" ");
+  const users = await getAllUsers();
+
+  let sentCount = 0;
+  let failCount = 0;
+
+  try {
+    for (const u of users) {
+      try {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          u.telegram_id,
+          `📢 <b>Announcement from ${config.lobbyName}</b>\n\n${announcement}`,
+          { parse_mode: "HTML" }
+        );
+        sentCount++;
+      } catch (error) {
+        failCount++;
+      }
+    }
+
+    await ctx.reply(
+      `✅ Announcement sent!\n\n` +
+        `Delivered: ${sentCount}\n` +
+        `Failed: ${failCount}`
+    );
+
+    await auditAdminAction(
+      user.alias!,
+      "Announcement Sent",
+      announcement.substring(0, 100) + (announcement.length > 100 ? "..." : "")
+    );
+
+    logger.info(`Announcement sent by ${user.telegram_id}`, {
+      sentCount,
+      failCount,
+    });
+  } catch (error) {
+    logger.error("Error sending announcement", { error });
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /promote command - change user role (admin only)
+ */
+moderationHandler.command("promote", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+
+  if (parts.length < 3) {
+    await ctx.reply(
+      "❓ <b>Promote User</b>\n\n" +
+        "Usage: `/promote <alias> <role>`\n\n" +
+        "Roles: user, mod, admin"
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const newRole = parts[2] as UserRole;
+
+  if (!["user", "mod", "admin"].includes(newRole)) {
+    await ctx.reply("❌ Invalid role. Must be: user, mod, or admin");
+    return;
+  }
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    await setUserRole(targetUser.id, newRole);
+
+    await ctx.reply(`✅ ${targetAlias} is now a ${newRole}.`);
+
+    // Notify user
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `🎖️ Your role has been changed to: <b>${newRole}</b>`,
+      { parse_mode: "HTML" }
+    );
+
+    await auditAdminAction(
+      user.alias!,
+      `User Promoted: ${targetAlias}`,
+      `New role: ${newRole}`
+    );
+
+    logger.info(`User ${targetAlias} promoted to ${newRole} by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error promoting user", { error });
+    await logCriticalError(
+      `Failed to promote user ${targetAlias} to ${newRole}`,
+      {
+        admin: user.alias,
+        targetAlias,
+        newRole,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /whitelist command - add/remove from whitelist (admin only)
+ */
+moderationHandler.command("whitelist", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Whitelist User</b>\n\n" +
+        "Usage: `/whitelist <alias>`\n\n" +
+        "Adds user to whitelist (bypasses quotas)."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    await setWhitelist(targetUser.id, true);
+    await ctx.reply(`✅ ${targetAlias} has been whitelisted.`);
+
+    await auditAdminAction(
+      user.alias!,
+      `User Whitelisted: ${targetAlias}`,
+      "User can now send media without approval"
+    );
+
+    logger.info(`User ${targetAlias} whitelisted by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error whitelisting user", { error });
+    await logCriticalError(
+      `Failed to whitelist user ${targetAlias}`,
+      {
+        admin: user.alias,
+        targetAlias,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /unwhitelist command - remove from whitelist (admin only)
+ */
+moderationHandler.command("unwhitelist", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Remove from Whitelist</b>\n\n" +
+        "Usage: `/unwhitelist <alias>`\n\n" +
+        "Removes user from whitelist."
+    );
+    return;
+  }
+
+  const targetAlias = parts[1];
+  const targetUser = await getUserByAlias(targetAlias);
+
+  if (!targetUser) {
+    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    return;
+  }
+
+  try {
+    await setWhitelist(targetUser.id, false);
+    await ctx.reply(`✅ ${targetAlias} has been removed from whitelist.`);
+
+    await auditAdminAction(
+      user.alias!,
+      `User Unwhitelisted: ${targetAlias}`,
+      "Media now requires approval again"
+    );
+
+    logger.info(`User ${targetAlias} un-whitelisted by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error removing from whitelist", { error });
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /flags command - View open flags (mod/admin only)
+ */
+moderationHandler.command("flags", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  try {
+    const { getOpenFlags } = await import("../services/flagService");
+    const { getMessageById } = await import("../services/mediaService");
+    const { getUserById } = await import("../services/userService");
+
+    const flags = await getOpenFlags();
+
+    if (flags.length === 0) {
+      await ctx.reply("✅ No open flags!");
+      return;
+    }
+
+    let message = `🚩 <b>Open Flags</b> (${flags.length} total)\n\n`;
+
+    for (const flag of flags.slice(0, 10)) {
+      // Limit to 10 most recent
+      const dbMessage = await getMessageById(flag.message_id);
+      const flagger = await getUserById(flag.flagged_by_user_id);
+
+      if (dbMessage) {
+        const sender = await getUserById(dbMessage.sender_user_id);
+        message +=
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `<b>Flag #${flag.id}</b>\n` +
+          `📝 Reason: ${escapeHtml(flag.reason || "No reason")}\n` +
+          `👤 Flagged by: ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+          `📤 From: ${escapeHtml(sender?.alias || "Unknown")}\n` +
+          `📊 Type: ${dbMessage.type}\n` +
+          `📅 ${new Date(flag.created_at).toLocaleDateString()}\n\n`;
+      } else {
+        message +=
+          `━━━━━━━━━━━━━━━━━━━━\n` +
+          `<b>Flag #${flag.id}</b>\n` +
+          `❌ Message not found\n\n`;
+      }
+    }
+
+    if (flags.length > 10) {
+      message += `\n... and ${flags.length - 10} more flags`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+  } catch (error) {
+    logger.error("Error retrieving flags", { error });
+    await ctx.reply("❌ An error occurred while retrieving flags.");
+  }
+});
+
+/**
+ * /editrules command - Manage lobby rules (admin only)
+ */
+moderationHandler.command("editrules", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const { getAllRules } = await import("../services/rulesService");
+  const { Markup } = await import("telegraf");
+
+  const rules = await getAllRules();
+
+  let message = "📜 <b>Edit Lobby Rules</b>\n\n";
+  message += "Click on a rule to edit it, or add a new rule:\n\n";
+
+  const buttons = [];
+
+  for (const rule of rules) {
+    const status = rule.is_active ? "✅" : "❌";
+    buttons.push([
+      Markup.button.callback(
+        `${status} ${rule.icon} ${rule.title}`,
+        `edit_rule:${rule.id}`
+      ),
+    ]);
+  }
+
+  buttons.push([Markup.button.callback("➕ Add New Rule", "add_rule")]);
+
+  await ctx.reply(message, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+  });
+});
+
+/**
+ * /delete command - Delete a message from the lobby (admin only)
+ */
+moderationHandler.command("delete", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  let senderAlias = "Unknown";
+  let reason = "Unknown";
+
+  // Check if user is replying to a message
+  const replyMsg = (ctx.message as any).reply_to_message;
+  if (!replyMsg) {
+    await ctx.reply(
+      "❓ <b>Delete Message</b>\n\n" +
+        "Reply to a message you want to delete, then use:\n\n" +
+        "<code>/delete [optional reason]</code>\n\n" +
+        "This will:\n" +
+        "• Mark the message as deleted in the database\n" +
+        "• Attempt to delete it from all users' chats\n\n" +
+        "Note: Messages older than 48 hours cannot be deleted from Telegram.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // Get the database message ID from the mapping
+  // First try the cache for performance, then fallback to database
+  const { messageMapping } = await import("../middleware/relay/messageMapper");
+  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
+  let dbMessageId = messageMapping.get(mappingKey);
+
+  // If not in cache, query the database
+  if (!dbMessageId) {
+    const { queryOne } = await import("../../db");
+    const result = await queryOne<{ message_id: number }>(
+      `SELECT message_id FROM relayed_messages
+       WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
+      [user.id, replyMsg.message_id]
+    );
+
+    if (result) {
+      dbMessageId = result.message_id;
+      // Update cache for future lookups
+      messageMapping.set(mappingKey, dbMessageId);
+    }
+  }
+
+  if (!dbMessageId) {
+    await ctx.reply(
+      "❌ Cannot delete this message (too old or not from lobby)."
+    );
+    return;
+  }
+
+  try {
+    const {
+      deleteMessage,
+      getMessageById,
+    } = await import("../services/mediaService");
+    const { getUserById } = await import("../services/userService");
+
+    // Get the message details
+    const message = await getMessageById(dbMessageId);
+    if (!message) {
+      await ctx.reply("❌ Message not found in database.");
+      return;
+    }
+
+    // Mark messages as deleted in database
+    const { deleteMediaGroup } = await import("../services/mediaService");
+    let deletedCount = 0;
+
+    if (message.media_group_id) {
+      deletedCount = await deleteMediaGroup(message.media_group_id, user.id);
+    } else {
+      const success = await deleteMessage(dbMessageId, user.id);
+      deletedCount = success ? 1 : 0;
+    }
+
+    if (deletedCount === 0) {
+      await ctx.reply("❌ Failed to mark message as deleted.");
+      return;
+    }
+
+    // Get sender info
+    const sender = await getUserById(message.sender_user_id);
+    senderAlias = sender?.alias || "Unknown";
+
+    // Try to delete from sender's chat (best effort)
+    // Note: Messages older than 48h cannot be deleted by Telegram API
+    try {
+      await ctx.telegram.deleteMessage(
+        sender!.telegram_id,
+        message.original_message_id
+      );
+      logger.info(
+        `Deleted message ${message.original_message_id} from sender ${sender!.telegram_id}`
+      );
+    } catch (error) {
+      logger.warn(
+        `Could not delete message ${message.original_message_id} from sender`,
+        { error }
+      );
+    }
+
+    // Extract reason from command
+    const messageText = (ctx.message as any).text || "";
+    reason = messageText.replace("/delete", "").trim() || "Deleted by admin";
+
+    await ctx.reply(
+      `✅ <b>Message Deleted</b>\n\n` +
+        `📤 From: ${senderAlias}\n` +
+        `📊 Type: ${message.type}\n` +
+        `🔢 Messages marked as deleted: ${deletedCount}\n` +
+        `📝 Reason: ${reason}\n\n` +
+        `<i>Note: This message has been marked as deleted in the database. ` +
+        `Deletion from users' chats is best-effort.</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    // Log the action
+    await auditModAction(
+      user.alias!,
+      senderAlias,
+      "Message Deleted",
+      `${reason} (${deletedCount} message${deletedCount > 1 ? "s" : ""})`
+    );
+
+    logger.info(
+      `Admin ${user.id} (${user.alias}) deleted message(s) ${dbMessageId} from ${senderAlias}`,
+      { reason, deletedCount }
+    );
+  } catch (error) {
+    logger.error("Error deleting message", { error, userId: user.id });
+    await logCriticalError(
+      `Failed to delete message from ${senderAlias}`,
+      {
+        admin: user.alias,
+        senderAlias,
+        messageId: dbMessageId,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred while deleting the message.");
+  }
+});

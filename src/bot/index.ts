@@ -1,0 +1,293 @@
+import { Telegraf } from "telegraf";
+import cron from "node-cron";
+import { config } from "../utils/config";
+import { logger } from "../utils/logger";
+import {
+  setAuditBotInstance,
+  auditSystemEvent,
+  logBotStartup,
+  logBotShutdown,
+  logScheduledJob,
+  logQuotaEnforcement,
+  logCriticalError,
+} from "../utils/auditLog";
+import { closePool, startPoolMonitoring, stopPoolMonitoring } from "../db";
+
+// Middleware
+import {
+  authMiddleware,
+  checkBannedMiddleware,
+  requireAliasMiddleware,
+  privateOnlyMiddleware,
+  BotContext,
+} from "./middleware/auth";
+import { relayMiddleware } from "./middleware/relay";
+
+// Handlers
+import { commandsHandler } from "./handlers/commands";
+import { moderationHandler } from "./handlers/moderation";
+import { callbacksHandler } from "./handlers/callbacks";
+
+// Services
+import {
+  getUsersFailingWeeklyQuota,
+  getUsersFailingInitialQuota,
+  resetWeeklyQuota,
+  needsWeeklyReset,
+} from "./services/quotaService";
+import { banUser } from "./services/userService";
+
+/**
+ * Create and configure the bot
+ */
+function createBot() {
+  const bot = new Telegraf<BotContext>(config.botToken);
+
+  // Global middleware
+  bot.use(privateOnlyMiddleware);
+  bot.use(authMiddleware);
+  bot.use(checkBannedMiddleware);
+
+  // Commands (general users) - no role restrictions
+  bot.use(commandsHandler.middleware());
+
+  // Callback handlers (accessible to all)
+  bot.use(callbacksHandler.middleware());
+
+  // Relay middleware (for regular messages - requires alias)
+  bot.use(requireAliasMiddleware);
+  bot.use(relayMiddleware);
+
+  // Moderation commands (with role checks applied within the handler)
+  bot.use(moderationHandler.middleware());
+
+  // Error handling
+  bot.catch(async (err, ctx) => {
+    logger.error("Bot error", { error: err, ctx });
+
+    // Log critical errors to botlog topic
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    const errorContext = {
+      userId: ctx.from?.id,
+      username: ctx.from?.username,
+      chatId: ctx.chat?.id,
+      messageType: ctx.message ? 'message' : ctx.callbackQuery ? 'callback' : 'unknown',
+      error: errorMessage,
+      stack: err instanceof Error ? err.stack : undefined,
+    };
+
+    await logCriticalError(
+      `Unhandled bot error: ${errorMessage}`,
+      errorContext
+    ).catch((logErr) => {
+      logger.error("Failed to log error to botlog", { logErr });
+    });
+
+    ctx.reply("❌ An error occurred. Please try again later.").catch(() => {});
+  });
+
+  return bot;
+}
+
+/**
+ * Setup scheduled quota enforcement
+ */
+function setupQuotaEnforcement() {
+  // Run daily at midnight
+  cron.schedule("0 0 * * *", async () => {
+    logger.info("Running quota enforcement job");
+    await logScheduledJob("Daily Quota Enforcement", "started");
+
+    try {
+      // Check weekly quota failures
+      const weeklyFailures = await getUsersFailingWeeklyQuota();
+
+      for (const user of weeklyFailures) {
+        try {
+          await banUser(user.id, "Failed to meet weekly media requirement");
+          logger.info(`Banned user ${user.alias} for failing weekly quota`);
+        } catch (error) {
+          logger.error(`Error banning user ${user.id}`, { error });
+          await logCriticalError(
+            `Failed to ban user ${user.alias} (ID: ${user.id}) for weekly quota failure`,
+            { error: error instanceof Error ? error.message : String(error) }
+          ).catch(() => {});
+        }
+      }
+
+      // Check initial quota failures
+      const initialFailures = await getUsersFailingInitialQuota();
+
+      for (const user of initialFailures) {
+        try {
+          await banUser(
+            user.id,
+            "Failed to meet initial onboarding requirement"
+          );
+          logger.info(`Banned user ${user.alias} for failing initial quota`);
+        } catch (error) {
+          logger.error(`Error banning user ${user.id}`, { error });
+          await logCriticalError(
+            `Failed to ban user ${user.alias} (ID: ${user.id}) for initial quota failure`,
+            { error: error instanceof Error ? error.message : String(error) }
+          ).catch(() => {});
+        }
+      }
+
+      const totalBanned = weeklyFailures.length + initialFailures.length;
+      logger.info(
+        `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}`
+      );
+      await logScheduledJob(
+        "Daily Quota Enforcement",
+        "completed",
+        `Banned ${totalBanned} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial)`
+      );
+      await logQuotaEnforcement(totalBanned);
+    } catch (error) {
+      logger.error("Error in quota enforcement job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("Daily Quota Enforcement", "failed", errorMsg);
+      await logCriticalError(`Quota enforcement job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    }
+  });
+
+  // Reset weekly quotas for users who need it (run every hour)
+  cron.schedule("0 * * * *", async () => {
+    logger.info("Checking for weekly quota resets");
+
+    try {
+      const { queryMany } = await import("../db");
+      const users = await queryMany(
+        "SELECT * FROM users WHERE weekly_period_start IS NOT NULL"
+      );
+
+      let resetCount = 0;
+      for (const user of users) {
+        try {
+          if (needsWeeklyReset(user as any)) {
+            await resetWeeklyQuota(user.id);
+            resetCount++;
+          }
+        } catch (error) {
+          logger.error(`Failed to reset quota for user ${user.id}`, { error });
+        }
+      }
+
+      if (resetCount > 0) {
+        logger.info(`Reset weekly quota for ${resetCount} users`);
+        await logScheduledJob(
+          "Hourly Quota Reset",
+          "completed",
+          `Reset quota for ${resetCount} users`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in weekly quota reset job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("Hourly Quota Reset", "failed", errorMsg);
+      await logCriticalError(`Weekly quota reset job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    }
+  });
+
+  logger.info("Quota enforcement scheduled");
+}
+
+/**
+ * Main function to start the bot
+ */
+async function main() {
+  logger.info("=".repeat(60));
+  logger.info("Starting AnonLobby Bot...");
+  logger.info("=".repeat(60));
+  logger.info(`Environment: ${config.nodeEnv}`);
+  logger.info(`Lobby name: ${config.lobbyName}`);
+  logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
+  logger.info(`Mod Group Chat ID: ${config.modGroupChatId}`);
+  logger.info(`Initial Media Requirement: ${config.initialMediaRequirement}`);
+  logger.info(`Weekly Media Requirement: ${config.weeklyMediaRequirement}`);
+  logger.info(`Initial Window Minutes: ${config.initialMediaWindowMinutes}`);
+
+  // Log topic IDs if configured (for forum groups)
+  if (config.approvalTopicId) {
+    logger.info(`📍 Approval Topic ID: ${config.approvalTopicId}`);
+  }
+  if (config.auditLogTopicId) {
+    logger.info(`📍 Audit Log Topic ID: ${config.auditLogTopicId}`);
+  }
+  if (config.botLogTopicId) {
+    logger.info(`📍 Bot Log Topic ID: ${config.botLogTopicId}`);
+  }
+  if (config.flagTopicId) {
+    logger.info(`📍 Flag Topic ID: ${config.flagTopicId}`);
+  }
+
+  logger.info("=".repeat(60));
+
+  try {
+    const bot = createBot();
+
+    // Set bot instance for audit logging
+    setAuditBotInstance(bot);
+
+    // Start database pool monitoring
+    startPoolMonitoring(5 * 60 * 1000); // Check every 5 minutes
+
+    // Setup scheduled jobs
+    setupQuotaEnforcement();
+
+    // Graceful shutdown
+    process.once("SIGINT", () => {
+      logger.info("SIGINT received, shutting down gracefully...");
+      stopPoolMonitoring();
+      logBotShutdown("SIGINT signal received").then(() => {
+        bot.stop("SIGINT");
+        closePool().then(() => {
+          process.exit(0);
+        });
+      });
+    });
+
+    process.once("SIGTERM", () => {
+      logger.info("SIGTERM received, shutting down gracefully...");
+      stopPoolMonitoring();
+      logBotShutdown("SIGTERM signal received").then(() => {
+        bot.stop("SIGTERM");
+        closePool().then(() => {
+          process.exit(0);
+        });
+      });
+    });
+
+    // Start bot
+    await bot.launch();
+    logger.info("✅ Bot started successfully!");
+    logger.info("Press Ctrl+C to stop");
+
+    // Log startup to audit channel
+    await auditSystemEvent(
+      "Bot Started",
+      `${config.lobbyName} bot is now online`
+    );
+
+    // Log startup to bot log topic
+    const { version } = await import("../../package.json");
+    await logBotStartup(version);
+  } catch (error) {
+    logger.error("Failed to start bot", { error });
+    process.exit(1);
+  }
+}
+
+// Start the bot
+if (require.main === module) {
+  main();
+}
+
+export { createBot, main };

@@ -1,0 +1,176 @@
+import { Context, Middleware } from "telegraf";
+import { getUserByTelegramId, createUser, User, updateTelegramInfo } from "../services/userService";
+import { updateLastActive } from "../services/userService";
+import { logger } from "../../utils/logger";
+
+/**
+ * Extended context with user data
+ */
+export interface BotContext extends Context {
+  dbUser?: User;
+}
+
+/**
+ * Middleware to load or create user from database
+ * Attaches user to context as ctx.dbUser
+ */
+export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
+  if (!ctx.from) {
+    return next();
+  }
+
+  try {
+    let user = await getUserByTelegramId(ctx.from.id);
+
+    // Create new user if not exists
+    if (!user) {
+      logger.info(`New user detected: ${ctx.from.id}`);
+      user = await createUser(
+        ctx.from.id,
+        ctx.from.first_name,
+        ctx.from.last_name,
+        ctx.from.username,
+        ctx.from.language_code
+      );
+    } else {
+      // Update Telegram info in case it changed
+      await updateTelegramInfo(
+        user.id,
+        ctx.from.first_name,
+        ctx.from.last_name,
+        ctx.from.username,
+        ctx.from.language_code
+      );
+    }
+
+    // Update last active
+    await updateLastActive(user.id);
+
+    // Attach to context
+    ctx.dbUser = user;
+
+    return next();
+  } catch (error) {
+    logger.error("Error in auth middleware", { error, userId: ctx.from.id });
+    return next();
+  }
+};
+
+/**
+ * Middleware to check if user is banned
+ */
+export const checkBannedMiddleware: Middleware<BotContext> = async (
+  ctx,
+  next
+) => {
+  if (!ctx.dbUser) {
+    return next();
+  }
+
+  if (ctx.dbUser.is_banned) {
+    await ctx.reply(
+      `❌ You have been banned from the lobby.\n\n` +
+        `Reason: ${ctx.dbUser.ban_reason || "No reason provided"}`
+    );
+    return;
+  }
+
+  return next();
+};
+
+/**
+ * Middleware to check if user has set an alias
+ * Redirects to alias setup if not set
+ */
+export const requireAliasMiddleware: Middleware<BotContext> = async (
+  ctx,
+  next
+) => {
+  // Skip for /start command and text messages (for alias input)
+  if (ctx.message && "text" in ctx.message) {
+    const text = ctx.message.text;
+    if (text?.startsWith("/start")) {
+      return next();
+    }
+  }
+
+  if (!ctx.dbUser?.alias) {
+    // User needs to set alias first
+    await ctx.reply(
+      "⚠️ You need to set an alias first.\n" +
+        "Please send /start to begin the onboarding process."
+    );
+    return;
+  }
+
+  return next();
+};
+
+/**
+ * Middleware to check if user is a moderator or admin
+ */
+export const requireModMiddleware: Middleware<BotContext> = async (
+  ctx,
+  next
+) => {
+  if (!ctx.dbUser) {
+    await ctx.reply("❌ Access denied.");
+    return;
+  }
+
+  if (ctx.dbUser.role !== "mod" && ctx.dbUser.role !== "admin") {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  return next();
+};
+
+/**
+ * Middleware to check if user is an admin
+ */
+export const requireAdminMiddleware: Middleware<BotContext> = async (
+  ctx,
+  next
+) => {
+  if (!ctx.dbUser) {
+    await ctx.reply("❌ Access denied.");
+    return;
+  }
+
+  if (ctx.dbUser.role !== "admin") {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  return next();
+};
+
+/**
+ * Middleware to ensure conversation is in private chat
+ * Exception: Allow callback queries from admin/mod groups for buttons
+ */
+export const privateOnlyMiddleware: Middleware<BotContext> = async (
+  ctx,
+  next
+) => {
+  // Allow callback queries from admin/mod groups (for approval buttons, etc.)
+  if (ctx.callbackQuery) {
+    const chatId = ctx.chat?.id.toString();
+    const { config } = await import("../../utils/config");
+
+    if (chatId === config.adminGroupChatId || chatId === config.modGroupChatId) {
+      logger.debug(`Allowing callback query from admin/mod group: ${chatId}`);
+      return next();
+    }
+  }
+
+  // Only allow private chats for regular messages
+  if (ctx.chat?.type !== "private") {
+    return;
+  }
+
+  return next();
+};

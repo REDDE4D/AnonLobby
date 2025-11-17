@@ -1,0 +1,1263 @@
+import { Middleware } from "telegraf";
+import { Message as TelegramMessage } from "telegraf/types";
+import { BotContext } from "./auth";
+import { MessageType } from "../../types/database";
+import {
+  storeMessage,
+  getMessageType,
+  isMediaType,
+  extractFileData,
+  getRecentMediaMessages,
+  checkDuplicateFile,
+} from "../services/mediaService";
+import { getRecipientsForRelay, updateLastMediaAt, updateLastActive } from "../services/userService";
+import { getRankEmoji } from "../services/rankService";
+import {
+  formatTextMessage,
+  formatMediaCaption,
+  createApprovalKeyboard,
+} from "../../utils/telegram";
+import {
+  incrementWeeklyMediaCount,
+  hasMetInitialQuota,
+  incrementInitialMediaCount,
+  isAwaitingApproval,
+} from "../services/quotaService";
+import { createPendingApproval, hasBeenRejected } from "../services/approvalService";
+import { logger, logError } from "../../utils/logger";
+import { config } from "../../utils/config";
+import {
+  sendMessageRateLimited,
+  sendPhotoRateLimited,
+  sendVideoRateLimited,
+  sendDocumentRateLimited,
+  sendAudioRateLimited,
+  sendVoiceRateLimited,
+  sendAnimationRateLimited,
+  checkUserRateLimit,
+} from "../services/rateLimitService";
+import { LRUCache, TimerCache } from "../../utils/lruCache";
+import { query } from "../../db";
+
+// Configuration for album tracking
+const ALBUM_COUNTER_RESET_MS = 5 * 60 * 1000; // Reset album count after 5 minutes of inactivity
+
+// LRU Caches with TTL to prevent memory leaks
+// Max 10,000 entries, 24-hour TTL for all caches
+
+// Store for tracking album count per user (resets after 5 minutes)
+interface AlbumTracker {
+  count: number;
+  mediaGroups: Set<string>;
+  lastActivity: number;
+}
+const userAlbumTrackers = new LRUCache<number, AlbumTracker>({
+  maxSize: 5000,
+  ttlMs: 10 * 60 * 1000, // 10 minutes
+});
+
+// Store for tracking which media group IDs we've already seen (to avoid counting duplicates)
+const processedMediaGroups = new LRUCache<string, boolean>({
+  maxSize: 10000,
+  ttlMs: 10 * 60 * 1000, // 10 minutes
+});
+
+// Store for mapping relayed messages back to original messages
+// Key: `${recipientTelegramId}:${relayedMessageId}` -> originalMessageDbId
+export const messageMapping = new LRUCache<string, number>({
+  maxSize: 10000,
+  ttlMs: 24 * 60 * 60 * 1000, // 24 hours
+});
+
+// Store for batching sequential media uploads
+const mediaUploadBatcher = new TimerCache<number>({
+  maxSize: 5000,
+  ttlMs: 10 * 60 * 1000, // 10 minutes (shorter TTL for upload batches)
+});
+
+// Start automatic cleanup for all caches (runs every hour)
+userAlbumTrackers.startAutoCleanup();
+processedMediaGroups.startAutoCleanup();
+messageMapping.startAutoCleanup();
+mediaUploadBatcher.startAutoCleanup();
+
+/**
+ * Store relayed message in database for reliable lookup with retry logic
+ * This replaces the volatile in-memory cache with persistent storage
+ */
+async function storeRelayedMessage(
+  messageId: number,
+  recipientUserId: number,
+  telegramMessageId: number,
+  retries: number = 3
+): Promise<boolean> {
+  const maxRetries = retries;
+  let lastError: any;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      await query(
+        `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
+        [messageId, recipientUserId, telegramMessageId]
+      );
+
+      // Success - log on retry attempts
+      if (attempt > 0) {
+        logger.info("Successfully stored relayed message after retry", {
+          messageId,
+          recipientUserId,
+          telegramMessageId,
+          attempt: attempt + 1,
+        });
+      }
+
+      return true;
+    } catch (error) {
+      lastError = error;
+
+      // Exponential backoff: 100ms, 200ms, 400ms
+      if (attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * 100;
+        logger.warn("Failed to store relayed message, retrying", {
+          messageId,
+          recipientUserId,
+          telegramMessageId,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          error,
+        });
+        await new Promise(resolve => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed
+  logger.error("Failed to store relayed message after all retries", {
+    messageId,
+    recipientUserId,
+    telegramMessageId,
+    maxRetries,
+    error: lastError,
+  });
+
+  return false;
+}
+
+/**
+ * Atomically store message mapping in both DB and cache
+ * DB is written first, cache is only updated on success
+ * This prevents race conditions where cache expires before DB write
+ */
+async function storeMessageMapping(
+  recipientTelegramId: number,
+  relayedMessageId: number,
+  originalMessageDbId: number,
+  recipientUserId: number
+): Promise<boolean> {
+  // Store in database first with retry logic
+  const dbSuccess = await storeRelayedMessage(
+    originalMessageDbId,
+    recipientUserId,
+    relayedMessageId
+  );
+
+  if (!dbSuccess) {
+    logger.error("Failed to store message mapping in database", {
+      recipientTelegramId,
+      relayedMessageId,
+      originalMessageDbId,
+      recipientUserId,
+    });
+    return false;
+  }
+
+  // Only set cache if DB succeeded
+  const key = `${recipientTelegramId}:${relayedMessageId}`;
+  messageMapping.set(key, originalMessageDbId);
+
+  return true;
+}
+
+/**
+ * Get or update album tracker for a user
+ */
+function getAlbumTracker(userId: number): AlbumTracker {
+  const now = Date.now();
+  const existing = userAlbumTrackers.get(userId);
+
+  // If tracker exists and is recent (within 5 minutes), return it
+  if (existing && (now - existing.lastActivity) < ALBUM_COUNTER_RESET_MS) {
+    return existing;
+  }
+
+  // Create new tracker (count resets after 5 minutes)
+  const newTracker: AlbumTracker = {
+    count: 0,
+    mediaGroups: new Set(),
+    lastActivity: now,
+  };
+  userAlbumTrackers.set(userId, newTracker);
+  return newTracker;
+}
+
+/**
+ * Register a new album for a user and get the album number
+ */
+function registerAlbum(userId: number, mediaGroupId: string): number {
+  const tracker = getAlbumTracker(userId);
+  tracker.lastActivity = Date.now();
+
+  // If this media group hasn't been seen before, increment count
+  if (!tracker.mediaGroups.has(mediaGroupId)) {
+    tracker.mediaGroups.add(mediaGroupId);
+    tracker.count++;
+  }
+
+  userAlbumTrackers.set(userId, tracker);
+  return tracker.count;
+}
+
+/**
+ * Check if message was forwarded from the bot itself
+ */
+function isForwardedFromBot(ctx: BotContext, msg: TelegramMessage): boolean {
+  const botId = ctx.botInfo?.id;
+  if (!botId) return false;
+
+  // Check if message has forward information
+  const msgAny = msg as any;
+  if (msgAny.forward_from?.id === botId) {
+    return true;
+  }
+
+  if (msgAny.forward_from_chat?.id === botId) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Main relay middleware - handles all incoming messages and relays them to the lobby
+ */
+export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
+  if (!ctx.dbUser || !ctx.dbUser.alias || !ctx.message) {
+    return next();
+  }
+
+  const msg = ctx.message;
+
+  // Don't relay commands
+  if ("text" in msg && msg.text && msg.text.startsWith("/")) {
+    return next();
+  }
+
+  // Check user-level rate limiting (anti-spam)
+  const rateLimitCheck = checkUserRateLimit(ctx.dbUser.id);
+  if (!rateLimitCheck.allowed) {
+    await ctx.reply(
+      `⏳ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  try {
+    const messageType = getMessageType(ctx);
+    if (!messageType) {
+      return next();
+    }
+
+    // Reject messages forwarded from the bot itself
+    if (isForwardedFromBot(ctx, msg)) {
+      await ctx.reply(
+        "❌ <b>Forwarded Message Rejected</b>\n\n" +
+        "You cannot forward messages from this bot back to the lobby.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Check for duplicate media (only for media types, not text)
+    if (isMediaType(messageType)) {
+      const fileData = extractFileData(msg);
+      if (fileData && fileData.file_unique_id) {
+        const duplicate = await checkDuplicateFile(ctx.dbUser.id, fileData.file_unique_id, 30);
+        if (duplicate) {
+          await ctx.reply(
+            "❌ <b>Duplicate Media Detected</b>\n\n" +
+            "You already sent this exact media within the last 30 minutes.\n" +
+            "Please wait before sending it again.",
+            { parse_mode: "HTML" }
+          );
+          return;
+        }
+      }
+    }
+
+    // Check for media groups (albums)
+    if ("media_group_id" in msg && msg.media_group_id) {
+      await handleMediaGroup(ctx, msg as TelegramMessage & { media_group_id: string }, messageType);
+      return;
+    }
+
+    // Handle single message (text or single media)
+    await handleSingleMessage(ctx, msg, messageType);
+  } catch (error) {
+    logError(error as Error, { userId: ctx.dbUser.id });
+    await ctx.reply("❌ An error occurred while processing your message.");
+  }
+
+  return next();
+};
+
+/**
+ * Handle media group (album) messages - processes each message immediately
+ */
+async function handleMediaGroup(
+  ctx: BotContext,
+  msg: TelegramMessage & { media_group_id: string },
+  messageType: MessageType
+) {
+  const mediaGroupId = msg.media_group_id;
+  const user = ctx.dbUser!;
+
+  // Check if this is the first message in this media group
+  const isFirstInGroup = !processedMediaGroups.has(mediaGroupId);
+
+  // Register the album and get album number (only increments on first message of new album)
+  const albumNumber = registerAlbum(user.id, mediaGroupId);
+
+  // Mark this media group as processed
+  processedMediaGroups.set(mediaGroupId, true);
+
+  logger.debug(
+    `handleMediaGroup: user=${user.id}, albumNumber=${albumNumber}, ` +
+    `isFirst=${isFirstInGroup}, initial_count=${user.initial_media_count}`
+  );
+
+  try {
+    // Check if this is a reply to another message
+    let replyToMessageId: number | undefined = undefined;
+    let repliedToAlias: string | undefined = undefined;
+
+    if ("reply_to_message" in msg && msg.reply_to_message) {
+      const replyKey = `${user.telegram_id}:${msg.reply_to_message.message_id}`;
+      const originalDbMessageId = messageMapping.get(replyKey);
+
+      if (originalDbMessageId) {
+        const { getMessageById } = await import("../services/mediaService");
+        const { getUserById } = await import("../services/userService");
+
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(originalMessage.sender_user_id);
+          if (originalSender) {
+            replyToMessageId = originalDbMessageId;
+            repliedToAlias = originalSender.alias || undefined;
+            logger.debug(`Reply detected in album: replying to message ${originalDbMessageId} from ${repliedToAlias}`);
+          }
+        }
+      }
+    }
+
+    // Store message in DB
+    const fileData = extractFileData(msg);
+    const caption = ("caption" in msg && msg.caption) || undefined;
+    const dbMessage = await storeMessage(
+      user.id,
+      msg.message_id,
+      messageType,
+      caption,
+      mediaGroupId,
+      replyToMessageId,
+      repliedToAlias,
+      fileData
+    );
+    logger.debug(`Stored media group message ${dbMessage.id} for user ${user.id}`);
+
+    // Update quotas, reputation, and last media timestamp
+    await incrementWeeklyMediaCount(user.id, 1);
+    await updateLastMediaAt(user.id);
+    await updateLastActive(user.id);
+    const currentInitialCount = user.initial_media_count;
+    logger.debug(`User ${user.id} initial count before increment: ${currentInitialCount}`);
+
+    // Handle initial quota collection
+    if (!hasMetInitialQuota(user)) {
+      const newCount = await incrementInitialMediaCount(user.id);
+      logger.debug(`User ${user.id} initial count after increment: ${newCount}`);
+
+      // Delete original message during collection
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
+        logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
+      } catch (e) {
+        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+      }
+
+      // Check if user just completed their initial requirement
+      if (
+        newCount >= config.initialMediaRequirement &&
+        currentInitialCount < config.initialMediaRequirement
+      ) {
+        logger.info(`User ${user.id} completed initial requirement (${newCount}/${config.initialMediaRequirement})`);
+
+        // Get ALL initial media message IDs from the user's recent submissions
+        const allInitialMedia = await getRecentMediaMessages(user.id, 35);
+        const allMessageIds = allInitialMedia.map(msg => msg.id);
+        logger.debug(`Collected ${allMessageIds.length} initial media IDs for approval`);
+
+        // Send approval request with ALL message IDs
+        await sendApprovalRequest(ctx, user, allMessageIds);
+        return; // Don't relay yet
+      } else if (newCount < config.initialMediaRequirement) {
+        logger.debug(`User ${user.id} still collecting initial media: ${newCount}/${config.initialMediaRequirement}`);
+
+        // Still collecting initial media
+        await ctx.reply(
+          `✅ Media ${newCount}/${config.initialMediaRequirement} collected.\n` +
+            `Send ${config.initialMediaRequirement - newCount} more to complete initial requirement.`,
+          { parse_mode: "HTML" }
+        );
+        return; // Don't relay yet
+      }
+    }
+
+    // Check if user was rejected - if so, they need to resubmit
+    if (await hasBeenRejected(user.id)) {
+      await ctx.reply(
+        `❌ <b>Application Rejected</b>\n\n` +
+          `Your previous submission was rejected.\n` +
+          `Please review the rules with /rules and contact an admin.`,
+        { parse_mode: "HTML" }
+      );
+      return; // Don't relay
+    }
+
+    // Check if user is awaiting approval - if so, don't relay
+    if (await isAwaitingApproval(user.id)) {
+      await ctx.reply(
+        `⏳ <b>Awaiting Approval</b>\n\n` +
+          `Your submission is still pending admin review.\n` +
+          `You cannot send messages until you are approved.`,
+        { parse_mode: "HTML" }
+      );
+      return; // Don't relay
+    }
+
+    // Get recipients
+    const recipients = await getRecipients(user.id);
+    const rankEmoji = getRankEmoji(user.reputation);
+
+    // Relay this single media group message to all recipients
+    let failedRelays = 0;
+    for (const recipient of recipients) {
+      const relayedMsg = await relaySingleMediaGroupMessage(
+        ctx,
+        recipient.telegram_id,
+        msg,
+        messageType,
+        rankEmoji,
+        user.alias!,
+        albumNumber,
+        repliedToAlias
+      );
+
+      // Store in database and cache for reliable lookup (atomically)
+      if (relayedMsg) {
+        await storeMessageMapping(
+          recipient.telegram_id,
+          relayedMsg.message_id,
+          dbMessage.id,
+          recipient.id
+        );
+      } else {
+        // Track failed relay for user notification
+        failedRelays++;
+        logger.error("Failed to relay media group message to recipient", {
+          senderId: user.id,
+          senderAlias: user.alias,
+          recipientId: recipient.id,
+          recipientTelegramId: recipient.telegram_id,
+          messageType,
+          albumNumber,
+        });
+      }
+    }
+
+    // Notify user if some relays failed
+    if (failedRelays > 0) {
+      try {
+        await ctx.reply(
+          `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${recipients.length - failedRelays}/${recipients.length} recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (error) {
+        logger.error("Failed to notify user about relay failures", { userId: user.id, error });
+      }
+    }
+
+    // Delete sender's original message
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
+    } catch (error) {
+      // Ignore deletion errors
+    }
+
+    // Relay back to sender
+    const senderMsg = await relaySingleMediaGroupMessage(
+      ctx,
+      user.telegram_id,
+      msg,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      albumNumber,
+      repliedToAlias
+    );
+
+    if (senderMsg) {
+      await storeMessageMapping(
+        user.telegram_id,
+        senderMsg.message_id,
+        dbMessage.id,
+        user.id
+      );
+    }
+  } catch (error) {
+    logError(error as Error, { userId: user.id });
+  }
+}
+
+
+
+/**
+ * Handle single message (text or single media)
+ */
+async function handleSingleMessage(
+  ctx: BotContext,
+  msg: TelegramMessage,
+  messageType: MessageType
+) {
+  const user = ctx.dbUser!;
+
+  logger.debug(`handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`);
+
+  try {
+    // Check if this is a reply to another message
+    let replyToMessageId: number | undefined = undefined;
+    let repliedToAlias: string | undefined = undefined;
+
+    if ("reply_to_message" in msg && msg.reply_to_message) {
+      const replyKey = `${user.telegram_id}:${msg.reply_to_message.message_id}`;
+      const originalDbMessageId = messageMapping.get(replyKey);
+
+      if (originalDbMessageId) {
+        // Get the original message to find the sender's alias
+        const { getMessageById } = await import("../services/mediaService");
+        const { getUserById } = await import("../services/userService");
+
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(originalMessage.sender_user_id);
+          if (originalSender) {
+            replyToMessageId = originalDbMessageId;
+            repliedToAlias = originalSender.alias || undefined;
+            logger.debug(`Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`);
+          }
+        }
+      }
+    }
+
+    // Store message in DB with file data and reply info
+    const fileData = extractFileData(msg);
+    const caption = ("caption" in msg && msg.caption) || ("text" in msg && msg.text) || undefined;
+    const dbMessage = await storeMessage(
+      user.id,
+      msg.message_id,
+      messageType,
+      caption,
+      undefined,
+      replyToMessageId,
+      repliedToAlias,
+      fileData
+    );
+    logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
+
+    // Update quotas if media
+    if (isMediaType(messageType)) {
+      await incrementWeeklyMediaCount(user.id, 1);
+      await updateLastMediaAt(user.id);
+      await updateLastActive(user.id);
+      const currentInitialCount = user.initial_media_count;
+      logger.debug(`User ${user.id} initial count before increment: ${currentInitialCount}`);
+
+      if (!hasMetInitialQuota(user)) {
+        const newCount = await incrementInitialMediaCount(user.id);
+        logger.debug(`User ${user.id} initial count after increment: ${newCount}`);
+
+        // Check if user just completed their initial 5 media
+        if (
+          newCount === config.initialMediaRequirement &&
+          currentInitialCount < config.initialMediaRequirement
+        ) {
+          logger.info(`User ${user.id} completed initial requirement (${newCount}/${config.initialMediaRequirement})`);
+
+          // Delete original message before sending approval request
+          try {
+            await ctx.deleteMessage(msg.message_id);
+            logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
+          } catch (e) {
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+          }
+
+          // Get ALL initial media message IDs from the user's recent submissions
+          const allInitialMedia = await getRecentMediaMessages(user.id, 35);
+          const allMessageIds = allInitialMedia.map(msg => msg.id);
+          logger.debug(`Collected ${allMessageIds.length} initial media IDs for approval`);
+
+          await sendApprovalRequest(ctx, user, allMessageIds);
+          return; // Don't relay yet
+        } else if (newCount < config.initialMediaRequirement) {
+          logger.debug(`User ${user.id} still collecting initial media: ${newCount}/${config.initialMediaRequirement}`);
+
+          // Delete original message during collection
+          try {
+            await ctx.deleteMessage(msg.message_id);
+            logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
+          } catch (e) {
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+          }
+
+          // Still collecting initial media
+          await ctx.reply(
+            `✅ Media ${newCount}/${config.initialMediaRequirement} collected.\n` +
+              `Send ${
+                config.initialMediaRequirement - newCount
+              } more to complete initial requirement.`,
+            { parse_mode: "HTML" }
+          );
+          return; // Don't relay yet
+        }
+      }
+    } else {
+      // Non-media message (text) - update last active
+      await updateLastActive(user.id);
+
+      // Check if user has completed initial quota
+      if (!hasMetInitialQuota(user)) {
+        logger.debug(`User ${user.id} tried to send text before completing initial quota`);
+        await ctx.reply(
+          `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
+            `You need to send ${config.initialMediaRequirement} media items (photos, videos, etc.) before you can send text messages.\n` +
+            `Current progress: ${user.initial_media_count}/${config.initialMediaRequirement}`,
+          { parse_mode: "HTML" }
+        );
+        return; // Don't relay text messages during initial collection
+      }
+    }
+
+    // Check if user was rejected - if so, they need to resubmit
+    if (await hasBeenRejected(user.id)) {
+      await ctx.reply(
+        `❌ <b>Application Rejected</b>\n\n` +
+          `Your previous submission was rejected.\n` +
+          `Please review the rules with /rules and contact an admin.`,
+        { parse_mode: "HTML" }
+      );
+      return; // Don't relay
+    }
+
+    // Check if user is awaiting approval - if so, don't relay
+    if (await isAwaitingApproval(user.id)) {
+      await ctx.reply(
+        `⏳ <b>Awaiting Approval</b>\n\n` +
+          `Your submission is still pending admin review.\n` +
+          `You cannot send messages until you are approved.`,
+        { parse_mode: "HTML" }
+      );
+      return; // Don't relay
+    }
+
+    // Get recipients
+    const recipients = await getRecipients(user.id);
+    const rankEmoji = getRankEmoji(user.reputation);
+
+    // Relay to all recipients
+    let failedRelays = 0;
+    for (const recipient of recipients) {
+      const relayedMsg = await relaySingleMessageToRecipient(
+        ctx,
+        recipient.telegram_id,
+        msg,
+        messageType,
+        rankEmoji,
+        user.alias!,
+        repliedToAlias
+      );
+
+      // Store in database and cache for reliable lookup (atomically)
+      if (relayedMsg) {
+        await storeMessageMapping(
+          recipient.telegram_id,
+          relayedMsg.message_id,
+          dbMessage.id,
+          recipient.id
+        );
+      } else {
+        // Track failed relay for user notification
+        failedRelays++;
+        logger.error("Failed to relay message to recipient", {
+          senderId: user.id,
+          senderAlias: user.alias,
+          recipientId: recipient.id,
+          recipientTelegramId: recipient.telegram_id,
+          messageType,
+        });
+      }
+    }
+
+    // Notify user if some relays failed
+    if (failedRelays > 0) {
+      try {
+        await ctx.reply(
+          `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${recipients.length - failedRelays}/${recipients.length} recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (error) {
+        logger.error("Failed to notify user about relay failures", { userId: user.id, error });
+      }
+    }
+
+    // Delete original message from sender
+    try {
+      await ctx.deleteMessage(msg.message_id);
+    } catch (e) {
+      // Ignore if can't delete
+    }
+
+    // Relay back to sender
+    const senderMsg = await relaySenderSingleMessage(
+      ctx,
+      msg,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      repliedToAlias
+    );
+    if (senderMsg) {
+      await storeMessageMapping(
+        user.telegram_id,
+        senderMsg.message_id,
+        dbMessage.id,
+        user.id
+      );
+    }
+
+    // Send confirmation only for media (not for text)
+    if (messageType !== "text") {
+      await sendBatchedMediaConfirmation(ctx, 1);
+    }
+
+    // Delete sender's original message
+    try {
+      if (ctx.message) {
+        await ctx.deleteMessage(ctx.message.message_id);
+      }
+    } catch (error) {
+      // Ignore deletion errors (message might be too old or already deleted)
+    }
+  } catch (error) {
+    logError(error as Error, { userId: user.id });
+  }
+}
+
+/**
+ * Get list of recipients (excluding sender and blocked users)
+ * Now uses optimized single-query function to avoid N+1 problem
+ */
+async function getRecipients(senderUserId: number) {
+  return await getRecipientsForRelay(senderUserId);
+}
+
+/**
+ * Relay single message to a recipient with retry logic
+ */
+async function relaySingleMessageToRecipient(
+  ctx: BotContext,
+  recipientTelegramId: number,
+  msg: any,
+  messageType: string,
+  rankEmoji: string,
+  alias: string,
+  replyToAlias?: string,
+  retries: number = 3
+): Promise<any> {
+  const maxRetries = retries;
+  let lastError: any;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      let result: any;
+
+      if (messageType === "text") {
+        const formattedText = formatTextMessage(rankEmoji, alias, msg.text, replyToAlias);
+        result = await sendMessageRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          formattedText,
+          { parse_mode: "HTML" }
+        );
+      } else if (messageType === "photo") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendPhotoRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.photo[msg.photo.length - 1].file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "video") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendVideoRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.video.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "document") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendDocumentRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.document.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "audio") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendAudioRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.audio.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "voice") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendVoiceRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.voice.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "animation") {
+        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        result = await sendAnimationRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.animation.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      }
+
+      // Success - log if retry was needed
+      if (result) {
+        if (attempt > 0) {
+          logger.info("Successfully relayed message after retry", {
+            recipientTelegramId,
+            messageType,
+            attempt: attempt + 1,
+          });
+        }
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+
+      // Exponential backoff: 200ms, 400ms, 800ms
+      if (attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * 200;
+        logger.warn("Failed to relay message, retrying", {
+          recipientTelegramId,
+          messageType,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          error,
+        });
+        await new Promise(resolve => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed - log with full context
+  logger.error("Failed to relay message to recipient after all retries", {
+    recipientTelegramId,
+    messageType,
+    maxRetries,
+    error: lastError,
+  });
+
+  return null;
+}
+
+/**
+ * Relay a single message from a media group with album numbering and retry logic
+ */
+async function relaySingleMediaGroupMessage(
+  ctx: BotContext,
+  recipientTelegramId: number,
+  msg: any,
+  messageType: string,
+  rankEmoji: string,
+  alias: string,
+  albumNumber: number,
+  replyToAlias?: string,
+  retries: number = 3
+): Promise<any> {
+  const maxRetries = retries;
+  let lastError: any;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      // Build caption with album number
+      const baseCaption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+      const albumInfo = `\n<i>Album ${albumNumber}</i>`;
+
+      let caption: string;
+      if (msg.caption) {
+        // Split at the first double newline (after alias header)
+        const parts = baseCaption.split('\n\n');
+        if (parts.length > 1) {
+          caption = parts[0] + albumInfo + '\n\n' + parts.slice(1).join('\n\n');
+        } else {
+          caption = baseCaption + albumInfo;
+        }
+      } else {
+        caption = baseCaption + albumInfo;
+      }
+
+      let result: any;
+
+      if (messageType === "photo") {
+        result = await sendPhotoRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.photo[msg.photo.length - 1].file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "video") {
+        result = await sendVideoRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.video.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "document") {
+        result = await sendDocumentRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.document.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "audio") {
+        result = await sendAudioRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.audio.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "animation") {
+        result = await sendAnimationRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.animation.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      } else if (messageType === "voice") {
+        result = await sendVoiceRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.voice.file_id,
+          {
+            caption,
+            parse_mode: "HTML",
+          }
+        );
+      }
+
+      // Success - log if retry was needed
+      if (result) {
+        if (attempt > 0) {
+          logger.info("Successfully relayed media group message after retry", {
+            recipientTelegramId,
+            messageType,
+            albumNumber,
+            attempt: attempt + 1,
+          });
+        }
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+
+      // Exponential backoff: 200ms, 400ms, 800ms
+      if (attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * 200;
+        logger.warn("Failed to relay media group message, retrying", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          error,
+        });
+        await new Promise(resolve => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed - log with full context
+  logger.error("Failed to relay media group message to recipient after all retries", {
+    recipientTelegramId,
+    messageType,
+    albumNumber,
+    maxRetries,
+    error: lastError,
+  });
+
+  return null;
+}
+
+/**
+ * Relay message back to sender
+ */
+async function relaySenderSingleMessage(
+  ctx: BotContext,
+  msg: any,
+  messageType: string,
+  rankEmoji: string,
+  alias: string,
+  replyToAlias?: string
+): Promise<any> {
+  return relaySingleMessageToRecipient(
+    ctx,
+    ctx.dbUser!.telegram_id,
+    msg,
+    messageType,
+    rankEmoji,
+    alias,
+    replyToAlias
+  );
+}
+
+/**
+ * Send batched media confirmation (waits for additional uploads)
+ *
+ * NOTE: mediaUploadBatcher stores timer objects in a TimerCache that automatically
+ * manages cleanup. We track the count separately.
+ */
+
+// Track media counts for batched confirmations
+// Using LRUCache with 10-minute TTL for consistency and to prevent memory leaks
+const mediaCountTracker = new LRUCache<number, number>({
+  maxSize: 5000,
+  ttlMs: 10 * 60 * 1000, // 10 minutes (same as mediaUploadBatcher)
+});
+
+// Start automatic cleanup
+mediaCountTracker.startAutoCleanup();
+
+async function sendBatchedMediaConfirmation(ctx: BotContext, mediaCount: number) {
+  try {
+    const user = ctx.dbUser!;
+
+    // Clear existing timer if any
+    const existingTimer = mediaUploadBatcher.get(user.id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      mediaUploadBatcher.delete(user.id);
+      const existingCount = mediaCountTracker.get(user.id) || 0;
+      mediaCount += existingCount;
+    }
+
+    // Store the count
+    mediaCountTracker.set(user.id, mediaCount);
+
+    // Set new timer to send confirmation after 3 seconds of no uploads
+    const timer = setTimeout(async () => {
+      try {
+        const count = mediaCountTracker.get(user.id) || mediaCount;
+        const confirmMsg = await sendMessageRateLimited(
+          ctx.telegram,
+          user.telegram_id,
+          count === 1 ? `✅ 1 media received` : `✅ ${count} media received`
+        );
+
+        // Delete after 5 seconds
+        setTimeout(async () => {
+          try {
+            await ctx.telegram.deleteMessage(user.telegram_id, confirmMsg.message_id);
+          } catch (e) {
+            // Ignore
+          }
+        }, 5000);
+
+        // Clean up
+        mediaUploadBatcher.delete(user.id);
+        mediaCountTracker.delete(user.id);
+      } catch (error) {
+        // Ignore confirmation errors
+        mediaUploadBatcher.delete(user.id);
+        mediaCountTracker.delete(user.id);
+      }
+    }, 3000); // Wait 3 seconds
+
+    mediaUploadBatcher.set(user.id, timer);
+  } catch (error) {
+    // Ignore confirmation errors
+  }
+}
+
+/**
+ * Send approval request to admin group
+ */
+async function sendApprovalRequest(
+  ctx: BotContext,
+  user: any,
+  messageIds: number[]
+) {
+  logger.debug(`sendApprovalRequest called for user ${user.id}, messageIds ${messageIds.join(', ')}`);
+
+  try {
+    // Create pending approval
+    const approval = await createPendingApproval(user.id, messageIds);
+    logger.info(`✅ Created pending approval ${approval.id} for user ${user.id} (alias: ${user.alias}) with ${messageIds.length} media items`);
+
+    // Notify user that submission is pending approval
+    try {
+      await ctx.reply(
+        `📤 <b>Submitted for Approval</b>\n\n` +
+          `Your initial media has been sent to the admins for review.\n` +
+          `You'll be notified once they approve or reject your submission.`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${user.id} about pending approval`);
+    } catch (error) {
+      logger.error("Failed to notify user about approval submission", {
+        userId: user.id,
+        error: error instanceof Error ? error.message : error,
+      });
+    }
+
+    // Send notification to admin group - this is critical, so we log any errors
+    try {
+      logger.info(
+        `📤 Attempting to send approval notification to admin group chat ID: ${config.adminGroupChatId}`
+      );
+      logger.debug(`Admin notification details: userId=${user.id}, alias=${user.alias}, approvalId=${approval.id}`);
+
+      const notificationMessage = `🔔 <b>New User Approval Request</b>\n\n` +
+        `👤 User: ${user.alias || "Not set"}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `User has completed their initial ${config.initialMediaRequirement} media submissions.\n` +
+        `Click "View Media" to see their submissions, then approve or reject.`;
+
+      logger.debug(`Notification message length: ${notificationMessage.length} chars`);
+
+      const keyboard = createApprovalKeyboard(user.id, approval.id.toString());
+      logger.debug(`Created approval keyboard with ${keyboard.reply_markup.inline_keyboard.length} rows`);
+
+      const sendOptions: any = {
+        parse_mode: "HTML",
+        reply_markup: keyboard.reply_markup,
+      };
+
+      // If using a forum/topics group, specify the topic ID
+      if (config.approvalTopicId) {
+        sendOptions.message_thread_id = config.approvalTopicId;
+        logger.debug(`Using approval topic ID: ${config.approvalTopicId}`);
+      }
+
+      const result = await ctx.telegram.sendMessage(
+        config.adminGroupChatId,
+        notificationMessage,
+        sendOptions
+      );
+
+      logger.info(`✅ SUCCESS: Approval notification sent to admin group! Message ID: ${result.message_id}`);
+      logger.info(`Approval request #${approval.id} sent for user ${user.alias} (${user.id})`);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
+
+      logger.error("❌ CRITICAL: Failed to send approval notification to admin group", {
+        userId: user.id,
+        userAlias: user.alias,
+        userTelegramId: user.telegram_id,
+        approvalId: approval.id,
+        adminGroupChatId: config.adminGroupChatId,
+        errorMessage: errorMsg,
+        errorStack: errorStack,
+        errorType: error instanceof Error ? error.constructor.name : typeof error,
+      });
+
+      // Notify user that there was an error
+      try {
+        await ctx.reply(
+          `⚠️ <b>Error</b>\n\n` +
+            `Your submission was recorded (Approval #${approval.id}), but we couldn't notify the admins.\n` +
+            `Please contact an administrator directly and provide this approval ID.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        logger.error("Failed to notify user about notification error", { error: e });
+      }
+    }
+  } catch (error) {
+    logger.error("Failed to create approval request", {
+      userId: user.id,
+      messageIds: messageIds,
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+    logError(error as Error, { userId: user.id });
+  }
+}

@@ -1,0 +1,211 @@
+/**
+ * Duplicate Detector Module
+ *
+ * Handles duplicate media detection and album tracking to prevent
+ * users from sending the same content multiple times.
+ */
+
+import { Message as TelegramMessage } from "telegraf/types";
+import { BotContext } from "../auth";
+import { MessageType } from "../../../types/database";
+import { isMediaType, extractFileData, checkDuplicateFile } from "../../services/mediaService";
+import { LRUCache } from "../../../utils/lruCache";
+import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
+
+/**
+ * Store for tracking album count per user (resets after 5 minutes)
+ */
+const userAlbumTrackers = new LRUCache<number, AlbumTracker>({
+  maxSize: CACHE_CONFIG.SMALL_MAX_SIZE,
+  ttlMs: CACHE_CONFIG.SHORT_TTL_MS, // 10 minutes
+});
+
+/**
+ * Store for tracking which media group IDs we've already seen (to avoid counting duplicates)
+ */
+const processedMediaGroups = new LRUCache<string, boolean>({
+  maxSize: CACHE_CONFIG.DEFAULT_MAX_SIZE,
+  ttlMs: CACHE_CONFIG.SHORT_TTL_MS, // 10 minutes
+});
+
+/**
+ * Interface for buffered media group messages
+ */
+export interface MediaGroupBuffer {
+  messages: any[];
+  timer: NodeJS.Timeout;
+  userId: number;
+  messageType: string;
+}
+
+/**
+ * Store for buffering media group messages before relaying
+ * Key: media_group_id
+ */
+const mediaGroupBuffers = new Map<string, MediaGroupBuffer>();
+
+// Start automatic cleanup for both caches
+userAlbumTrackers.startAutoCleanup();
+processedMediaGroups.startAutoCleanup();
+
+/**
+ * Get or update album tracker for a user
+ */
+function getAlbumTracker(userId: number): AlbumTracker {
+  const now = Date.now();
+  const existing = userAlbumTrackers.get(userId);
+
+  // If tracker exists and is recent (within 5 minutes), return it
+  if (existing && (now - existing.lastActivity) < RELAY_CONFIG.ALBUM_COUNTER_RESET_MS) {
+    return existing;
+  }
+
+  // Create new tracker (count resets after 5 minutes)
+  const newTracker: AlbumTracker = {
+    count: 0,
+    mediaGroups: new Set(),
+    lastActivity: now,
+  };
+  userAlbumTrackers.set(userId, newTracker);
+  return newTracker;
+}
+
+/**
+ * Register a new album for a user and get the album number
+ */
+export function registerAlbum(userId: number, mediaGroupId: string): number {
+  const tracker = getAlbumTracker(userId);
+  tracker.lastActivity = Date.now();
+
+  // If this media group hasn't been seen before, increment count
+  if (!tracker.mediaGroups.has(mediaGroupId)) {
+    tracker.mediaGroups.add(mediaGroupId);
+    tracker.count++;
+  }
+
+  userAlbumTrackers.set(userId, tracker);
+  return tracker.count;
+}
+
+/**
+ * Check if a media group has been processed
+ */
+export function isMediaGroupProcessed(mediaGroupId: string): boolean {
+  return processedMediaGroups.has(mediaGroupId);
+}
+
+/**
+ * Mark a media group as processed
+ */
+export function markMediaGroupAsProcessed(mediaGroupId: string): void {
+  processedMediaGroups.set(mediaGroupId, true);
+}
+
+/**
+ * Check for duplicate media files
+ * Returns true if duplicate detected, false otherwise
+ */
+export async function checkForDuplicateMedia(
+  userId: number,
+  msg: TelegramMessage,
+  messageType: MessageType
+): Promise<boolean> {
+  if (!isMediaType(messageType)) {
+    return false; // Not media, can't be duplicate
+  }
+
+  const fileData = extractFileData(msg);
+  if (fileData && fileData.file_unique_id) {
+    const duplicate = await checkDuplicateFile(
+      userId,
+      fileData.file_unique_id,
+      RELAY_CONFIG.DUPLICATE_CHECK_WINDOW_MINUTES
+    );
+    return duplicate !== null;
+  }
+
+  return false;
+}
+
+/**
+ * Check if message was forwarded from the bot itself
+ */
+export function isForwardedFromBot(ctx: BotContext, msg: TelegramMessage): boolean {
+  const botId = ctx.botInfo?.id;
+  if (!botId) return false;
+
+  // Check if message has forward information
+  const msgAny = msg as any;
+  if (msgAny.forward_from?.id === botId) {
+    return true;
+  }
+
+  if (msgAny.forward_from_chat?.id === botId) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Add a message to the media group buffer
+ * Returns true if this is the first message (buffer was just created)
+ */
+export function addToMediaGroupBuffer(
+  mediaGroupId: string,
+  message: any,
+  userId: number,
+  messageType: string
+): boolean {
+  const existing = mediaGroupBuffers.get(mediaGroupId);
+  
+  if (existing) {
+    existing.messages.push(message);
+    return false;
+  }
+  
+  // Create new buffer - will be processed by timeout
+  mediaGroupBuffers.set(mediaGroupId, {
+    messages: [message],
+    timer: null as any, // Will be set by caller
+    userId,
+    messageType,
+  });
+  
+  return true;
+}
+
+/**
+ * Get buffered messages for a media group
+ */
+export function getMediaGroupBuffer(mediaGroupId: string): MediaGroupBuffer | undefined {
+  return mediaGroupBuffers.get(mediaGroupId);
+}
+
+/**
+ * Clear media group buffer and cancel timer
+ */
+export function clearMediaGroupBuffer(mediaGroupId: string): void {
+  const buffer = mediaGroupBuffers.get(mediaGroupId);
+  if (buffer && buffer.timer) {
+    clearTimeout(buffer.timer);
+  }
+  mediaGroupBuffers.delete(mediaGroupId);
+}
+
+/**
+ * Set timer for media group buffer
+ */
+export function setMediaGroupBufferTimer(
+  mediaGroupId: string,
+  timer: NodeJS.Timeout
+): void {
+  const buffer = mediaGroupBuffers.get(mediaGroupId);
+  if (buffer) {
+    // Clear old timer if exists
+    if (buffer.timer) {
+      clearTimeout(buffer.timer);
+    }
+    buffer.timer = timer;
+  }
+}

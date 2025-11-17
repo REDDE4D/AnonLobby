@@ -1,0 +1,351 @@
+import { queryOne, queryMany } from "../../db";
+import { Message, MessageType, FileData } from "../../types/database";
+import { BotContext } from "../middleware/auth";
+import { Message as TelegramMessage } from "telegraf/types";
+
+// Re-export for backward compatibility
+export type { Message, MessageType, FileData };
+
+/**
+ * Store a message in the database
+ */
+export async function storeMessage(
+  senderUserId: number,
+  originalMessageId: number,
+  type: MessageType,
+  caption?: string,
+  mediaGroupId?: string,
+  replyToMessageId?: number,
+  repliedToAlias?: string,
+  fileData?: FileData | null
+): Promise<Message> {
+  const message = await queryOne<Message>(
+    `INSERT INTO messages (
+      sender_user_id,
+      original_message_id,
+      type,
+      caption,
+      media_group_id,
+      reply_to_message_id,
+      replied_to_alias,
+      file_data
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    RETURNING *`,
+    [
+      senderUserId,
+      originalMessageId,
+      type,
+      caption || null,
+      mediaGroupId || null,
+      replyToMessageId || null,
+      repliedToAlias || null,
+      fileData ? JSON.stringify(fileData) : null,
+    ]
+  );
+
+  if (!message) {
+    throw new Error("Failed to store message");
+  }
+
+  return message;
+}
+
+/**
+ * Get message by ID
+ */
+export async function getMessageById(
+  messageId: number
+): Promise<Message | null> {
+  return queryOne<Message>("SELECT * FROM messages WHERE id = $1", [messageId]);
+}
+
+/**
+ * Get multiple messages by IDs
+ */
+export async function getMessagesByIds(
+  messageIds: number[]
+): Promise<Message[]> {
+  if (messageIds.length === 0) return [];
+
+  return queryMany<Message>(
+    "SELECT * FROM messages WHERE id = ANY($1) ORDER BY created_at ASC",
+    [messageIds]
+  );
+}
+
+/**
+ * Get messages by media group ID
+ */
+export async function getMessagesByMediaGroup(
+  mediaGroupId: string
+): Promise<Message[]> {
+  return queryMany<Message>(
+    "SELECT * FROM messages WHERE media_group_id = $1 ORDER BY created_at ASC",
+    [mediaGroupId]
+  );
+}
+
+/**
+ * Get user's message count
+ */
+export async function getUserMessageCount(userId: number): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    "SELECT COUNT(*) as count FROM messages WHERE sender_user_id = $1",
+    [userId]
+  );
+  return parseInt(result?.count || "0");
+}
+
+/**
+ * Get user's media count by type
+ */
+export async function getUserMediaCountByType(
+  userId: number
+): Promise<Record<string, number>> {
+  const results = await queryMany<{ type: string; count: string }>(
+    `SELECT type, COUNT(*) as count 
+     FROM messages 
+     WHERE sender_user_id = $1 
+     GROUP BY type`,
+    [userId]
+  );
+
+  const counts: Record<string, number> = {};
+  for (const row of results) {
+    counts[row.type] = parseInt(row.count);
+  }
+
+  return counts;
+}
+
+/**
+ * Get total media count for user (excludes text messages)
+ */
+export async function getUserMediaCount(userId: number): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count 
+     FROM messages 
+     WHERE sender_user_id = $1 AND type != 'text'`,
+    [userId]
+  );
+  return parseInt(result?.count || "0");
+}
+
+/**
+ * Check if message type is media
+ */
+export function isMediaType(type: MessageType): boolean {
+  return type !== "text";
+}
+
+/**
+ * Get media types from Telegram message
+ */
+export function getMessageType(ctx: BotContext): MessageType | null {
+  const msg = ctx.message;
+  if (!msg) return null;
+
+  if ("photo" in msg && msg.photo) return "photo";
+  if ("video" in msg && msg.video) return "video";
+  if ("document" in msg && msg.document) return "document";
+  if ("audio" in msg && msg.audio) return "audio";
+  if ("voice" in msg && msg.voice) return "voice";
+  if ("animation" in msg && msg.animation) return "animation";
+  if ("sticker" in msg && msg.sticker) return "sticker";
+  if ("video_note" in msg && msg.video_note) return "video_note";
+  if ("text" in msg && msg.text) return "text";
+
+  return null;
+}
+
+/**
+ * Extract file data from Telegram message for storage
+ * Returns file_id and relevant metadata for later retrieval
+ */
+export function extractFileData(msg: TelegramMessage): FileData | null {
+  if (!msg) return null;
+
+  if ("photo" in msg && msg.photo && msg.photo.length > 0) {
+    // Get the largest photo size
+    const largestPhoto = msg.photo[msg.photo.length - 1];
+    return {
+      file_id: largestPhoto.file_id,
+      file_unique_id: largestPhoto.file_unique_id,
+      width: largestPhoto.width,
+      height: largestPhoto.height,
+      file_size: largestPhoto.file_size,
+    };
+  }
+
+  if ("video" in msg && msg.video) {
+    return {
+      file_id: msg.video.file_id,
+      file_unique_id: msg.video.file_unique_id,
+      width: msg.video.width,
+      height: msg.video.height,
+      duration: msg.video.duration,
+      file_size: msg.video.file_size,
+      mime_type: msg.video.mime_type,
+    };
+  }
+
+  if ("document" in msg && msg.document) {
+    return {
+      file_id: msg.document.file_id,
+      file_unique_id: msg.document.file_unique_id,
+      file_name: msg.document.file_name,
+      file_size: msg.document.file_size,
+      mime_type: msg.document.mime_type,
+    };
+  }
+
+  if ("audio" in msg && msg.audio) {
+    return {
+      file_id: msg.audio.file_id,
+      file_unique_id: msg.audio.file_unique_id,
+      duration: msg.audio.duration,
+      file_size: msg.audio.file_size,
+      mime_type: msg.audio.mime_type,
+    };
+  }
+
+  if ("voice" in msg && msg.voice) {
+    return {
+      file_id: msg.voice.file_id,
+      file_unique_id: msg.voice.file_unique_id,
+      duration: msg.voice.duration,
+      file_size: msg.voice.file_size,
+      mime_type: msg.voice.mime_type,
+    };
+  }
+
+  if ("animation" in msg && msg.animation) {
+    return {
+      file_id: msg.animation.file_id,
+      file_unique_id: msg.animation.file_unique_id,
+      width: msg.animation.width,
+      height: msg.animation.height,
+      duration: msg.animation.duration,
+      file_size: msg.animation.file_size,
+      mime_type: msg.animation.mime_type,
+    };
+  }
+
+  if ("sticker" in msg && msg.sticker) {
+    return {
+      file_id: msg.sticker.file_id,
+      file_unique_id: msg.sticker.file_unique_id,
+      width: msg.sticker.width,
+      height: msg.sticker.height,
+    };
+  }
+
+  if ("video_note" in msg && msg.video_note) {
+    return {
+      file_id: msg.video_note.file_id,
+      file_unique_id: msg.video_note.file_unique_id,
+      length: msg.video_note.length,
+      duration: msg.video_note.duration,
+      file_size: msg.video_note.file_size,
+      thumbnail: msg.video_note.thumbnail,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Count media items in a media group
+ */
+export async function countMediaInGroup(mediaGroupId: string): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    "SELECT COUNT(*) as count FROM messages WHERE media_group_id = $1",
+    [mediaGroupId]
+  );
+  return parseInt(result?.count || "0");
+}
+
+/**
+ * Get all recent media messages from a user (for initial approval)
+ * Returns messages from the last N minutes (default 35 to be safe for 30min window)
+ */
+export async function getRecentMediaMessages(
+  userId: number,
+  minutesBack: number = 35
+): Promise<Message[]> {
+  const timeThreshold = new Date(Date.now() - minutesBack * 60 * 1000);
+
+  return queryMany<Message>(
+    `SELECT * FROM messages
+     WHERE sender_user_id = $1
+     AND type != 'text'
+     AND created_at >= $2
+     ORDER BY created_at ASC`,
+    [userId, timeThreshold]
+  );
+}
+
+/**
+ * Check if a file with the same file_unique_id was sent by this user within the last N minutes
+ * Returns the previous message if found (duplicate), null otherwise
+ */
+export async function checkDuplicateFile(
+  userId: number,
+  fileUniqueId: string,
+  minutesBack: number = 30
+): Promise<Message | null> {
+  const timeThreshold = new Date(Date.now() - minutesBack * 60 * 1000);
+
+  return queryOne<Message>(
+    `SELECT * FROM messages
+     WHERE sender_user_id = $1
+     AND file_data->>'file_unique_id' = $2
+     AND created_at >= $3
+     AND (is_deleted IS NULL OR is_deleted = FALSE)
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [userId, fileUniqueId, timeThreshold]
+  );
+}
+
+/**
+ * Soft delete a message (mark as deleted)
+ */
+export async function deleteMessage(
+  messageId: number,
+  deletedByUserId: number
+): Promise<boolean> {
+  const { query } = await import("../../db");
+
+  const result = await query(
+    `UPDATE messages
+     SET is_deleted = TRUE,
+         deleted_at = NOW(),
+         deleted_by_user_id = $2
+     WHERE id = $1 AND (is_deleted IS NULL OR is_deleted = FALSE)`,
+    [messageId, deletedByUserId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Delete all messages in a media group
+ */
+export async function deleteMediaGroup(
+  mediaGroupId: string,
+  deletedByUserId: number
+): Promise<number> {
+  const { query } = await import("../../db");
+
+  const result = await query(
+    `UPDATE messages
+     SET is_deleted = TRUE,
+         deleted_at = NOW(),
+         deleted_by_user_id = $2
+     WHERE media_group_id = $1 AND (is_deleted IS NULL OR is_deleted = FALSE)`,
+    [mediaGroupId, deletedByUserId]
+  );
+
+  return result.rowCount || 0;
+}

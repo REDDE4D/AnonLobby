@@ -1,0 +1,2204 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../middleware/auth";
+import { auditApprovalAction, logCriticalError } from "../../utils/auditLog";
+import {
+  getUserByAlias,
+  getAllUsers,
+  getUserById,
+  getActiveMembersForList,
+  getInactiveMembersForList,
+  getBannedMembers,
+} from "../services/userService";
+import {
+  issueWarning,
+  issueKick,
+  issueBan,
+  deleteLastWarning,
+  deleteLastKick,
+  deleteLastBan,
+} from "../services/moderationService";
+import { toggleBlock } from "../services/blockService";
+import { getUserInfoForMod } from "../services/statsService";
+import {
+  createUserInfoKeyboard,
+  createMemberListKeyboard,
+  escapeHtml,
+} from "../../utils/telegram";
+import { logger, logModAction } from "../../utils/logger";
+import {
+  getPendingApproval,
+  updateApprovalStatus,
+} from "../services/approvalService";
+import { sendMessageRateLimited } from "../services/rateLimitService";
+import { LRUCache } from "../../utils/lruCache";
+
+export const callbacksHandler = new Composer<BotContext>();
+
+// Session storage for rule editing (icon selection + text input)
+// Using LRU cache with 15-minute TTL to prevent memory leaks
+interface RuleEditSession {
+  icon: string;
+  ruleId?: number; // undefined for new rules
+}
+const ruleEditSessions = new LRUCache<number, RuleEditSession>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
+// Session storage for custom warning reasons from flags
+// Using LRU cache with 15-minute TTL to prevent memory leaks
+interface FlagWarningSession {
+  alias: string;
+  flagId: number;
+}
+const flagWarningSessionsMap = new LRUCache<number, FlagWarningSession>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
+// Storage for approval media message IDs (for cleanup after decision)
+// Key: approvalId -> array of message IDs sent to admin group
+// Using LRU cache with 24-hour TTL
+const approvalMediaMessages = new LRUCache<number, number[]>({
+  maxSize: 5000,
+  ttlMs: 24 * 60 * 60 * 1000, // 24 hours
+});
+
+// Session storage for member search
+// Using LRU cache with 15-minute TTL for search sessions
+const memberSearchSessions = new LRUCache<number, boolean>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
+// Start automatic cleanup for all session caches
+ruleEditSessions.startAutoCleanup();
+flagWarningSessionsMap.startAutoCleanup();
+approvalMediaMessages.startAutoCleanup();
+memberSearchSessions.startAutoCleanup();
+
+/**
+ * Handle warn callback
+ */
+callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  // Prompt for reason (simplified - just use default)
+  const reason = "Warning issued via moderation panel";
+
+  try {
+    await issueWarning(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `⚠️ <b>Warning Issued</b>\n\n` +
+          `Reason: ${reason}\n\n` +
+          `Please review the rules with /rules`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // User may have blocked bot
+    }
+
+    await ctx.answerCbQuery(`✅ Warning issued to ${alias}`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+  } catch (error) {
+    logger.error("Error in warn callback", { error });
+    await logCriticalError(
+      `Failed to issue warning via callback to ${alias}`,
+      {
+        moderator: user.alias,
+        targetAlias: alias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.answerCbQuery("❌ Error issuing warning");
+  }
+});
+
+/**
+ * Handle kick callback
+ */
+callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Kicked via moderation panel";
+
+  try {
+    await issueKick(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `👢 <b>You Have Been Kicked</b>\n\n` +
+          `Reason: ${reason}\n\n` +
+          `You can rejoin by sending /start`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // Ignore
+    }
+
+    await ctx.answerCbQuery(`✅ ${alias} has been kicked`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
+  } catch (error) {
+    logger.error("Error in kick callback", { error });
+    await logCriticalError(
+      `Failed to kick user via callback: ${alias}`,
+      {
+        moderator: user.alias,
+        targetAlias: alias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.answerCbQuery("❌ Error issuing kick");
+  }
+});
+
+/**
+ * Handle ban callback
+ */
+callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Banned via moderation panel";
+
+  try {
+    await issueBan(targetUser.id, user.id, reason);
+
+    // Notify target
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `🚫 <b>You Have Been Banned</b>\n\n` + `Reason: ${reason}`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // Ignore
+    }
+
+    await ctx.answerCbQuery(`✅ ${alias} has been banned`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+  } catch (error) {
+    logger.error("Error in ban callback", { error });
+    await logCriticalError(
+      `Failed to ban user via callback: ${alias}`,
+      {
+        moderator: user.alias,
+        targetAlias: alias,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.answerCbQuery("❌ Error issuing ban");
+  }
+});
+
+/**
+ * Handle block/unblock callback
+ */
+callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  if (targetUser.id === user.id) {
+    await ctx.answerCbQuery("❌ Cannot block yourself");
+    return;
+  }
+
+  try {
+    const nowBlocked = await toggleBlock(user.id, targetUser.id);
+
+    if (nowBlocked) {
+      await ctx.answerCbQuery(`🚷 Blocked ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`✅ Unblocked ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in block callback", { error });
+    await logCriticalError(
+      `Failed to toggle block via callback for ${alias}`,
+      {
+        user: user.alias,
+        targetAlias: alias,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.answerCbQuery("❌ Error toggling block");
+  }
+});
+
+/**
+ * Handle delete warning callback
+ */
+callbacksHandler.action(/^delwarn:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastWarning(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Warning deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No warnings found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delwarn callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting warning");
+  }
+});
+
+/**
+ * Handle delete kick callback
+ */
+callbacksHandler.action(/^delkick:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastKick(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Kick deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No kicks found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delkick callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting kick");
+  }
+});
+
+/**
+ * Handle delete ban callback
+ */
+callbacksHandler.action(/^delban:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  try {
+    const success = await deleteLastBan(targetUser.id);
+
+    if (success) {
+      await ctx.answerCbQuery(`✅ Ban deleted for ${alias}`);
+    } else {
+      await ctx.answerCbQuery(`❌ No bans found for ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in delban callback", { error });
+    await ctx.answerCbQuery("❌ Error deleting ban");
+  }
+});
+
+/**
+ * Handle user info callback (from member list)
+ */
+callbacksHandler.action(/^userinfo:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const userInfo = await getUserInfoForMod(targetUser.id);
+  if (!userInfo) {
+    await ctx.answerCbQuery("Error retrieving user info");
+    return;
+  }
+
+  try {
+    await ctx.editMessageText(userInfo, {
+      parse_mode: "HTML",
+      reply_markup: createUserInfoKeyboard(alias).reply_markup,
+    });
+    await ctx.answerCbQuery();
+  } catch (error) {
+    logger.error("Error in userinfo callback", { error });
+    await ctx.answerCbQuery("Error displaying user info");
+  }
+});
+
+/**
+ * Handle user info callback from member list (with back button)
+ */
+callbacksHandler.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const page = parseInt(ctx.match[2]);
+  const currentTab = ctx.match[3] as "active" | "inactive" | "banned";
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const userInfo = await getUserInfoForMod(targetUser.id);
+  if (!userInfo) {
+    await ctx.answerCbQuery("Error retrieving user info");
+    return;
+  }
+
+  try {
+    await ctx.editMessageText(userInfo, {
+      parse_mode: "HTML",
+      reply_markup: createUserInfoKeyboard(alias, false, true, page, currentTab).reply_markup,
+    });
+    await ctx.answerCbQuery();
+  } catch (error) {
+    logger.error("Error in userinfo_from_list callback", { error });
+    await ctx.answerCbQuery("Error displaying user info");
+  }
+});
+
+/**
+ * Handle back to members callback
+ */
+callbacksHandler.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
+  const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
+  const page = parseInt(ctx.match[2]);
+
+  try {
+    // Get counts for all tabs
+    const counts = await getMemberCountsForCallbacks();
+
+    // Get members for current tab
+    const users = await getMembersByTabForCallbacks(currentTab);
+
+    const totalPages = Math.ceil(users.length / 10);
+
+    const { Markup } = await import("telegraf");
+    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+
+    // Create tab buttons
+    const tabButtons = [
+      Markup.button.callback(
+        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+        `members_tab:active:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `members_tab:inactive:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+        `members_tab:banned:0`
+      ),
+    ];
+
+    // Create letter range buttons (all in one row since we have at most 5)
+    const letterGroups = getLetterGroupsForCallbacks(users);
+    const letterButtons = letterGroups.length > 0 ? [
+      letterGroups.map(lg =>
+        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
+      )
+    ] : [];
+
+    // Tab label for header
+    const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
+
+    // Add all buttons together
+    const allButtons = [
+      tabButtons,
+      ...letterButtons,
+      ...keyboard.reply_markup.inline_keyboard,
+      [Markup.button.callback("🔍 Search Members", "search_members")],
+    ];
+
+    await ctx.editMessageText(
+      `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
+        `Quick jump by letter or click an alias:`,
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: allButtons,
+        },
+      }
+    );
+    await ctx.answerCbQuery();
+  } catch (error) {
+    logger.error("Error in back_to_members callback", { error });
+    await ctx.answerCbQuery("Error returning to members list");
+  }
+});
+
+/**
+ * Handle member list pagination
+ */
+callbacksHandler.action(/^members:(.+):(\d+)$/, async (ctx) => {
+  const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
+  const page = parseInt(ctx.match[2]);
+
+  try {
+    // Get counts for all tabs
+    const counts = await getMemberCountsForCallbacks();
+
+    // Get members for current tab
+    const users = await getMembersByTabForCallbacks(currentTab);
+    const totalPages = Math.ceil(users.length / 10);
+
+    const { Markup } = await import("telegraf");
+    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+
+    // Create tab buttons
+    const tabButtons = [
+      Markup.button.callback(
+        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+        `members_tab:active:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `members_tab:inactive:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+        `members_tab:banned:0`
+      ),
+    ];
+
+    // Create letter range buttons (all in one row since we have at most 5)
+    const letterGroups = getLetterGroupsForCallbacks(users);
+    const letterButtons = letterGroups.length > 0 ? [
+      letterGroups.map(lg =>
+        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
+      )
+    ] : [];
+
+    // Add all buttons together
+    const allButtons = [
+      tabButtons,
+      ...letterButtons,
+      ...keyboard.reply_markup.inline_keyboard,
+      [Markup.button.callback("🔍 Search Members", "search_members")],
+    ];
+
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: allButtons,
+    });
+    await ctx.answerCbQuery(`Page ${page + 1}/${totalPages}`);
+  } catch (error) {
+    logger.error("Error in members pagination", { error });
+    await ctx.answerCbQuery("Error loading page");
+  }
+});
+
+/**
+ * Handle jump to letter callback
+ */
+callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
+  const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
+  const page = parseInt(ctx.match[2]);
+
+  try {
+    // Get counts for all tabs
+    const counts = await getMemberCountsForCallbacks();
+
+    // Get members for current tab
+    const users = await getMembersByTabForCallbacks(currentTab);
+    const totalPages = Math.ceil(users.length / 10);
+
+    const { Markup } = await import("telegraf");
+    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+
+    // Create tab buttons
+    const tabButtons = [
+      Markup.button.callback(
+        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+        `members_tab:active:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `members_tab:inactive:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+        `members_tab:banned:0`
+      ),
+    ];
+
+    // Create letter range buttons (all in one row since we have at most 5)
+    const letterGroups = getLetterGroupsForCallbacks(users);
+    const letterButtons = letterGroups.length > 0 ? [
+      letterGroups.map(lg =>
+        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
+      )
+    ] : [];
+
+    // Add all buttons together
+    const allButtons = [
+      tabButtons,
+      ...letterButtons,
+      ...keyboard.reply_markup.inline_keyboard,
+      [Markup.button.callback("🔍 Search Members", "search_members")],
+    ];
+
+    await ctx.editMessageReplyMarkup({
+      inline_keyboard: allButtons,
+    });
+    await ctx.answerCbQuery(`Jumped to page ${page + 1}`);
+  } catch (error) {
+    logger.error("Error in jump_to_letter callback", { error });
+    await ctx.answerCbQuery("Error jumping to letter");
+  }
+});
+
+/**
+ * Handle tab switching in members list
+ */
+callbacksHandler.action(/^members_tab:(active|inactive|banned):(\d+)$/, async (ctx) => {
+  const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
+  const page = parseInt(ctx.match[2]);
+
+  try {
+    // Get counts for all tabs
+    const counts = await getMemberCountsForCallbacks();
+
+    // Get members for current tab
+    const users = await getMembersByTabForCallbacks(currentTab);
+
+    const totalPages = Math.ceil(users.length / 10);
+
+    if (users.length === 0) {
+      await ctx.answerCbQuery("No members in this category");
+      return;
+    }
+
+    const { Markup } = await import("telegraf");
+    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+
+    // Create tab buttons
+    const tabButtons = [
+      Markup.button.callback(
+        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+        `members_tab:active:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `members_tab:inactive:0`
+      ),
+      Markup.button.callback(
+        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+        `members_tab:banned:0`
+      ),
+    ];
+
+    // Create letter range buttons (all in one row since we have at most 5)
+    const letterGroups = getLetterGroupsForCallbacks(users);
+    const letterButtons = letterGroups.length > 0 ? [
+      letterGroups.map(lg =>
+        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
+      )
+    ] : [];
+
+    // Tab label for header
+    const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
+
+    // Add all buttons together
+    const allButtons = [
+      tabButtons,
+      ...letterButtons,
+      ...keyboard.reply_markup.inline_keyboard,
+      [Markup.button.callback("🔍 Search Members", "search_members")],
+    ];
+
+    await ctx.editMessageText(
+      `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
+        `Quick jump by letter or click an alias:`,
+      {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: allButtons,
+        },
+      }
+    );
+    await ctx.answerCbQuery(`Switched to ${tabLabel}`);
+  } catch (error) {
+    logger.error("Error in members_tab callback", { error });
+    await ctx.answerCbQuery("Error switching tabs");
+  }
+});
+
+/**
+ * Helper function to get letter range groups for callbacks
+ */
+function getLetterGroupsForCallbacks(users: Array<{ alias: string }>): Array<{ label: string; page: number }> {
+  // Define letter ranges
+  const ranges = [
+    { label: "A-E", start: "A", end: "E" },
+    { label: "F-J", start: "F", end: "J" },
+    { label: "K-O", start: "K", end: "O" },
+    { label: "P-T", start: "P", end: "T" },
+    { label: "U-Z", start: "U", end: "Z" },
+  ];
+
+  const rangeGroups: Array<{ label: string; page: number }> = [];
+
+  ranges.forEach(range => {
+    // Find the first user whose alias starts with a letter in this range
+    for (let i = 0; i < users.length; i++) {
+      const firstLetter = users[i].alias[0].toUpperCase();
+      if (firstLetter >= range.start && firstLetter <= range.end) {
+        rangeGroups.push({
+          label: range.label,
+          page: Math.floor(i / 10),
+        });
+        break; // Only add the first occurrence of this range
+      }
+    }
+  });
+
+  return rangeGroups;
+}
+
+/**
+ * Helper function to get member counts for all tabs
+ */
+async function getMemberCountsForCallbacks(): Promise<{ active: number; inactive: number; banned: number }> {
+  const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
+    getActiveMembersForList(),
+    getInactiveMembersForList(),
+    getBannedMembers(),
+  ]);
+
+  return {
+    active: activeMembers.length,
+    inactive: inactiveMembers.length,
+    banned: bannedMembers.length,
+  };
+}
+
+/**
+ * Helper function to get members by tab type
+ */
+async function getMembersByTabForCallbacks(tab: "active" | "inactive" | "banned") {
+  let members;
+  switch (tab) {
+    case "active":
+      members = await getActiveMembersForList();
+      break;
+    case "inactive":
+      members = await getInactiveMembersForList();
+      break;
+    case "banned":
+      members = await getBannedMembers();
+      break;
+  }
+
+  return members
+    .filter((u) => u.alias !== null)
+    .map((u) => ({ alias: u.alias! }))
+    .sort((a, b) => a.alias.localeCompare(b.alias));
+}
+
+/**
+ * Handle search members button
+ */
+callbacksHandler.action("search_members", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Mod/Admin only");
+    return;
+  }
+
+  const userId = ctx.from?.id;
+  if (userId) {
+    memberSearchSessions.set(userId, true);
+  }
+
+  await ctx.answerCbQuery("🔍 Enter search term");
+  await ctx.reply(
+    `🔍 <b>Search Members</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `Send the alias or part of it to search.\n\n` +
+      `Type /cancel to cancel.`,
+    { parse_mode: "HTML" }
+  );
+});
+
+
+/**
+ * Handle view media callback
+ */
+callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1]);
+  const approvalId = parseInt(ctx.match[2]);
+
+  logger.debug(`View media callback triggered: userId=${userId}, approvalId=${approvalId}`);
+
+  try {
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+
+    const user = await getUserById(userId);
+    if (!user) {
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    const messageIds = JSON.parse(approval.message_ids) as number[];
+    logger.debug(`Fetching ${messageIds.length} messages for viewing`);
+
+    await ctx.answerCbQuery(
+      `📱 Viewing ${messageIds.length} media items from ${user.alias}`
+    );
+
+    // Get the actual messages from the database
+    const { getMessagesByIds } = await import("../services/mediaService");
+    const messages = await getMessagesByIds(messageIds);
+
+    if (messages.length === 0) {
+      await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        `❌ <b>No Media Found</b>\n\n` +
+          `Could not retrieve media for user ${user.alias}.\n` +
+          `User ID: ${user.id}`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Send header message
+    const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
+    const message = ctx.callbackQuery?.message;
+    const threadId = message && "message_thread_id" in message ? (message as any).message_thread_id : undefined;
+    if (threadId) {
+      sendOptions.message_thread_id = threadId;
+    }
+
+    const headerMsg = await ctx.telegram.sendMessage(
+      ctx.chat!.id,
+      `📱 <b>Initial Media from ${escapeHtml(user.alias!)}</b>\n\n` +
+        `👤 User ID: ${user.id}\n` +
+        `📊 Total items: ${messages.length}\n` +
+        `📅 Submitted: ${new Date(messages[0].created_at).toLocaleString()}\n\n` +
+        `⬇️ <i>Media files below:</i>`,
+      sendOptions
+    );
+
+    // Track message IDs for cleanup
+    const sentMessageIds: number[] = [headerMsg.message_id];
+
+    // Group messages that can be sent as media groups
+    const mediaGroupTypes = ['photo', 'video', 'document'];
+    const groupableMessages = messages.filter(m => mediaGroupTypes.includes(m.type));
+    const otherMessages = messages.filter(m => !mediaGroupTypes.includes(m.type));
+
+    // Send groupable media in batches of 10 (Telegram's limit)
+    for (let i = 0; i < groupableMessages.length; i += 10) {
+      const batch = groupableMessages.slice(i, i + 10);
+
+      if (batch.length === 0) continue;
+
+      try {
+        // Build media group
+        type MediaGroupItem = {
+          type: "photo" | "video" | "document";
+          media: string;
+          caption?: string;
+        };
+        const mediaGroup: MediaGroupItem[] = [];
+        for (let j = 0; j < batch.length; j++) {
+          const message = batch[j];
+
+          if (!message.file_data) {
+            logger.warn(`Message ${message.id} has no file_data`);
+            continue;
+          }
+
+          const fileData = typeof message.file_data === 'string'
+            ? JSON.parse(message.file_data)
+            : message.file_data;
+
+          const fileId = fileData.file_id;
+          if (!fileId) {
+            logger.warn(`Message ${message.id} has no file_id in file_data`);
+            continue;
+          }
+
+          // Add caption to first item only
+          const caption = (j === 0 && message.caption) ? message.caption : undefined;
+
+          if (message.type === 'photo') {
+            mediaGroup.push({ type: 'photo' as const, media: fileId, caption });
+          } else if (message.type === 'video') {
+            mediaGroup.push({ type: 'video' as const, media: fileId, caption });
+          } else if (message.type === 'document') {
+            mediaGroup.push({ type: 'document' as const, media: fileId, caption });
+          }
+        }
+
+        if (mediaGroup.length > 0) {
+          const mediaOptions: { message_thread_id?: number } = {};
+          if (threadId) {
+            mediaOptions.message_thread_id = threadId;
+          }
+
+          const sentMessages = await ctx.telegram.sendMediaGroup(
+            ctx.chat!.id,
+            mediaGroup as any, // Telegraf typing issue - this is correct
+            mediaOptions
+          );
+
+          // Track all sent message IDs
+          sentMessageIds.push(...sentMessages.map(m => m.message_id));
+          logger.debug(`Sent media group of ${mediaGroup.length} items`);
+        }
+      } catch (error) {
+        logger.error(`Failed to send media group batch`, {
+          error: error instanceof Error ? error.message : error,
+          batchSize: batch.length,
+        });
+      }
+    }
+
+    // Send non-groupable media individually (audio, voice, animation, video_note)
+    for (const message of otherMessages) {
+      if (!message.file_data) {
+        logger.warn(`Message ${message.id} has no file_data`);
+        continue;
+      }
+
+      const fileData = typeof message.file_data === 'string'
+        ? JSON.parse(message.file_data)
+        : message.file_data;
+
+      const fileId = fileData.file_id;
+      if (!fileId) {
+        logger.warn(`Message ${message.id} has no file_id in file_data`);
+        continue;
+      }
+
+      try {
+        const caption = message.caption || undefined;
+        const mediaOptions: any = { caption };
+        if (threadId) {
+          mediaOptions.message_thread_id = threadId;
+        }
+
+        let sentMsg;
+        switch (message.type) {
+          case "audio":
+            sentMsg = await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "voice":
+            sentMsg = await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "animation":
+            sentMsg = await ctx.telegram.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "video_note":
+            sentMsg = await ctx.telegram.sendVideoNote(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          default:
+            logger.warn(`Unknown message type: ${message.type}`);
+        }
+
+        if (sentMsg) {
+          sentMessageIds.push(sentMsg.message_id);
+          logger.debug(`Sent ${message.type} file for message ${message.id}`);
+        }
+      } catch (error) {
+        logger.error(`Failed to send media file for message ${message.id}`, {
+          error: error instanceof Error ? error.message : error,
+          messageType: message.type,
+        });
+      }
+    }
+
+    // Store message IDs for cleanup after decision
+    approvalMediaMessages.set(approvalId, sentMessageIds);
+
+    logger.info(`Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`);
+  } catch (error) {
+    logger.error("Error in viewmedia callback", {
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+    await ctx.answerCbQuery("❌ Error viewing media");
+  }
+});
+
+/**
+ * Handle view flag content callback
+ */
+callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
+  const flagId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin/Mod only");
+    return;
+  }
+
+  try {
+    const { getFlagById } = await import("../services/flagService");
+    const { getMessageById } = await import("../services/mediaService");
+    const { getUserById } = await import("../services/userService");
+
+    const flag = await getFlagById(flagId);
+    if (!flag) {
+      await ctx.answerCbQuery("❌ Flag not found");
+      return;
+    }
+
+    const message = await getMessageById(flag.message_id);
+    if (!message) {
+      await ctx.answerCbQuery("❌ Flagged message not found");
+      return;
+    }
+
+    const sender = await getUserById(message.sender_user_id);
+    const flagger = await getUserById(flag.flagged_by_user_id);
+
+    // Build header with flag details
+    let header = `📋 <b>Flagged Content</b>\n\n`;
+    header += `<b>Flag ID:</b> #${flag.id}\n`;
+    header += `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n`;
+    header += `<b>Sender:</b> ${escapeHtml(sender?.alias || "Unknown")}\n`;
+    header += `<b>Type:</b> ${message.type}\n`;
+    header += `<b>Date:</b> ${new Date(message.created_at).toLocaleString()}\n`;
+    header += `<b>Reason:</b> ${escapeHtml(flag.reason || "No reason provided")}`;
+
+    const sendOptions: any = { parse_mode: "HTML" };
+    const threadId = (ctx.callbackQuery?.message as any)?.message_thread_id;
+    if (threadId) {
+      sendOptions.message_thread_id = threadId;
+    }
+
+    // If it's a text message, send as text
+    if (message.type === "text") {
+      const fullMessage = header + `\n\n<b>Message:</b>\n${message.caption || "No text"}`;
+      await ctx.telegram.sendMessage(ctx.chat!.id, fullMessage, sendOptions);
+      await ctx.answerCbQuery("✅ Content displayed");
+      return;
+    }
+
+    // For media messages, send the actual media file
+    if (message.file_data) {
+      const fileData = typeof message.file_data === 'string'
+        ? JSON.parse(message.file_data)
+        : message.file_data;
+
+      const fileId = fileData.file_id;
+      if (!fileId) {
+        await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Media file not available</i>`, sendOptions);
+        await ctx.answerCbQuery("⚠️ Media file not found");
+        return;
+      }
+
+      // Add caption to the media
+      const caption = header + (message.caption ? `\n\n<b>Caption:</b>\n${message.caption}` : "");
+      const mediaOptions: any = { caption, parse_mode: "HTML" };
+      if (threadId) {
+        mediaOptions.message_thread_id = threadId;
+      }
+
+      // Send the appropriate media type
+      try {
+        switch (message.type) {
+          case "photo":
+            await ctx.telegram.sendPhoto(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "video":
+            await ctx.telegram.sendVideo(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "document":
+            await ctx.telegram.sendDocument(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "audio":
+            await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "voice":
+            await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "animation":
+            await ctx.telegram.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          case "video_note":
+            await ctx.telegram.sendVideoNote(ctx.chat!.id, fileId, mediaOptions);
+            break;
+          default:
+            await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Unsupported media type: ${message.type}</i>`, sendOptions);
+        }
+        await ctx.answerCbQuery("✅ Content displayed");
+      } catch (error) {
+        logger.error("Failed to send media file", { error, messageType: message.type });
+        await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Failed to load media file</i>`, sendOptions);
+        await ctx.answerCbQuery("⚠️ Failed to load media");
+      }
+    } else {
+      // No file data available
+      await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>No media file data available</i>`, sendOptions);
+      await ctx.answerCbQuery("⚠️ No media data");
+    }
+  } catch (error) {
+    logger.error("Error viewing flag content", { error, flagId });
+    await ctx.answerCbQuery("❌ Error viewing content");
+  }
+});
+
+/**
+ * Handle dismiss flag callback
+ */
+callbacksHandler.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
+  const flagId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin/Mod only");
+    return;
+  }
+
+  try {
+    const { updateFlagStatus } = await import("../services/flagService");
+    await updateFlagStatus(flagId, "dismissed");
+
+    await ctx.editMessageText(
+      (ctx.callbackQuery?.message as any)?.text + "\n\n✅ <b>Dismissed</b>",
+      { parse_mode: "HTML" }
+    );
+    await ctx.answerCbQuery("✅ Flag dismissed");
+    logger.info(`Flag ${flagId} dismissed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error dismissing flag", { error, flagId });
+    await ctx.answerCbQuery("❌ Error dismissing flag");
+  }
+});
+
+/**
+ * Handle warn from flag callback
+ */
+callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const flagId = parseInt(ctx.match[2]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin/Mod only");
+    return;
+  }
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Content flagged as inappropriate";
+
+  try {
+    await issueWarning(targetUser.id, user.id, reason);
+
+    // Update flag status
+    const { updateFlagStatus } = await import("../services/flagService");
+    await updateFlagStatus(flagId, "resolved");
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `⚠️ <b>Warning Issued</b>\n\n` +
+          `Reason: ${reason}\n\n` +
+          `Please review the rules with /rules`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // User may have blocked bot
+    }
+
+    await ctx.editMessageText(
+      (ctx.callbackQuery?.message as any)?.text +
+        `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
+      { parse_mode: "HTML" }
+    );
+    await ctx.answerCbQuery(`✅ Warning issued to ${alias}`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+    logger.info(`Flag ${flagId} resolved - warning issued to ${alias}`);
+  } catch (error) {
+    logger.error("Error issuing warning from flag", { error });
+    await ctx.answerCbQuery("❌ Error issuing warning");
+  }
+});
+
+/**
+ * Handle custom warning from flag callback (asks for reason)
+ */
+callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const flagId = parseInt(ctx.match[2]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin/Mod only");
+    return;
+  }
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  // Store session for this moderator
+  const userId = ctx.from?.id;
+  if (userId) {
+    flagWarningSessionsMap.set(userId, { alias, flagId });
+  }
+
+  await ctx.answerCbQuery("✏️ Send warning reason as your next message");
+
+  // Send instruction message
+  const sendOptions: any = { parse_mode: "HTML" };
+  const threadId = (ctx.callbackQuery?.message as any)?.message_thread_id;
+  if (threadId) {
+    sendOptions.message_thread_id = threadId;
+  }
+
+  await ctx.telegram.sendMessage(
+    ctx.chat!.id,
+    `⚠️ <b>Custom Warning for ${escapeHtml(alias)}</b>\n\n` +
+      `Please send the warning reason as your next message.\n\n` +
+      `Type /cancel to cancel.`,
+    sendOptions
+  );
+});
+
+/**
+ * Handle ban from flag callback
+ */
+callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const flagId = parseInt(ctx.match[2]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin/Mod only");
+    return;
+  }
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await ctx.answerCbQuery("User not found");
+    return;
+  }
+
+  const reason = "Banned for flagged content";
+
+  try {
+    await issueBan(targetUser.id, user.id, reason);
+
+    // Update flag status
+    const { updateFlagStatus } = await import("../services/flagService");
+    await updateFlagStatus(flagId, "resolved");
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `🚫 <b>You Have Been Banned</b>\n\n` + `Reason: ${reason}`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // Ignore
+    }
+
+    await ctx.editMessageText(
+      (ctx.callbackQuery?.message as any)?.text +
+        `\n\n🚫 <b>${alias} has been banned</b>`,
+      { parse_mode: "HTML" }
+    );
+    await ctx.answerCbQuery(`✅ ${alias} has been banned`);
+    logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+    logger.info(`Flag ${flagId} resolved - ${alias} banned`);
+  } catch (error) {
+    logger.error("Error banning user from flag", { error });
+    await ctx.answerCbQuery("❌ Error issuing ban");
+  }
+});
+
+/**
+ * Handle noop (for display-only buttons)
+ */
+callbacksHandler.action("noop", async (ctx) => {
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle admin help button
+ */
+callbacksHandler.action("admin_help", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  const adminHelpText =
+    `🔧 <b>Admin & Moderator Commands</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `<b>👥 User Management</b>\n` +
+    `  /user &lt;alias&gt; - View user info + mod actions\n` +
+    `  /warn &lt;alias&gt; [reason] - Issue warning\n` +
+    `  /kick &lt;alias&gt; [reason] - Kick user\n` +
+    `  /ban &lt;alias&gt; [reason] - Ban user\n` +
+    `  /unban &lt;alias&gt; - Unban user\n\n` +
+    `<b>🗑️ Action Management</b>\n` +
+    `  /delwarn &lt;alias&gt; - Delete last warning\n` +
+    `  /delkick &lt;alias&gt; - Delete last kick\n` +
+    `  /delban &lt;alias&gt; - Delete last ban\n` +
+    `  <i>Note: Use these in reply or with alias</i>\n\n` +
+    `<b>🏛️ Lobby Management</b>\n` +
+    `  /members - View all members (search available)\n` +
+    `  /flags - View all open flags\n` +
+    `  /announce &lt;message&gt; - Send announcement${
+      user.role === "admin"
+        ? "\n  /promote &lt;alias&gt; &lt;role&gt; - Change user role\n" +
+          "  /whitelist &lt;alias&gt; - Add to whitelist\n" +
+          "  /unwhitelist &lt;alias&gt; - Remove from whitelist\n" +
+          "  /editrules - Manage lobby rules"
+        : ""
+    }\n\n` +
+    `<b>💡 Tips</b>\n` +
+    `  • Use inline buttons for quick actions\n` +
+    `  • Use search in /members to find users\n` +
+    `  • All actions are logged automatically`;
+
+  await ctx.editMessageText(adminHelpText, { parse_mode: "HTML" });
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Helper function to cleanup approval media messages
+ */
+async function cleanupApprovalMedia(
+  ctx: any,
+  approvalId: number,
+  chatId: number
+): Promise<void> {
+  const messageIds = approvalMediaMessages.get(approvalId);
+  if (!messageIds || messageIds.length === 0) {
+    logger.debug(`No media messages to cleanup for approval ${approvalId}`);
+    return;
+  }
+
+  logger.debug(`Cleaning up ${messageIds.length} media messages for approval ${approvalId}`);
+
+  // Delete all media messages
+  for (const messageId of messageIds) {
+    try {
+      await ctx.telegram.deleteMessage(chatId, messageId);
+    } catch (error) {
+      // Ignore errors (message might already be deleted or too old)
+      logger.debug(`Could not delete message ${messageId}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  // Remove from tracking
+  approvalMediaMessages.delete(approvalId);
+  logger.info(`Cleaned up ${messageIds.length} media messages for approval ${approvalId}`);
+}
+
+/**
+ * Handle approve user callback
+ * Format: approve:approvalId
+ */
+callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+
+  logger.debug(`Approve callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`);
+
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      logger.warn(`Approval ${approvalId} not found`);
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+
+    if (approval.status !== "pending") {
+      logger.warn(`Approval ${approvalId} already ${approval.status}`);
+      await ctx.answerCbQuery(`Already ${approval.status}`);
+      return;
+    }
+
+    // Get user
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      logger.warn(`User ${approval.user_id} not found for approval ${approvalId}`);
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing approval for user ${user.id} (${user.alias})`);
+
+    // Update approval status
+    await updateApprovalStatus(approvalId, "approved");
+    logger.debug(`Updated approval ${approvalId} status to approved`);
+
+    // Log audit
+    const adminAlias =
+      ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`;
+    await auditApprovalAction(adminAlias, user.id, "approved", user.alias || undefined, user.telegram_id);
+
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `✅ <b>Welcome to the Lobby!</b>\n\n` +
+          `Your initial media submissions have been approved.\n\n` +
+          `Your initial media is being relayed to the lobby now!`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${user.id} of approval`);
+    } catch (e) {
+      logger.error("Failed to notify approved user", {
+        userId: user.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Relay user's initial media to the lobby
+    try {
+      const { getMessagesByIds } = await import("../services/mediaService");
+      const { getRecipientsForRelay } = await import("../services/userService");
+      const { getRankEmoji } = await import("../services/rankService");
+      const { formatMediaCaption } = await import("../../utils/telegram");
+
+      const messageIds = JSON.parse(approval.message_ids) as number[];
+      const messages = await getMessagesByIds(messageIds);
+
+      if (messages.length > 0) {
+        const recipients = await getRecipientsForRelay(user.id);
+        const rankEmoji = getRankEmoji(user.reputation);
+        const alias = user.alias!;
+
+        logger.info(`Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${user.alias}`);
+
+        // Group messages that can be sent as media groups
+        const mediaGroupTypes = ['photo', 'video', 'document'];
+        const groupableMessages = messages.filter(m => mediaGroupTypes.includes(m.type));
+        const otherMessages = messages.filter(m => !mediaGroupTypes.includes(m.type));
+
+        // Relay groupable media in batches of 10 to all recipients (including sender)
+        const allRecipients = [...recipients, user];
+
+        for (const recipient of allRecipients) {
+          // Send groupable media in batches
+          for (let i = 0; i < groupableMessages.length; i += 10) {
+            const batch = groupableMessages.slice(i, i + 10);
+            if (batch.length === 0) continue;
+
+            try {
+              const mediaGroup: any[] = [];
+              for (let j = 0; j < batch.length; j++) {
+                const message = batch[j];
+                if (!message.file_data) continue;
+
+                const fileData = typeof message.file_data === 'string'
+                  ? JSON.parse(message.file_data)
+                  : message.file_data;
+
+                const fileId = fileData.file_id;
+                if (!fileId) continue;
+
+                // Add caption to first item only
+                const caption = (j === 0) ? formatMediaCaption(rankEmoji, alias, batch[j].caption || undefined) : undefined;
+
+                if (message.type === 'photo') {
+                  mediaGroup.push({ type: 'photo' as const, media: fileId, caption });
+                } else if (message.type === 'video') {
+                  mediaGroup.push({ type: 'video' as const, media: fileId, caption });
+                } else if (message.type === 'document') {
+                  mediaGroup.push({ type: 'document' as const, media: fileId, caption });
+                }
+              }
+
+              if (mediaGroup.length > 0) {
+                await ctx.telegram.sendMediaGroup(recipient.telegram_id, mediaGroup as any);
+              }
+            } catch (error) {
+              logger.error(`Failed to relay media group to ${recipient.telegram_id}`, { error });
+            }
+          }
+
+          // Send non-groupable media individually
+          for (const message of otherMessages) {
+            if (!message.file_data) continue;
+
+            const fileData = typeof message.file_data === 'string'
+              ? JSON.parse(message.file_data)
+              : message.file_data;
+
+            const fileId = fileData.file_id;
+            if (!fileId) continue;
+
+            try {
+              const caption = formatMediaCaption(rankEmoji, alias, message.caption || undefined);
+
+              switch (message.type) {
+                case "audio":
+                  await ctx.telegram.sendAudio(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  break;
+                case "voice":
+                  await ctx.telegram.sendVoice(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  break;
+                case "animation":
+                  await ctx.telegram.sendAnimation(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  break;
+                case "video_note":
+                  await ctx.telegram.sendVideoNote(recipient.telegram_id, fileId);
+                  break;
+              }
+            } catch (error) {
+              logger.error(`Failed to relay ${message.type} to ${recipient.telegram_id}`, { error });
+            }
+          }
+        }
+
+        logger.info(`Successfully relayed initial media for approved user ${user.alias}`);
+      }
+    } catch (error) {
+      logger.error("Failed to relay initial media for approved user", {
+        userId: user.id,
+        error: error instanceof Error ? error.message : error,
+      });
+    }
+
+    // Update the message
+    try {
+      logger.debug(`Editing approval message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`);
+
+      await ctx.editMessageText(
+        `✅ <b>Approved</b>\n\n` +
+          `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
+          `🆔 User ID: ${user.id}\n` +
+          `📱 Telegram ID: ${user.telegram_id}\n\n` +
+          `Approved by: @${ctx.from?.username || ctx.from?.id}`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Successfully edited approval message`);
+    } catch (e) {
+      logger.error("Failed to edit approval message", {
+        error: e instanceof Error ? e.message : e,
+        errorType: e instanceof Error ? e.constructor.name : typeof e,
+        chatId: ctx.chat?.id,
+        messageId: ctx.callbackQuery?.message?.message_id,
+      });
+    }
+
+    // Cleanup media messages
+    if (ctx.chat?.id) {
+      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
+    }
+
+    await ctx.answerCbQuery("✅ User approved");
+    logger.info(`✅ User ${user.id} (${user.alias}) approved by ${ctx.from?.username || ctx.from?.id}`);
+  } catch (error) {
+    logger.error("Error in approve callback", {
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+      approvalId,
+    });
+    await ctx.answerCbQuery("❌ Error approving user");
+  }
+});
+
+/**
+ * Handle reject user callback
+ * Format: reject:approvalId
+ */
+callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+
+  logger.debug(`Reject callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`);
+
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      logger.warn(`Approval ${approvalId} not found`);
+      await ctx.answerCbQuery("❌ Approval request not found");
+      return;
+    }
+
+    if (approval.status !== "pending") {
+      logger.warn(`Approval ${approvalId} already ${approval.status}`);
+      await ctx.answerCbQuery(`Already ${approval.status}`);
+      return;
+    }
+
+    // Get user
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      logger.warn(`User ${approval.user_id} not found for approval ${approvalId}`);
+      await ctx.answerCbQuery("❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing rejection for user ${user.id} (${user.alias})`);
+
+    // Update approval status
+    await updateApprovalStatus(approvalId, "rejected");
+    logger.debug(`Updated approval ${approvalId} status to rejected`);
+
+    // Log audit
+    const adminAlias =
+      ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`;
+    await auditApprovalAction(adminAlias, user.id, "rejected", user.alias || undefined, user.telegram_id);
+
+    // Notify user
+    try {
+      await ctx.telegram.sendMessage(
+        user.telegram_id,
+        `❌ <b>Application Rejected</b>\n\n` +
+          `Your initial media submissions were rejected.\n` +
+          `Please review the rules with /rules and try again.`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${user.id} of rejection`);
+    } catch (e) {
+      logger.error("Failed to notify rejected user", {
+        userId: user.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Update the message
+    try {
+      logger.debug(`Editing rejection message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`);
+
+      await ctx.editMessageText(
+        `❌ <b>Rejected</b>\n\n` +
+          `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
+          `🆔 User ID: ${user.id}\n` +
+          `📱 Telegram ID: ${user.telegram_id}\n\n` +
+          `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Successfully edited rejection message`);
+    } catch (e) {
+      logger.error("Failed to edit rejection message", {
+        error: e instanceof Error ? e.message : e,
+        errorType: e instanceof Error ? e.constructor.name : typeof e,
+        chatId: ctx.chat?.id,
+        messageId: ctx.callbackQuery?.message?.message_id,
+      });
+    }
+
+    // Cleanup media messages
+    if (ctx.chat?.id) {
+      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
+    }
+
+    await ctx.answerCbQuery("❌ User rejected");
+    logger.info(`❌ User ${user.id} (${user.alias}) rejected by ${ctx.from?.username || ctx.from?.id}`);
+  } catch (error) {
+    logger.error("Error in reject callback", {
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+      approvalId,
+    });
+    await ctx.answerCbQuery("❌ Error rejecting user");
+  }
+});
+
+/**
+ * Handle edit rule callback
+ */
+callbacksHandler.action(/^edit_rule:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  const { getRuleById } = await import("../services/rulesService");
+  const { Markup } = await import("telegraf");
+
+  const rule = await getRuleById(ruleId);
+  if (!rule) {
+    await ctx.answerCbQuery("❌ Rule not found");
+    return;
+  }
+
+  const message =
+    `<b>Edit Rule</b>\n\n` +
+    `<b>Current:</b>\n` +
+    `${rule.icon} <b>${rule.title}</b>\n` +
+    `${rule.description}\n\n` +
+    `Status: ${rule.is_active ? "✅ Active" : "❌ Inactive"}\n\n` +
+    `What would you like to do?`;
+
+  await ctx.editMessageText(message, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard([
+      [
+        Markup.button.callback("🎨 Change Icon", `rule_icon:${ruleId}`),
+        Markup.button.callback("✏️ Edit Text", `rule_text:${ruleId}`),
+      ],
+      [
+        Markup.button.callback(
+          rule.is_active ? "❌ Disable" : "✅ Enable",
+          `rule_toggle:${ruleId}`
+        ),
+        Markup.button.callback("🗑️ Delete", `rule_delete:${ruleId}`),
+      ],
+      [Markup.button.callback("⬅️ Back", "back_to_rules")],
+    ]).reply_markup,
+  });
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle add new rule callback
+ */
+callbacksHandler.action("add_rule", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  await ctx.editMessageText(
+    `<b>Add New Rule</b>\n\n` + `First, choose an icon for the rule:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: await createIconSelector(),
+    }
+  );
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle rule icon selection
+ */
+callbacksHandler.action(/^rule_icon:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+
+  await ctx.editMessageText(
+    `<b>Choose New Icon</b>\n\nSelect an icon for the rule:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: await createIconSelector(ruleId),
+    }
+  );
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle rule text edit
+ */
+callbacksHandler.action(/^rule_text:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  const { getRuleById } = await import("../services/rulesService");
+  const rule = await getRuleById(ruleId);
+
+  if (!rule) {
+    await ctx.answerCbQuery("❌ Rule not found");
+    return;
+  }
+
+  // Set up session with existing icon
+  const userId = ctx.from?.id;
+  if (userId) {
+    ruleEditSessions.set(userId, {
+      icon: rule.icon,
+      ruleId: ruleId,
+    });
+  }
+
+  await ctx.editMessageText(
+    `<b>Edit Rule Text</b>\n\n` +
+      `Current:\n${rule.icon} <b>${rule.title}</b>\n${rule.description}\n\n` +
+      `Send the new title and description in the format:\n\n` +
+      `<code>Title | Description</code>\n\n` +
+      `Example:\n<code>Be Respectful | No harassment or hate speech</code>`,
+    { parse_mode: "HTML" }
+  );
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle icon choice
+ */
+callbacksHandler.action(/^icon:(.+):(\d+)$/, async (ctx) => {
+  const icon = ctx.match[1];
+  const ruleId = parseInt(ctx.match[2]);
+
+  // Store in session
+  const userId = ctx.from?.id;
+  if (userId) {
+    ruleEditSessions.set(userId, {
+      icon,
+      ruleId: ruleId === 0 ? undefined : ruleId,
+    });
+  }
+
+  await ctx.answerCbQuery(`Icon selected: ${icon}`);
+
+  await ctx.editMessageText(
+    `<b>Icon Selected: ${icon}</b>\n\n` +
+      `Now send the rule title and description in the format:\n\n` +
+      `<code>Title | Description</code>\n\n` +
+      `Example:\n<code>Be Respectful | No harassment or hate speech</code>`,
+    { parse_mode: "HTML" }
+  );
+});
+
+/**
+ * Handle rule toggle (enable/disable)
+ */
+callbacksHandler.action(/^rule_toggle:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+
+  const { toggleRuleStatus, getRuleById } = await import(
+    "../services/rulesService"
+  );
+  const { Markup } = await import("telegraf");
+
+  try {
+    await toggleRuleStatus(ruleId);
+    const rule = await getRuleById(ruleId);
+
+    if (!rule) {
+      await ctx.answerCbQuery("❌ Rule not found");
+      return;
+    }
+
+    const message =
+      `<b>Edit Rule</b>\n\n` +
+      `<b>Current:</b>\n` +
+      `${rule.icon} <b>${rule.title}</b>\n` +
+      `${rule.description}\n\n` +
+      `Status: ${rule.is_active ? "✅ Active" : "❌ Inactive"}\n\n` +
+      `What would you like to do?`;
+
+    await ctx.editMessageText(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("🎨 Change Icon", `rule_icon:${ruleId}`),
+          Markup.button.callback("✏️ Edit Text", `rule_text:${ruleId}`),
+        ],
+        [
+          Markup.button.callback(
+            rule.is_active ? "❌ Disable" : "✅ Enable",
+            `rule_toggle:${ruleId}`
+          ),
+          Markup.button.callback("🗑️ Delete", `rule_delete:${ruleId}`),
+        ],
+        [Markup.button.callback("⬅️ Back", "back_to_rules")],
+      ]).reply_markup,
+    });
+
+    await ctx.answerCbQuery(
+      `✅ Rule ${rule.is_active ? "enabled" : "disabled"}`
+    );
+  } catch (error) {
+    logger.error("Error toggling rule", { error });
+    await ctx.answerCbQuery("❌ Error updating rule");
+  }
+});
+
+/**
+ * Handle rule delete
+ */
+callbacksHandler.action(/^rule_delete:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.editMessageText(
+    `<b>⚠️ Confirm Delete</b>\n\n` +
+      `Are you sure you want to delete this rule?\n` +
+      `This action cannot be undone.`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            "✅ Yes, Delete",
+            `confirm_delete_rule:${ruleId}`
+          ),
+          Markup.button.callback("❌ Cancel", `edit_rule:${ruleId}`),
+        ],
+      ]).reply_markup,
+    }
+  );
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle confirmed rule delete
+ */
+callbacksHandler.action(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
+  const ruleId = parseInt(ctx.match[1]);
+
+  const { deleteRule } = await import("../services/rulesService");
+
+  try {
+    await deleteRule(ruleId);
+    await ctx.answerCbQuery("✅ Rule deleted");
+
+    // Go back to rules list
+    await handleBackToRules(ctx);
+  } catch (error) {
+    logger.error("Error deleting rule", { error });
+    await ctx.answerCbQuery("❌ Error deleting rule");
+  }
+});
+
+/**
+ * Handle back to rules list
+ */
+callbacksHandler.action("back_to_rules", async (ctx) => {
+  await handleBackToRules(ctx);
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Helper to show rules list
+ */
+async function handleBackToRules(ctx: any) {
+  const { getAllRules } = await import("../services/rulesService");
+  const { Markup } = await import("telegraf");
+
+  const rules = await getAllRules();
+
+  let message = "📜 <b>Edit Lobby Rules</b>\n\n";
+  message += "Click on a rule to edit it, or add a new rule:\n\n";
+
+  const buttons = [];
+
+  for (const rule of rules) {
+    const status = rule.is_active ? "✅" : "❌";
+    buttons.push([
+      Markup.button.callback(
+        `${status} ${rule.icon} ${rule.title}`,
+        `edit_rule:${rule.id}`
+      ),
+    ]);
+  }
+
+  buttons.push([Markup.button.callback("➕ Add New Rule", "add_rule")]);
+
+  await ctx.editMessageText(message, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+  });
+}
+
+/**
+ * Helper to create icon selector keyboard
+ */
+async function createIconSelector(ruleId?: number) {
+  const { Markup } = await import("telegraf");
+
+  const icons = [
+    "🤝",
+    "🚫",
+    "📊",
+    "✅",
+    "🔒",
+    "⚠️",
+    "📌",
+    "💬",
+    "🎯",
+    "⭐",
+    "🔔",
+    "📢",
+  ];
+  const buttons = [];
+
+  // Create rows of 4 icons each
+  for (let i = 0; i < icons.length; i += 4) {
+    const row = icons
+      .slice(i, i + 4)
+      .map((icon) =>
+        Markup.button.callback(icon, `icon:${icon}:${ruleId || 0}`)
+      );
+    buttons.push(row);
+  }
+
+  buttons.push([
+    Markup.button.callback(
+      "⬅️ Back",
+      ruleId ? `edit_rule:${ruleId}` : "back_to_rules"
+    ),
+  ]);
+
+  return Markup.inlineKeyboard(buttons).reply_markup;
+}
+
+/**
+ * Handle text input for rule editing, flag warning sessions, and member search
+ */
+callbacksHandler.on("text", async (ctx, next) => {
+  const userId = ctx.from?.id;
+  const user = ctx.dbUser!;
+
+  // Check for member search session first
+  if (userId && memberSearchSessions.has(userId)) {
+    const text = ctx.message.text;
+
+    // Check for cancel command
+    if (text === "/cancel") {
+      memberSearchSessions.delete(userId);
+      await ctx.reply("❌ Search cancelled.");
+      return;
+    }
+
+    const searchQuery = text.toLowerCase().trim();
+
+    try {
+      const allUsers = await getAllUsers();
+      const users = allUsers
+        .filter((u) => u.alias !== null && u.alias.toLowerCase().includes(searchQuery))
+        .map((u) => ({ alias: u.alias! }));
+
+      if (users.length === 0) {
+        await ctx.reply(
+          `❌ <b>No Results</b>\n\n` +
+            `No members found matching "<code>${text}</code>".\n\n` +
+            `Try a different search term or use /members to see all.`,
+          { parse_mode: "HTML" }
+        );
+        memberSearchSessions.delete(userId);
+        return;
+      }
+
+      const totalPages = Math.ceil(users.length / 10);
+      const { Markup } = await import("telegraf");
+      const keyboard = createMemberListKeyboard(users, 0, totalPages);
+
+      // Add search button
+      const buttonsWithSearch = [
+        ...keyboard.reply_markup.inline_keyboard,
+        [Markup.button.callback("🔍 Search Again", "search_members")],
+      ];
+
+      await ctx.reply(
+        `🔍 <b>Search Results</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `Found <b>${users.length}</b> member${users.length !== 1 ? "s" : ""} matching "<code>${text}</code>"\n\n` +
+          `Click on an alias to view details:`,
+        {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: buttonsWithSearch,
+          },
+        }
+      );
+
+      memberSearchSessions.delete(userId);
+    } catch (error) {
+      logger.error("Error in member search", { error });
+      await ctx.reply("❌ An error occurred during search.");
+      memberSearchSessions.delete(userId);
+    }
+
+    return; // Don't pass to next handler
+  }
+
+  // Check for flag warning session
+  if (userId && flagWarningSessionsMap.has(userId)) {
+    const session = flagWarningSessionsMap.get(userId)!;
+    const text = ctx.message.text;
+
+    // Check for cancel command
+    if (text === "/cancel") {
+      flagWarningSessionsMap.delete(userId);
+      await ctx.reply("❌ Custom warning cancelled.");
+      return;
+    }
+
+    // Process the warning
+    const targetUser = await getUserByAlias(session.alias);
+    if (!targetUser) {
+      await ctx.reply(`❌ User "${session.alias}" not found.`);
+      flagWarningSessionsMap.delete(userId);
+      return;
+    }
+
+    try {
+      await issueWarning(targetUser.id, user.id, text);
+
+      // Update flag status
+      const { updateFlagStatus } = await import("../services/flagService");
+      await updateFlagStatus(session.flagId, "resolved");
+
+      // Notify target
+      try {
+        await ctx.telegram.sendMessage(
+          targetUser.telegram_id,
+          `⚠️ <b>Warning Issued</b>\n\n` +
+            `Reason: ${text}\n\n` +
+            `Please review the rules with /rules`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        // User may have blocked bot
+      }
+
+      await ctx.reply(
+        `✅ <b>Warning Issued</b>\n\n` +
+          `User: ${session.alias}\n` +
+          `Reason: ${text}\n` +
+          `Flag #${session.flagId} resolved.`,
+        { parse_mode: "HTML" }
+      );
+
+      logModAction(user.telegram_id, targetUser.telegram_id, "warn", text);
+      logger.info(
+        `Flag ${session.flagId} resolved - custom warning issued to ${session.alias}`
+      );
+
+      // Clean up session
+      flagWarningSessionsMap.delete(userId);
+    } catch (error) {
+      logger.error("Error issuing custom warning from flag", { error });
+      await ctx.reply("❌ Error issuing warning. Please try again.");
+    }
+
+    return; // Don't pass to next handler
+  }
+
+  // Check if user has a rule editing session
+  if (!userId || !ruleEditSessions.has(userId)) {
+    return next(); // Not editing a rule, pass to next handler
+  }
+
+  // Admin-only for rule editing
+  if (user.role !== "admin") {
+    await ctx.reply("❌ Only admins can edit rules.");
+    ruleEditSessions.delete(userId);
+    return;
+  }
+
+  const session = ruleEditSessions.get(userId)!;
+  const text = ctx.message.text;
+
+  // Parse format: "Title | Description"
+  const parts = text.split("|").map((s) => s.trim());
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    await ctx.reply(
+      `❌ <b>Invalid Format</b>\n\n` +
+        `Please use the format: <code>Title | Description</code>\n\n` +
+        `Example:\n<code>Be Respectful | No harassment or hate speech</code>`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const [title, description] = parts;
+
+  try {
+    const { createRule, updateRule, getAllRules } = await import(
+      "../services/rulesService"
+    );
+
+    if (session.ruleId) {
+      // Update existing rule
+      await updateRule(session.ruleId, session.icon, title, description);
+      await ctx.reply(
+        `✅ <b>Rule Updated</b>\n\n` +
+          `${session.icon} <b>${title}</b>\n${description}`,
+        { parse_mode: "HTML" }
+      );
+    } else {
+      // Create new rule
+      const existingRules = await getAllRules();
+      const nextRuleNumber = existingRules.length + 1;
+      await createRule(nextRuleNumber, session.icon, title, description);
+      await ctx.reply(
+        `✅ <b>Rule Created</b>\n\n` +
+          `${session.icon} <b>${title}</b>\n${description}\n\n` +
+          `Rule #${nextRuleNumber}`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    // Clean up session
+    ruleEditSessions.delete(userId);
+  } catch (error) {
+    logger.error("Error saving rule", { error, userId });
+    await ctx.reply("❌ Error saving rule. Please try again.");
+  }
+});

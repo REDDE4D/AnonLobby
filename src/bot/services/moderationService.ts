@@ -1,0 +1,187 @@
+import { query, queryOne, queryMany } from "../../db";
+
+export interface Warning {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+export interface Ban {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+export interface Kick {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  created_at: Date;
+  is_deleted: boolean;
+}
+
+/**
+ * Issue a warning to a user
+ */
+export async function issueWarning(
+  userId: number,
+  issuedBy: number | null,
+  reason: string
+): Promise<Warning> {
+  const warning = await queryOne<Warning>(
+    `INSERT INTO warnings (user_id, issued_by_user_id, reason)
+     VALUES ($1, $2, $3)
+     RETURNING *`,
+    [userId, issuedBy, reason]
+  );
+
+  if (!warning) {
+    throw new Error("Failed to issue warning");
+  }
+
+  return warning;
+}
+
+/**
+ * Delete (mark as deleted) the last warning for a user
+ */
+export async function deleteLastWarning(userId: number): Promise<boolean> {
+  const result = await query(
+    `UPDATE warnings 
+     SET is_deleted = TRUE 
+     WHERE id = (
+       SELECT id FROM warnings 
+       WHERE user_id = $1 AND is_deleted = FALSE 
+       ORDER BY created_at DESC 
+       LIMIT 1
+     )`,
+    [userId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Issue a kick to a user
+ */
+export async function issueKick(
+  userId: number,
+  issuedBy: number | null,
+  reason: string
+): Promise<Kick> {
+  const kick = await queryOne<Kick>(
+    `INSERT INTO kicks (user_id, issued_by_user_id, reason)
+     VALUES ($1, $2, $3)
+     RETURNING *`,
+    [userId, issuedBy, reason]
+  );
+
+  if (!kick) {
+    throw new Error("Failed to issue kick");
+  }
+
+  return kick;
+}
+
+/**
+ * Delete (mark as deleted) the last kick for a user
+ */
+export async function deleteLastKick(userId: number): Promise<boolean> {
+  const result = await query(
+    `UPDATE kicks 
+     SET is_deleted = TRUE 
+     WHERE id = (
+       SELECT id FROM kicks 
+       WHERE user_id = $1 AND is_deleted = FALSE 
+       ORDER BY created_at DESC 
+       LIMIT 1
+     )`,
+    [userId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Issue a ban to a user
+ */
+export async function issueBan(
+  userId: number,
+  issuedBy: number | null,
+  reason: string
+): Promise<Ban> {
+  const ban = await queryOne<Ban>(
+    `INSERT INTO bans (user_id, issued_by_user_id, reason)
+     VALUES ($1, $2, $3)
+     RETURNING *`,
+    [userId, issuedBy, reason]
+  );
+
+  if (!ban) {
+    throw new Error("Failed to issue ban");
+  }
+
+  return ban;
+}
+
+/**
+ * Delete (mark as deleted) the last ban for a user
+ */
+export async function deleteLastBan(userId: number): Promise<boolean> {
+  const result = await query(
+    `UPDATE bans 
+     SET is_deleted = TRUE 
+     WHERE id = (
+       SELECT id FROM bans 
+       WHERE user_id = $1 AND is_deleted = FALSE 
+       ORDER BY created_at DESC 
+       LIMIT 1
+     )`,
+    [userId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Get all warnings for a user
+ */
+export async function getUserWarnings(userId: number): Promise<Warning[]> {
+  return queryMany<Warning>(
+    `SELECT * FROM warnings 
+     WHERE user_id = $1 AND is_deleted = FALSE 
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+}
+
+/**
+ * Get all kicks for a user
+ */
+export async function getUserKicks(userId: number): Promise<Kick[]> {
+  return queryMany<Kick>(
+    `SELECT * FROM kicks 
+     WHERE user_id = $1 AND is_deleted = FALSE 
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+}
+
+/**
+ * Get all bans for a user
+ */
+export async function getUserBans(userId: number): Promise<Ban[]> {
+  return queryMany<Ban>(
+    `SELECT * FROM bans 
+     WHERE user_id = $1 AND is_deleted = FALSE 
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+}
