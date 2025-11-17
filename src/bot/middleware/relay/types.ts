@@ -37,7 +37,7 @@ export const RELAY_CONFIG = {
   MEDIA_CONFIRMATION_DELETE_MS: 5000,
 
   /** Media group collection timeout in ms - wait for all messages to arrive */
-  MEDIA_GROUP_COLLECTION_TIMEOUT_MS: 2000,
+  MEDIA_GROUP_COLLECTION_TIMEOUT_MS: 50,
 } as const;
 
 /**
