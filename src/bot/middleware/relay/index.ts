@@ -45,6 +45,7 @@ import {
   sendBatchedMediaConfirmation,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
+import { RELAY_CONFIG } from "./types";
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -178,11 +179,11 @@ async function handleMediaGroup(
 
     logger.info(
       `handleMediaGroup: Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}, starting 1000ms timeout`
+        `mediaGroupId=${mediaGroupId}, starting ${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms timeout`
     );
 
     // Wait for all messages to arrive (Telegram sends them with variable delays)
-    // Using 1000ms to ensure even slow connections get all messages
+    // Using configured timeout to ensure even slow connections get all messages
     setTimeout(async () => {
       try {
         const buffer = getMediaGroupBuffer(mediaGroupId);
@@ -207,7 +208,7 @@ async function handleMediaGroup(
       } catch (error) {
         logger.error(`Error processing media group ${mediaGroupId}:`, error);
       }
-    }, 1000); // 1000ms delay - gives enough time for all messages to arrive, even on slow connections
+    }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
   } else {
     logger.debug(
       `Added to existing buffer: mediaGroupId=${mediaGroupId}, user=${user.id}, ` +
