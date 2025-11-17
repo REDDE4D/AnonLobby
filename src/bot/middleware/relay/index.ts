@@ -156,7 +156,7 @@ async function handleMediaGroup(
   );
 
   // Set timeout to process the complete group after all messages arrive
-  // Using a short timeout (50ms) to process rapidly-sent messages together
+  // Using 1.5s timeout to ensure all media items in the group are received
   const timer = setTimeout(async () => {
     const buffer = getMediaGroupBuffer(mediaGroupId);
     if (buffer) {
