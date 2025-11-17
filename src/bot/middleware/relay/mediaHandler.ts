@@ -15,6 +15,7 @@ import {
   sendAudioRateLimited,
   sendVoiceRateLimited,
   sendAnimationRateLimited,
+  sendStickerRateLimited,
   sendMediaGroupRateLimited,
 } from "../../services/rateLimitService";
 import { logger } from "../../../utils/logger";
@@ -53,6 +54,7 @@ export async function relaySingleMessageToRecipient(
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
+  replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES
 ): Promise<any> {
   const maxRetries = retries;
@@ -73,7 +75,14 @@ export async function relaySingleMessageToRecipient(
           ctx.telegram,
           recipientTelegramId,
           formattedText,
-          { parse_mode: "HTML" }
+          {
+            parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
+          }
         );
       } else if (messageType === "photo") {
         const caption = formatMediaCaption(
@@ -89,6 +98,11 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
         );
       } else if (messageType === "video") {
@@ -105,6 +119,11 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
         );
       } else if (messageType === "document") {
@@ -121,6 +140,11 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
         );
       } else if (messageType === "audio") {
@@ -137,6 +161,11 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
         );
       } else if (messageType === "voice") {
@@ -153,6 +182,11 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
         );
       } else if (messageType === "animation") {
@@ -169,7 +203,36 @@ export async function relaySingleMessageToRecipient(
           {
             caption,
             parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
           }
+        );
+      } else if (messageType === "sticker") {
+        // Stickers don't support captions, so send alias as a text message first
+        const aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
+        await sendMessageRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          aliasText,
+          {
+            parse_mode: "HTML",
+            reply_parameters: replyToMessageId
+              ? {
+                  message_id: replyToMessageId,
+                }
+              : undefined,
+          }
+        );
+
+        // Then send the sticker
+        result = await sendStickerRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.sticker.file_id,
+          {}
         );
       }
 
@@ -318,6 +381,25 @@ export async function relaySingleMediaGroupMessage(
             parse_mode: "HTML",
           }
         );
+      } else if (messageType === "sticker") {
+        // Stickers don't support captions, so send alias as a text message first
+        const aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
+        await sendMessageRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          aliasText,
+          {
+            parse_mode: "HTML",
+          }
+        );
+
+        // Then send the sticker with album info
+        result = await sendStickerRateLimited(
+          ctx.telegram,
+          recipientTelegramId,
+          msg.sticker.file_id,
+          {}
+        );
       }
 
       // Success - log if retry was needed
@@ -377,7 +459,8 @@ export async function relaySenderSingleMessage(
   messageType: string,
   rankEmoji: string,
   alias: string,
-  replyToAlias?: string
+  replyToAlias?: string,
+  replyToMessageId?: number
 ): Promise<any> {
   return relaySingleMessageToRecipient(
     ctx,
@@ -386,7 +469,8 @@ export async function relaySenderSingleMessage(
     messageType,
     rankEmoji,
     alias,
-    replyToAlias
+    replyToAlias,
+    replyToMessageId
   );
 }
 
@@ -466,6 +550,7 @@ export async function relayMediaGroupToRecipient(
   alias: string,
   albumNumber: number,
   replyToAlias?: string,
+  replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES
 ): Promise<any[]> {
   const maxRetries = retries;
@@ -554,7 +639,9 @@ export async function relayMediaGroupToRecipient(
 
       logger.info(
         `[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
-          `count=${media.length}, album=${albumNumber}, attempt=${attempt + 1}, ` +
+          `count=${media.length}, album=${albumNumber}, attempt=${
+            attempt + 1
+          }, ` +
           `mediaTypes=[${media.map((m: any) => m.type).join(", ")}]`
       );
 
@@ -562,7 +649,14 @@ export async function relayMediaGroupToRecipient(
       const result = await sendMediaGroupRateLimited(
         ctx.telegram,
         recipientTelegramId,
-        media as any
+        media as any,
+        {
+          reply_parameters: replyToMessageId
+            ? {
+                message_id: replyToMessageId,
+              }
+            : undefined,
+        }
       );
 
       // Success - log if retry was needed
@@ -572,7 +666,9 @@ export async function relayMediaGroupToRecipient(
             `recipientId=${recipientTelegramId}, ` +
             `messageType=${messageType}, albumNumber=${albumNumber}, ` +
             `sentCount=${messages.length}, resultCount=${result.length}, ` +
-            `attempt=${attempt + 1}, resultMessageIds=[${result.map((r: any) => r.message_id).join(", ")}]`
+            `attempt=${attempt + 1}, resultMessageIds=[${result
+              .map((r: any) => r.message_id)
+              .join(", ")}]`
         );
         return result;
       }

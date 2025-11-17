@@ -1,7 +1,13 @@
 import { Context, Middleware } from "telegraf";
-import { getUserByTelegramId, createUser, User, updateTelegramInfo } from "../services/userService";
+import {
+  getUserByTelegramId,
+  createUser,
+  User,
+  updateTelegramInfo,
+} from "../services/userService";
 import { updateLastActive } from "../services/userService";
 import { logger } from "../../utils/logger";
+import { safeSendMessage } from "../../utils/telegram";
 
 /**
  * Extended context with user data
@@ -68,7 +74,8 @@ export const checkBannedMiddleware: Middleware<BotContext> = async (
   }
 
   if (ctx.dbUser.is_banned) {
-    await ctx.reply(
+    await safeSendMessage(
+      ctx,
       `❌ You have been banned from the lobby.\n\n` +
         `Reason: ${ctx.dbUser.ban_reason || "No reason provided"}`
     );
@@ -96,7 +103,8 @@ export const requireAliasMiddleware: Middleware<BotContext> = async (
 
   if (!ctx.dbUser?.alias) {
     // User needs to set alias first
-    await ctx.reply(
+    await safeSendMessage(
+      ctx,
       "⚠️ You need to set an alias first.\n" +
         "Please send /start to begin the onboarding process."
     );
@@ -114,12 +122,13 @@ export const requireModMiddleware: Middleware<BotContext> = async (
   next
 ) => {
   if (!ctx.dbUser) {
-    await ctx.reply("❌ Access denied.");
+    await safeSendMessage(ctx, "❌ Access denied.");
     return;
   }
 
   if (ctx.dbUser.role !== "mod" && ctx.dbUser.role !== "admin") {
-    await ctx.reply(
+    await safeSendMessage(
+      ctx,
       "❌ This command is only available to moderators and admins."
     );
     return;
@@ -136,12 +145,12 @@ export const requireAdminMiddleware: Middleware<BotContext> = async (
   next
 ) => {
   if (!ctx.dbUser) {
-    await ctx.reply("❌ Access denied.");
+    await safeSendMessage(ctx, "❌ Access denied.");
     return;
   }
 
   if (ctx.dbUser.role !== "admin") {
-    await ctx.reply("❌ This command is only available to admins.");
+    await safeSendMessage(ctx, "❌ This command is only available to admins.");
     return;
   }
 
@@ -161,7 +170,10 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
     const chatId = ctx.chat?.id.toString();
     const { config } = await import("../../utils/config");
 
-    if (chatId === config.adminGroupChatId || chatId === config.modGroupChatId) {
+    if (
+      chatId === config.adminGroupChatId ||
+      chatId === config.modGroupChatId
+    ) {
       logger.debug(`Allowing callback query from admin/mod group: ${chatId}`);
       return next();
     }

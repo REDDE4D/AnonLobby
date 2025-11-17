@@ -38,7 +38,9 @@ commandsHandler.command("start", async (ctx) => {
     // User already has an alias
     const rankEmoji = getRankEmoji(user.reputation);
     await ctx.reply(
-      `Welcome back to <b>${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(user.alias)}!\n\n` +
+      `Welcome back to <b>${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(
+        user.alias
+      )}!\n\n` +
         `Send any message to chat with the lobby, or use /help for more info.`,
       { parse_mode: "HTML" }
     );
@@ -86,6 +88,7 @@ commandsHandler.command("help", async (ctx) => {
     `  /block &lt;alias&gt; - Block/unblock user\n` +
     `  /flag - Flag inappropriate content\n` +
     `  /rules - View lobby rules\n` +
+    `  /welcome - View welcome message\n` +
     `  /version - Show bot version\n\n` +
     `<b>📊 Quotas</b>\n` +
     `  • Initial: ${config.initialMediaRequirement} media in ${config.initialMediaWindowMinutes} minutes\n` +
@@ -154,7 +157,11 @@ commandsHandler.command("alias", async (ctx) => {
       await ctx.reply(
         `⏳ <b>Alias Change Cooldown</b>\n\n` +
           `${cooldownCheck.reason}\n\n` +
-          `Last changed: ${user.alias_changed_at ? new Date(user.alias_changed_at).toLocaleDateString() : 'Unknown'}\n` +
+          `Last changed: ${
+            user.alias_changed_at
+              ? new Date(user.alias_changed_at).toLocaleDateString()
+              : "Unknown"
+          }\n` +
           `Current alias: ${escapeHtml(user.alias)}`,
         { parse_mode: "HTML" }
       );
@@ -262,6 +269,20 @@ commandsHandler.command("rules", async (ctx) => {
 });
 
 /**
+ * /welcome command
+ */
+commandsHandler.command("welcome", async (ctx) => {
+  const { getActiveWelcomeMessage, formatWelcomeMessage } = await import(
+    "../services/welcomeService"
+  );
+
+  const welcomeMessage = await getActiveWelcomeMessage();
+  const message = formatWelcomeMessage(welcomeMessage);
+
+  await ctx.reply(message, { parse_mode: "HTML" });
+});
+
+/**
  * /flag command - flag inappropriate content
  */
 commandsHandler.command("flag", async (ctx) => {
@@ -293,9 +314,7 @@ commandsHandler.command("flag", async (ctx) => {
   const dbMessageId = messageMapping.get(mappingKey);
 
   if (!dbMessageId) {
-    await ctx.reply(
-      "❌ Cannot flag this message (too old or not from lobby)."
-    );
+    await ctx.reply("❌ Cannot flag this message (too old or not from lobby).");
     return;
   }
 
@@ -304,10 +323,9 @@ commandsHandler.command("flag", async (ctx) => {
   const reason = messageText.replace("/flag", "").trim() || undefined;
 
   try {
-    const {
-      createFlag,
-      hasUserFlaggedMessage,
-    } = await import("../services/flagService");
+    const { createFlag, hasUserFlaggedMessage } = await import(
+      "../services/flagService"
+    );
 
     // Check if user already flagged this message
     const alreadyFlagged = await hasUserFlaggedMessage(user.id, dbMessageId);
@@ -328,7 +346,9 @@ commandsHandler.command("flag", async (ctx) => {
       { parse_mode: "HTML" }
     );
 
-    logger.info(`User ${user.id} (${user.alias}) flagged message ${dbMessageId}`);
+    logger.info(
+      `User ${user.id} (${user.alias}) flagged message ${dbMessageId}`
+    );
   } catch (error) {
     logger.error("Error flagging message", { error, userId: user.id });
     await ctx.reply("❌ An error occurred while flagging. Please try again.");
@@ -357,7 +377,9 @@ async function sendFlagNotification(
 
     const sender = await getUserById(message.sender_user_id);
     if (!sender) {
-      logger.warn(`Sender ${message.sender_user_id} not found for flag ${flag.id}`);
+      logger.warn(
+        `Sender ${message.sender_user_id} not found for flag ${flag.id}`
+      );
       return;
     }
 
@@ -384,10 +406,21 @@ async function sendFlagNotification(
         Markup.button.callback("✅ Dismiss", `dismiss_flag:${flag.id}`),
       ],
       [
-        Markup.button.callback("⚠️ Warn (Auto)", `warn_from_flag:${sender.alias}:${flag.id}`),
-        Markup.button.callback("⚠️ Warn (Custom)", `warn_custom_flag:${sender.alias}:${flag.id}`),
+        Markup.button.callback(
+          "⚠️ Warn (Auto)",
+          `warn_from_flag:${sender.alias}:${flag.id}`
+        ),
+        Markup.button.callback(
+          "⚠️ Warn (Custom)",
+          `warn_custom_flag:${sender.alias}:${flag.id}`
+        ),
       ],
-      [Markup.button.callback("🚫 Ban User", `ban_from_flag:${sender.alias}:${flag.id}`)],
+      [
+        Markup.button.callback(
+          "🚫 Ban User",
+          `ban_from_flag:${sender.alias}:${flag.id}`
+        ),
+      ],
     ]);
 
     const sendOptions: any = {
@@ -422,7 +455,10 @@ async function sendFlagNotification(
 
       logger.info(`Forwarded flagged message ${message.id} to admin group`);
     } catch (error) {
-      logger.warn(`Could not forward flagged message ${message.id} to admin group`, { error });
+      logger.warn(
+        `Could not forward flagged message ${message.id} to admin group`,
+        { error }
+      );
       // Non-critical - notification was already sent
     }
 
@@ -528,16 +564,16 @@ commandsHandler.command("version", async (ctx) => {
 
     await ctx.reply(
       `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
-      `<b>Version:</b> ${version}\n` +
-      `<b>Package:</b> ${name}\n\n` +
-      `<i>Running smoothly! 🚀</i>`,
+        `<b>Version:</b> ${version}\n` +
+        `<b>Package:</b> ${name}\n\n` +
+        `<i>Running smoothly! 🚀</i>`,
       { parse_mode: "HTML" }
     );
   } catch (error) {
     logger.error("Error reading package.json", { error });
     await ctx.reply(
       `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
-      `<i>Version information unavailable</i>`,
+        `<i>Version information unavailable</i>`,
       { parse_mode: "HTML" }
     );
   }

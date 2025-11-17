@@ -18,16 +18,13 @@ export function formatTextMessage(
   rankEmoji: string,
   alias: string,
   text: string,
-  replyToAlias?: string
+  _replyToAlias?: string
 ): string {
   const escapedAlias = escapeHtml(alias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
-  if (replyToAlias) {
-    const escapedReplyAlias = escapeHtml(replyToAlias);
-    return `${header}\n↪ <i>in reply to ${escapedReplyAlias}</i>\n\n${text}`;
-  }
-
+  // Note: _replyToAlias parameter kept for backwards compatibility but not used
+  // Native Telegram replies are now used via reply_parameters instead
   return `${header}\n\n${text}`;
 }
 /**
@@ -37,17 +34,14 @@ export function formatMediaCaption(
   rankEmoji: string,
   alias: string,
   originalCaption?: string,
-  replyToAlias?: string
+  _replyToAlias?: string
 ): string {
   const escapedAlias = escapeHtml(alias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
+  // Note: _replyToAlias parameter kept for backwards compatibility but not used
+  // Native Telegram replies are now used via reply_parameters instead
   let caption = header;
-
-  if (replyToAlias) {
-    const escapedReplyAlias = escapeHtml(replyToAlias);
-    caption += `\n↪ <i>in reply to ${escapedReplyAlias}</i>`;
-  }
 
   if (originalCaption) {
     caption += `\n\n${originalCaption}`;
@@ -82,7 +76,10 @@ export function createUserInfoKeyboard(
   // Add back button if requested
   if (showBackButton) {
     buttons.push([
-      Markup.button.callback("⬅️ Back to Members", `back_to_members:${currentTab}:${backPage || 0}`),
+      Markup.button.callback(
+        "⬅️ Back to Members",
+        `back_to_members:${currentTab}:${backPage || 0}`
+      ),
     ]);
   }
 
@@ -123,7 +120,9 @@ export function createMemberListKeyboard(
   }
   navButtons.push(Markup.button.callback(`${page + 1}/${totalPages}`, "noop"));
   if (page < totalPages - 1) {
-    navButtons.push(Markup.button.callback("Next ▶️", `members:${currentTab}:${page + 1}`));
+    navButtons.push(
+      Markup.button.callback("Next ▶️", `members:${currentTab}:${page + 1}`)
+    );
   }
 
   if (navButtons.length > 1) {
@@ -201,4 +200,45 @@ export function createApprovalKeyboard(userId: number, approvalId: string) {
       ),
     ],
   ]);
+}
+
+/**
+ * Check if an error is a "bot was blocked by user" error
+ */
+export function isBlockedByUserError(error: any): boolean {
+  if (!error) return false;
+  const errorMessage = error.message || error.description || String(error);
+  return (
+    errorMessage.includes("bot was blocked by the user") ||
+    errorMessage.includes("bot can't initiate conversation with a user") ||
+    errorMessage.includes("user is deactivated") ||
+    (error.response?.error_code === 403 && errorMessage.includes("Forbidden"))
+  );
+}
+
+/**
+ * Safely send a message to a user, handling the case where they blocked the bot
+ * Returns true if message was sent successfully, false if user blocked the bot
+ */
+export async function safeSendMessage(
+  ctx: any,
+  message: string,
+  options?: any
+): Promise<boolean> {
+  try {
+    await ctx.reply(message, options);
+    return true;
+  } catch (error: any) {
+    if (isBlockedByUserError(error)) {
+      const { logger } = await import("./logger");
+      logger.info("User has blocked the bot", {
+        userId: ctx.from?.id,
+        username: ctx.from?.username,
+        chatId: ctx.chat?.id,
+      });
+      return false;
+    }
+    // Re-throw other errors
+    throw error;
+  }
 }

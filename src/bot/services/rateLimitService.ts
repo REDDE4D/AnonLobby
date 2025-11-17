@@ -87,7 +87,9 @@ async function processQueue() {
         const timeSinceLastSend = Date.now() - lastSend;
         if (timeSinceLastSend < PER_CHAT_MIN_DELAY_MS) {
           const waitTime = PER_CHAT_MIN_DELAY_MS - timeSinceLastSend;
-          logger.debug(`Rate limit: Waiting ${waitTime}ms for chat ${message.chatId}`);
+          logger.debug(
+            `Rate limit: Waiting ${waitTime}ms for chat ${message.chatId}`
+          );
           await sleep(waitTime);
         }
       }
@@ -103,16 +105,22 @@ async function processQueue() {
       lastSendTimePerChat.set(message.chatId, Date.now());
 
       message.resolve(result);
-
     } catch (error: any) {
       // Check if it's a rate limit error (429)
       if (error?.response?.error_code === 429) {
-        const retryAfter = error.response.parameters?.retry_after || getRetryDelay(message.retries) / 1000;
+        const retryAfter =
+          error.response.parameters?.retry_after ||
+          getRetryDelay(message.retries) / 1000;
 
-        logger.warn(`Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${message.retries + 1}/${MAX_RETRIES})`, {
-          chatId: message.chatId,
-          retries: message.retries,
-        });
+        logger.warn(
+          `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
+            message.retries + 1
+          }/${MAX_RETRIES})`,
+          {
+            chatId: message.chatId,
+            retries: message.retries,
+          }
+        );
 
         if (message.retries < MAX_RETRIES) {
           // Re-queue with incremented retry count
@@ -126,8 +134,13 @@ async function processQueue() {
             retries: message.retries + 1,
           });
         } else {
-          logger.error(`Max retries exceeded for message to chat ${message.chatId}`, { error });
-          message.reject(new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`));
+          logger.error(
+            `Max retries exceeded for message to chat ${message.chatId}`,
+            { error }
+          );
+          message.reject(
+            new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)
+          );
         }
       }
       // Check for "blocked by user" error
@@ -222,7 +235,9 @@ export async function sendDocumentRateLimited(
   document: any,
   extra?: any
 ): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendDocument(chatId, document, extra));
+  return queueMessage(chatId, () =>
+    telegram.sendDocument(chatId, document, extra)
+  );
 }
 
 /**
@@ -258,7 +273,23 @@ export async function sendAnimationRateLimited(
   animation: any,
   extra?: any
 ): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendAnimation(chatId, animation, extra));
+  return queueMessage(chatId, () =>
+    telegram.sendAnimation(chatId, animation, extra)
+  );
+}
+
+/**
+ * Wrapper for sendSticker with rate limiting
+ */
+export async function sendStickerRateLimited(
+  telegram: Telegram,
+  chatId: number,
+  sticker: any,
+  extra?: any
+): Promise<any> {
+  return queueMessage(chatId, () =>
+    telegram.sendSticker(chatId, sticker, extra)
+  );
 }
 
 /**
@@ -270,7 +301,9 @@ export async function sendMediaGroupRateLimited(
   media: any[],
   extra?: any
 ): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendMediaGroup(chatId, media, extra));
+  return queueMessage(chatId, () =>
+    telegram.sendMediaGroup(chatId, media, extra)
+  );
 }
 
 /**
@@ -369,11 +402,14 @@ export function checkUserRateLimit(userId: number): {
 
     const retryAfterMs = USER_RATE_LIMIT_WINDOW_MS - windowElapsed;
 
-    logger.warn(`User ${userId} rate limited (${newCount}/${USER_MAX_MESSAGES_PER_WINDOW} messages, violation #${newViolations})`, {
-      userId,
-      messageCount: newCount,
-      violations: newViolations,
-    });
+    logger.warn(
+      `User ${userId} rate limited (${newCount}/${USER_MAX_MESSAGES_PER_WINDOW} messages, violation #${newViolations})`,
+      {
+        userId,
+        messageCount: newCount,
+        violations: newViolations,
+      }
+    );
 
     if (newViolations >= USER_MAX_VIOLATIONS) {
       return {
@@ -385,7 +421,9 @@ export function checkUserRateLimit(userId: number): {
 
     return {
       allowed: false,
-      reason: `You are sending messages too quickly. Please wait ${Math.ceil(retryAfterMs / 1000)} seconds before sending another message.`,
+      reason: `You are sending messages too quickly. Please wait ${Math.ceil(
+        retryAfterMs / 1000
+      )} seconds before sending another message.`,
       retryAfterMs,
     };
   }
@@ -410,6 +448,8 @@ export function resetUserRateLimit(userId: number): void {
 /**
  * Get user rate limit statistics
  */
-export function getUserRateLimitStats(userId: number): UserRateLimitData | null {
+export function getUserRateLimitStats(
+  userId: number
+): UserRateLimitData | null {
   return userRateLimits.get(userId) || null;
 }

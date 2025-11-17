@@ -60,7 +60,8 @@ async function storeRelayedMessage(
 
       // Exponential backoff: 100ms, 200ms, 400ms
       if (attempt < maxRetries - 1) {
-        const backoffMs = Math.pow(2, attempt) * RELAY_CONFIG.DB_BACKOFF_BASE_MS;
+        const backoffMs =
+          Math.pow(2, attempt) * RELAY_CONFIG.DB_BACKOFF_BASE_MS;
         logger.warn("Failed to store relayed message, retrying", {
           messageId,
           recipientUserId,
@@ -70,7 +71,7 @@ async function storeRelayedMessage(
           backoffMs,
           error,
         });
-        await new Promise(resolve => setTimeout(resolve, backoffMs));
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
   }
@@ -131,4 +132,35 @@ export function getOriginalMessageId(
 ): number | undefined {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
   return messageMapping.get(key);
+}
+
+/**
+ * Get the relayed Telegram message ID that a specific recipient received
+ * for a given original message
+ */
+export async function getRelayedMessageId(
+  originalMessageDbId: number,
+  recipientUserId: number
+): Promise<number | null> {
+  try {
+    const result = await query(
+      `SELECT telegram_message_id FROM relayed_messages
+       WHERE message_id = $1 AND recipient_user_id = $2
+       LIMIT 1`,
+      [originalMessageDbId, recipientUserId]
+    );
+
+    if (result.rows.length > 0) {
+      return result.rows[0].telegram_message_id;
+    }
+
+    return null;
+  } catch (error) {
+    logger.error("Failed to get relayed message ID", {
+      originalMessageDbId,
+      recipientUserId,
+      error,
+    });
+    return null;
+  }
 }
