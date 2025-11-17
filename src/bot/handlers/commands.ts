@@ -6,6 +6,7 @@ import {
   isAliasTaken,
   getUserByAlias,
   canChangeAlias,
+  findSimilarAliases,
 } from "../services/userService";
 import { getUserStats, formatStats } from "../services/statsService";
 import { getRankEmoji } from "../services/rankService";
@@ -198,7 +199,17 @@ commandsHandler.command("block", async (ctx) => {
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    await ctx.reply(`❌ User with alias "${targetAlias}" not found.`);
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
     return;
   }
 

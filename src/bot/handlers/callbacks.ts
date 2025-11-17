@@ -8,6 +8,7 @@ import {
   getActiveMembersForList,
   getInactiveMembersForList,
   getBannedMembers,
+  findSimilarAliases,
 } from "../services/userService";
 import {
   issueWarning,
@@ -2092,7 +2093,17 @@ callbacksHandler.on("text", async (ctx, next) => {
     // Process the warning
     const targetUser = await getUserByAlias(session.alias);
     if (!targetUser) {
-      await ctx.reply(`❌ User "${session.alias}" not found.`);
+      const suggestions = await findSimilarAliases(session.alias);
+      let message = `❌ User "${escapeHtml(session.alias)}" not found.`;
+
+      if (suggestions.length > 0) {
+        message += `\n\n<b>Did you mean:</b>\n`;
+        suggestions.forEach((alias) => {
+          message += `• ${escapeHtml(alias)}\n`;
+        });
+      }
+
+      await ctx.reply(message, { parse_mode: "HTML" });
       flagWarningSessionsMap.delete(userId);
       return;
     }
