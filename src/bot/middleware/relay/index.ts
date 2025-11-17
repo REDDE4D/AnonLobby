@@ -150,10 +150,21 @@ async function handleMediaGroup(
     messageType
   );
 
+  logger.debug(
+    `handleMediaGroup: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+      `isFirstMessage=${isFirstMessage}, messageType=${messageType}`
+  );
+
   // Set timeout to process the complete group after all messages arrive
-  // Telegram usually sends media group messages rapidly, but we wait 2 seconds
-  // to account for network latency and ensure all messages are collected
+  // Using a short timeout (50ms) to process rapidly-sent messages together
   const timer = setTimeout(async () => {
+    const buffer = getMediaGroupBuffer(mediaGroupId);
+    if (buffer) {
+      logger.info(
+        `Processing media group: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+          `bufferedMessages=${buffer.messages.length}`
+      );
+    }
     await processCompleteMediaGroup(ctx, mediaGroupId, user.id);
   }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
 
@@ -166,7 +177,7 @@ async function handleMediaGroup(
 
     logger.debug(
       `handleMediaGroup: Starting buffer for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}`
+        `mediaGroupId=${mediaGroupId}, timeout=${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms`
     );
   }
 }
@@ -181,9 +192,12 @@ async function processCompleteMediaGroup(
 ) {
   const buffer = getMediaGroupBuffer(mediaGroupId);
   if (!buffer) {
-    logger.warn(`No buffer found for media group ${mediaGroupId}`);
+    logger.warn(`No buffer found for media group ${mediaGroupId} (already processed or cleared)`);
     return;
   }
+
+  // Immediately remove from buffer to prevent duplicate processing
+  clearMediaGroupBuffer(mediaGroupId);
 
   const messages = buffer.messages;
   const messageType = buffer.messageType;
@@ -281,7 +295,7 @@ async function processCompleteMediaGroup(
           { parse_mode: "HTML" }
         );
       }
-      clearMediaGroupBuffer(mediaGroupId);
+      // Buffer already cleared at start of function
       return;
     }
 
@@ -289,7 +303,7 @@ async function processCompleteMediaGroup(
     const permissionError = await checkUserMessagePermission(user.id);
     if (permissionError) {
       await ctx.reply(permissionError, { parse_mode: "HTML" });
-      clearMediaGroupBuffer(mediaGroupId);
+      // Buffer already cleared at start of function
       return;
     }
 
@@ -392,9 +406,6 @@ async function processCompleteMediaGroup(
     await sendBatchedMediaConfirmation(ctx, messages.length);
   } catch (error) {
     logError(error as Error, { userId: user.id, mediaGroupId });
-  } finally {
-    // Clean up buffer
-    clearMediaGroupBuffer(mediaGroupId);
   }
 }
 

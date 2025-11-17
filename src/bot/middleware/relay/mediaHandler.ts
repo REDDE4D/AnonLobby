@@ -533,6 +533,13 @@ export async function relayMediaGroupToRecipient(
               caption,
               parse_mode: "HTML" as const,
             };
+          } else if ("animation" in msg && msg.animation) {
+            return {
+              type: "animation",
+              media: msg.animation.file_id,
+              caption,
+              parse_mode: "HTML" as const,
+            };
           }
 
           // Fallback - should not happen
