@@ -467,29 +467,44 @@ commandsHandler.on("text", async (ctx, next) => {
 
   // Set alias
   try {
+    // Check if user already had an alias (changing vs first-time setting)
+    const isChangingAlias = user.alias !== null;
+
     await setUserAlias(user.id, text);
     aliasInputMode.delete(user.telegram_id);
 
     const rankEmoji = getRankEmoji(user.reputation);
 
-    await ctx.reply(
-      `✅ <b>Alias Set!</b>\n\n` +
-        `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
-        `<b>Next Steps:</b>\n` +
-        `📸 Send ${config.initialMediaRequirement} media items within the next ${config.initialMediaWindowMinutes} minutes to fully join the lobby.\n\n` +
-        `Media can be:\n` +
-        `• Photos 🖼️\n` +
-        `• Videos 🎥\n` +
-        `• Documents 📄\n` +
-        `• Audio 🎵\n` +
-        `• Voice messages 🎤\n` +
-        `• Animations 🎞️\n\n` +
-        `After that, you'll need to send ${config.weeklyMediaRequirement} media per week to stay active.\n\n` +
-        `Type /help for more information!`,
-      { parse_mode: "HTML" }
-    );
-
-    logger.info(`User ${user.telegram_id} set alias: ${text}`);
+    // Different messages for first-time vs changing alias
+    if (isChangingAlias) {
+      // User is changing their existing alias
+      await ctx.reply(
+        `✅ <b>Alias Changed!</b>\n\n` +
+          `Your new alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
+          `Your alias has been successfully updated. Everyone in the lobby will now see your new alias.`,
+        { parse_mode: "HTML" }
+      );
+      logger.info(`User ${user.telegram_id} changed alias to: ${text}`);
+    } else {
+      // User is setting alias for the first time
+      await ctx.reply(
+        `✅ <b>Alias Set!</b>\n\n` +
+          `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
+          `<b>Next Steps:</b>\n` +
+          `📸 Send ${config.initialMediaRequirement} media items within the next ${config.initialMediaWindowMinutes} minutes to fully join the lobby.\n\n` +
+          `Media can be:\n` +
+          `• Photos 🖼️\n` +
+          `• Videos 🎥\n` +
+          `• Documents 📄\n` +
+          `• Audio 🎵\n` +
+          `• Voice messages 🎤\n` +
+          `• Animations 🎞️\n\n` +
+          `After that, you'll need to send ${config.weeklyMediaRequirement} media per week to stay active.\n\n` +
+          `Type /help for more information!`,
+        { parse_mode: "HTML" }
+      );
+      logger.info(`User ${user.telegram_id} set alias: ${text}`);
+    }
   } catch (error) {
     logger.error("Error setting alias", { error, userId: user.id });
     await ctx.reply("❌ An error occurred. Please try again.");

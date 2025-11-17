@@ -96,6 +96,14 @@ export async function setUserAlias(
   userId: number,
   alias: string
 ): Promise<User> {
+  // First, get the current user to check if they already have an alias
+  const currentUser = await getUserById(userId);
+  if (!currentUser) {
+    throw new Error("User not found");
+  }
+
+  const isChangingAlias = currentUser.alias !== null;
+
   // Check if alias_changed_at column exists (migration 004)
   // This ensures backwards compatibility
   const columnCheck = await query(
@@ -107,7 +115,10 @@ export async function setUserAlias(
 
   const hasAliasChangedAt = columnCheck.rows.length > 0;
 
-  const updateQuery = hasAliasChangedAt
+  // Only set alias_changed_at if:
+  // 1. The column exists (migration 004 ran)
+  // 2. User is changing their alias (not setting it for the first time)
+  const updateQuery = hasAliasChangedAt && isChangingAlias
     ? `UPDATE users
        SET alias = $1,
            joined_at = COALESCE(joined_at, NOW()),
