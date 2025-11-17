@@ -28,7 +28,11 @@ import {
   escapeHtml,
 } from "../../utils/telegram";
 import { logModAction, logger } from "../../utils/logger";
-import { auditModAction, auditAdminAction, logCriticalError } from "../../utils/auditLog";
+import {
+  auditModAction,
+  auditAdminAction,
+  logCriticalError,
+} from "../../utils/auditLog";
 import { config } from "../../utils/config";
 import { sendMessageRateLimited } from "../services/rateLimitService";
 
@@ -45,9 +49,11 @@ function isMod(ctx: BotContext): boolean {
  * Helper function to extract alias and remaining args from command
  * Tries to match the longest possible alias from the database
  */
-async function extractAliasAndArgs(
-  parts: string[]
-): Promise<{ alias: string | null; remainingArgs: string[]; searchedAlias?: string }> {
+async function extractAliasAndArgs(parts: string[]): Promise<{
+  alias: string | null;
+  remainingArgs: string[];
+  searchedAlias?: string;
+}> {
   // Try matching from longest to shortest (greedy matching)
   for (let i = parts.length; i >= 1; i--) {
     const potentialAlias = parts.slice(0, i).join(" ");
@@ -146,12 +152,16 @@ moderationHandler.command("warn", async (ctx) => {
     return;
   }
 
-  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
-    parts.slice(1)
-  );
+  const {
+    alias: targetAlias,
+    remainingArgs,
+    searchedAlias,
+  } = await extractAliasAndArgs(parts.slice(1));
 
   if (!targetAlias) {
-    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    const suggestions = searchedAlias
+      ? await findSimilarAliases(searchedAlias)
+      : [];
     let message = `❌ User not found. Make sure the alias is correct.`;
 
     if (suggestions.length > 0) {
@@ -209,15 +219,12 @@ moderationHandler.command("warn", async (ctx) => {
     await auditModAction(user.alias!, targetAlias, "Warning Issued", reason);
   } catch (error) {
     logger.error("Error issuing warning", { error });
-    await logCriticalError(
-      `Failed to issue warning to ${targetAlias}`,
-      {
-        moderator: user.alias,
-        targetAlias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to issue warning to ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred.");
   }
 });
@@ -245,12 +252,16 @@ moderationHandler.command("kick", async (ctx) => {
     return;
   }
 
-  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
-    parts.slice(1)
-  );
+  const {
+    alias: targetAlias,
+    remainingArgs,
+    searchedAlias,
+  } = await extractAliasAndArgs(parts.slice(1));
 
   if (!targetAlias) {
-    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    const suggestions = searchedAlias
+      ? await findSimilarAliases(searchedAlias)
+      : [];
     let message = `❌ User not found. Make sure the alias is correct.`;
 
     if (suggestions.length > 0) {
@@ -308,15 +319,12 @@ moderationHandler.command("kick", async (ctx) => {
     await auditModAction(user.alias!, targetAlias, "User Kicked", reason);
   } catch (error) {
     logger.error("Error kicking user", { error });
-    await logCriticalError(
-      `Failed to kick user ${targetAlias}`,
-      {
-        moderator: user.alias,
-        targetAlias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to kick user ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred.");
   }
 });
@@ -344,12 +352,16 @@ moderationHandler.command("ban", async (ctx) => {
     return;
   }
 
-  const { alias: targetAlias, remainingArgs, searchedAlias } = await extractAliasAndArgs(
-    parts.slice(1)
-  );
+  const {
+    alias: targetAlias,
+    remainingArgs,
+    searchedAlias,
+  } = await extractAliasAndArgs(parts.slice(1));
 
   if (!targetAlias) {
-    const suggestions = searchedAlias ? await findSimilarAliases(searchedAlias) : [];
+    const suggestions = searchedAlias
+      ? await findSimilarAliases(searchedAlias)
+      : [];
     let message = `❌ User not found. Make sure the alias is correct.`;
 
     if (suggestions.length > 0) {
@@ -408,15 +420,12 @@ moderationHandler.command("ban", async (ctx) => {
     await auditModAction(user.alias!, targetAlias, "User Banned", reason);
   } catch (error) {
     logger.error("Error banning user", { error });
-    await logCriticalError(
-      `Failed to ban user ${targetAlias}`,
-      {
-        moderator: user.alias,
-        targetAlias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to ban user ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred.");
   }
 });
@@ -476,14 +485,11 @@ moderationHandler.command("unban", async (ctx) => {
     );
   } catch (error) {
     logger.error("Error unbanning user", { error });
-    await logCriticalError(
-      `Failed to unban user ${targetAlias}`,
-      {
-        moderator: user.alias,
-        targetAlias,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to unban user ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred.");
   }
 });
@@ -674,7 +680,11 @@ moderationHandler.command("delban", async (ctx) => {
 /**
  * Helper function to get member counts for all tabs
  */
-async function getMemberCounts(): Promise<{ active: number; inactive: number; banned: number }> {
+async function getMemberCounts(): Promise<{
+  active: number;
+  inactive: number;
+  banned: number;
+}> {
   const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
     getActiveMembersForList(),
     getInactiveMembersForList(),
@@ -736,18 +746,29 @@ moderationHandler.command("members", async (ctx) => {
   }
 
   const { Markup } = await import("telegraf");
-  const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+  const keyboard = createMemberListKeyboard(
+    users,
+    page,
+    totalPages,
+    currentTab
+  );
 
   // Create tab buttons
   const tabButtons = await createTabButtons(currentTab);
 
   // Create letter range buttons (all in one row since we have at most 5)
   const letterGroups = getLetterGroups(users);
-  const letterButtons = letterGroups.length > 0 ? [
-    letterGroups.map(lg =>
-      Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
-    )
-  ] : [];
+  const letterButtons =
+    letterGroups.length > 0
+      ? [
+          letterGroups.map((lg) =>
+            Markup.button.callback(
+              lg.label,
+              `jump_to_letter:${currentTab}:${lg.page}`
+            )
+          ),
+        ]
+      : [];
 
   // Tab label for header
   const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
@@ -800,7 +821,9 @@ async function createTabButtons(currentTab: "active" | "inactive" | "banned") {
 /**
  * Helper function to get letter range groups for quick navigation
  */
-function getLetterGroups(users: Array<{ alias: string }>): Array<{ label: string; page: number }> {
+function getLetterGroups(
+  users: Array<{ alias: string }>
+): Array<{ label: string; page: number }> {
   // Define letter ranges
   const ranges = [
     { label: "A-E", start: "A", end: "E" },
@@ -812,7 +835,7 @@ function getLetterGroups(users: Array<{ alias: string }>): Array<{ label: string
 
   const rangeGroups: Array<{ label: string; page: number }> = [];
 
-  ranges.forEach(range => {
+  ranges.forEach((range) => {
     // Find the first user whose alias starts with a letter in this range
     for (let i = 0; i < users.length; i++) {
       const firstLetter = users[i].alias[0].toUpperCase();
@@ -1031,14 +1054,11 @@ moderationHandler.command("whitelist", async (ctx) => {
     logger.info(`User ${targetAlias} whitelisted by ${user.alias}`);
   } catch (error) {
     logger.error("Error whitelisting user", { error });
-    await logCriticalError(
-      `Failed to whitelist user ${targetAlias}`,
-      {
-        admin: user.alias,
-        targetAlias,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to whitelist user ${targetAlias}`, {
+      admin: user.alias,
+      targetAlias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred.");
   }
 });
@@ -1257,11 +1277,11 @@ moderationHandler.command("delete", async (ctx) => {
   }
 
   try {
-    const {
-      deleteMessage,
-      getMessageById,
-    } = await import("../services/mediaService");
+    const { deleteMessage, getMessageById } = await import(
+      "../services/mediaService"
+    );
     const { getUserById } = await import("../services/userService");
+    const { queryMany } = await import("../../db");
 
     // Get the message details
     const message = await getMessageById(dbMessageId);
@@ -1269,6 +1289,33 @@ moderationHandler.command("delete", async (ctx) => {
       await ctx.reply("❌ Message not found in database.");
       return;
     }
+
+    // Get all message IDs to delete (including media group if applicable)
+    let messageIdsToDelete: number[] = [];
+    if (message.media_group_id) {
+      const { getMessagesByMediaGroup } = await import(
+        "../services/mediaService"
+      );
+      const groupMessages = await getMessagesByMediaGroup(
+        message.media_group_id
+      );
+      messageIdsToDelete = groupMessages.map((m) => m.id);
+    } else {
+      messageIdsToDelete = [dbMessageId];
+    }
+
+    // Get all relayed messages for deletion
+    const relayedMessages = await queryMany<{
+      recipient_user_id: number;
+      telegram_id: number;
+      telegram_message_id: number;
+    }>(
+      `SELECT rm.recipient_user_id, u.telegram_id, rm.telegram_message_id
+       FROM relayed_messages rm
+       JOIN users u ON u.id = rm.recipient_user_id
+       WHERE rm.message_id = ANY($1)`,
+      [messageIdsToDelete]
+    );
 
     // Mark messages as deleted in database
     const { deleteMediaGroup } = await import("../services/mediaService");
@@ -1298,13 +1345,38 @@ moderationHandler.command("delete", async (ctx) => {
         message.original_message_id
       );
       logger.info(
-        `Deleted message ${message.original_message_id} from sender ${sender!.telegram_id}`
+        `Deleted message ${message.original_message_id} from sender ${
+          sender!.telegram_id
+        }`
       );
     } catch (error) {
       logger.warn(
         `Could not delete message ${message.original_message_id} from sender`,
         { error }
       );
+    }
+
+    // Delete all relayed messages from recipients' chats
+    let successfulDeletions = 0;
+    let failedDeletions = 0;
+
+    for (const relayed of relayedMessages) {
+      try {
+        await ctx.telegram.deleteMessage(
+          relayed.telegram_id,
+          relayed.telegram_message_id
+        );
+        successfulDeletions++;
+        logger.info(
+          `Deleted relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`
+        );
+      } catch (error) {
+        failedDeletions++;
+        logger.warn(
+          `Could not delete relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`,
+          { error }
+        );
+      }
     }
 
     // Extract reason from command
@@ -1316,9 +1388,13 @@ moderationHandler.command("delete", async (ctx) => {
         `📤 From: ${senderAlias}\n` +
         `📊 Type: ${message.type}\n` +
         `🔢 Messages marked as deleted: ${deletedCount}\n` +
+        `🗑️ Deleted from recipients: ${successfulDeletions}/${relayedMessages.length}\n` +
         `📝 Reason: ${reason}\n\n` +
-        `<i>Note: This message has been marked as deleted in the database. ` +
-        `Deletion from users' chats is best-effort.</i>`,
+        `<i>Note: ${
+          failedDeletions > 0
+            ? `${failedDeletions} message(s) could not be deleted (likely older than 48 hours or already deleted)`
+            : "All messages successfully deleted from users' chats"
+        }</i>`,
       { parse_mode: "HTML" }
     );
 
@@ -1336,16 +1412,58 @@ moderationHandler.command("delete", async (ctx) => {
     );
   } catch (error) {
     logger.error("Error deleting message", { error, userId: user.id });
-    await logCriticalError(
-      `Failed to delete message from ${senderAlias}`,
-      {
-        admin: user.alias,
-        senderAlias,
-        messageId: dbMessageId,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to delete message from ${senderAlias}`, {
+      admin: user.alias,
+      senderAlias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.reply("❌ An error occurred while deleting the message.");
   }
+});
+
+/**
+ * /editwelcome command - Manage welcome message (admin only)
+ */
+moderationHandler.command("editwelcome", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const { getActiveWelcomeMessage } = await import(
+    "../services/welcomeService"
+  );
+  const { Markup } = await import("telegraf");
+
+  const welcomeMessage = await getActiveWelcomeMessage();
+
+  let message = "👋 <b>Edit Welcome Message</b>\n\n";
+
+  if (welcomeMessage) {
+    message += `<b>Current Welcome Message:</b>\n${welcomeMessage.message}\n\n`;
+    message += "Click below to edit the welcome message:";
+  } else {
+    message +=
+      "No welcome message configured yet.\n\nClick below to create one:";
+  }
+
+  const buttons = [];
+
+  if (welcomeMessage) {
+    buttons.push([
+      Markup.button.callback(
+        "✏️ Edit Message",
+        `edit_welcome:${welcomeMessage.id}`
+      ),
+    ]);
+  } else {
+    buttons.push([
+      Markup.button.callback("➕ Add Welcome Message", "add_welcome"),
+    ]);
+  }
+
+  await ctx.reply(message, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+  });
 });

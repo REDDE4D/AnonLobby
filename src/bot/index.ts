@@ -2,6 +2,7 @@ import { Telegraf } from "telegraf";
 import cron from "node-cron";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
+import { isBlockedByUserError } from "../utils/telegram";
 import {
   setAuditBotInstance,
   auditSystemEvent,
@@ -63,6 +64,17 @@ function createBot() {
 
   // Error handling
   bot.catch(async (err, ctx) => {
+    // Handle "user blocked the bot" errors silently
+    if (isBlockedByUserError(err)) {
+      logger.info("User has blocked the bot", {
+        userId: ctx.from?.id,
+        username: ctx.from?.username,
+        chatId: ctx.chat?.id,
+      });
+      return; // Don't log as critical error or try to send message
+    }
+
+    // Log other errors
     logger.error("Bot error", { error: err, ctx });
 
     // Log critical errors to botlog topic
@@ -71,7 +83,11 @@ function createBot() {
       userId: ctx.from?.id,
       username: ctx.from?.username,
       chatId: ctx.chat?.id,
-      messageType: ctx.message ? 'message' : ctx.callbackQuery ? 'callback' : 'unknown',
+      messageType: ctx.message
+        ? "message"
+        : ctx.callbackQuery
+        ? "callback"
+        : "unknown",
       error: errorMessage,
       stack: err instanceof Error ? err.stack : undefined,
     };
@@ -83,7 +99,15 @@ function createBot() {
       logger.error("Failed to log error to botlog", { logErr });
     });
 
-    ctx.reply("❌ An error occurred. Please try again later.").catch(() => {});
+    // Try to send error message to user (if they haven't blocked the bot)
+    try {
+      await ctx.reply("❌ An error occurred. Please try again later.");
+    } catch (replyError) {
+      // Silently fail if we can't send the error message
+      if (!isBlockedByUserError(replyError)) {
+        logger.error("Failed to send error message to user", { replyError });
+      }
+    }
   });
 
   return bot;

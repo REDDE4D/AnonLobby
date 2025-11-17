@@ -22,7 +22,11 @@ import { logger, logError } from "../../../utils/logger";
 import { config } from "../../../utils/config";
 
 // Import relay modules
-import { storeMessageMapping, getOriginalMessageId } from "./messageMapper";
+import {
+  storeMessageMapping,
+  getOriginalMessageId,
+  getRelayedMessageId,
+} from "./messageMapper";
 import {
   checkForDuplicateMedia,
   isForwardedFromBot,
@@ -37,7 +41,21 @@ import {
   relaySingleMessageToRecipient,
   relaySenderSingleMessage,
   sendBatchedMediaConfirmation,
+  relayMediaGroupToRecipient,
 } from "./mediaHandler";
+
+/**
+ * Buffer for collecting media group items before sending
+ */
+interface MediaGroupBuffer {
+  messages: any[];
+  messageType: MessageType;
+  userId: number;
+  dbMessageIds: number[];
+  timeout: NodeJS.Timeout;
+}
+
+const mediaGroupBuffers = new Map<string, MediaGroupBuffer>();
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -104,13 +122,13 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
       return;
     }
 
-    // Check for media groups (albums) - just log but handle like singles
-    // Telegram will group them automatically when we use sendMediaGroup with same media_group_id
+    // Check for media groups (albums)
     if ("media_group_id" in msg && msg.media_group_id) {
       logger.info(
         `[RELAY] Media group item detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
       );
-      // Continue to handle as single message - will be grouped on relay
+      await handleMediaGroupItem(ctx, msg, messageType, msg.media_group_id);
+      return;
     } else {
       logger.info(
         `[RELAY] Single message (no media_group_id): user=${ctx.dbUser.id}, type=${messageType}`
@@ -128,6 +146,294 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 };
 
 /**
+ * Handle media group item - buffer items and send as group
+ */
+async function handleMediaGroupItem(
+  ctx: BotContext,
+  msg: TelegramMessage,
+  messageType: MessageType,
+  mediaGroupId: string
+) {
+  const user = ctx.dbUser!;
+
+  // Check if this is a reply to another message
+  let replyToMessageId: number | undefined = undefined;
+  let repliedToAlias: string | undefined = undefined;
+
+  if ("reply_to_message" in msg && msg.reply_to_message) {
+    const originalDbMessageId = getOriginalMessageId(
+      user.telegram_id,
+      msg.reply_to_message.message_id
+    );
+
+    if (originalDbMessageId) {
+      const originalMessage = await getMessageById(originalDbMessageId);
+      if (originalMessage) {
+        const originalSender = await getUserById(
+          originalMessage.sender_user_id
+        );
+        if (originalSender) {
+          replyToMessageId = originalDbMessageId;
+          repliedToAlias = originalSender.alias || undefined;
+        }
+      }
+    }
+  }
+
+  // Store message in DB
+  const fileData = extractFileData(msg);
+  const caption = ("caption" in msg && msg.caption) || undefined;
+  const dbMessage = await storeMessage(
+    user.id,
+    msg.message_id,
+    messageType,
+    caption,
+    mediaGroupId,
+    replyToMessageId,
+    repliedToAlias,
+    fileData
+  );
+
+  // Get or create buffer for this media group
+  let buffer = mediaGroupBuffers.get(mediaGroupId);
+
+  if (!buffer) {
+    // Create new buffer
+    buffer = {
+      messages: [],
+      messageType,
+      userId: user.id,
+      dbMessageIds: [],
+      timeout: setTimeout(() => processMediaGroup(ctx, mediaGroupId), 1000), // 1 second timeout
+    };
+    mediaGroupBuffers.set(mediaGroupId, buffer);
+    logger.info(`[MEDIA_GROUP] Created buffer for ${mediaGroupId}`);
+  } else {
+    // Clear existing timeout and set new one
+    clearTimeout(buffer.timeout);
+    buffer.timeout = setTimeout(
+      () => processMediaGroup(ctx, mediaGroupId),
+      1000
+    );
+  }
+
+  // Add to buffer
+  buffer.messages.push(msg);
+  buffer.dbMessageIds.push(dbMessage.id);
+
+  logger.info(
+    `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
+  );
+}
+
+/**
+ * Process a complete media group after timeout
+ */
+async function processMediaGroup(ctx: BotContext, mediaGroupId: string) {
+  const buffer = mediaGroupBuffers.get(mediaGroupId);
+  if (!buffer) {
+    logger.warn(`[MEDIA_GROUP] Buffer not found for ${mediaGroupId}`);
+    return;
+  }
+
+  // Remove from buffers
+  mediaGroupBuffers.delete(mediaGroupId);
+
+  const { messages, messageType, userId, dbMessageIds } = buffer;
+  const user = ctx.dbUser!;
+
+  logger.info(
+    `[MEDIA_GROUP] Processing ${messages.length} items for ${mediaGroupId}`
+  );
+
+  try {
+    // Update quotas
+    const currentInitialCount = user.initial_media_count;
+    const quotaResult = await updateUserQuota(
+      ctx,
+      userId,
+      messageType,
+      currentInitialCount,
+      messages.length
+    );
+
+    // Delete original messages
+    for (const msg of messages) {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
+      } catch (e) {
+        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+      }
+    }
+
+    // Handle initial quota collection
+    if (!quotaResult.shouldContinue) {
+      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+        await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
+      } else if (quotaResult.newCount !== undefined) {
+        await ctx.reply(
+          `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
+            `Send ${
+              config.initialMediaRequirement - quotaResult.newCount
+            } more to complete initial requirement.`,
+          { parse_mode: "HTML" }
+        );
+      }
+      return;
+    }
+
+    // Check permissions
+    const permissionError = await checkUserMessagePermission(userId);
+    if (permissionError) {
+      await ctx.reply(permissionError, { parse_mode: "HTML" });
+      return;
+    }
+
+    // Get recipients and relay
+    const recipients = await getRecipientsForRelay(userId);
+    const rankEmoji = getRankEmoji(user.reputation);
+
+    // Get reply info from first message
+    let repliedToAlias: string | undefined = undefined;
+    const firstMsg = messages[0];
+    if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+      const originalDbMessageId = getOriginalMessageId(
+        user.telegram_id,
+        firstMsg.reply_to_message.message_id
+      );
+      if (originalDbMessageId) {
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
+          if (originalSender) {
+            repliedToAlias = originalSender.alias || undefined;
+          }
+        }
+      }
+    }
+
+    // Relay to all recipients as media group
+    let failedRelays = 0;
+    for (const recipient of recipients) {
+      // Look up what message ID this recipient received for the original message being replied to
+      let recipientReplyToMessageId: number | undefined = undefined;
+      if (repliedToAlias) {
+        // Find the original message ID from the first message's reply
+        const firstMsg = messages[0];
+        if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+          const originalDbMessageId = getOriginalMessageId(
+            user.telegram_id,
+            firstMsg.reply_to_message.message_id
+          );
+          if (originalDbMessageId) {
+            const relayedMsgId = await getRelayedMessageId(
+              originalDbMessageId,
+              recipient.id
+            );
+            if (relayedMsgId) {
+              recipientReplyToMessageId = relayedMsgId;
+            }
+          }
+        }
+      }
+
+      const relayedMessages = await relayMediaGroupToRecipient(
+        ctx,
+        recipient.telegram_id,
+        messages,
+        messageType,
+        rankEmoji,
+        user.alias!,
+        1, // album number (simplified)
+        repliedToAlias,
+        recipientReplyToMessageId
+      );
+
+      if (relayedMessages && relayedMessages.length > 0) {
+        for (
+          let i = 0;
+          i < relayedMessages.length && i < dbMessageIds.length;
+          i++
+        ) {
+          await storeMessageMapping(
+            recipient.telegram_id,
+            relayedMessages[i].message_id,
+            dbMessageIds[i],
+            recipient.id
+          );
+        }
+      } else {
+        failedRelays++;
+      }
+    }
+
+    // Relay back to sender
+    let senderReplyToMessageId: number | undefined = undefined;
+    if (repliedToAlias) {
+      const firstMsg = messages[0];
+      if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+        const originalDbMessageId = getOriginalMessageId(
+          user.telegram_id,
+          firstMsg.reply_to_message.message_id
+        );
+        if (originalDbMessageId) {
+          const relayedMsgId = await getRelayedMessageId(
+            originalDbMessageId,
+            user.id
+          );
+          if (relayedMsgId) {
+            senderReplyToMessageId = relayedMsgId;
+          }
+        }
+      }
+    }
+
+    const senderMessages = await relayMediaGroupToRecipient(
+      ctx,
+      user.telegram_id,
+      messages,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      1,
+      repliedToAlias,
+      senderReplyToMessageId
+    );
+
+    if (senderMessages && senderMessages.length > 0) {
+      for (
+        let i = 0;
+        i < senderMessages.length && i < dbMessageIds.length;
+        i++
+      ) {
+        await storeMessageMapping(
+          user.telegram_id,
+          senderMessages[i].message_id,
+          dbMessageIds[i],
+          user.id
+        );
+      }
+    }
+
+    // Send confirmation
+    await sendBatchedMediaConfirmation(ctx, messages.length);
+
+    if (failedRelays > 0) {
+      await ctx.reply(
+        `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
+          recipients.length - failedRelays
+        }/${recipients.length} recipients.`,
+        { parse_mode: "HTML" }
+      );
+    }
+  } catch (error) {
+    logError(error as Error, { userId, mediaGroupId });
+  }
+}
+
+/**
  * Handle single message (text or single media, including media group items)
  */
 async function handleSingleMessage(
@@ -136,13 +442,9 @@ async function handleSingleMessage(
   messageType: MessageType
 ) {
   const user = ctx.dbUser!;
-  const mediaGroupId =
-    ("media_group_id" in msg && msg.media_group_id) || undefined;
 
   logger.debug(
-    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${
-      user.initial_media_count
-    }, mediaGroupId=${mediaGroupId || "none"}`
+    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
   );
 
   try {
@@ -184,7 +486,7 @@ async function handleSingleMessage(
       msg.message_id,
       messageType,
       caption,
-      mediaGroupId,
+      undefined,
       replyToMessageId,
       repliedToAlias,
       fileData
@@ -256,6 +558,18 @@ async function handleSingleMessage(
     // Relay to all recipients
     let failedRelays = 0;
     for (const recipient of recipients) {
+      // Look up what message ID this recipient received for the original message being replied to
+      let recipientReplyToMessageId: number | undefined = undefined;
+      if (replyToMessageId) {
+        const relayedMsgId = await getRelayedMessageId(
+          replyToMessageId,
+          recipient.id
+        );
+        if (relayedMsgId) {
+          recipientReplyToMessageId = relayedMsgId;
+        }
+      }
+
       const relayedMsg = await relaySingleMessageToRecipient(
         ctx,
         recipient.telegram_id,
@@ -263,7 +577,8 @@ async function handleSingleMessage(
         messageType,
         rankEmoji,
         user.alias!,
-        repliedToAlias
+        repliedToAlias,
+        recipientReplyToMessageId
       );
 
       // Store in database and cache for reliable lookup (atomically)
@@ -315,13 +630,22 @@ async function handleSingleMessage(
     }
 
     // Relay back to sender
+    let senderReplyToMessageId: number | undefined = undefined;
+    if (replyToMessageId) {
+      const relayedMsgId = await getRelayedMessageId(replyToMessageId, user.id);
+      if (relayedMsgId) {
+        senderReplyToMessageId = relayedMsgId;
+      }
+    }
+
     const senderMsg = await relaySenderSingleMessage(
       ctx,
       msg,
       messageType,
       rankEmoji,
       user.alias!,
-      repliedToAlias
+      repliedToAlias,
+      senderReplyToMessageId
     );
     if (senderMsg) {
       await storeMessageMapping(

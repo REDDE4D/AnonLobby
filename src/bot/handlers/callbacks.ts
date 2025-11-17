@@ -115,15 +115,12 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
   } catch (error) {
     logger.error("Error in warn callback", { error });
-    await logCriticalError(
-      `Failed to issue warning via callback to ${alias}`,
-      {
-        moderator: user.alias,
-        targetAlias: alias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to issue warning via callback to ${alias}`, {
+      moderator: user.alias,
+      targetAlias: alias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.answerCbQuery("❌ Error issuing warning");
   }
 });
@@ -164,15 +161,12 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
   } catch (error) {
     logger.error("Error in kick callback", { error });
-    await logCriticalError(
-      `Failed to kick user via callback: ${alias}`,
-      {
-        moderator: user.alias,
-        targetAlias: alias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to kick user via callback: ${alias}`, {
+      moderator: user.alias,
+      targetAlias: alias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.answerCbQuery("❌ Error issuing kick");
   }
 });
@@ -211,15 +205,12 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
   } catch (error) {
     logger.error("Error in ban callback", { error });
-    await logCriticalError(
-      `Failed to ban user via callback: ${alias}`,
-      {
-        moderator: user.alias,
-        targetAlias: alias,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to ban user via callback: ${alias}`, {
+      moderator: user.alias,
+      targetAlias: alias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.answerCbQuery("❌ Error issuing ban");
   }
 });
@@ -252,14 +243,11 @@ callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
     }
   } catch (error) {
     logger.error("Error in block callback", { error });
-    await logCriticalError(
-      `Failed to toggle block via callback for ${alias}`,
-      {
-        user: user.alias,
-        targetAlias: alias,
-        error: error instanceof Error ? error.message : String(error),
-      }
-    ).catch(() => {});
+    await logCriticalError(`Failed to toggle block via callback for ${alias}`, {
+      user: user.alias,
+      targetAlias: alias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     await ctx.answerCbQuery("❌ Error toggling block");
   }
 });
@@ -395,7 +383,8 @@ callbacksHandler.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
   try {
     await ctx.editMessageText(userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(alias, false, true, page, currentTab).reply_markup,
+      reply_markup: createUserInfoKeyboard(alias, false, true, page, currentTab)
+        .reply_markup,
     });
     await ctx.answerCbQuery();
   } catch (error) {
@@ -421,7 +410,12 @@ callbacksHandler.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
     const totalPages = Math.ceil(users.length / 10);
 
     const { Markup } = await import("telegraf");
-    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+    const keyboard = createMemberListKeyboard(
+      users,
+      page,
+      totalPages,
+      currentTab
+    );
 
     // Create tab buttons
     const tabButtons = [
@@ -430,7 +424,9 @@ callbacksHandler.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
         `members_tab:active:0`
       ),
       Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
+          counts.inactive
+        })`,
         `members_tab:inactive:0`
       ),
       Markup.button.callback(
@@ -441,11 +437,17 @@ callbacksHandler.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
 
     // Create letter range buttons (all in one row since we have at most 5)
     const letterGroups = getLetterGroupsForCallbacks(users);
-    const letterButtons = letterGroups.length > 0 ? [
-      letterGroups.map(lg =>
-        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
-      )
-    ] : [];
+    const letterButtons =
+      letterGroups.length > 0
+        ? [
+            letterGroups.map((lg) =>
+              Markup.button.callback(
+                lg.label,
+                `jump_to_letter:${currentTab}:${lg.page}`
+              )
+            ),
+          ]
+        : [];
 
     // Tab label for header
     const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
@@ -493,7 +495,12 @@ callbacksHandler.action(/^members:(.+):(\d+)$/, async (ctx) => {
     const totalPages = Math.ceil(users.length / 10);
 
     const { Markup } = await import("telegraf");
-    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+    const keyboard = createMemberListKeyboard(
+      users,
+      page,
+      totalPages,
+      currentTab
+    );
 
     // Create tab buttons
     const tabButtons = [
@@ -502,7 +509,9 @@ callbacksHandler.action(/^members:(.+):(\d+)$/, async (ctx) => {
         `members_tab:active:0`
       ),
       Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
+          counts.inactive
+        })`,
         `members_tab:inactive:0`
       ),
       Markup.button.callback(
@@ -513,11 +522,17 @@ callbacksHandler.action(/^members:(.+):(\d+)$/, async (ctx) => {
 
     // Create letter range buttons (all in one row since we have at most 5)
     const letterGroups = getLetterGroupsForCallbacks(users);
-    const letterButtons = letterGroups.length > 0 ? [
-      letterGroups.map(lg =>
-        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
-      )
-    ] : [];
+    const letterButtons =
+      letterGroups.length > 0
+        ? [
+            letterGroups.map((lg) =>
+              Markup.button.callback(
+                lg.label,
+                `jump_to_letter:${currentTab}:${lg.page}`
+              )
+            ),
+          ]
+        : [];
 
     // Add all buttons together
     const allButtons = [
@@ -553,7 +568,12 @@ callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
     const totalPages = Math.ceil(users.length / 10);
 
     const { Markup } = await import("telegraf");
-    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
+    const keyboard = createMemberListKeyboard(
+      users,
+      page,
+      totalPages,
+      currentTab
+    );
 
     // Create tab buttons
     const tabButtons = [
@@ -562,7 +582,9 @@ callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
         `members_tab:active:0`
       ),
       Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
+          counts.inactive
+        })`,
         `members_tab:inactive:0`
       ),
       Markup.button.callback(
@@ -573,11 +595,17 @@ callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 
     // Create letter range buttons (all in one row since we have at most 5)
     const letterGroups = getLetterGroupsForCallbacks(users);
-    const letterButtons = letterGroups.length > 0 ? [
-      letterGroups.map(lg =>
-        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
-      )
-    ] : [];
+    const letterButtons =
+      letterGroups.length > 0
+        ? [
+            letterGroups.map((lg) =>
+              Markup.button.callback(
+                lg.label,
+                `jump_to_letter:${currentTab}:${lg.page}`
+              )
+            ),
+          ]
+        : [];
 
     // Add all buttons together
     const allButtons = [
@@ -600,85 +628,103 @@ callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle tab switching in members list
  */
-callbacksHandler.action(/^members_tab:(active|inactive|banned):(\d+)$/, async (ctx) => {
-  const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
-  const page = parseInt(ctx.match[2]);
+callbacksHandler.action(
+  /^members_tab:(active|inactive|banned):(\d+)$/,
+  async (ctx) => {
+    const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
+    const page = parseInt(ctx.match[2]);
 
-  try {
-    // Get counts for all tabs
-    const counts = await getMemberCountsForCallbacks();
+    try {
+      // Get counts for all tabs
+      const counts = await getMemberCountsForCallbacks();
 
-    // Get members for current tab
-    const users = await getMembersByTabForCallbacks(currentTab);
+      // Get members for current tab
+      const users = await getMembersByTabForCallbacks(currentTab);
 
-    const totalPages = Math.ceil(users.length / 10);
+      const totalPages = Math.ceil(users.length / 10);
 
-    if (users.length === 0) {
-      await ctx.answerCbQuery("No members in this category");
-      return;
-    }
-
-    const { Markup } = await import("telegraf");
-    const keyboard = createMemberListKeyboard(users, page, totalPages, currentTab);
-
-    // Create tab buttons
-    const tabButtons = [
-      Markup.button.callback(
-        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-        `members_tab:active:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
-        `members_tab:inactive:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-        `members_tab:banned:0`
-      ),
-    ];
-
-    // Create letter range buttons (all in one row since we have at most 5)
-    const letterGroups = getLetterGroupsForCallbacks(users);
-    const letterButtons = letterGroups.length > 0 ? [
-      letterGroups.map(lg =>
-        Markup.button.callback(lg.label, `jump_to_letter:${currentTab}:${lg.page}`)
-      )
-    ] : [];
-
-    // Tab label for header
-    const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
-
-    // Add all buttons together
-    const allButtons = [
-      tabButtons,
-      ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
-    ];
-
-    await ctx.editMessageText(
-      `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
-        `Quick jump by letter or click an alias:`,
-      {
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: allButtons,
-        },
+      if (users.length === 0) {
+        await ctx.answerCbQuery("No members in this category");
+        return;
       }
-    );
-    await ctx.answerCbQuery(`Switched to ${tabLabel}`);
-  } catch (error) {
-    logger.error("Error in members_tab callback", { error });
-    await ctx.answerCbQuery("Error switching tabs");
+
+      const { Markup } = await import("telegraf");
+      const keyboard = createMemberListKeyboard(
+        users,
+        page,
+        totalPages,
+        currentTab
+      );
+
+      // Create tab buttons
+      const tabButtons = [
+        Markup.button.callback(
+          `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+          `members_tab:active:0`
+        ),
+        Markup.button.callback(
+          `${currentTab === "inactive" ? "●" : "○"} Inactive (${
+            counts.inactive
+          })`,
+          `members_tab:inactive:0`
+        ),
+        Markup.button.callback(
+          `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+          `members_tab:banned:0`
+        ),
+      ];
+
+      // Create letter range buttons (all in one row since we have at most 5)
+      const letterGroups = getLetterGroupsForCallbacks(users);
+      const letterButtons =
+        letterGroups.length > 0
+          ? [
+              letterGroups.map((lg) =>
+                Markup.button.callback(
+                  lg.label,
+                  `jump_to_letter:${currentTab}:${lg.page}`
+                )
+              ),
+            ]
+          : [];
+
+      // Tab label for header
+      const tabLabel = currentTab.charAt(0).toUpperCase() + currentTab.slice(1);
+
+      // Add all buttons together
+      const allButtons = [
+        tabButtons,
+        ...letterButtons,
+        ...keyboard.reply_markup.inline_keyboard,
+        [Markup.button.callback("🔍 Search Members", "search_members")],
+      ];
+
+      await ctx.editMessageText(
+        `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
+          `Quick jump by letter or click an alias:`,
+        {
+          parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: allButtons,
+          },
+        }
+      );
+      await ctx.answerCbQuery(`Switched to ${tabLabel}`);
+    } catch (error) {
+      logger.error("Error in members_tab callback", { error });
+      await ctx.answerCbQuery("Error switching tabs");
+    }
   }
-});
+);
 
 /**
  * Helper function to get letter range groups for callbacks
  */
-function getLetterGroupsForCallbacks(users: Array<{ alias: string }>): Array<{ label: string; page: number }> {
+function getLetterGroupsForCallbacks(
+  users: Array<{ alias: string }>
+): Array<{ label: string; page: number }> {
   // Define letter ranges
   const ranges = [
     { label: "A-E", start: "A", end: "E" },
@@ -690,7 +736,7 @@ function getLetterGroupsForCallbacks(users: Array<{ alias: string }>): Array<{ l
 
   const rangeGroups: Array<{ label: string; page: number }> = [];
 
-  ranges.forEach(range => {
+  ranges.forEach((range) => {
     // Find the first user whose alias starts with a letter in this range
     for (let i = 0; i < users.length; i++) {
       const firstLetter = users[i].alias[0].toUpperCase();
@@ -710,7 +756,11 @@ function getLetterGroupsForCallbacks(users: Array<{ alias: string }>): Array<{ l
 /**
  * Helper function to get member counts for all tabs
  */
-async function getMemberCountsForCallbacks(): Promise<{ active: number; inactive: number; banned: number }> {
+async function getMemberCountsForCallbacks(): Promise<{
+  active: number;
+  inactive: number;
+  banned: number;
+}> {
   const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
     getActiveMembersForList(),
     getInactiveMembersForList(),
@@ -727,7 +777,9 @@ async function getMemberCountsForCallbacks(): Promise<{ active: number; inactive
 /**
  * Helper function to get members by tab type
  */
-async function getMembersByTabForCallbacks(tab: "active" | "inactive" | "banned") {
+async function getMembersByTabForCallbacks(
+  tab: "active" | "inactive" | "banned"
+) {
   let members;
   switch (tab) {
     case "active":
@@ -773,7 +825,6 @@ callbacksHandler.action("search_members", async (ctx) => {
   );
 });
 
-
 /**
  * Handle view media callback
  */
@@ -781,7 +832,9 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1]);
   const approvalId = parseInt(ctx.match[2]);
 
-  logger.debug(`View media callback triggered: userId=${userId}, approvalId=${approvalId}`);
+  logger.debug(
+    `View media callback triggered: userId=${userId}, approvalId=${approvalId}`
+  );
 
   try {
     const approval = await getPendingApproval(approvalId);
@@ -819,9 +872,14 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     }
 
     // Send header message
-    const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
+    const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = {
+      parse_mode: "HTML",
+    };
     const message = ctx.callbackQuery?.message;
-    const threadId = message && "message_thread_id" in message ? (message as any).message_thread_id : undefined;
+    const threadId =
+      message && "message_thread_id" in message
+        ? (message as any).message_thread_id
+        : undefined;
     if (threadId) {
       sendOptions.message_thread_id = threadId;
     }
@@ -831,7 +889,9 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       `📱 <b>Initial Media from ${escapeHtml(user.alias!)}</b>\n\n` +
         `👤 User ID: ${user.id}\n` +
         `📊 Total items: ${messages.length}\n` +
-        `📅 Submitted: ${new Date(messages[0].created_at).toLocaleString()}\n\n` +
+        `📅 Submitted: ${new Date(
+          messages[0].created_at
+        ).toLocaleString()}\n\n` +
         `⬇️ <i>Media files below:</i>`,
       sendOptions
     );
@@ -840,9 +900,13 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     const sentMessageIds: number[] = [headerMsg.message_id];
 
     // Group messages that can be sent as media groups
-    const mediaGroupTypes = ['photo', 'video', 'document'];
-    const groupableMessages = messages.filter(m => mediaGroupTypes.includes(m.type));
-    const otherMessages = messages.filter(m => !mediaGroupTypes.includes(m.type));
+    const mediaGroupTypes = ["photo", "video", "document"];
+    const groupableMessages = messages.filter((m) =>
+      mediaGroupTypes.includes(m.type)
+    );
+    const otherMessages = messages.filter(
+      (m) => !mediaGroupTypes.includes(m.type)
+    );
 
     // Send groupable media in batches of 10 (Telegram's limit)
     for (let i = 0; i < groupableMessages.length; i += 10) {
@@ -867,9 +931,10 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
             continue;
           }
 
-          const fileData = typeof message.file_data === 'string'
-            ? JSON.parse(message.file_data)
-            : message.file_data;
+          const fileData =
+            typeof message.file_data === "string"
+              ? JSON.parse(message.file_data)
+              : message.file_data;
 
           const fileId = fileData.file_id;
           if (!fileId) {
@@ -878,14 +943,30 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           }
 
           // Add caption to first item only
-          const caption = (j === 0 && message.caption) ? message.caption : undefined;
+          const caption =
+            j === 0 && message.caption ? message.caption : undefined;
 
-          if (message.type === 'photo') {
-            mediaGroup.push({ type: 'photo' as const, media: fileId, caption, parse_mode: 'HTML' as const });
-          } else if (message.type === 'video') {
-            mediaGroup.push({ type: 'video' as const, media: fileId, caption, parse_mode: 'HTML' as const });
-          } else if (message.type === 'document') {
-            mediaGroup.push({ type: 'document' as const, media: fileId, caption, parse_mode: 'HTML' as const });
+          if (message.type === "photo") {
+            mediaGroup.push({
+              type: "photo" as const,
+              media: fileId,
+              caption,
+              parse_mode: "HTML" as const,
+            });
+          } else if (message.type === "video") {
+            mediaGroup.push({
+              type: "video" as const,
+              media: fileId,
+              caption,
+              parse_mode: "HTML" as const,
+            });
+          } else if (message.type === "document") {
+            mediaGroup.push({
+              type: "document" as const,
+              media: fileId,
+              caption,
+              parse_mode: "HTML" as const,
+            });
           }
         }
 
@@ -902,7 +983,7 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           );
 
           // Track all sent message IDs
-          sentMessageIds.push(...sentMessages.map(m => m.message_id));
+          sentMessageIds.push(...sentMessages.map((m) => m.message_id));
           logger.debug(`Sent media group of ${mediaGroup.length} items`);
         }
       } catch (error) {
@@ -920,9 +1001,10 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         continue;
       }
 
-      const fileData = typeof message.file_data === 'string'
-        ? JSON.parse(message.file_data)
-        : message.file_data;
+      const fileData =
+        typeof message.file_data === "string"
+          ? JSON.parse(message.file_data)
+          : message.file_data;
 
       const fileId = fileData.file_id;
       if (!fileId) {
@@ -940,16 +1022,32 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         let sentMsg;
         switch (message.type) {
           case "audio":
-            sentMsg = await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+            sentMsg = await ctx.telegram.sendAudio(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           case "voice":
-            sentMsg = await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+            sentMsg = await ctx.telegram.sendVoice(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           case "animation":
-            sentMsg = await ctx.telegram.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
+            sentMsg = await ctx.telegram.sendAnimation(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           case "video_note":
-            sentMsg = await ctx.telegram.sendVideoNote(ctx.chat!.id, fileId, mediaOptions);
+            sentMsg = await ctx.telegram.sendVideoNote(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           default:
             logger.warn(`Unknown message type: ${message.type}`);
@@ -970,7 +1068,9 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     // Store message IDs for cleanup after decision
     approvalMediaMessages.set(approvalId, sentMessageIds);
 
-    logger.info(`Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`);
+    logger.info(
+      `Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`
+    );
   } catch (error) {
     logger.error("Error in viewmedia callback", {
       error: error instanceof Error ? error.message : error,
@@ -1019,7 +1119,9 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
     header += `<b>Sender:</b> ${escapeHtml(sender?.alias || "Unknown")}\n`;
     header += `<b>Type:</b> ${message.type}\n`;
     header += `<b>Date:</b> ${new Date(message.created_at).toLocaleString()}\n`;
-    header += `<b>Reason:</b> ${escapeHtml(flag.reason || "No reason provided")}`;
+    header += `<b>Reason:</b> ${escapeHtml(
+      flag.reason || "No reason provided"
+    )}`;
 
     const sendOptions: any = { parse_mode: "HTML" };
     const threadId = (ctx.callbackQuery?.message as any)?.message_thread_id;
@@ -1029,7 +1131,8 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
 
     // If it's a text message, send as text
     if (message.type === "text") {
-      const fullMessage = header + `\n\n<b>Message:</b>\n${message.caption || "No text"}`;
+      const fullMessage =
+        header + `\n\n<b>Message:</b>\n${message.caption || "No text"}`;
       await ctx.telegram.sendMessage(ctx.chat!.id, fullMessage, sendOptions);
       await ctx.answerCbQuery("✅ Content displayed");
       return;
@@ -1037,19 +1140,26 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
 
     // For media messages, send the actual media file
     if (message.file_data) {
-      const fileData = typeof message.file_data === 'string'
-        ? JSON.parse(message.file_data)
-        : message.file_data;
+      const fileData =
+        typeof message.file_data === "string"
+          ? JSON.parse(message.file_data)
+          : message.file_data;
 
       const fileId = fileData.file_id;
       if (!fileId) {
-        await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Media file not available</i>`, sendOptions);
+        await ctx.telegram.sendMessage(
+          ctx.chat!.id,
+          header + `\n\n<i>Media file not available</i>`,
+          sendOptions
+        );
         await ctx.answerCbQuery("⚠️ Media file not found");
         return;
       }
 
       // Add caption to the media
-      const caption = header + (message.caption ? `\n\n<b>Caption:</b>\n${message.caption}` : "");
+      const caption =
+        header +
+        (message.caption ? `\n\n<b>Caption:</b>\n${message.caption}` : "");
       const mediaOptions: any = { caption, parse_mode: "HTML" };
       if (threadId) {
         mediaOptions.message_thread_id = threadId;
@@ -1074,23 +1184,46 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
             await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "animation":
-            await ctx.telegram.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
+            await ctx.telegram.sendAnimation(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           case "video_note":
-            await ctx.telegram.sendVideoNote(ctx.chat!.id, fileId, mediaOptions);
+            await ctx.telegram.sendVideoNote(
+              ctx.chat!.id,
+              fileId,
+              mediaOptions
+            );
             break;
           default:
-            await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Unsupported media type: ${message.type}</i>`, sendOptions);
+            await ctx.telegram.sendMessage(
+              ctx.chat!.id,
+              header + `\n\n<i>Unsupported media type: ${message.type}</i>`,
+              sendOptions
+            );
         }
         await ctx.answerCbQuery("✅ Content displayed");
       } catch (error) {
-        logger.error("Failed to send media file", { error, messageType: message.type });
-        await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>Failed to load media file</i>`, sendOptions);
+        logger.error("Failed to send media file", {
+          error,
+          messageType: message.type,
+        });
+        await ctx.telegram.sendMessage(
+          ctx.chat!.id,
+          header + `\n\n<i>Failed to load media file</i>`,
+          sendOptions
+        );
         await ctx.answerCbQuery("⚠️ Failed to load media");
       }
     } else {
       // No file data available
-      await ctx.telegram.sendMessage(ctx.chat!.id, header + `\n\n<i>No media file data available</i>`, sendOptions);
+      await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        header + `\n\n<i>No media file data available</i>`,
+        sendOptions
+      );
       await ctx.answerCbQuery("⚠️ No media data");
     }
   } catch (error) {
@@ -1318,7 +1451,8 @@ callbacksHandler.action("admin_help", async (ctx) => {
         ? "\n  /promote &lt;alias&gt; &lt;role&gt; - Change user role\n" +
           "  /whitelist &lt;alias&gt; - Add to whitelist\n" +
           "  /unwhitelist &lt;alias&gt; - Remove from whitelist\n" +
-          "  /editrules - Manage lobby rules"
+          "  /editrules - Manage lobby rules\n" +
+          "  /editwelcome - Manage welcome message"
         : ""
     }\n\n` +
     `<b>💡 Tips</b>\n` +
@@ -1344,7 +1478,9 @@ async function cleanupApprovalMedia(
     return;
   }
 
-  logger.debug(`Cleaning up ${messageIds.length} media messages for approval ${approvalId}`);
+  logger.debug(
+    `Cleaning up ${messageIds.length} media messages for approval ${approvalId}`
+  );
 
   // Delete all media messages
   for (const messageId of messageIds) {
@@ -1352,13 +1488,19 @@ async function cleanupApprovalMedia(
       await ctx.telegram.deleteMessage(chatId, messageId);
     } catch (error) {
       // Ignore errors (message might already be deleted or too old)
-      logger.debug(`Could not delete message ${messageId}: ${error instanceof Error ? error.message : error}`);
+      logger.debug(
+        `Could not delete message ${messageId}: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
     }
   }
 
   // Remove from tracking
   approvalMediaMessages.delete(approvalId);
-  logger.info(`Cleaned up ${messageIds.length} media messages for approval ${approvalId}`);
+  logger.info(
+    `Cleaned up ${messageIds.length} media messages for approval ${approvalId}`
+  );
 }
 
 /**
@@ -1368,7 +1510,9 @@ async function cleanupApprovalMedia(
 callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
 
-  logger.debug(`Approve callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`);
+  logger.debug(
+    `Approve callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`
+  );
 
   try {
     // Get approval record
@@ -1388,7 +1532,9 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
     // Get user
     const user = await getUserById(approval.user_id);
     if (!user) {
-      logger.warn(`User ${approval.user_id} not found for approval ${approvalId}`);
+      logger.warn(
+        `User ${approval.user_id} not found for approval ${approvalId}`
+      );
       await ctx.answerCbQuery("❌ User not found");
       return;
     }
@@ -1402,18 +1548,41 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
     // Log audit
     const adminAlias =
       ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`;
-    await auditApprovalAction(adminAlias, user.id, "approved", user.alias || undefined, user.telegram_id);
+    await auditApprovalAction(
+      adminAlias,
+      user.id,
+      "approved",
+      user.alias || undefined,
+      user.telegram_id
+    );
 
-    // Notify user
+    // Notify user with welcome message and rules
     try {
+      const { getActiveRules, formatRulesMessage } = await import(
+        "../services/rulesService"
+      );
+      const { getActiveWelcomeMessage, formatWelcomeMessage } = await import(
+        "../services/welcomeService"
+      );
+      const rules = await getActiveRules();
+      const rulesText = formatRulesMessage(rules);
+      const welcomeMessage = await getActiveWelcomeMessage();
+      const welcomeText = formatWelcomeMessage(welcomeMessage);
+
       await ctx.telegram.sendMessage(
         user.telegram_id,
         `✅ <b>Welcome to the Lobby!</b>\n\n` +
           `Your initial media submissions have been approved.\n\n` +
-          `Your initial media is being relayed to the lobby now!`,
+          `Your initial media is being relayed to the lobby now!\n\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          welcomeText +
+          `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          rulesText,
         { parse_mode: "HTML" }
       );
-      logger.debug(`Notified user ${user.id} of approval`);
+      logger.debug(
+        `Notified user ${user.id} of approval with welcome message and rules`
+      );
     } catch (e) {
       logger.error("Failed to notify approved user", {
         userId: user.id,
@@ -1436,12 +1605,18 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
         const rankEmoji = getRankEmoji(user.reputation);
         const alias = user.alias!;
 
-        logger.info(`Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${user.alias}`);
+        logger.info(
+          `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${user.alias}`
+        );
 
         // Group messages that can be sent as media groups
-        const mediaGroupTypes = ['photo', 'video', 'document'];
-        const groupableMessages = messages.filter(m => mediaGroupTypes.includes(m.type));
-        const otherMessages = messages.filter(m => !mediaGroupTypes.includes(m.type));
+        const mediaGroupTypes = ["photo", "video", "document"];
+        const groupableMessages = messages.filter((m) =>
+          mediaGroupTypes.includes(m.type)
+        );
+        const otherMessages = messages.filter(
+          (m) => !mediaGroupTypes.includes(m.type)
+        );
 
         // Relay groupable media in batches of 10 to all recipients (including sender)
         const allRecipients = [...recipients, user];
@@ -1458,30 +1633,59 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
                 const message = batch[j];
                 if (!message.file_data) continue;
 
-                const fileData = typeof message.file_data === 'string'
-                  ? JSON.parse(message.file_data)
-                  : message.file_data;
+                const fileData =
+                  typeof message.file_data === "string"
+                    ? JSON.parse(message.file_data)
+                    : message.file_data;
 
                 const fileId = fileData.file_id;
                 if (!fileId) continue;
 
                 // Add caption to first item only
-                const caption = (j === 0) ? formatMediaCaption(rankEmoji, alias, batch[j].caption || undefined) : undefined;
+                const caption =
+                  j === 0
+                    ? formatMediaCaption(
+                        rankEmoji,
+                        alias,
+                        batch[j].caption || undefined
+                      )
+                    : undefined;
 
-                if (message.type === 'photo') {
-                  mediaGroup.push({ type: 'photo' as const, media: fileId, caption, parse_mode: 'HTML' as const });
-                } else if (message.type === 'video') {
-                  mediaGroup.push({ type: 'video' as const, media: fileId, caption, parse_mode: 'HTML' as const });
-                } else if (message.type === 'document') {
-                  mediaGroup.push({ type: 'document' as const, media: fileId, caption, parse_mode: 'HTML' as const });
+                if (message.type === "photo") {
+                  mediaGroup.push({
+                    type: "photo" as const,
+                    media: fileId,
+                    caption,
+                    parse_mode: "HTML" as const,
+                  });
+                } else if (message.type === "video") {
+                  mediaGroup.push({
+                    type: "video" as const,
+                    media: fileId,
+                    caption,
+                    parse_mode: "HTML" as const,
+                  });
+                } else if (message.type === "document") {
+                  mediaGroup.push({
+                    type: "document" as const,
+                    media: fileId,
+                    caption,
+                    parse_mode: "HTML" as const,
+                  });
                 }
               }
 
               if (mediaGroup.length > 0) {
-                await ctx.telegram.sendMediaGroup(recipient.telegram_id, mediaGroup as any);
+                await ctx.telegram.sendMediaGroup(
+                  recipient.telegram_id,
+                  mediaGroup as any
+                );
               }
             } catch (error) {
-              logger.error(`Failed to relay media group to ${recipient.telegram_id}`, { error });
+              logger.error(
+                `Failed to relay media group to ${recipient.telegram_id}`,
+                { error }
+              );
             }
           }
 
@@ -1489,37 +1693,60 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
           for (const message of otherMessages) {
             if (!message.file_data) continue;
 
-            const fileData = typeof message.file_data === 'string'
-              ? JSON.parse(message.file_data)
-              : message.file_data;
+            const fileData =
+              typeof message.file_data === "string"
+                ? JSON.parse(message.file_data)
+                : message.file_data;
 
             const fileId = fileData.file_id;
             if (!fileId) continue;
 
             try {
-              const caption = formatMediaCaption(rankEmoji, alias, message.caption || undefined);
+              const caption = formatMediaCaption(
+                rankEmoji,
+                alias,
+                message.caption || undefined
+              );
 
               switch (message.type) {
                 case "audio":
-                  await ctx.telegram.sendAudio(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  await ctx.telegram.sendAudio(recipient.telegram_id, fileId, {
+                    caption,
+                    parse_mode: "HTML",
+                  });
                   break;
                 case "voice":
-                  await ctx.telegram.sendVoice(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  await ctx.telegram.sendVoice(recipient.telegram_id, fileId, {
+                    caption,
+                    parse_mode: "HTML",
+                  });
                   break;
                 case "animation":
-                  await ctx.telegram.sendAnimation(recipient.telegram_id, fileId, { caption, parse_mode: "HTML" });
+                  await ctx.telegram.sendAnimation(
+                    recipient.telegram_id,
+                    fileId,
+                    { caption, parse_mode: "HTML" }
+                  );
                   break;
                 case "video_note":
-                  await ctx.telegram.sendVideoNote(recipient.telegram_id, fileId);
+                  await ctx.telegram.sendVideoNote(
+                    recipient.telegram_id,
+                    fileId
+                  );
                   break;
               }
             } catch (error) {
-              logger.error(`Failed to relay ${message.type} to ${recipient.telegram_id}`, { error });
+              logger.error(
+                `Failed to relay ${message.type} to ${recipient.telegram_id}`,
+                { error }
+              );
             }
           }
         }
 
-        logger.info(`Successfully relayed initial media for approved user ${user.alias}`);
+        logger.info(
+          `Successfully relayed initial media for approved user ${user.alias}`
+        );
       }
     } catch (error) {
       logger.error("Failed to relay initial media for approved user", {
@@ -1530,7 +1757,9 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
 
     // Update the message
     try {
-      logger.debug(`Editing approval message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`);
+      logger.debug(
+        `Editing approval message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
+      );
 
       await ctx.editMessageText(
         `✅ <b>Approved</b>\n\n` +
@@ -1556,7 +1785,11 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
     }
 
     await ctx.answerCbQuery("✅ User approved");
-    logger.info(`✅ User ${user.id} (${user.alias}) approved by ${ctx.from?.username || ctx.from?.id}`);
+    logger.info(
+      `✅ User ${user.id} (${user.alias}) approved by ${
+        ctx.from?.username || ctx.from?.id
+      }`
+    );
   } catch (error) {
     logger.error("Error in approve callback", {
       error: error instanceof Error ? error.message : error,
@@ -1574,7 +1807,9 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
 callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
 
-  logger.debug(`Reject callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`);
+  logger.debug(
+    `Reject callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`
+  );
 
   try {
     // Get approval record
@@ -1594,7 +1829,9 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
     // Get user
     const user = await getUserById(approval.user_id);
     if (!user) {
-      logger.warn(`User ${approval.user_id} not found for approval ${approvalId}`);
+      logger.warn(
+        `User ${approval.user_id} not found for approval ${approvalId}`
+      );
       await ctx.answerCbQuery("❌ User not found");
       return;
     }
@@ -1608,7 +1845,13 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
     // Log audit
     const adminAlias =
       ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`;
-    await auditApprovalAction(adminAlias, user.id, "rejected", user.alias || undefined, user.telegram_id);
+    await auditApprovalAction(
+      adminAlias,
+      user.id,
+      "rejected",
+      user.alias || undefined,
+      user.telegram_id
+    );
 
     // Notify user
     try {
@@ -1629,7 +1872,9 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
 
     // Update the message
     try {
-      logger.debug(`Editing rejection message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`);
+      logger.debug(
+        `Editing rejection message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
+      );
 
       await ctx.editMessageText(
         `❌ <b>Rejected</b>\n\n` +
@@ -1655,7 +1900,11 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
     }
 
     await ctx.answerCbQuery("❌ User rejected");
-    logger.info(`❌ User ${user.id} (${user.alias}) rejected by ${ctx.from?.username || ctx.from?.id}`);
+    logger.info(
+      `❌ User ${user.id} (${user.alias}) rejected by ${
+        ctx.from?.username || ctx.from?.id
+      }`
+    );
   } catch (error) {
     logger.error("Error in reject callback", {
       error: error instanceof Error ? error.message : error,
@@ -2032,7 +2281,9 @@ callbacksHandler.on("text", async (ctx, next) => {
     try {
       const allUsers = await getAllUsers();
       const users = allUsers
-        .filter((u) => u.alias !== null && u.alias.toLowerCase().includes(searchQuery))
+        .filter(
+          (u) => u.alias !== null && u.alias.toLowerCase().includes(searchQuery)
+        )
         .map((u) => ({ alias: u.alias! }));
 
       if (users.length === 0) {
@@ -2059,7 +2310,9 @@ callbacksHandler.on("text", async (ctx, next) => {
       await ctx.reply(
         `🔍 <b>Search Results</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `Found <b>${users.length}</b> member${users.length !== 1 ? "s" : ""} matching "<code>${text}</code>"\n\n` +
+          `Found <b>${users.length}</b> member${
+            users.length !== 1 ? "s" : ""
+          } matching "<code>${text}</code>"\n\n` +
           `Click on an alias to view details:`,
         {
           parse_mode: "HTML",
@@ -2212,5 +2465,128 @@ callbacksHandler.on("text", async (ctx, next) => {
   } catch (error) {
     logger.error("Error saving rule", { error, userId });
     await ctx.reply("❌ Error saving rule. Please try again.");
+  }
+});
+
+/**
+ * Welcome message management callbacks
+ */
+
+// Track users in welcome edit mode
+const welcomeEditSessions = new LRUCache<number, { id?: number }>({
+  maxSize: 100,
+  ttlMs: 30 * 60 * 1000, // 30 minutes
+});
+
+/**
+ * Handle edit welcome message callback
+ */
+callbacksHandler.action(/^edit_welcome:(\d+)$/, async (ctx) => {
+  const welcomeId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  const { getActiveWelcomeMessage } = await import(
+    "../services/welcomeService"
+  );
+  const welcomeMessage = await getActiveWelcomeMessage();
+
+  if (!welcomeMessage) {
+    await ctx.answerCbQuery("❌ Welcome message not found");
+    return;
+  }
+
+  await ctx.editMessageText(
+    `<b>Edit Welcome Message</b>\n\n` +
+      `<b>Current message:</b>\n${welcomeMessage.message}\n\n` +
+      `Send me the new welcome message text:`,
+    { parse_mode: "HTML" }
+  );
+
+  // Set session for text input
+  welcomeEditSessions.set(user.telegram_id, { id: welcomeId });
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle add welcome message callback
+ */
+callbacksHandler.action("add_welcome", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await ctx.answerCbQuery("❌ Admin only");
+    return;
+  }
+
+  await ctx.editMessageText(
+    `<b>Add Welcome Message</b>\n\n` + `Send me the welcome message text:`,
+    { parse_mode: "HTML" }
+  );
+
+  // Set session for text input (no ID for new message)
+  welcomeEditSessions.set(user.telegram_id, {});
+
+  await ctx.answerCbQuery();
+});
+
+/**
+ * Handle welcome message text input
+ */
+callbacksHandler.on("text", async (ctx, next) => {
+  const user = ctx.dbUser!;
+
+  // Check if user is in welcome edit mode
+  const session = welcomeEditSessions.get(user.telegram_id);
+  if (!session) {
+    return next();
+  }
+
+  const text = ctx.message.text;
+
+  // Skip if it's a command
+  if (text.startsWith("/")) {
+    return next();
+  }
+
+  try {
+    const { updateWelcomeMessage, createWelcomeMessage } = await import(
+      "../services/welcomeService"
+    );
+
+    if (session.id) {
+      // Update existing welcome message
+      await updateWelcomeMessage(session.id, text);
+      await ctx.reply(
+        `✅ <b>Welcome Message Updated</b>\n\n` +
+          `The welcome message has been successfully updated.\n\n` +
+          `<b>New message:</b>\n${text}`,
+        { parse_mode: "HTML" }
+      );
+      logger.info(`Admin ${user.id} updated welcome message ${session.id}`);
+    } else {
+      // Create new welcome message
+      const welcomeMessage = await createWelcomeMessage(text);
+      await ctx.reply(
+        `✅ <b>Welcome Message Created</b>\n\n` +
+          `A new welcome message has been created.\n\n` +
+          `<b>Message:</b>\n${text}`,
+        { parse_mode: "HTML" }
+      );
+      logger.info(
+        `Admin ${user.id} created new welcome message ${welcomeMessage.id}`
+      );
+    }
+
+    // Clean up session
+    welcomeEditSessions.delete(user.telegram_id);
+  } catch (error) {
+    logger.error("Error saving welcome message", { error, userId: user.id });
+    await ctx.reply("❌ Error saving welcome message. Please try again.");
   }
 });
