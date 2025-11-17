@@ -448,3 +448,74 @@ export async function getBannedMembers(): Promise<User[]> {
      ORDER BY alias ASC NULLS LAST`
   );
 }
+
+/**
+ * Calculate Levenshtein distance between two strings
+ * Used for fuzzy matching of aliases
+ */
+function levenshteinDistance(a: string, b: string): number {
+  const aLower = a.toLowerCase();
+  const bLower = b.toLowerCase();
+
+  const matrix: number[][] = [];
+
+  for (let i = 0; i <= bLower.length; i++) {
+    matrix[i] = [i];
+  }
+
+  for (let j = 0; j <= aLower.length; j++) {
+    matrix[0][j] = j;
+  }
+
+  for (let i = 1; i <= bLower.length; i++) {
+    for (let j = 1; j <= aLower.length; j++) {
+      if (bLower.charAt(i - 1) === aLower.charAt(j - 1)) {
+        matrix[i][j] = matrix[i - 1][j - 1];
+      } else {
+        matrix[i][j] = Math.min(
+          matrix[i - 1][j - 1] + 1, // substitution
+          matrix[i][j - 1] + 1,     // insertion
+          matrix[i - 1][j] + 1      // deletion
+        );
+      }
+    }
+  }
+
+  return matrix[bLower.length][aLower.length];
+}
+
+/**
+ * Find similar aliases based on string similarity
+ * Returns up to maxResults aliases sorted by similarity
+ */
+export async function findSimilarAliases(
+  searchAlias: string,
+  maxResults: number = 5
+): Promise<string[]> {
+  // Get all users with aliases
+  const users = await queryMany<User>(
+    `SELECT alias FROM users WHERE alias IS NOT NULL`
+  );
+
+  if (users.length === 0) {
+    return [];
+  }
+
+  // Calculate distance for each alias
+  const aliasesWithDistance = users
+    .map((user) => ({
+      alias: user.alias!,
+      distance: levenshteinDistance(searchAlias, user.alias!),
+    }))
+    .filter((item) => {
+      // Only include if distance is reasonable (not too far off)
+      // Max distance of 3 for short aliases, or 30% of the search term length
+      const maxDistance = Math.max(3, Math.ceil(searchAlias.length * 0.3));
+      return item.distance > 0 && item.distance <= maxDistance;
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, maxResults)
+    .map((item) => item.alias);
+
+  return aliasesWithDistance;
+}
