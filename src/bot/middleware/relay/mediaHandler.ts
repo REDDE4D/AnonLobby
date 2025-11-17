@@ -548,12 +548,14 @@ export async function relayMediaGroupToRecipient(
         .filter(Boolean);
 
       if (media.length === 0) {
-        logger.error("No valid media items in group");
+        logger.error("[MEDIA_GROUP] No valid media items in group");
         return [];
       }
 
       logger.info(
-        `Sending media group: recipientId=${recipientTelegramId}, count=${media.length}, album=${albumNumber}, attempt=${attempt + 1}`
+        `[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
+          `count=${media.length}, album=${albumNumber}, attempt=${attempt + 1}, ` +
+          `mediaTypes=[${media.map((m: any) => m.type).join(", ")}]`
       );
 
       // Send media group
@@ -565,14 +567,13 @@ export async function relayMediaGroupToRecipient(
 
       // Success - log if retry was needed
       if (result) {
-        logger.info("Successfully relayed media group", {
-          recipientTelegramId,
-          messageType,
-          albumNumber,
-          count: messages.length,
-          resultCount: result.length,
-          attempt: attempt + 1,
-        });
+        logger.info(
+          `[MEDIA_GROUP] Successfully sent media group: ` +
+            `recipientId=${recipientTelegramId}, ` +
+            `messageType=${messageType}, albumNumber=${albumNumber}, ` +
+            `sentCount=${messages.length}, resultCount=${result.length}, ` +
+            `attempt=${attempt + 1}, resultMessageIds=[${result.map((r: any) => r.message_id).join(", ")}]`
+        );
         return result;
       }
     } catch (error) {
