@@ -106,12 +106,19 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
     // Check for media groups (albums)
     if ("media_group_id" in msg && msg.media_group_id) {
+      logger.debug(
+        `Media group detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
+      );
       await handleMediaGroup(
         ctx,
         msg as TelegramMessage & { media_group_id: string },
         messageType
       );
       return;
+    } else {
+      logger.debug(
+        `Single message (no media_group_id): user=${ctx.dbUser.id}, type=${messageType}, has_media_group_id=${"media_group_id" in msg}`
+      );
     }
 
     // Handle single message (text or single media)
@@ -144,7 +151,8 @@ async function handleMediaGroup(
   );
 
   // Set timeout to process the complete group after all messages arrive
-  // Telegram sends media group messages rapidly, so 1 second should be enough
+  // Telegram usually sends media group messages rapidly, but we wait 2 seconds
+  // to account for network latency and ensure all messages are collected
   const timer = setTimeout(async () => {
     await processCompleteMediaGroup(ctx, mediaGroupId, user.id);
   }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
@@ -181,8 +189,8 @@ async function processCompleteMediaGroup(
   const messageType = buffer.messageType;
   const user = ctx.dbUser!;
 
-  logger.debug(
-    `processCompleteMediaGroup: Processing ${messages.length} messages for mediaGroupId=${mediaGroupId}`
+  logger.info(
+    `processCompleteMediaGroup: Processing ${messages.length} messages for mediaGroupId=${mediaGroupId}, user=${user.id}, alias=${user.alias}`
   );
 
   try {
@@ -290,6 +298,9 @@ async function processCompleteMediaGroup(
     const rankEmoji = getRankEmoji(user.reputation);
 
     // Relay the complete media group to all recipients
+    logger.info(
+      `Relaying media group to ${recipients.length} recipients: albumNumber=${albumNumber}, messageCount=${messages.length}, mediaGroupId=${mediaGroupId}`
+    );
     let failedRelays = 0;
     for (const recipient of recipients) {
       const relayedMessages = await relayMediaGroupToRecipient(
