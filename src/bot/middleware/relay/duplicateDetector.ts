@@ -170,6 +170,7 @@ export function addToMediaGroupBuffer(
   ctx?: any
 ): boolean {
   const existing = mediaGroupBuffers.get(mediaGroupId);
+  const timestamp = Date.now();
 
   if (existing) {
     existing.messages.push(message);
@@ -177,17 +178,31 @@ export function addToMediaGroupBuffer(
     if (ctx) {
       existing.ctx = ctx;
     }
+    const firstMessageTime = (existing as any).firstMessageTime || timestamp;
+    const timeSinceFirst = timestamp - firstMessageTime;
+    console.log(
+      `[BUFFER] Added to existing buffer: mediaGroupId=${mediaGroupId}, ` +
+        `messageId=${message.message_id}, bufferSize=${existing.messages.length}, ` +
+        `timeSinceFirst=${timeSinceFirst}ms`
+    );
     return false;
   }
 
   // Create new buffer - will be processed by timeout
-  mediaGroupBuffers.set(mediaGroupId, {
+  const newBuffer: any = {
     messages: [message],
     timer: null as any, // Will be set by caller
     userId,
     messageType,
     ctx,
-  });
+    firstMessageTime: timestamp,
+  };
+  mediaGroupBuffers.set(mediaGroupId, newBuffer);
+
+  console.log(
+    `[BUFFER] Created new buffer: mediaGroupId=${mediaGroupId}, ` +
+      `messageId=${message.message_id}, userId=${userId}`
+  );
 
   return true;
 }
