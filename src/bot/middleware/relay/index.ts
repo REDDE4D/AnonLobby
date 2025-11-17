@@ -78,6 +78,14 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
       return next();
     }
 
+    // Log incoming message details for debugging
+    logger.info(
+      `[RELAY] Incoming message: user=${ctx.dbUser.id}, type=${messageType}, ` +
+        `hasMediaGroupId=${"media_group_id" in msg}, ` +
+        `mediaGroupId=${(msg as any).media_group_id || "none"}, ` +
+        `messageId=${msg.message_id}`
+    );
+
     // Reject messages forwarded from the bot itself
     if (isForwardedFromBot(ctx, msg)) {
       await ctx.reply(
@@ -106,8 +114,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
     // Check for media groups (albums)
     if ("media_group_id" in msg && msg.media_group_id) {
-      logger.debug(
-        `Media group detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
+      logger.info(
+        `[RELAY] Media group detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
       );
       await handleMediaGroup(
         ctx,
@@ -116,8 +124,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
       );
       return;
     } else {
-      logger.debug(
-        `Single message (no media_group_id): user=${ctx.dbUser.id}, type=${messageType}, has_media_group_id=${"media_group_id" in msg}`
+      logger.info(
+        `[RELAY] Single message (no media_group_id): user=${ctx.dbUser.id}, type=${messageType}`
       );
     }
 
@@ -168,8 +176,8 @@ async function handleMediaGroup(
     ctx
   );
 
-  logger.debug(
-    `handleMediaGroup: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+  logger.info(
+    `[MEDIA_GROUP] handleMediaGroup: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
       `isFirstMessage=${isFirstMessage}, messageType=${messageType}, messageId=${msg.message_id}`
   );
 
@@ -178,8 +186,8 @@ async function handleMediaGroup(
     const albumNumber = registerAlbum(user.id, mediaGroupId);
 
     logger.info(
-      `handleMediaGroup: Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}, starting ${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms timeout`
+      `[MEDIA_GROUP] Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
+        `mediaGroupId=${mediaGroupId}, timeout=${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms`
     );
 
     // Wait for all messages to arrive (Telegram sends them with variable delays)
@@ -189,12 +197,12 @@ async function handleMediaGroup(
         const buffer = getMediaGroupBuffer(mediaGroupId);
         if (buffer) {
           logger.info(
-            `Processing media group after timeout: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
-              `bufferedMessages=${buffer.messages.length}`
+            `[MEDIA_GROUP] Processing after timeout: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
+              `bufferedMessages=${buffer.messages.length}, messageIds=[${buffer.messages.map((m: any) => m.message_id).join(", ")}]`
           );
         } else {
           logger.warn(
-            `No buffer found for media group ${mediaGroupId} when timeout fired (already processed?)`
+            `[MEDIA_GROUP] No buffer found for ${mediaGroupId} when timeout fired (already processed?)`
           );
           return;
         }
@@ -206,13 +214,14 @@ async function handleMediaGroup(
         const contextToUse = buffer.ctx || ctx;
         await processCompleteMediaGroup(contextToUse, mediaGroupId, user.id);
       } catch (error) {
-        logger.error(`Error processing media group ${mediaGroupId}:`, error);
+        logger.error(`[MEDIA_GROUP] Error processing ${mediaGroupId}:`, error);
       }
     }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
   } else {
-    logger.debug(
-      `Added to existing buffer: mediaGroupId=${mediaGroupId}, user=${user.id}, ` +
-        `messageId=${msg.message_id}`
+    const currentBuffer = getMediaGroupBuffer(mediaGroupId);
+    logger.info(
+      `[MEDIA_GROUP] Added to buffer: mediaGroupId=${mediaGroupId}, user=${user.id}, ` +
+        `messageId=${msg.message_id}, bufferSize=${currentBuffer?.messages.length || 0}`
     );
   }
 }
@@ -348,10 +357,15 @@ async function processCompleteMediaGroup(
 
     // Relay the complete media group to all recipients
     logger.info(
-      `Relaying media group to ${recipients.length} recipients: albumNumber=${albumNumber}, messageCount=${messages.length}, mediaGroupId=${mediaGroupId}`
+      `[MEDIA_GROUP] Relaying to ${recipients.length} recipients: albumNumber=${albumNumber}, ` +
+        `messageCount=${messages.length}, mediaGroupId=${mediaGroupId}`
     );
     let failedRelays = 0;
     for (const recipient of recipients) {
+      logger.info(
+        `[MEDIA_GROUP] Relaying to recipient: recipientId=${recipient.telegram_id}, ` +
+          `messageCount=${messages.length}, albumNumber=${albumNumber}`
+      );
       const relayedMessages = await relayMediaGroupToRecipient(
         ctx,
         recipient.telegram_id,
