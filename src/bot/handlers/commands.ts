@@ -56,7 +56,7 @@ commandsHandler.command("start", async (ctx) => {
       `3️⃣ Send ${config.weeklyMediaRequirement} media items per week to stay active\n\n` +
       `<b>Please choose your alias:</b>\n` +
       `• 3-24 characters\n` +
-      `• Letters, numbers, underscores, hyphens only\n` +
+      `• Can include emoji and spaces\n` +
       `• Must be unique\n\n` +
       `Send your desired alias now:`,
     { parse_mode: "HTML" }
@@ -167,7 +167,7 @@ commandsHandler.command("alias", async (ctx) => {
       `Current alias: ${escapeHtml(user.alias)}\n\n` +
       `Send your new alias:\n` +
       `• 3-24 characters\n` +
-      `• Letters, numbers, underscores, hyphens only\n` +
+      `• Can include emoji and spaces\n` +
       `• Must be unique`,
     { parse_mode: "HTML" }
   );
