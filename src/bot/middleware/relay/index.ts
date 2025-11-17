@@ -26,12 +26,6 @@ import { storeMessageMapping, getOriginalMessageId } from "./messageMapper";
 import {
   checkForDuplicateMedia,
   isForwardedFromBot,
-  registerAlbum,
-  addToMediaGroupBuffer,
-  getMediaGroupBuffer,
-  clearMediaGroupBuffer,
-  isMediaGroupProcessed,
-  markMediaGroupAsProcessed,
 } from "./duplicateDetector";
 import {
   updateUserQuota,
@@ -43,9 +37,7 @@ import {
   relaySingleMessageToRecipient,
   relaySenderSingleMessage,
   sendBatchedMediaConfirmation,
-  relayMediaGroupToRecipient,
 } from "./mediaHandler";
-import { RELAY_CONFIG } from "./types";
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -112,17 +104,13 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
       return;
     }
 
-    // Check for media groups (albums)
+    // Check for media groups (albums) - just log but handle like singles
+    // Telegram will group them automatically when we use sendMediaGroup with same media_group_id
     if ("media_group_id" in msg && msg.media_group_id) {
       logger.info(
-        `[RELAY] Media group detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
+        `[RELAY] Media group item detected: mediaGroupId=${msg.media_group_id}, user=${ctx.dbUser.id}, type=${messageType}`
       );
-      await handleMediaGroup(
-        ctx,
-        msg as TelegramMessage & { media_group_id: string },
-        messageType
-      );
-      return;
+      // Continue to handle as single message - will be grouped on relay
     } else {
       logger.info(
         `[RELAY] Single message (no media_group_id): user=${ctx.dbUser.id}, type=${messageType}`
@@ -140,326 +128,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 };
 
 /**
- * Handle media group (album) messages - collects all items then processes as batch
- * Only the FIRST message sets the processing timer to avoid race conditions
- */
-async function handleMediaGroup(
-  ctx: BotContext,
-  msg: TelegramMessage & { media_group_id: string },
-  messageType: MessageType
-) {
-  const mediaGroupId = msg.media_group_id;
-  const user = ctx.dbUser!;
-
-  // Check if this media group was already processed (prevent late arrivals from reprocessing)
-  if (isMediaGroupProcessed(mediaGroupId)) {
-    logger.warn(
-      `Late message arrival for already processed media group: ` +
-        `user=${user.id}, mediaGroupId=${mediaGroupId}, messageId=${msg.message_id}. ` +
-        `This message will be ignored.`
-    );
-    // Delete the late message since we can't process it
-    try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
-    } catch (e) {
-      logger.warn(`Could not delete late message ${msg.message_id}: ${e}`);
-    }
-    return;
-  }
-
-  // Add message to buffer (store context for processing)
-  const isFirstMessage = addToMediaGroupBuffer(
-    mediaGroupId,
-    msg,
-    user.id,
-    messageType,
-    ctx
-  );
-
-  logger.info(
-    `[MEDIA_GROUP] handleMediaGroup: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
-      `isFirstMessage=${isFirstMessage}, messageType=${messageType}, messageId=${msg.message_id}`
-  );
-
-  // Only the first message should trigger processing
-  if (isFirstMessage) {
-    const albumNumber = registerAlbum(user.id, mediaGroupId);
-
-    logger.info(
-      `[MEDIA_GROUP] Starting collection for user=${user.id}, albumNumber=${albumNumber}, ` +
-        `mediaGroupId=${mediaGroupId}, timeout=${RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS}ms`
-    );
-
-    // Wait for all messages to arrive (Telegram sends them with variable delays)
-    // Using configured timeout to ensure even slow connections get all messages
-    setTimeout(async () => {
-      try {
-        const buffer = getMediaGroupBuffer(mediaGroupId);
-        if (buffer) {
-          logger.info(
-            `[MEDIA_GROUP] Processing after timeout: user=${user.id}, mediaGroupId=${mediaGroupId}, ` +
-              `bufferedMessages=${buffer.messages.length}, messageIds=[${buffer.messages.map((m: any) => m.message_id).join(", ")}]`
-          );
-        } else {
-          logger.warn(
-            `[MEDIA_GROUP] No buffer found for ${mediaGroupId} when timeout fired (already processed?)`
-          );
-          return;
-        }
-
-        // Mark as processed BEFORE processing to prevent late messages from starting new buffers
-        markMediaGroupAsProcessed(mediaGroupId);
-
-        // Use stored context from buffer if available (most recent), otherwise use closure context
-        const contextToUse = buffer.ctx || ctx;
-        await processCompleteMediaGroup(contextToUse, mediaGroupId, user.id);
-      } catch (error) {
-        logger.error(`[MEDIA_GROUP] Error processing ${mediaGroupId}:`, error);
-      }
-    }, RELAY_CONFIG.MEDIA_GROUP_COLLECTION_TIMEOUT_MS);
-  } else {
-    const currentBuffer = getMediaGroupBuffer(mediaGroupId);
-    logger.info(
-      `[MEDIA_GROUP] Added to buffer: mediaGroupId=${mediaGroupId}, user=${user.id}, ` +
-        `messageId=${msg.message_id}, bufferSize=${currentBuffer?.messages.length || 0}`
-    );
-  }
-}
-
-/**
- * Process a complete media group after all messages have been collected
- */
-async function processCompleteMediaGroup(
-  ctx: BotContext,
-  mediaGroupId: string,
-  _userId: number
-) {
-  const buffer = getMediaGroupBuffer(mediaGroupId);
-  if (!buffer) {
-    logger.warn(`No buffer found for media group ${mediaGroupId} (already processed or cleared)`);
-    return;
-  }
-
-  // Immediately remove from buffer to prevent duplicate processing
-  clearMediaGroupBuffer(mediaGroupId);
-
-  const messages = buffer.messages;
-  const messageType = buffer.messageType;
-  const user = ctx.dbUser!;
-
-  logger.info(
-    `processCompleteMediaGroup: Processing ${messages.length} messages for mediaGroupId=${mediaGroupId}, user=${user.id}, alias=${user.alias}`
-  );
-
-  try {
-    // Get album number from the tracker
-    const albumNumber = registerAlbum(user.id, mediaGroupId);
-
-    // Check if this is a reply to another message (use first message in group)
-    let replyToMessageId: number | undefined = undefined;
-    let repliedToAlias: string | undefined = undefined;
-
-    const firstMsg = messages[0];
-    if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
-      const originalDbMessageId = getOriginalMessageId(
-        user.telegram_id,
-        firstMsg.reply_to_message.message_id
-      );
-
-      if (originalDbMessageId) {
-        const originalMessage = await getMessageById(originalDbMessageId);
-        if (originalMessage) {
-          const originalSender = await getUserById(
-            originalMessage.sender_user_id
-          );
-          if (originalSender) {
-            replyToMessageId = originalDbMessageId;
-            repliedToAlias = originalSender.alias || undefined;
-            logger.debug(
-              `Reply detected in album: replying to message ${originalDbMessageId} from ${repliedToAlias}`
-            );
-          }
-        }
-      }
-    }
-
-    // Store all messages in DB
-    const dbMessageIds: number[] = [];
-    for (const msg of messages) {
-      const fileData = extractFileData(msg);
-      const caption = ("caption" in msg && msg.caption) || undefined;
-      const dbMessage = await storeMessage(
-        user.id,
-        msg.message_id,
-        messageType,
-        caption,
-        mediaGroupId,
-        replyToMessageId,
-        repliedToAlias,
-        fileData
-      );
-      dbMessageIds.push(dbMessage.id);
-      logger.debug(
-        `Stored media group message ${dbMessage.id} for user ${user.id}`
-      );
-    }
-
-    // Update quotas and check for approval (use first message for quota check)
-    const currentInitialCount = user.initial_media_count;
-    const quotaResult = await updateUserQuota(
-      ctx,
-      user.id,
-      messageType,
-      currentInitialCount,
-      messages.length // Pass the count of messages in the group
-    );
-
-    // Delete all original messages
-    for (const msg of messages) {
-      try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
-        logger.debug(
-          `Deleted original message ${msg.message_id} from user ${user.id}`
-        );
-      } catch (e) {
-        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
-      }
-    }
-
-    // Handle initial quota collection for media
-    if (!quotaResult.shouldContinue) {
-      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
-        await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
-      } else if (quotaResult.newCount !== undefined) {
-        await ctx.reply(
-          ` Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
-            `Send ${
-              config.initialMediaRequirement - quotaResult.newCount
-            } more to complete initial requirement.`,
-          { parse_mode: "HTML" }
-        );
-      }
-      // Buffer already cleared at start of function
-      return;
-    }
-
-    // Check if user has permission to send messages
-    const permissionError = await checkUserMessagePermission(user.id);
-    if (permissionError) {
-      await ctx.reply(permissionError, { parse_mode: "HTML" });
-      // Buffer already cleared at start of function
-      return;
-    }
-
-    // Get recipients
-    const recipients = await getRecipientsForRelay(user.id);
-    const rankEmoji = getRankEmoji(user.reputation);
-
-    // Relay the complete media group to all recipients
-    logger.info(
-      `[MEDIA_GROUP] Relaying to ${recipients.length} recipients: albumNumber=${albumNumber}, ` +
-        `messageCount=${messages.length}, mediaGroupId=${mediaGroupId}`
-    );
-    let failedRelays = 0;
-    for (const recipient of recipients) {
-      logger.info(
-        `[MEDIA_GROUP] Relaying to recipient: recipientId=${recipient.telegram_id}, ` +
-          `messageCount=${messages.length}, albumNumber=${albumNumber}`
-      );
-      const relayedMessages = await relayMediaGroupToRecipient(
-        ctx,
-        recipient.telegram_id,
-        messages,
-        messageType,
-        rankEmoji,
-        user.alias!,
-        albumNumber,
-        repliedToAlias
-      );
-
-      // Store mappings for all relayed messages
-      if (relayedMessages && relayedMessages.length > 0) {
-        for (
-          let i = 0;
-          i < relayedMessages.length && i < dbMessageIds.length;
-          i++
-        ) {
-          await storeMessageMapping(
-            recipient.telegram_id,
-            relayedMessages[i].message_id,
-            dbMessageIds[i],
-            recipient.id
-          );
-        }
-      } else {
-        failedRelays++;
-        logger.error("Failed to relay media group to recipient", {
-          senderId: user.id,
-          senderAlias: user.alias,
-          recipientId: recipient.id,
-          recipientTelegramId: recipient.telegram_id,
-          messageType,
-          albumNumber,
-          count: messages.length,
-        });
-      }
-    }
-
-    // Notify user if some relays failed
-    if (failedRelays > 0) {
-      try {
-        await ctx.reply(
-          `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
-            recipients.length - failedRelays
-          }/${
-            recipients.length
-          } recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
-          { parse_mode: "HTML" }
-        );
-      } catch (error) {
-        logger.error("Failed to notify user about relay failures", {
-          userId: user.id,
-          error,
-        });
-      }
-    }
-
-    // Relay back to sender as a group
-    const senderMessages = await relayMediaGroupToRecipient(
-      ctx,
-      user.telegram_id,
-      messages,
-      messageType,
-      rankEmoji,
-      user.alias!,
-      albumNumber,
-      repliedToAlias
-    );
-
-    if (senderMessages && senderMessages.length > 0) {
-      for (
-        let i = 0;
-        i < senderMessages.length && i < dbMessageIds.length;
-        i++
-      ) {
-        await storeMessageMapping(
-          user.telegram_id,
-          senderMessages[i].message_id,
-          dbMessageIds[i],
-          user.id
-        );
-      }
-    }
-
-    // Send confirmation
-    await sendBatchedMediaConfirmation(ctx, messages.length);
-  } catch (error) {
-    logError(error as Error, { userId: user.id, mediaGroupId });
-  }
-}
-
-/**
- * Handle single message (text or single media)
+ * Handle single message (text or single media, including media group items)
  */
 async function handleSingleMessage(
   ctx: BotContext,
@@ -467,9 +136,13 @@ async function handleSingleMessage(
   messageType: MessageType
 ) {
   const user = ctx.dbUser!;
+  const mediaGroupId =
+    ("media_group_id" in msg && msg.media_group_id) || undefined;
 
   logger.debug(
-    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
+    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${
+      user.initial_media_count
+    }, mediaGroupId=${mediaGroupId || "none"}`
   );
 
   try {
@@ -511,7 +184,7 @@ async function handleSingleMessage(
       msg.message_id,
       messageType,
       caption,
-      undefined,
+      mediaGroupId,
       replyToMessageId,
       repliedToAlias,
       fileData
