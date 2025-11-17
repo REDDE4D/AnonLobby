@@ -85,7 +85,8 @@ commandsHandler.command("help", async (ctx) => {
     `  /alias - Change your alias\n` +
     `  /block &lt;alias&gt; - Block/unblock user\n` +
     `  /flag - Flag inappropriate content\n` +
-    `  /rules - View lobby rules\n\n` +
+    `  /rules - View lobby rules\n` +
+    `  /version - Show bot version\n\n` +
     `<b>📊 Quotas</b>\n` +
     `  • Initial: ${config.initialMediaRequirement} media in ${config.initialMediaWindowMinutes} minutes\n` +
     `  • Weekly: ${config.weeklyMediaRequirement} media per week\n\n` +
@@ -508,5 +509,36 @@ commandsHandler.on("text", async (ctx, next) => {
   } catch (error) {
     logger.error("Error setting alias", { error, userId: user.id });
     await ctx.reply("❌ An error occurred. Please try again.");
+  }
+});
+
+/**
+ * /version command - display bot version
+ */
+commandsHandler.command("version", async (ctx) => {
+  // Dynamic import to avoid TypeScript compilation issues with JSON modules
+  const { readFileSync } = await import("fs");
+  const { join } = await import("path");
+
+  try {
+    const packageJsonPath = join(__dirname, "../../../package.json");
+    const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf-8"));
+    const version = packageJson.version;
+    const name = packageJson.name;
+
+    await ctx.reply(
+      `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
+      `<b>Version:</b> ${version}\n` +
+      `<b>Package:</b> ${name}\n\n` +
+      `<i>Running smoothly! 🚀</i>`,
+      { parse_mode: "HTML" }
+    );
+  } catch (error) {
+    logger.error("Error reading package.json", { error });
+    await ctx.reply(
+      `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
+      `<i>Version information unavailable</i>`,
+      { parse_mode: "HTML" }
+    );
   }
 });
