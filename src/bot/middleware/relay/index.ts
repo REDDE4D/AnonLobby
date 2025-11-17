@@ -15,10 +15,7 @@ import {
   extractFileData,
   getMessageById,
 } from "../../services/mediaService";
-import {
-  getRecipientsForRelay,
-  getUserById,
-} from "../../services/userService";
+import { getRecipientsForRelay, getUserById } from "../../services/userService";
 import { getRankEmoji } from "../../services/rankService";
 import { checkUserRateLimit } from "../../services/rateLimitService";
 import { logger, logError } from "../../../utils/logger";
@@ -30,7 +27,6 @@ import {
   checkForDuplicateMedia,
   isForwardedFromBot,
   registerAlbum,
-  isMediaGroupProcessed,
   markMediaGroupAsProcessed,
   addToMediaGroupBuffer,
   getMediaGroupBuffer,
@@ -45,7 +41,6 @@ import {
 import { sendApprovalRequest } from "./approvalFlow";
 import {
   relaySingleMessageToRecipient,
-  relaySingleMediaGroupMessage,
   relaySenderSingleMessage,
   sendBatchedMediaConfirmation,
   relayMediaGroupToRecipient,
@@ -87,19 +82,23 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     if (isForwardedFromBot(ctx, msg)) {
       await ctx.reply(
         "L <b>Forwarded Message Rejected</b>\n\n" +
-        "You cannot forward messages from this bot back to the lobby.",
+          "You cannot forward messages from this bot back to the lobby.",
         { parse_mode: "HTML" }
       );
       return;
     }
 
     // Check for duplicate media (only for media types, not text)
-    const isDuplicate = await checkForDuplicateMedia(ctx.dbUser.id, msg, messageType);
+    const isDuplicate = await checkForDuplicateMedia(
+      ctx.dbUser.id,
+      msg,
+      messageType
+    );
     if (isDuplicate) {
       await ctx.reply(
         "L <b>Duplicate Media Detected</b>\n\n" +
-        "You already sent this exact media within the last 30 minutes.\n" +
-        "Please wait before sending it again.",
+          "You already sent this exact media within the last 30 minutes.\n" +
+          "Please wait before sending it again.",
         { parse_mode: "HTML" }
       );
       return;
@@ -107,7 +106,11 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
     // Check for media groups (albums)
     if ("media_group_id" in msg && msg.media_group_id) {
-      await handleMediaGroup(ctx, msg as TelegramMessage & { media_group_id: string }, messageType);
+      await handleMediaGroup(
+        ctx,
+        msg as TelegramMessage & { media_group_id: string },
+        messageType
+      );
       return;
     }
 
@@ -122,187 +125,6 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 };
 
 /**
- * Handle media group (album) messages - processes each message immediately
- * FIXED: Albums >10 items are now split into multiple sends
- */
-async function handleMediaGroup(
-  ctx: BotContext,
-  msg: TelegramMessage & { media_group_id: string },
-  messageType: MessageType
-) {
-  const mediaGroupId = msg.media_group_id;
-  const user = ctx.dbUser!;
-
-  // Check if this is the first message in this media group
-  const isFirstInGroup = !isMediaGroupProcessed(mediaGroupId);
-
-  // Register the album and get album number (only increments on first message of new album)
-  const albumNumber = registerAlbum(user.id, mediaGroupId);
-
-  // Mark this media group as processed
-  markMediaGroupAsProcessed(mediaGroupId);
-
-  logger.debug(
-    `handleMediaGroup: user=${user.id}, albumNumber=${albumNumber}, ` +
-    `isFirst=${isFirstInGroup}, initial_count=${user.initial_media_count}`
-  );
-
-  try {
-    // Check if this is a reply to another message
-    let replyToMessageId: number | undefined = undefined;
-    let repliedToAlias: string | undefined = undefined;
-
-    if ("reply_to_message" in msg && msg.reply_to_message) {
-      const originalDbMessageId = getOriginalMessageId(user.telegram_id, msg.reply_to_message.message_id);
-
-      if (originalDbMessageId) {
-        const originalMessage = await getMessageById(originalDbMessageId);
-        if (originalMessage) {
-          const originalSender = await getUserById(originalMessage.sender_user_id);
-          if (originalSender) {
-            replyToMessageId = originalDbMessageId;
-            repliedToAlias = originalSender.alias || undefined;
-            logger.debug(`Reply detected in album: replying to message ${originalDbMessageId} from ${repliedToAlias}`);
-          }
-        }
-      }
-    }
-
-    // Store message in DB
-    const fileData = extractFileData(msg);
-    const caption = ("caption" in msg && msg.caption) || undefined;
-    const dbMessage = await storeMessage(
-      user.id,
-      msg.message_id,
-      messageType,
-      caption,
-      mediaGroupId,
-      replyToMessageId,
-      repliedToAlias,
-      fileData
-    );
-    logger.debug(`Stored media group message ${dbMessage.id} for user ${user.id}`);
-
-    // Update quotas and check for approval
-    const currentInitialCount = user.initial_media_count;
-    const quotaResult = await updateUserQuota(ctx, user.id, messageType, currentInitialCount);
-
-    // FIXED: Delete original message BEFORE sending approval request
-    // This prevents duplicate messages if deletion fails
-    if (!quotaResult.shouldContinue) {
-      try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
-        logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
-      } catch (e) {
-        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
-      }
-
-      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
-        await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
-        return;
-      } else if (quotaResult.newCount !== undefined) {
-        await ctx.reply(
-          ` Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
-            `Send ${config.initialMediaRequirement - quotaResult.newCount} more to complete initial requirement.`,
-          { parse_mode: "HTML" }
-        );
-        return;
-      }
-    }
-
-    // Check if user has permission to send messages
-    const permissionError = await checkUserMessagePermission(user.id);
-    if (permissionError) {
-      await ctx.reply(permissionError, { parse_mode: "HTML" });
-      return;
-    }
-
-    // Get recipients
-    const recipients = await getRecipientsForRelay(user.id);
-    const rankEmoji = getRankEmoji(user.reputation);
-
-    // Relay this single media group message to all recipients
-    let failedRelays = 0;
-    for (const recipient of recipients) {
-      const relayedMsg = await relaySingleMediaGroupMessage(
-        ctx,
-        recipient.telegram_id,
-        msg,
-        messageType,
-        rankEmoji,
-        user.alias!,
-        albumNumber,
-        repliedToAlias
-      );
-
-      // Store in database and cache for reliable lookup (atomically)
-      if (relayedMsg) {
-        await storeMessageMapping(
-          recipient.telegram_id,
-          relayedMsg.message_id,
-          dbMessage.id,
-          recipient.id
-        );
-      } else {
-        // Track failed relay for user notification
-        failedRelays++;
-        logger.error("Failed to relay media group message to recipient", {
-          senderId: user.id,
-          senderAlias: user.alias,
-          recipientId: recipient.id,
-          recipientTelegramId: recipient.telegram_id,
-          messageType,
-          albumNumber,
-        });
-      }
-    }
-
-    // Notify user if some relays failed
-    if (failedRelays > 0) {
-      try {
-        await ctx.reply(
-          `� <b>Partial Delivery Failure</b>\n\nYour message was sent to ${recipients.length - failedRelays}/${recipients.length} recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
-          { parse_mode: "HTML" }
-        );
-      } catch (error) {
-        logger.error("Failed to notify user about relay failures", { userId: user.id, error });
-      }
-    }
-
-    // FIXED: Delete sender's original message AFTER successful relay to prevent duplicate
-    // This is the atomic delete + relay fix
-    try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
-    } catch (error) {
-      // Ignore deletion errors
-    }
-
-    // Relay back to sender
-    const senderMsg = await relaySingleMediaGroupMessage(
-      ctx,
-      user.telegram_id,
-      msg,
-      messageType,
-      rankEmoji,
-      user.alias!,
-      albumNumber,
-      repliedToAlias
-    );
-
-    if (senderMsg) {
-      await storeMessageMapping(
-        user.telegram_id,
-        senderMsg.message_id,
-        dbMessage.id,
-        user.id
-      );
-    }
-  } catch (error) {
-    logError(error as Error, { userId: user.id });
-  }
-}
-
-/**
  * Handle media group (album) messages - buffers messages and sends as batch
  */
 async function handleMediaGroup(
@@ -314,7 +136,12 @@ async function handleMediaGroup(
   const user = ctx.dbUser!;
 
   // Add message to buffer
-  const isFirstMessage = addToMediaGroupBuffer(mediaGroupId, msg, user.id, messageType);
+  const isFirstMessage = addToMediaGroupBuffer(
+    mediaGroupId,
+    msg,
+    user.id,
+    messageType
+  );
 
   // Set timeout to process the complete group after all messages arrive
   // Telegram sends media group messages rapidly, so 1 second should be enough
@@ -328,10 +155,10 @@ async function handleMediaGroup(
   if (isFirstMessage) {
     const albumNumber = registerAlbum(user.id, mediaGroupId);
     markMediaGroupAsProcessed(mediaGroupId);
-    
+
     logger.debug(
       `handleMediaGroup: Starting buffer for user=${user.id}, albumNumber=${albumNumber}, ` +
-      `mediaGroupId=${mediaGroupId}`
+        `mediaGroupId=${mediaGroupId}`
     );
   }
 }
@@ -342,7 +169,7 @@ async function handleMediaGroup(
 async function processCompleteMediaGroup(
   ctx: BotContext,
   mediaGroupId: string,
-  userId: number
+  _userId: number
 ) {
   const buffer = getMediaGroupBuffer(mediaGroupId);
   if (!buffer) {
@@ -376,7 +203,9 @@ async function processCompleteMediaGroup(
       if (originalDbMessageId) {
         const originalMessage = await getMessageById(originalDbMessageId);
         if (originalMessage) {
-          const originalSender = await getUserById(originalMessage.sender_user_id);
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
           if (originalSender) {
             replyToMessageId = originalDbMessageId;
             repliedToAlias = originalSender.alias || undefined;
@@ -404,7 +233,9 @@ async function processCompleteMediaGroup(
         fileData
       );
       dbMessageIds.push(dbMessage.id);
-      logger.debug(`Stored media group message ${dbMessage.id} for user ${user.id}`);
+      logger.debug(
+        `Stored media group message ${dbMessage.id} for user ${user.id}`
+      );
     }
 
     // Update quotas and check for approval (use first message for quota check)
@@ -421,7 +252,9 @@ async function processCompleteMediaGroup(
     for (const msg of messages) {
       try {
         await ctx.telegram.deleteMessage(ctx.chat!.id, msg.message_id);
-        logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
+        logger.debug(
+          `Deleted original message ${msg.message_id} from user ${user.id}`
+        );
       } catch (e) {
         logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
       }
@@ -472,7 +305,11 @@ async function processCompleteMediaGroup(
 
       // Store mappings for all relayed messages
       if (relayedMessages && relayedMessages.length > 0) {
-        for (let i = 0; i < relayedMessages.length && i < dbMessageIds.length; i++) {
+        for (
+          let i = 0;
+          i < relayedMessages.length && i < dbMessageIds.length;
+          i++
+        ) {
           await storeMessageMapping(
             recipient.telegram_id,
             relayedMessages[i].message_id,
@@ -500,7 +337,9 @@ async function processCompleteMediaGroup(
         await ctx.reply(
           `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
             recipients.length - failedRelays
-          }/${recipients.length} recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
+          }/${
+            recipients.length
+          } recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
           { parse_mode: "HTML" }
         );
       } catch (error) {
@@ -524,7 +363,11 @@ async function processCompleteMediaGroup(
     );
 
     if (senderMessages && senderMessages.length > 0) {
-      for (let i = 0; i < senderMessages.length && i < dbMessageIds.length; i++) {
+      for (
+        let i = 0;
+        i < senderMessages.length && i < dbMessageIds.length;
+        i++
+      ) {
         await storeMessageMapping(
           user.telegram_id,
           senderMessages[i].message_id,
@@ -554,7 +397,9 @@ async function handleSingleMessage(
 ) {
   const user = ctx.dbUser!;
 
-  logger.debug(`handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`);
+  logger.debug(
+    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
+  );
 
   try {
     // Check if this is a reply to another message
@@ -562,16 +407,23 @@ async function handleSingleMessage(
     let repliedToAlias: string | undefined = undefined;
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
-      const originalDbMessageId = getOriginalMessageId(user.telegram_id, msg.reply_to_message.message_id);
+      const originalDbMessageId = getOriginalMessageId(
+        user.telegram_id,
+        msg.reply_to_message.message_id
+      );
 
       if (originalDbMessageId) {
         const originalMessage = await getMessageById(originalDbMessageId);
         if (originalMessage) {
-          const originalSender = await getUserById(originalMessage.sender_user_id);
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
           if (originalSender) {
             replyToMessageId = originalDbMessageId;
             repliedToAlias = originalSender.alias || undefined;
-            logger.debug(`Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`);
+            logger.debug(
+              `Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`
+            );
           }
         }
       }
@@ -579,7 +431,10 @@ async function handleSingleMessage(
 
     // Store message in DB with file data and reply info
     const fileData = extractFileData(msg);
-    const caption = ("caption" in msg && msg.caption) || ("text" in msg && msg.text) || undefined;
+    const caption =
+      ("caption" in msg && msg.caption) ||
+      ("text" in msg && msg.text) ||
+      undefined;
     const dbMessage = await storeMessage(
       user.id,
       msg.message_id,
@@ -594,7 +449,12 @@ async function handleSingleMessage(
 
     // Update quotas and check for approval
     const currentInitialCount = user.initial_media_count;
-    const quotaResult = await updateUserQuota(ctx, user.id, messageType, currentInitialCount);
+    const quotaResult = await updateUserQuota(
+      ctx,
+      user.id,
+      messageType,
+      currentInitialCount
+    );
 
     // Handle initial quota collection for media
     if (!quotaResult.shouldContinue) {
@@ -602,7 +462,9 @@ async function handleSingleMessage(
       // This prevents duplicate messages if deletion fails
       try {
         await ctx.deleteMessage(msg.message_id);
-        logger.debug(`Deleted original message ${msg.message_id} from user ${user.id}`);
+        logger.debug(
+          `Deleted original message ${msg.message_id} from user ${user.id}`
+        );
       } catch (e) {
         logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
       }
@@ -613,7 +475,9 @@ async function handleSingleMessage(
       } else if (quotaResult.newCount !== undefined) {
         await ctx.reply(
           ` Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
-            `Send ${config.initialMediaRequirement - quotaResult.newCount} more to complete initial requirement.`,
+            `Send ${
+              config.initialMediaRequirement - quotaResult.newCount
+            } more to complete initial requirement.`,
           { parse_mode: "HTML" }
         );
         return;
@@ -622,7 +486,9 @@ async function handleSingleMessage(
 
     // Check if user can send text messages (non-media only)
     if (messageType === "text" && !canSendTextMessage(ctx)) {
-      logger.debug(`User ${user.id} tried to send text before completing initial quota`);
+      logger.debug(
+        `User ${user.id} tried to send text before completing initial quota`
+      );
       await ctx.reply(
         `� <b>Initial Requirement Not Met</b>\n\n` +
           `You need to send ${config.initialMediaRequirement} media items (photos, videos, etc.) before you can send text messages.\n` +
@@ -681,11 +547,18 @@ async function handleSingleMessage(
     if (failedRelays > 0) {
       try {
         await ctx.reply(
-          `� <b>Partial Delivery Failure</b>\n\nYour message was sent to ${recipients.length - failedRelays}/${recipients.length} recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
+          `� <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
+            recipients.length - failedRelays
+          }/${
+            recipients.length
+          } recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
           { parse_mode: "HTML" }
         );
       } catch (error) {
-        logger.error("Failed to notify user about relay failures", { userId: user.id, error });
+        logger.error("Failed to notify user about relay failures", {
+          userId: user.id,
+          error,
+        });
       }
     }
 

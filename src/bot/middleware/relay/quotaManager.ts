@@ -7,7 +7,10 @@
 
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
-import { isMediaType, getRecentMediaMessages } from "../../services/mediaService";
+import {
+  isMediaType,
+  getRecentMediaMessages,
+} from "../../services/mediaService";
 import {
   incrementWeeklyMediaCount,
   hasMetInitialQuota,
@@ -15,7 +18,10 @@ import {
   isAwaitingApproval,
 } from "../../services/quotaService";
 import { hasBeenRejected } from "../../services/approvalService";
-import { updateLastMediaAt, updateLastActive } from "../../services/userService";
+import {
+  updateLastMediaAt,
+  updateLastActive,
+} from "../../services/userService";
 import { logger } from "../../../utils/logger";
 import { config } from "../../../utils/config";
 
@@ -43,7 +49,9 @@ export async function updateUserQuota(
     await updateLastMediaAt(userId);
     await updateLastActive(userId);
 
-    logger.debug(`User ${userId} initial count before increment: ${currentInitialCount}`);
+    logger.debug(
+      `User ${userId} initial count before increment: ${currentInitialCount}`
+    );
 
     if (!hasMetInitialQuota(ctx.dbUser!)) {
       const newCount = await incrementInitialMediaCount(userId, mediaCount);
@@ -60,8 +68,10 @@ export async function updateUserQuota(
 
         // Get ALL initial media message IDs from the user's recent submissions
         const allInitialMedia = await getRecentMediaMessages(userId, 35);
-        const allMessageIds = allInitialMedia.map(msg => msg.id);
-        logger.debug(`Collected ${allMessageIds.length} initial media IDs for approval`);
+        const allMessageIds = allInitialMedia.map((msg) => msg.id);
+        logger.debug(
+          `Collected ${allMessageIds.length} initial media IDs for approval`
+        );
 
         return {
           shouldContinue: false,

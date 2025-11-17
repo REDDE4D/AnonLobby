@@ -63,7 +63,12 @@ export async function relaySingleMessageToRecipient(
       let result: any;
 
       if (messageType === "text") {
-        const formattedText = formatTextMessage(rankEmoji, alias, msg.text, replyToAlias);
+        const formattedText = formatTextMessage(
+          rankEmoji,
+          alias,
+          msg.text,
+          replyToAlias
+        );
         result = await sendMessageRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -71,7 +76,12 @@ export async function relaySingleMessageToRecipient(
           { parse_mode: "HTML" }
         );
       } else if (messageType === "photo") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendPhotoRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -82,7 +92,12 @@ export async function relaySingleMessageToRecipient(
           }
         );
       } else if (messageType === "video") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendVideoRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -93,7 +108,12 @@ export async function relaySingleMessageToRecipient(
           }
         );
       } else if (messageType === "document") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendDocumentRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -104,7 +124,12 @@ export async function relaySingleMessageToRecipient(
           }
         );
       } else if (messageType === "audio") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendAudioRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -115,7 +140,12 @@ export async function relaySingleMessageToRecipient(
           }
         );
       } else if (messageType === "voice") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendVoiceRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -126,7 +156,12 @@ export async function relaySingleMessageToRecipient(
           }
         );
       } else if (messageType === "animation") {
-        const caption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+        const caption = formatMediaCaption(
+          rankEmoji,
+          alias,
+          msg.caption,
+          replyToAlias
+        );
         result = await sendAnimationRateLimited(
           ctx.telegram,
           recipientTelegramId,
@@ -154,7 +189,8 @@ export async function relaySingleMessageToRecipient(
 
       // Exponential backoff: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
-        const backoffMs = Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
+        const backoffMs =
+          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
         logger.warn("Failed to relay message, retrying", {
           recipientTelegramId,
           messageType,
@@ -163,7 +199,7 @@ export async function relaySingleMessageToRecipient(
           backoffMs,
           error,
         });
-        await new Promise(resolve => setTimeout(resolve, backoffMs));
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
   }
@@ -199,15 +235,20 @@ export async function relaySingleMediaGroupMessage(
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       // Build caption with album number
-      const baseCaption = formatMediaCaption(rankEmoji, alias, msg.caption, replyToAlias);
+      const baseCaption = formatMediaCaption(
+        rankEmoji,
+        alias,
+        msg.caption,
+        replyToAlias
+      );
       const albumInfo = `\n<i>Album ${albumNumber}</i>`;
 
       let caption: string;
       if (msg.caption) {
         // Split at the first double newline (after alias header)
-        const parts = baseCaption.split('\n\n');
+        const parts = baseCaption.split("\n\n");
         if (parts.length > 1) {
-          caption = parts[0] + albumInfo + '\n\n' + parts.slice(1).join('\n\n');
+          caption = parts[0] + albumInfo + "\n\n" + parts.slice(1).join("\n\n");
         } else {
           caption = baseCaption + albumInfo;
         }
@@ -296,7 +337,8 @@ export async function relaySingleMediaGroupMessage(
 
       // Exponential backoff: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
-        const backoffMs = Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
+        const backoffMs =
+          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
         logger.warn("Failed to relay media group message, retrying", {
           recipientTelegramId,
           messageType,
@@ -306,19 +348,22 @@ export async function relaySingleMediaGroupMessage(
           backoffMs,
           error,
         });
-        await new Promise(resolve => setTimeout(resolve, backoffMs));
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
   }
 
   // All retries failed - log with full context
-  logger.error("Failed to relay media group message to recipient after all retries", {
-    recipientTelegramId,
-    messageType,
-    albumNumber,
-    maxRetries,
-    error: lastError,
-  });
+  logger.error(
+    "Failed to relay media group message to recipient after all retries",
+    {
+      recipientTelegramId,
+      messageType,
+      albumNumber,
+      maxRetries,
+      error: lastError,
+    }
+  );
 
   return null;
 }
@@ -383,7 +428,10 @@ export async function sendBatchedMediaConfirmation(
         // Delete after 5 seconds
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(user.telegram_id, confirmMsg.message_id);
+            await ctx.telegram.deleteMessage(
+              user.telegram_id,
+              confirmMsg.message_id
+            );
           } catch (e) {
             // Ignore
           }
@@ -403,4 +451,151 @@ export async function sendBatchedMediaConfirmation(
   } catch (error) {
     // Ignore confirmation errors
   }
+}
+
+/**
+ * Relay a complete media group (album) to a recipient
+ * Uses sendMediaGroup to send all items together
+ */
+export async function relayMediaGroupToRecipient(
+  ctx: BotContext,
+  recipientTelegramId: number,
+  messages: any[],
+  messageType: string,
+  rankEmoji: string,
+  alias: string,
+  albumNumber: number,
+  replyToAlias?: string,
+  retries: number = RELAY_CONFIG.MAX_RETRIES
+): Promise<any[]> {
+  const maxRetries = retries;
+  let lastError: any;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      // Build media array for sendMediaGroup
+      const media = messages
+        .map((msg, index) => {
+          // Build caption with album number (only for first item to avoid repetition)
+          let caption: string | undefined;
+          if (index === 0) {
+            const msgCaption = ("caption" in msg && msg.caption) || undefined;
+            const baseCaption = formatMediaCaption(
+              rankEmoji,
+              alias,
+              msgCaption,
+              replyToAlias
+            );
+            const albumInfo = `\n<i>Album ${albumNumber}</i>`;
+
+            if (msgCaption) {
+              const parts = baseCaption.split("\n\n");
+              if (parts.length > 1) {
+                caption =
+                  parts[0] + albumInfo + "\n\n" + parts.slice(1).join("\n\n");
+              } else {
+                caption = baseCaption + albumInfo;
+              }
+            } else {
+              caption = baseCaption + albumInfo;
+            }
+          } else if ("caption" in msg && msg.caption) {
+            // For other items, only include their original caption if present
+            caption = msg.caption;
+          }
+
+          // Build media object based on type
+          if ("photo" in msg && msg.photo) {
+            return {
+              type: "photo",
+              media: msg.photo[msg.photo.length - 1].file_id,
+              caption,
+              parse_mode: "HTML" as const,
+            };
+          } else if ("video" in msg && msg.video) {
+            return {
+              type: "video",
+              media: msg.video.file_id,
+              caption,
+              parse_mode: "HTML" as const,
+            };
+          } else if ("document" in msg && msg.document) {
+            return {
+              type: "document",
+              media: msg.document.file_id,
+              caption,
+              parse_mode: "HTML" as const,
+            };
+          } else if ("audio" in msg && msg.audio) {
+            return {
+              type: "audio",
+              media: msg.audio.file_id,
+              caption,
+              parse_mode: "HTML" as const,
+            };
+          }
+
+          // Fallback - should not happen
+          return null;
+        })
+        .filter(Boolean);
+
+      if (media.length === 0) {
+        logger.error("No valid media items in group");
+        return [];
+      }
+
+      // Send media group
+      const result = await sendMediaGroupRateLimited(
+        ctx.telegram,
+        recipientTelegramId,
+        media as any
+      );
+
+      // Success - log if retry was needed
+      if (result) {
+        if (attempt > 0) {
+          logger.info("Successfully relayed media group after retry", {
+            recipientTelegramId,
+            messageType,
+            albumNumber,
+            count: messages.length,
+            attempt: attempt + 1,
+          });
+        }
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+
+      // Exponential backoff: 200ms, 400ms, 800ms
+      if (attempt < maxRetries - 1) {
+        const backoffMs =
+          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
+        logger.warn("Failed to relay media group, retrying", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          count: messages.length,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          error,
+        });
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed - log with full context
+  logger.error("Failed to relay media group to recipient after all retries", {
+    recipientTelegramId,
+    messageType,
+    albumNumber,
+    count: messages.length,
+    maxRetries,
+    error: lastError,
+  });
+
+  return [];
 }

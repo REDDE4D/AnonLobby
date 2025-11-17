@@ -8,7 +8,11 @@
 import { Message as TelegramMessage } from "telegraf/types";
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
-import { isMediaType, extractFileData, checkDuplicateFile } from "../../services/mediaService";
+import {
+  isMediaType,
+  extractFileData,
+  checkDuplicateFile,
+} from "../../services/mediaService";
 import { LRUCache } from "../../../utils/lruCache";
 import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
 
@@ -35,7 +39,7 @@ export interface MediaGroupBuffer {
   messages: any[];
   timer: NodeJS.Timeout;
   userId: number;
-  messageType: string;
+  messageType: import("../../../types/database").MessageType;
 }
 
 /**
@@ -56,7 +60,10 @@ function getAlbumTracker(userId: number): AlbumTracker {
   const existing = userAlbumTrackers.get(userId);
 
   // If tracker exists and is recent (within 5 minutes), return it
-  if (existing && (now - existing.lastActivity) < RELAY_CONFIG.ALBUM_COUNTER_RESET_MS) {
+  if (
+    existing &&
+    now - existing.lastActivity < RELAY_CONFIG.ALBUM_COUNTER_RESET_MS
+  ) {
     return existing;
   }
 
@@ -130,7 +137,10 @@ export async function checkForDuplicateMedia(
 /**
  * Check if message was forwarded from the bot itself
  */
-export function isForwardedFromBot(ctx: BotContext, msg: TelegramMessage): boolean {
+export function isForwardedFromBot(
+  ctx: BotContext,
+  msg: TelegramMessage
+): boolean {
   const botId = ctx.botInfo?.id;
   if (!botId) return false;
 
@@ -155,15 +165,15 @@ export function addToMediaGroupBuffer(
   mediaGroupId: string,
   message: any,
   userId: number,
-  messageType: string
+  messageType: MessageType
 ): boolean {
   const existing = mediaGroupBuffers.get(mediaGroupId);
-  
+
   if (existing) {
     existing.messages.push(message);
     return false;
   }
-  
+
   // Create new buffer - will be processed by timeout
   mediaGroupBuffers.set(mediaGroupId, {
     messages: [message],
@@ -171,14 +181,16 @@ export function addToMediaGroupBuffer(
     userId,
     messageType,
   });
-  
+
   return true;
 }
 
 /**
  * Get buffered messages for a media group
  */
-export function getMediaGroupBuffer(mediaGroupId: string): MediaGroupBuffer | undefined {
+export function getMediaGroupBuffer(
+  mediaGroupId: string
+): MediaGroupBuffer | undefined {
   return mediaGroupBuffers.get(mediaGroupId);
 }
 
