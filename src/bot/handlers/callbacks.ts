@@ -856,6 +856,7 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           type: "photo" | "video" | "document";
           media: string;
           caption?: string;
+          parse_mode?: "HTML";
         };
         const mediaGroup: MediaGroupItem[] = [];
         for (let j = 0; j < batch.length; j++) {
@@ -880,11 +881,11 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           const caption = (j === 0 && message.caption) ? message.caption : undefined;
 
           if (message.type === 'photo') {
-            mediaGroup.push({ type: 'photo' as const, media: fileId, caption });
+            mediaGroup.push({ type: 'photo' as const, media: fileId, caption, parse_mode: 'HTML' as const });
           } else if (message.type === 'video') {
-            mediaGroup.push({ type: 'video' as const, media: fileId, caption });
+            mediaGroup.push({ type: 'video' as const, media: fileId, caption, parse_mode: 'HTML' as const });
           } else if (message.type === 'document') {
-            mediaGroup.push({ type: 'document' as const, media: fileId, caption });
+            mediaGroup.push({ type: 'document' as const, media: fileId, caption, parse_mode: 'HTML' as const });
           }
         }
 
@@ -1468,11 +1469,11 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
                 const caption = (j === 0) ? formatMediaCaption(rankEmoji, alias, batch[j].caption || undefined) : undefined;
 
                 if (message.type === 'photo') {
-                  mediaGroup.push({ type: 'photo' as const, media: fileId, caption });
+                  mediaGroup.push({ type: 'photo' as const, media: fileId, caption, parse_mode: 'HTML' as const });
                 } else if (message.type === 'video') {
-                  mediaGroup.push({ type: 'video' as const, media: fileId, caption });
+                  mediaGroup.push({ type: 'video' as const, media: fileId, caption, parse_mode: 'HTML' as const });
                 } else if (message.type === 'document') {
-                  mediaGroup.push({ type: 'document' as const, media: fileId, caption });
+                  mediaGroup.push({ type: 'document' as const, media: fileId, caption, parse_mode: 'HTML' as const });
                 }
               }
 
