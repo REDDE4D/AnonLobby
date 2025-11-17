@@ -545,6 +545,10 @@ export async function relayMediaGroupToRecipient(
         return [];
       }
 
+      logger.info(
+        `Sending media group: recipientId=${recipientTelegramId}, count=${media.length}, album=${albumNumber}, attempt=${attempt + 1}`
+      );
+
       // Send media group
       const result = await sendMediaGroupRateLimited(
         ctx.telegram,
@@ -554,15 +558,14 @@ export async function relayMediaGroupToRecipient(
 
       // Success - log if retry was needed
       if (result) {
-        if (attempt > 0) {
-          logger.info("Successfully relayed media group after retry", {
-            recipientTelegramId,
-            messageType,
-            albumNumber,
-            count: messages.length,
-            attempt: attempt + 1,
-          });
-        }
+        logger.info("Successfully relayed media group", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          count: messages.length,
+          resultCount: result.length,
+          attempt: attempt + 1,
+        });
         return result;
       }
     } catch (error) {
