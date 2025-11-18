@@ -6,7 +6,11 @@
  */
 
 import { BotContext } from "../auth";
-import { createPendingApproval } from "../../services/approvalService";
+import {
+  createPendingApproval,
+  getUserPendingApprovals,
+} from "../../services/approvalService";
+import { sendMessageRateLimited } from "../../services/rateLimitService";
 import { createApprovalKeyboard } from "../../../utils/telegram";
 import { logger, logError } from "../../../utils/logger";
 import { config } from "../../../utils/config";
@@ -20,10 +24,22 @@ export async function sendApprovalRequest(
   messageIds: number[]
 ): Promise<void> {
   logger.debug(
-    `sendApprovalRequest called for user ${user.id}, messageIds ${messageIds.join(", ")}`
+    `sendApprovalRequest called for user ${
+      user.id
+    }, messageIds ${messageIds.join(", ")}`
   );
 
   try {
+    // Check if user already has a pending approval to prevent duplicates
+    const existingApprovals = await getUserPendingApprovals(user.id);
+    if (existingApprovals.length > 0) {
+      logger.warn(
+        `User ${user.id} already has ${existingApprovals.length} pending approval(s). Skipping duplicate approval request.`,
+        { approvalIds: existingApprovals.map((a) => a.id) }
+      );
+      return;
+    }
+
     // Create pending approval
     const approval = await createPendingApproval(user.id, messageIds);
     logger.info(
@@ -32,7 +48,9 @@ export async function sendApprovalRequest(
 
     // Notify user that submission is pending approval
     try {
-      await ctx.reply(
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
         `📤 <b>Submitted for Approval</b>\n\n` +
           `Your initial media has been sent to the admins for review.\n` +
           `You'll be notified once they approve or reject your submission.`,
@@ -63,7 +81,9 @@ export async function sendApprovalRequest(
         `User has completed their initial ${config.initialMediaRequirement} media submissions.\n` +
         `Click "View Media" to see their submissions, then approve or reject.`;
 
-      logger.debug(`Notification message length: ${notificationMessage.length} chars`);
+      logger.debug(
+        `Notification message length: ${notificationMessage.length} chars`
+      );
 
       const keyboard = createApprovalKeyboard(user.id, approval.id.toString());
       logger.debug(
@@ -81,8 +101,9 @@ export async function sendApprovalRequest(
         logger.debug(`Using approval topic ID: ${config.approvalTopicId}`);
       }
 
-      const result = await ctx.telegram.sendMessage(
-        config.adminGroupChatId,
+      const result = await sendMessageRateLimited(
+        ctx.telegram,
+        Number(config.adminGroupChatId),
         notificationMessage,
         sendOptions
       );
@@ -97,27 +118,35 @@ export async function sendApprovalRequest(
       const errorMsg = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
 
-      logger.error("❌ CRITICAL: Failed to send approval notification to admin group", {
-        userId: user.id,
-        userAlias: user.alias,
-        userTelegramId: user.telegram_id,
-        approvalId: approval.id,
-        adminGroupChatId: config.adminGroupChatId,
-        errorMessage: errorMsg,
-        errorStack: errorStack,
-        errorType: error instanceof Error ? error.constructor.name : typeof error,
-      });
+      logger.error(
+        "❌ CRITICAL: Failed to send approval notification to admin group",
+        {
+          userId: user.id,
+          userAlias: user.alias,
+          userTelegramId: user.telegram_id,
+          approvalId: approval.id,
+          adminGroupChatId: config.adminGroupChatId,
+          errorMessage: errorMsg,
+          errorStack: errorStack,
+          errorType:
+            error instanceof Error ? error.constructor.name : typeof error,
+        }
+      );
 
       // Notify user that there was an error
       try {
-        await ctx.reply(
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
           `⚠️ <b>Error</b>\n\n` +
             `Your submission was recorded (Approval #${approval.id}), but we couldn't notify the admins.\n` +
             `Please contact an administrator directly and provide this approval ID.`,
           { parse_mode: "HTML" }
         );
       } catch (e) {
-        logger.error("Failed to notify user about notification error", { error: e });
+        logger.error("Failed to notify user about notification error", {
+          error: e,
+        });
       }
     }
   } catch (error) {

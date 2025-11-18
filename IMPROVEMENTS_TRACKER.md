@@ -450,6 +450,7 @@
 
 ### Low Priority - Bugs
 
+- [x] Fix duplicate approval requests (2025-11-18)
 - [ ] Fix timezone issues in quota resets
 - [ ] Fix alias validation bypass (case-sensitive banned words)
 - [ ] Handle approval flow data loss (>35 items)
