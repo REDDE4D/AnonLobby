@@ -2,6 +2,7 @@ import { Composer } from "telegraf";
 import { BotContext } from "../middleware/auth";
 import { auditApprovalAction, logCriticalError } from "../../utils/auditLog";
 import { delay } from "../../utils/time";
+import { config } from "../../utils/config";
 import {
   getUserByAlias,
   getAllUsers,
@@ -1490,7 +1491,13 @@ callbacksHandler.action("admin_help", async (ctx) => {
           "  /whitelist &lt;alias&gt; - Add to whitelist\n" +
           "  /unwhitelist &lt;alias&gt; - Remove from whitelist\n" +
           "  /editrules - Manage lobby rules\n" +
-          "  /editwelcome - Manage welcome message"
+          "  /editwelcome - Manage welcome message\n" +
+          "  /delete - Delete a message (reply to msg)\n\n" +
+          "<b>🧹 Topic Management (Admin Only)</b>\n" +
+          "  /clearbotlog - Clear bot log topic\n" +
+          "  /clearapprovals - Clear approvals topic\n" +
+          "  /clearaudit - Clear audit log topic\n" +
+          "  /clearflag - Clear flag topic"
         : ""
     }\n\n` +
     `<b>💡 Tips</b>\n` +
@@ -1790,16 +1797,24 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
 
                 switch (message.type) {
                   case "audio":
-                    await ctx.telegram.sendAudio(recipient.telegram_id, fileId, {
-                      caption,
-                      parse_mode: "HTML",
-                    });
+                    await ctx.telegram.sendAudio(
+                      recipient.telegram_id,
+                      fileId,
+                      {
+                        caption,
+                        parse_mode: "HTML",
+                      }
+                    );
                     break;
                   case "voice":
-                    await ctx.telegram.sendVoice(recipient.telegram_id, fileId, {
-                      caption,
-                      parse_mode: "HTML",
-                    });
+                    await ctx.telegram.sendVoice(
+                      recipient.telegram_id,
+                      fileId,
+                      {
+                        caption,
+                        parse_mode: "HTML",
+                      }
+                    );
                     break;
                   case "animation":
                     await ctx.telegram.sendAnimation(
@@ -2641,3 +2656,243 @@ callbacksHandler.on("text", async (ctx, next) => {
     await ctx.reply("❌ Error saving welcome message. Please try again.");
   }
 });
+
+/**
+ * Cancel clear topic action
+ */
+callbacksHandler.action("cancel_clear_topic", async (ctx) => {
+  await ctx.editMessageText("❌ Operation cancelled.");
+  await safeAnswerCallback(ctx, "Cancelled");
+});
+
+/**
+ * Confirm clear bot log topic
+ */
+callbacksHandler.action("confirm_clear_botlog", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing bot log topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.botLogTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Bot Log Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the bot log topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Bot log cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared bot log topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing bot log topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the bot log topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear approvals topic
+ */
+callbacksHandler.action("confirm_clear_approvals", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing approvals topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.approvalTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Approvals Topic Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the approvals topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Approvals cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared approvals topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing approvals topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the approvals topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear audit log topic
+ */
+callbacksHandler.action("confirm_clear_audit", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing audit log topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.auditLogTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Audit Log Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the audit log topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Audit log cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared audit log topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing audit log topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the audit log topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear flag topic
+ */
+callbacksHandler.action("confirm_clear_flag", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing flag topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.flagTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Flag Topic Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the flag topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Flags cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared flag topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing flag topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the flag topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Helper function to clear all messages in a topic
+ * Uses individual deleteMessage calls for each message
+ * Note: Can only delete messages less than 48 hours old
+ */
+async function clearTopicMessages(
+  ctx: BotContext,
+  topicId: number
+): Promise<number> {
+  const chatId = config.adminGroupChatId;
+  let totalDeleted = 0;
+  const maxMessages = 1000; // Safety limit
+
+  try {
+    // Get chat to verify it's a forum
+    const chat = await ctx.telegram.getChat(chatId);
+
+    if (!("is_forum" in chat) || !chat.is_forum) {
+      throw new Error("Admin group is not a forum/supergroup with topics");
+    }
+
+    // Strategy: Since we can't list messages in a topic, we'll use a different approach
+    // We'll try to delete messages by attempting sequential message IDs backwards
+
+    // Get a recent message ID by sending and deleting a test message
+    const testMsg = await ctx.telegram.sendMessage(
+      chatId,
+      "🧹 Clearing topic...",
+      { message_thread_id: topicId }
+    );
+    const latestId = testMsg.message_id;
+
+    // Delete the test message
+    await ctx.telegram.deleteMessage(chatId, latestId);
+
+    // Try to delete messages going backwards from the latest ID
+    let deletedCount = 0;
+    let consecutiveFailures = 0;
+    const maxConsecutiveFailures = 50; // Stop after 50 consecutive failures
+
+    for (
+      let messageId = latestId - 1;
+      messageId > latestId - maxMessages;
+      messageId--
+    ) {
+      try {
+        await ctx.telegram.deleteMessage(chatId, messageId);
+        deletedCount++;
+        consecutiveFailures = 0;
+
+        // Small delay to avoid rate limiting
+        if (deletedCount % 10 === 0) {
+          await delay(100);
+        }
+      } catch (error) {
+        // Message doesn't exist, is too old, or we don't have permission
+        consecutiveFailures++;
+
+        if (consecutiveFailures >= maxConsecutiveFailures) {
+          logger.debug(
+            `Stopping after ${maxConsecutiveFailures} consecutive failures`
+          );
+          break;
+        }
+      }
+    }
+
+    totalDeleted = deletedCount;
+    logger.info(`Cleared topic ${topicId}: deleted ${totalDeleted} messages`);
+    return totalDeleted;
+  } catch (error) {
+    logger.error("Error clearing topic messages", { error, topicId });
+    throw error;
+  }
+}
