@@ -8,21 +8,30 @@ import { withTimeout, TimeoutError } from "../utils/time";
  * PostgreSQL connection pool
  *
  * Configuration optimized for production:
- * - max: 100 connections (increased from 20 to handle high traffic)
+ * - max: 20 connections (conservative for 300 max_connections database)
  * - idleTimeoutMillis: 30000 (30 seconds before idle connections are closed)
- * - connectionTimeoutMillis: 10000 (10 seconds timeout, increased from 2s for reliability)
+ * - connectionTimeoutMillis: 10000 (10 seconds timeout for connection acquisition)
  * - Queue management: Alerts when waiting clients exceed threshold
+ *
+ * Database supports 300 connections. Using 20 (~7%) leaves headroom for:
+ * - Other services/admin connections
+ * - Connection spikes
+ * - Maintenance operations
  */
 export const pool = new Pool({
   connectionString: config.databaseUrl,
-  max: 100,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  max: 20, // Conservative limit for high-traffic handling
+  idleTimeoutMillis: 30000, // Standard cleanup interval
+  connectionTimeoutMillis: 10000, // Reasonable timeout
+  // Additional safeguards for connection management
+  allowExitOnIdle: true, // Allow pool to shut down when all clients idle
+  maxUses: 7500, // Recycle connections after 7500 queries to prevent leaks
+  statement_timeout: 30000, // 30 second query timeout to prevent hung connections
 });
 
 // Pool monitoring constants
-const MAX_QUEUE_SIZE = 50; // Maximum waiting clients before alerting
-const POOL_WARNING_THRESHOLD = 0.8; // Alert when 80% utilized
+const MAX_QUEUE_SIZE = 30; // Maximum waiting clients before alerting
+const POOL_WARNING_THRESHOLD = 0.75; // Alert when 75% utilized
 const POOL_CRITICAL_THRESHOLD = 0.9; // Critical alert when 90% utilized
 
 // Connection pool monitoring
@@ -48,13 +57,14 @@ pool.on("acquire", () => {
   logger.debug("Client acquired from pool", stats);
 
   // Check pool utilization
-  const utilization = pool.totalCount / 100; // max is 100
+  const utilization = pool.totalCount / 20; // max is 20
 
   if (utilization >= POOL_CRITICAL_THRESHOLD) {
     logger.error("⚠️ CRITICAL: Database pool near exhaustion", {
       ...stats,
       utilization: `${(utilization * 100).toFixed(1)}%`,
-      message: "Pool usage is critically high. Consider scaling or optimizing queries.",
+      message:
+        "Pool usage is critically high. Consider scaling or optimizing queries.",
     });
   } else if (utilization >= POOL_WARNING_THRESHOLD) {
     logger.warn("⚠️ WARNING: High database pool utilization", {
@@ -68,7 +78,8 @@ pool.on("acquire", () => {
     logger.error("⚠️ CRITICAL: Database pool queue is full", {
       ...stats,
       maxQueueSize: MAX_QUEUE_SIZE,
-      message: "Too many clients waiting for connections. Service degradation likely.",
+      message:
+        "Too many clients waiting for connections. Service degradation likely.",
     });
 
     logCriticalError("Database pool queue exhaustion", {
@@ -78,7 +89,9 @@ pool.on("acquire", () => {
   } else if (pool.waitingCount >= MAX_QUEUE_SIZE * 0.5) {
     logger.warn("⚠️ WARNING: Database pool queue is filling up", {
       ...stats,
-      queueUtilization: `${((pool.waitingCount / MAX_QUEUE_SIZE) * 100).toFixed(1)}%`,
+      queueUtilization: `${((pool.waitingCount / MAX_QUEUE_SIZE) * 100).toFixed(
+        1
+      )}%`,
     });
   }
 });
@@ -127,7 +140,7 @@ pool.on("error", (err) => {
  * Get connection pool statistics with utilization metrics
  */
 export function getPoolStats() {
-  const maxConnections = 100;
+  const maxConnections = 20; // Updated to match pool max
   const utilization = pool.totalCount / maxConnections;
   const queueUtilization = pool.waitingCount / MAX_QUEUE_SIZE;
 
@@ -141,9 +154,11 @@ export function getPoolStats() {
     connectionCount,
     errorCount,
     status:
-      utilization >= POOL_CRITICAL_THRESHOLD || pool.waitingCount >= MAX_QUEUE_SIZE
+      utilization >= POOL_CRITICAL_THRESHOLD ||
+      pool.waitingCount >= MAX_QUEUE_SIZE
         ? "critical"
-        : utilization >= POOL_WARNING_THRESHOLD || pool.waitingCount >= MAX_QUEUE_SIZE * 0.5
+        : utilization >= POOL_WARNING_THRESHOLD ||
+          pool.waitingCount >= MAX_QUEUE_SIZE * 0.5
         ? "warning"
         : "healthy",
   };
@@ -185,7 +200,9 @@ export function startPoolMonitoring(intervalMs: number = 5 * 60 * 1000): void {
 
       // Send critical alerts to admin log
       if (stats.status === "critical") {
-        logCriticalError("Database pool in critical state", stats).catch(() => {});
+        logCriticalError("Database pool in critical state", stats).catch(
+          () => {}
+        );
       }
     } catch (error) {
       logger.error("Error during pool monitoring", { error });
@@ -271,7 +288,11 @@ export async function query<T extends QueryResultRow = any>(
           rows: result.rowCount,
         });
       } else {
-        logger.debug("Executed query", { text, duration, rows: result.rowCount });
+        logger.debug("Executed query", {
+          text,
+          duration,
+          rows: result.rowCount,
+        });
       }
 
       return result;
@@ -301,7 +322,8 @@ export async function query<T extends QueryResultRow = any>(
 
       // Calculate exponential backoff delay
       const delayMs = Math.min(
-        RETRY_CONFIG.initialDelayMs * Math.pow(RETRY_CONFIG.backoffMultiplier, attempt),
+        RETRY_CONFIG.initialDelayMs *
+          Math.pow(RETRY_CONFIG.backoffMultiplier, attempt),
         RETRY_CONFIG.maxDelayMs
       );
 
@@ -394,4 +416,77 @@ export async function transaction<T>(
 export async function closePool(): Promise<void> {
   await pool.end();
   logger.info("Database pool closed");
+}
+
+/**
+ * Test database connection and get server info
+ * Useful for diagnosing connection issues
+ */
+export async function testConnection(): Promise<{
+  connected: boolean;
+  maxConnections?: number;
+  currentConnections?: number;
+  error?: string;
+}> {
+  try {
+    const client = await pool.connect();
+    try {
+      // Get database connection limits
+      const result = await client.query(`
+        SELECT 
+          name,
+          setting,
+          unit
+        FROM pg_settings 
+        WHERE name IN ('max_connections', 'superuser_reserved_connections')
+      `);
+
+      const settings = result.rows.reduce((acc: any, row: any) => {
+        acc[row.name] = parseInt(row.setting, 10);
+        return acc;
+      }, {});
+
+      const maxConnections = settings.max_connections || 0;
+      const reserved = settings.superuser_reserved_connections || 3;
+      const availableConnections = maxConnections - reserved;
+
+      // Get current connections
+      const connResult = await client.query(`
+        SELECT count(*) as count 
+        FROM pg_stat_activity 
+        WHERE datname = current_database()
+      `);
+
+      const currentConnections = parseInt(connResult.rows[0]?.count || "0", 10);
+
+      logger.info("Database connection test successful", {
+        maxConnections,
+        availableConnections,
+        currentConnections,
+        poolMax: 10,
+        recommendation:
+          availableConnections < 10
+            ? `WARNING: Database only supports ${availableConnections} connections. Reduce pool max to ${Math.max(
+                1,
+                availableConnections - 2
+              )}`
+            : "Pool configuration looks good",
+      });
+
+      return {
+        connected: true,
+        maxConnections: availableConnections,
+        currentConnections,
+      };
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    logger.error("Database connection test failed", { error: errorMsg });
+    return {
+      connected: false,
+      error: errorMsg,
+    };
+  }
 }

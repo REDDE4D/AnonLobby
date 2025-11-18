@@ -13,7 +13,12 @@ import {
   logQuotaEnforcement,
   logCriticalError,
 } from "../utils/auditLog";
-import { closePool, startPoolMonitoring, stopPoolMonitoring } from "../db";
+import {
+  closePool,
+  startPoolMonitoring,
+  stopPoolMonitoring,
+  testConnection,
+} from "../db";
 
 // Middleware
 import {
@@ -264,6 +269,32 @@ async function main() {
   logger.info("=".repeat(60));
 
   try {
+    // Test database connection and get limits
+    logger.info("Testing database connection...");
+    const dbTest = await testConnection();
+    if (!dbTest.connected) {
+      logger.error("❌ Database connection test failed!", {
+        error: dbTest.error,
+      });
+      throw new Error(`Database connection failed: ${dbTest.error}`);
+    }
+
+    if (dbTest.maxConnections && dbTest.maxConnections < 10) {
+      logger.warn("⚠️ WARNING: Database connection limit is low", {
+        databaseLimit: dbTest.maxConnections,
+        poolMax: 10,
+        recommendation: `Consider reducing pool max to ${Math.max(
+          1,
+          dbTest.maxConnections - 2
+        )}`,
+      });
+      await logCriticalError("Low database connection limit detected", {
+        databaseLimit: dbTest.maxConnections,
+        poolMax: 10,
+        currentConnections: dbTest.currentConnections,
+      }).catch(() => {});
+    }
+
     const bot = createBot();
 
     // Set bot instance for audit logging
