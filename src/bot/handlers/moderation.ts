@@ -1467,3 +1467,140 @@ moderationHandler.command("editwelcome", async (ctx) => {
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
 });
+
+/**
+ * /clearbotlog command - Clear all messages in bot log topic (admin only)
+ */
+moderationHandler.command("clearbotlog", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  if (!config.botLogTopicId) {
+    await ctx.reply("❌ Bot log topic is not configured.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.reply(
+    "⚠️ <b>Clear Bot Log Topic</b>\n\n" +
+      "This will delete all messages in the bot log topic.\n\n" +
+      "Are you sure you want to continue?",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            "✅ Yes, Clear Bot Log",
+            "confirm_clear_botlog"
+          ),
+          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
+        ],
+      ]).reply_markup,
+    }
+  );
+});
+
+/**
+ * /clearapprovals command - Clear all messages in approval topic (admin only)
+ */
+moderationHandler.command("clearapprovals", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  if (!config.approvalTopicId) {
+    await ctx.reply("❌ Approval topic is not configured.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.reply(
+    "⚠️ <b>Clear Approval Topic</b>\n\n" +
+      "This will delete all messages in the approval topic.\n\n" +
+      "Are you sure you want to continue?",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            "✅ Yes, Clear Approvals",
+            "confirm_clear_approvals"
+          ),
+          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
+        ],
+      ]).reply_markup,
+    }
+  );
+});
+
+/**
+ * /clearaudit command - Clear all messages in audit log topic (admin only)
+ */
+moderationHandler.command("clearaudit", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  if (!config.auditLogTopicId) {
+    await ctx.reply("❌ Audit log topic is not configured.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.reply(
+    "⚠️ <b>Clear Audit Log Topic</b>\n\n" +
+      "This will delete all messages in the audit log topic.\n\n" +
+      "Are you sure you want to continue?",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            "✅ Yes, Clear Audit Log",
+            "confirm_clear_audit"
+          ),
+          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
+        ],
+      ]).reply_markup,
+    }
+  );
+});
+
+/**
+ * /clearflag command - Clear all messages in flag topic (admin only)
+ */
+moderationHandler.command("clearflag", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  if (!config.flagTopicId) {
+    await ctx.reply("❌ Flag topic is not configured.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.reply(
+    "⚠️ <b>Clear Flag Topic</b>\n\n" +
+      "This will delete all messages in the flag topic.\n\n" +
+      "Are you sure you want to continue?",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("✅ Yes, Clear Flags", "confirm_clear_flag"),
+          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
+        ],
+      ]).reply_markup,
+    }
+  );
+});
