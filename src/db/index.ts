@@ -26,7 +26,7 @@ export const pool = new Pool({
   // Additional safeguards for connection management
   allowExitOnIdle: true, // Allow pool to shut down when all clients idle
   maxUses: 7500, // Recycle connections after 7500 queries to prevent leaks
-  statement_timeout: 30000, // 30 second query timeout to prevent hung connections
+  // ❌ no statement_timeout here when going through PgBouncer
 });
 
 // Pool monitoring constants
@@ -483,7 +483,10 @@ export async function testConnection(): Promise<{
     }
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
-    logger.error("Database connection test failed", { error: errorMsg });
+    logger.error("Database connection test failed", {
+      error: errorMsg,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
     return {
       connected: false,
       error: errorMsg,

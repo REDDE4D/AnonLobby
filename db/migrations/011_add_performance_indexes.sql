@@ -98,9 +98,3 @@ ANALYZE warnings;
 ANALYZE bans;
 ANALYZE kicks;
 ANALYZE flags;
-
--- Vacuum tables to reclaim space and update statistics
-VACUUM ANALYZE users;
-VACUUM ANALYZE messages;
-VACUUM ANALYZE blocks;
-VACUUM ANALYZE relayed_messages;
