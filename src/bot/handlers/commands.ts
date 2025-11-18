@@ -553,12 +553,13 @@ commandsHandler.on("text", async (ctx, next) => {
  */
 commandsHandler.command("version", async (ctx) => {
   // Dynamic import to avoid TypeScript compilation issues with JSON modules
-  const { readFileSync } = await import("fs");
+  const { readFile } = await import("fs/promises");
   const { join } = await import("path");
 
   try {
     const packageJsonPath = join(__dirname, "../../../package.json");
-    const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf-8"));
+    const packageJsonContent = await readFile(packageJsonPath, "utf-8");
+    const packageJson = JSON.parse(packageJsonContent);
     const version = packageJson.version;
     const name = packageJson.name;
 

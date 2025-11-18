@@ -23,6 +23,24 @@ interface QueuedMessage {
 // Global message queue
 const messageQueue: QueuedMessage[] = [];
 let isProcessing = false;
+let processingStartTime: number | null = null;
+
+// Watchdog timer to detect stuck processing
+setInterval(() => {
+  if (isProcessing && processingStartTime) {
+    const processingDuration = Date.now() - processingStartTime;
+    if (processingDuration > PROCESSING_TIMEOUT_MS) {
+      logger.error("⚠️ CRITICAL: Rate limiter processing stuck - forcing reset", {
+        processingDuration,
+        queueLength: messageQueue.length,
+        timeoutMs: PROCESSING_TIMEOUT_MS,
+      });
+      // Force reset to allow queue to recover from deadlock
+      isProcessing = false;
+      processingStartTime = null;
+    }
+  }
+}, 60000); // Check every minute
 
 // Track last send time per chat to respect per-chat limits
 // Using LRUCache with 24-hour TTL to prevent memory leaks
@@ -41,6 +59,8 @@ const PER_CHAT_MIN_DELAY_MS = 1000; // Minimum 1 second between messages to same
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second on retry
 const MAX_RETRY_DELAY_MS = 30000; // Max 30 seconds retry delay
+const MAX_ITERATIONS = 1000; // Maximum number of messages to process in one cycle to prevent infinite loops
+const PROCESSING_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes - watchdog timeout
 
 /**
  * Get a random delay between min and max (in milliseconds)
@@ -65,7 +85,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Process the message queue
+ * Process the message queue with deadlock protection
  */
 async function processQueue() {
   if (isProcessing) {
@@ -73,96 +93,123 @@ async function processQueue() {
   }
 
   isProcessing = true;
+  processingStartTime = Date.now();
+  let iterationCount = 0;
 
-  while (messageQueue.length > 0) {
-    const message = messageQueue.shift();
-    if (!message) {
-      break;
-    }
+  try {
+    while (messageQueue.length > 0 && iterationCount < MAX_ITERATIONS) {
+      iterationCount++;
 
-    try {
-      // Check if we need to wait for per-chat rate limit
-      const lastSend = lastSendTimePerChat.get(message.chatId);
-      if (lastSend) {
-        const timeSinceLastSend = Date.now() - lastSend;
-        if (timeSinceLastSend < PER_CHAT_MIN_DELAY_MS) {
-          const waitTime = PER_CHAT_MIN_DELAY_MS - timeSinceLastSend;
-          logger.debug(
-            `Rate limit: Waiting ${waitTime}ms for chat ${message.chatId}`
-          );
-          await sleep(waitTime);
-        }
+      const message = messageQueue.shift();
+      if (!message) {
+        break;
       }
 
-      // Add random delay between sends to appear more natural
-      const randomDelay = getRandomDelay(MIN_DELAY_MS, MAX_DELAY_MS);
-      await sleep(randomDelay);
-
-      // Execute the send function
-      const result = await message.sendFunction();
-
-      // Update last send time for this chat
-      lastSendTimePerChat.set(message.chatId, Date.now());
-
-      message.resolve(result);
-    } catch (error: any) {
-      // Check if it's a rate limit error (429)
-      if (error?.response?.error_code === 429) {
-        const retryAfter =
-          error.response.parameters?.retry_after ||
-          getRetryDelay(message.retries) / 1000;
-
-        logger.warn(
-          `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
-            message.retries + 1
-          }/${MAX_RETRIES})`,
-          {
-            chatId: message.chatId,
-            retries: message.retries,
+      try {
+        // Check if we need to wait for per-chat rate limit
+        const lastSend = lastSendTimePerChat.get(message.chatId);
+        if (lastSend) {
+          const timeSinceLastSend = Date.now() - lastSend;
+          if (timeSinceLastSend < PER_CHAT_MIN_DELAY_MS) {
+            const waitTime = PER_CHAT_MIN_DELAY_MS - timeSinceLastSend;
+            logger.debug(
+              `Rate limit: Waiting ${waitTime}ms for chat ${message.chatId}`
+            );
+            await sleep(waitTime);
           }
-        );
+        }
 
-        if (message.retries < MAX_RETRIES) {
-          // Re-queue with incremented retry count
-          const retryDelayMs = retryAfter * 1000;
+        // Add random delay between sends to appear more natural
+        const randomDelay = getRandomDelay(MIN_DELAY_MS, MAX_DELAY_MS);
+        await sleep(randomDelay);
 
-          // Wait the specified time before re-queuing
-          await sleep(retryDelayMs);
+        // Execute the send function
+        const result = await message.sendFunction();
 
-          messageQueue.unshift({
-            ...message,
-            retries: message.retries + 1,
+        // Update last send time for this chat
+        lastSendTimePerChat.set(message.chatId, Date.now());
+
+        message.resolve(result);
+      } catch (error: any) {
+        // Check if it's a rate limit error (429)
+        if (error?.response?.error_code === 429) {
+          const retryAfter =
+            error.response.parameters?.retry_after ||
+            getRetryDelay(message.retries) / 1000;
+
+          logger.warn(
+            `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
+              message.retries + 1
+            }/${MAX_RETRIES})`,
+            {
+              chatId: message.chatId,
+              retries: message.retries,
+            }
+          );
+
+          if (message.retries < MAX_RETRIES) {
+            // Re-queue with incremented retry count
+            const retryDelayMs = retryAfter * 1000;
+
+            // Wait the specified time before re-queuing
+            await sleep(retryDelayMs);
+
+            messageQueue.unshift({
+              ...message,
+              retries: message.retries + 1,
+            });
+          } else {
+            logger.error(
+              `Max retries exceeded for message to chat ${message.chatId}`,
+              { error }
+            );
+            message.reject(
+              new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)
+            );
+          }
+        }
+        // Check for "blocked by user" error
+        else if (error?.response?.error_code === 403) {
+          logger.debug(`Chat ${message.chatId} has blocked the bot`, {
+            errorDescription: error.response.description,
           });
-        } else {
-          logger.error(
-            `Max retries exceeded for message to chat ${message.chatId}`,
-            { error }
-          );
-          message.reject(
-            new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)
-          );
+          // Don't reject - just silently fail for blocked users
+          message.resolve(null);
+        }
+        // Other errors
+        else {
+          logger.error(`Failed to send message to chat ${message.chatId}`, {
+            error: error?.message || error,
+            errorCode: error?.response?.error_code,
+          });
+          message.reject(error);
         }
       }
-      // Check for "blocked by user" error
-      else if (error?.response?.error_code === 403) {
-        logger.debug(`Chat ${message.chatId} has blocked the bot`, {
-          errorDescription: error.response.description,
-        });
-        // Don't reject - just silently fail for blocked users
-        message.resolve(null);
-      }
-      // Other errors
-      else {
-        logger.error(`Failed to send message to chat ${message.chatId}`, {
-          error: error?.message || error,
-          errorCode: error?.response?.error_code,
-        });
-        message.reject(error);
-      }
     }
-  }
 
-  isProcessing = false;
+    // Log warning if iteration limit was hit
+    if (iterationCount >= MAX_ITERATIONS && messageQueue.length > 0) {
+      logger.warn(
+        `⚠️ Queue processing iteration limit reached (${MAX_ITERATIONS}). ` +
+          `${messageQueue.length} messages still in queue. Will resume on next cycle.`,
+        {
+          iterationCount,
+          remainingMessages: messageQueue.length,
+        }
+      );
+    }
+  } catch (error) {
+    // Critical error in queue processing - log and reset
+    logger.error("Critical error in processQueue", {
+      error,
+      queueLength: messageQueue.length,
+      iterationCount,
+    });
+  } finally {
+    // Always reset isProcessing flag and timestamp to prevent queue from getting stuck
+    isProcessing = false;
+    processingStartTime = null;
+  }
 }
 
 /**
@@ -186,7 +233,12 @@ export function queueMessage<T>(
     });
 
     // Start processing if not already running
-    processQueue();
+    // Use .catch() to prevent unhandled rejections from stopping the queue
+    processQueue().catch((error) => {
+      logger.error("Error in processQueue", { error });
+      // Reset processing flag to allow queue to recover
+      isProcessing = false;
+    });
   });
 }
 
@@ -323,6 +375,7 @@ export function getQueueStats() {
 export function clearQueue() {
   messageQueue.length = 0;
   isProcessing = false;
+  processingStartTime = null;
   lastSendTimePerChat.clear();
   logger.info("Rate limit queue cleared");
 }
