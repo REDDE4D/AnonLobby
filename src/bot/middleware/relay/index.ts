@@ -555,6 +555,7 @@ async function processMediaGroupInternal(
     const minimalCtx = {
       telegram,
       chat: { id: chatId },
+      dbUser: user, // Add dbUser property that quotaManager requires
       reply: async (text: string, extra?: any) => {
         return await sendMessageRateLimited(telegram, chatId, text, extra);
       },
@@ -573,17 +574,17 @@ async function processMediaGroupInternal(
       messages.length
     );
 
-    // Delete original messages
-    for (const msg of messages) {
-      try {
-        await telegram.deleteMessage(chatId, msg.message_id);
-      } catch (e) {
-        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
-      }
-    }
-
-    // Handle initial quota collection
+    // Handle initial quota collection BEFORE deleting messages
     if (!quotaResult.shouldContinue) {
+      // Delete original messages
+      for (const msg of messages) {
+        try {
+          await telegram.deleteMessage(chatId, msg.message_id);
+        } catch (e) {
+          logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+        }
+      }
+
       if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
         await sendApprovalRequest(
           minimalCtx,
@@ -604,13 +605,31 @@ async function processMediaGroupInternal(
       return;
     }
 
-    // Check permissions
+    // Check permissions BEFORE deleting messages
     const permissionError = await checkUserMessagePermission(userId);
     if (permissionError) {
+      // Delete original messages
+      for (const msg of messages) {
+        try {
+          await telegram.deleteMessage(chatId, msg.message_id);
+        } catch (e) {
+          logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+        }
+      }
+
       await sendMessageRateLimited(telegram, chatId, permissionError, {
         parse_mode: "HTML",
       });
       return;
+    }
+
+    // Delete original messages after all checks pass
+    for (const msg of messages) {
+      try {
+        await telegram.deleteMessage(chatId, msg.message_id);
+      } catch (e) {
+        logger.warn(`Could not delete message ${msg.message_id}: ${e}`);
+      }
     }
 
     // Get recipients and relay
