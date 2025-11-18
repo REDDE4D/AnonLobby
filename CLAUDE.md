@@ -17,19 +17,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Testing
 - No test suite is currently configured (test script exits with error)
 
+### Scaling (Production)
+- See `SCALING.md` for detailed scaling guide for 1000+ users
+- `docker-compose.pgbouncer.yml` - PgBouncer connection pooling setup
+- Migration 011 adds performance indexes for high-scale operations
+- Message relay uses batching (50 users per batch) to prevent rate limiting
+- LRU caching with automatic cleanup to prevent memory leaks
+
 ## Architecture Overview
 
 ### Core Message Flow
 The bot operates as an **anonymous relay system** where users interact 1:1 with the bot in private chats, and messages are relayed to all active lobby members with aliases instead of real names.
 
-**Key relay logic (src/bot/middleware/relay.ts):**
+**Key relay logic (src/bot/middleware/relay/):**
 - Messages from users are intercepted by `relayMiddleware`
 - Original messages are deleted from sender's chat
 - Messages are relayed to all active users (except those who have blocked the sender)
 - Relayed messages include rank emoji + alias instead of real identity
 - Message is also relayed back to sender so they see what others see
 - Media groups (albums) are buffered for 1 second before relaying to handle Telegram's async delivery
-- Message mappings are stored in memory for reply chain tracking
+- Message mappings are stored in database + LRU cache for reply chain tracking
+- **Batched relay** - Messages are relayed in batches of 50 users with 100ms delays between batches for scalability
 
 ### Approval System
 New users must complete an **initial onboarding requirement** (default: 5 media items in 30 minutes). When met, their submission triggers an approval workflow:

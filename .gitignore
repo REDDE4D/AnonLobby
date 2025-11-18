@@ -27,3 +27,12 @@ logs/
 # Testing
 coverage/
 .nyc_output/
+
+# PgBouncer
+pgbouncer/userlist.txt
+pgbouncer/*.log
+pgbouncer/pgbouncer.pid
+
+# Docker volumes
+postgres_data/
+pgbouncer_logs/
