@@ -1,6 +1,7 @@
 import { Composer } from "telegraf";
 import { BotContext } from "../middleware/auth";
 import { auditApprovalAction, logCriticalError } from "../../utils/auditLog";
+import { delay } from "../../utils/time";
 import {
   getUserByAlias,
   getAllUsers,
@@ -79,6 +80,36 @@ approvalMediaMessages.startAutoCleanup();
 memberSearchSessions.startAutoCleanup();
 
 /**
+ * Safely answer a callback query, handling timeout errors gracefully
+ * Telegram callback queries expire after a certain time, and attempting to answer
+ * an expired query will throw a "query is too old" error
+ */
+async function safeAnswerCallback(
+  ctx: BotContext,
+  text?: string,
+  showAlert = false
+): Promise<void> {
+  try {
+    await ctx.answerCbQuery(text, { show_alert: showAlert });
+  } catch (error) {
+    // Check if this is a "query is too old" error
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    if (
+      errorMessage.includes("query is too old") ||
+      errorMessage.includes("query ID is invalid")
+    ) {
+      logger.debug("Callback query expired, skipping answer", {
+        text,
+        userId: ctx.from?.id,
+      });
+      return; // Silently ignore expired queries
+    }
+    // Re-throw other errors
+    throw error;
+  }
+}
+
+/**
  * Handle warn callback
  */
 callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
@@ -87,7 +118,7 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -111,7 +142,7 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
       // User may have blocked bot
     }
 
-    await ctx.answerCbQuery(`✅ Warning issued to ${alias}`);
+    await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
   } catch (error) {
     logger.error("Error in warn callback", { error });
@@ -121,7 +152,7 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
       reason,
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
-    await ctx.answerCbQuery("❌ Error issuing warning");
+    await safeAnswerCallback(ctx, "❌ Error issuing warning");
   }
 });
 
@@ -134,7 +165,7 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -157,7 +188,7 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
       // Ignore
     }
 
-    await ctx.answerCbQuery(`✅ ${alias} has been kicked`);
+    await safeAnswerCallback(ctx, `✅ ${alias} has been kicked`);
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
   } catch (error) {
     logger.error("Error in kick callback", { error });
@@ -167,7 +198,7 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
       reason,
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
-    await ctx.answerCbQuery("❌ Error issuing kick");
+    await safeAnswerCallback(ctx, "❌ Error issuing kick");
   }
 });
 
@@ -180,7 +211,7 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -201,7 +232,7 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
       // Ignore
     }
 
-    await ctx.answerCbQuery(`✅ ${alias} has been banned`);
+    await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
   } catch (error) {
     logger.error("Error in ban callback", { error });
@@ -211,7 +242,7 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
       reason,
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
-    await ctx.answerCbQuery("❌ Error issuing ban");
+    await safeAnswerCallback(ctx, "❌ Error issuing ban");
   }
 });
 
@@ -224,12 +255,12 @@ callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
   if (targetUser.id === user.id) {
-    await ctx.answerCbQuery("❌ Cannot block yourself");
+    await safeAnswerCallback(ctx, "❌ Cannot block yourself");
     return;
   }
 
@@ -237,9 +268,9 @@ callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
     const nowBlocked = await toggleBlock(user.id, targetUser.id);
 
     if (nowBlocked) {
-      await ctx.answerCbQuery(`🚷 Blocked ${alias}`);
+      await safeAnswerCallback(ctx, `🚷 Blocked ${alias}`);
     } else {
-      await ctx.answerCbQuery(`✅ Unblocked ${alias}`);
+      await safeAnswerCallback(ctx, `✅ Unblocked ${alias}`);
     }
   } catch (error) {
     logger.error("Error in block callback", { error });
@@ -248,7 +279,7 @@ callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
       targetAlias: alias,
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
-    await ctx.answerCbQuery("❌ Error toggling block");
+    await safeAnswerCallback(ctx, "❌ Error toggling block");
   }
 });
 
@@ -260,7 +291,7 @@ callbacksHandler.action(/^delwarn:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -268,13 +299,13 @@ callbacksHandler.action(/^delwarn:(.+)$/, async (ctx) => {
     const success = await deleteLastWarning(targetUser.id);
 
     if (success) {
-      await ctx.answerCbQuery(`✅ Warning deleted for ${alias}`);
+      await safeAnswerCallback(ctx, `✅ Warning deleted for ${alias}`);
     } else {
-      await ctx.answerCbQuery(`❌ No warnings found for ${alias}`);
+      await safeAnswerCallback(ctx, `❌ No warnings found for ${alias}`);
     }
   } catch (error) {
     logger.error("Error in delwarn callback", { error });
-    await ctx.answerCbQuery("❌ Error deleting warning");
+    await safeAnswerCallback(ctx, "❌ Error deleting warning");
   }
 });
 
@@ -286,7 +317,7 @@ callbacksHandler.action(/^delkick:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -294,13 +325,13 @@ callbacksHandler.action(/^delkick:(.+)$/, async (ctx) => {
     const success = await deleteLastKick(targetUser.id);
 
     if (success) {
-      await ctx.answerCbQuery(`✅ Kick deleted for ${alias}`);
+      await safeAnswerCallback(ctx, `✅ Kick deleted for ${alias}`);
     } else {
-      await ctx.answerCbQuery(`❌ No kicks found for ${alias}`);
+      await safeAnswerCallback(ctx, `❌ No kicks found for ${alias}`);
     }
   } catch (error) {
     logger.error("Error in delkick callback", { error });
-    await ctx.answerCbQuery("❌ Error deleting kick");
+    await safeAnswerCallback(ctx, "❌ Error deleting kick");
   }
 });
 
@@ -312,7 +343,7 @@ callbacksHandler.action(/^delban:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -320,13 +351,13 @@ callbacksHandler.action(/^delban:(.+)$/, async (ctx) => {
     const success = await deleteLastBan(targetUser.id);
 
     if (success) {
-      await ctx.answerCbQuery(`✅ Ban deleted for ${alias}`);
+      await safeAnswerCallback(ctx, `✅ Ban deleted for ${alias}`);
     } else {
-      await ctx.answerCbQuery(`❌ No bans found for ${alias}`);
+      await safeAnswerCallback(ctx, `❌ No bans found for ${alias}`);
     }
   } catch (error) {
     logger.error("Error in delban callback", { error });
-    await ctx.answerCbQuery("❌ Error deleting ban");
+    await safeAnswerCallback(ctx, "❌ Error deleting ban");
   }
 });
 
@@ -338,13 +369,13 @@ callbacksHandler.action(/^userinfo:(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
   const userInfo = await getUserInfoForMod(targetUser.id);
   if (!userInfo) {
-    await ctx.answerCbQuery("Error retrieving user info");
+    await safeAnswerCallback(ctx, "Error retrieving user info");
     return;
   }
 
@@ -353,10 +384,10 @@ callbacksHandler.action(/^userinfo:(.+)$/, async (ctx) => {
       parse_mode: "HTML",
       reply_markup: createUserInfoKeyboard(alias).reply_markup,
     });
-    await ctx.answerCbQuery();
+    await safeAnswerCallback(ctx);
   } catch (error) {
     logger.error("Error in userinfo callback", { error });
-    await ctx.answerCbQuery("Error displaying user info");
+    await safeAnswerCallback(ctx, "Error displaying user info");
   }
 });
 
@@ -370,13 +401,13 @@ callbacksHandler.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
   const userInfo = await getUserInfoForMod(targetUser.id);
   if (!userInfo) {
-    await ctx.answerCbQuery("Error retrieving user info");
+    await safeAnswerCallback(ctx, "Error retrieving user info");
     return;
   }
 
@@ -386,10 +417,10 @@ callbacksHandler.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
       reply_markup: createUserInfoKeyboard(alias, false, true, page, currentTab)
         .reply_markup,
     });
-    await ctx.answerCbQuery();
+    await safeAnswerCallback(ctx);
   } catch (error) {
     logger.error("Error in userinfo_from_list callback", { error });
-    await ctx.answerCbQuery("Error displaying user info");
+    await safeAnswerCallback(ctx, "Error displaying user info");
   }
 });
 
@@ -472,10 +503,10 @@ callbacksHandler.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
         },
       }
     );
-    await ctx.answerCbQuery();
+    await safeAnswerCallback(ctx);
   } catch (error) {
     logger.error("Error in back_to_members callback", { error });
-    await ctx.answerCbQuery("Error returning to members list");
+    await safeAnswerCallback(ctx, "Error returning to members list");
   }
 });
 
@@ -545,10 +576,10 @@ callbacksHandler.action(/^members:(.+):(\d+)$/, async (ctx) => {
     await ctx.editMessageReplyMarkup({
       inline_keyboard: allButtons,
     });
-    await ctx.answerCbQuery(`Page ${page + 1}/${totalPages}`);
+    await safeAnswerCallback(ctx, `Page ${page + 1}/${totalPages}`);
   } catch (error) {
     logger.error("Error in members pagination", { error });
-    await ctx.answerCbQuery("Error loading page");
+    await safeAnswerCallback(ctx, "Error loading page");
   }
 });
 
@@ -618,10 +649,10 @@ callbacksHandler.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
     await ctx.editMessageReplyMarkup({
       inline_keyboard: allButtons,
     });
-    await ctx.answerCbQuery(`Jumped to page ${page + 1}`);
+    await safeAnswerCallback(ctx, `Jumped to page ${page + 1}`);
   } catch (error) {
     logger.error("Error in jump_to_letter callback", { error });
-    await ctx.answerCbQuery("Error jumping to letter");
+    await safeAnswerCallback(ctx, "Error jumping to letter");
   }
 });
 
@@ -644,7 +675,7 @@ callbacksHandler.action(
       const totalPages = Math.ceil(users.length / 10);
 
       if (users.length === 0) {
-        await ctx.answerCbQuery("No members in this category");
+        await safeAnswerCallback(ctx, "No members in this category");
         return;
       }
 
@@ -711,10 +742,10 @@ callbacksHandler.action(
           },
         }
       );
-      await ctx.answerCbQuery(`Switched to ${tabLabel}`);
+      await safeAnswerCallback(ctx, `Switched to ${tabLabel}`);
     } catch (error) {
       logger.error("Error in members_tab callback", { error });
-      await ctx.answerCbQuery("Error switching tabs");
+      await safeAnswerCallback(ctx, "Error switching tabs");
     }
   }
 );
@@ -806,7 +837,7 @@ callbacksHandler.action("search_members", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Mod/Admin only");
+    await safeAnswerCallback(ctx, "❌ Mod/Admin only");
     return;
   }
 
@@ -815,7 +846,7 @@ callbacksHandler.action("search_members", async (ctx) => {
     memberSearchSessions.set(userId, true);
   }
 
-  await ctx.answerCbQuery("🔍 Enter search term");
+  await safeAnswerCallback(ctx, "🔍 Enter search term");
   await ctx.reply(
     `🔍 <b>Search Members</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -839,20 +870,21 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
   try {
     const approval = await getPendingApproval(approvalId);
     if (!approval) {
-      await ctx.answerCbQuery("❌ Approval request not found");
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
       return;
     }
 
     const user = await getUserById(userId);
     if (!user) {
-      await ctx.answerCbQuery("❌ User not found");
+      await safeAnswerCallback(ctx, "❌ User not found");
       return;
     }
 
     const messageIds = JSON.parse(approval.message_ids) as number[];
     logger.debug(`Fetching ${messageIds.length} messages for viewing`);
 
-    await ctx.answerCbQuery(
+    await safeAnswerCallback(
+      ctx,
       `📱 Viewing ${messageIds.length} media items from ${user.alias}`
     );
 
@@ -985,6 +1017,9 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           // Track all sent message IDs
           sentMessageIds.push(...sentMessages.map((m) => m.message_id));
           logger.debug(`Sent media group of ${mediaGroup.length} items`);
+
+          // Add delay between batches to prevent rate limiting
+          await delay(500);
         }
       } catch (error) {
         logger.error(`Failed to send media group batch`, {
@@ -1056,6 +1091,9 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         if (sentMsg) {
           sentMessageIds.push(sentMsg.message_id);
           logger.debug(`Sent ${message.type} file for message ${message.id}`);
+
+          // Add delay between individual media items to prevent rate limiting
+          await delay(300);
         }
       } catch (error) {
         logger.error(`Failed to send media file for message ${message.id}`, {
@@ -1076,7 +1114,7 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       error: error instanceof Error ? error.message : error,
       stack: error instanceof Error ? error.stack : undefined,
     });
-    await ctx.answerCbQuery("❌ Error viewing media");
+    await safeAnswerCallback(ctx, "❌ Error viewing media");
   }
 });
 
@@ -1088,7 +1126,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin/Mod only");
+    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
     return;
   }
 
@@ -1099,13 +1137,13 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
 
     const flag = await getFlagById(flagId);
     if (!flag) {
-      await ctx.answerCbQuery("❌ Flag not found");
+      await safeAnswerCallback(ctx, "❌ Flag not found");
       return;
     }
 
     const message = await getMessageById(flag.message_id);
     if (!message) {
-      await ctx.answerCbQuery("❌ Flagged message not found");
+      await safeAnswerCallback(ctx, "❌ Flagged message not found");
       return;
     }
 
@@ -1134,7 +1172,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
       const fullMessage =
         header + `\n\n<b>Message:</b>\n${message.caption || "No text"}`;
       await ctx.telegram.sendMessage(ctx.chat!.id, fullMessage, sendOptions);
-      await ctx.answerCbQuery("✅ Content displayed");
+      await safeAnswerCallback(ctx, "✅ Content displayed");
       return;
     }
 
@@ -1152,7 +1190,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
           header + `\n\n<i>Media file not available</i>`,
           sendOptions
         );
-        await ctx.answerCbQuery("⚠️ Media file not found");
+        await safeAnswerCallback(ctx, "⚠️ Media file not found");
         return;
       }
 
@@ -1204,7 +1242,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
               sendOptions
             );
         }
-        await ctx.answerCbQuery("✅ Content displayed");
+        await safeAnswerCallback(ctx, "✅ Content displayed");
       } catch (error) {
         logger.error("Failed to send media file", {
           error,
@@ -1215,7 +1253,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
           header + `\n\n<i>Failed to load media file</i>`,
           sendOptions
         );
-        await ctx.answerCbQuery("⚠️ Failed to load media");
+        await safeAnswerCallback(ctx, "⚠️ Failed to load media");
       }
     } else {
       // No file data available
@@ -1224,11 +1262,11 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
         header + `\n\n<i>No media file data available</i>`,
         sendOptions
       );
-      await ctx.answerCbQuery("⚠️ No media data");
+      await safeAnswerCallback(ctx, "⚠️ No media data");
     }
   } catch (error) {
     logger.error("Error viewing flag content", { error, flagId });
-    await ctx.answerCbQuery("❌ Error viewing content");
+    await safeAnswerCallback(ctx, "❌ Error viewing content");
   }
 });
 
@@ -1240,7 +1278,7 @@ callbacksHandler.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin/Mod only");
+    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
     return;
   }
 
@@ -1252,11 +1290,11 @@ callbacksHandler.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
       (ctx.callbackQuery?.message as any)?.text + "\n\n✅ <b>Dismissed</b>",
       { parse_mode: "HTML" }
     );
-    await ctx.answerCbQuery("✅ Flag dismissed");
+    await safeAnswerCallback(ctx, "✅ Flag dismissed");
     logger.info(`Flag ${flagId} dismissed by ${user.alias}`);
   } catch (error) {
     logger.error("Error dismissing flag", { error, flagId });
-    await ctx.answerCbQuery("❌ Error dismissing flag");
+    await safeAnswerCallback(ctx, "❌ Error dismissing flag");
   }
 });
 
@@ -1269,13 +1307,13 @@ callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin/Mod only");
+    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
     return;
   }
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -1306,12 +1344,12 @@ callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
         `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
       { parse_mode: "HTML" }
     );
-    await ctx.answerCbQuery(`✅ Warning issued to ${alias}`);
+    await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
     logger.info(`Flag ${flagId} resolved - warning issued to ${alias}`);
   } catch (error) {
     logger.error("Error issuing warning from flag", { error });
-    await ctx.answerCbQuery("❌ Error issuing warning");
+    await safeAnswerCallback(ctx, "❌ Error issuing warning");
   }
 });
 
@@ -1324,13 +1362,13 @@ callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin/Mod only");
+    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
     return;
   }
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -1340,7 +1378,7 @@ callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
     flagWarningSessionsMap.set(userId, { alias, flagId });
   }
 
-  await ctx.answerCbQuery("✏️ Send warning reason as your next message");
+  await safeAnswerCallback(ctx, "✏️ Send warning reason as your next message");
 
   // Send instruction message
   const sendOptions: any = { parse_mode: "HTML" };
@@ -1367,13 +1405,13 @@ callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin/Mod only");
+    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
     return;
   }
 
   const targetUser = await getUserByAlias(alias);
   if (!targetUser) {
-    await ctx.answerCbQuery("User not found");
+    await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
@@ -1402,12 +1440,12 @@ callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
         `\n\n🚫 <b>${alias} has been banned</b>`,
       { parse_mode: "HTML" }
     );
-    await ctx.answerCbQuery(`✅ ${alias} has been banned`);
+    await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
     logger.info(`Flag ${flagId} resolved - ${alias} banned`);
   } catch (error) {
     logger.error("Error banning user from flag", { error });
-    await ctx.answerCbQuery("❌ Error issuing ban");
+    await safeAnswerCallback(ctx, "❌ Error issuing ban");
   }
 });
 
@@ -1415,7 +1453,7 @@ callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
  * Handle noop (for display-only buttons)
  */
 callbacksHandler.action("noop", async (ctx) => {
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -1425,7 +1463,7 @@ callbacksHandler.action("admin_help", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -1461,7 +1499,7 @@ callbacksHandler.action("admin_help", async (ctx) => {
     `  • All actions are logged automatically`;
 
   await ctx.editMessageText(adminHelpText, { parse_mode: "HTML" });
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -1519,13 +1557,13 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
     const approval = await getPendingApproval(approvalId);
     if (!approval) {
       logger.warn(`Approval ${approvalId} not found`);
-      await ctx.answerCbQuery("❌ Approval request not found");
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
       return;
     }
 
     if (approval.status !== "pending") {
       logger.warn(`Approval ${approvalId} already ${approval.status}`);
-      await ctx.answerCbQuery(`Already ${approval.status}`);
+      await safeAnswerCallback(ctx, `Already ${approval.status}`);
       return;
     }
 
@@ -1535,7 +1573,7 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
       logger.warn(
         `User ${approval.user_id} not found for approval ${approvalId}`
       );
-      await ctx.answerCbQuery("❌ User not found");
+      await safeAnswerCallback(ctx, "❌ User not found");
       return;
     }
 
@@ -1784,7 +1822,7 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
       await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
     }
 
-    await ctx.answerCbQuery("✅ User approved");
+    await safeAnswerCallback(ctx, "✅ User approved");
     logger.info(
       `✅ User ${user.id} (${user.alias}) approved by ${
         ctx.from?.username || ctx.from?.id
@@ -1796,7 +1834,7 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
       stack: error instanceof Error ? error.stack : undefined,
       approvalId,
     });
-    await ctx.answerCbQuery("❌ Error approving user");
+    await safeAnswerCallback(ctx, "❌ Error approving user");
   }
 });
 
@@ -1816,13 +1854,13 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
     const approval = await getPendingApproval(approvalId);
     if (!approval) {
       logger.warn(`Approval ${approvalId} not found`);
-      await ctx.answerCbQuery("❌ Approval request not found");
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
       return;
     }
 
     if (approval.status !== "pending") {
       logger.warn(`Approval ${approvalId} already ${approval.status}`);
-      await ctx.answerCbQuery(`Already ${approval.status}`);
+      await safeAnswerCallback(ctx, `Already ${approval.status}`);
       return;
     }
 
@@ -1832,7 +1870,7 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
       logger.warn(
         `User ${approval.user_id} not found for approval ${approvalId}`
       );
-      await ctx.answerCbQuery("❌ User not found");
+      await safeAnswerCallback(ctx, "❌ User not found");
       return;
     }
 
@@ -1899,7 +1937,7 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
       await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
     }
 
-    await ctx.answerCbQuery("❌ User rejected");
+    await safeAnswerCallback(ctx, "❌ User rejected");
     logger.info(
       `❌ User ${user.id} (${user.alias}) rejected by ${
         ctx.from?.username || ctx.from?.id
@@ -1911,7 +1949,7 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
       stack: error instanceof Error ? error.stack : undefined,
       approvalId,
     });
-    await ctx.answerCbQuery("❌ Error rejecting user");
+    await safeAnswerCallback(ctx, "❌ Error rejecting user");
   }
 });
 
@@ -1923,7 +1961,7 @@ callbacksHandler.action(/^edit_rule:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -1932,7 +1970,7 @@ callbacksHandler.action(/^edit_rule:(\d+)$/, async (ctx) => {
 
   const rule = await getRuleById(ruleId);
   if (!rule) {
-    await ctx.answerCbQuery("❌ Rule not found");
+    await safeAnswerCallback(ctx, "❌ Rule not found");
     return;
   }
 
@@ -1962,7 +2000,7 @@ callbacksHandler.action(/^edit_rule:(\d+)$/, async (ctx) => {
     ]).reply_markup,
   });
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -1972,7 +2010,7 @@ callbacksHandler.action("add_rule", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -1984,7 +2022,7 @@ callbacksHandler.action("add_rule", async (ctx) => {
     }
   );
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2001,7 +2039,7 @@ callbacksHandler.action(/^rule_icon:(\d+)$/, async (ctx) => {
     }
   );
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2012,7 +2050,7 @@ callbacksHandler.action(/^rule_text:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -2020,7 +2058,7 @@ callbacksHandler.action(/^rule_text:(\d+)$/, async (ctx) => {
   const rule = await getRuleById(ruleId);
 
   if (!rule) {
-    await ctx.answerCbQuery("❌ Rule not found");
+    await safeAnswerCallback(ctx, "❌ Rule not found");
     return;
   }
 
@@ -2042,7 +2080,7 @@ callbacksHandler.action(/^rule_text:(\d+)$/, async (ctx) => {
     { parse_mode: "HTML" }
   );
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2061,7 +2099,7 @@ callbacksHandler.action(/^icon:(.+):(\d+)$/, async (ctx) => {
     });
   }
 
-  await ctx.answerCbQuery(`Icon selected: ${icon}`);
+  await safeAnswerCallback(ctx, `Icon selected: ${icon}`);
 
   await ctx.editMessageText(
     `<b>Icon Selected: ${icon}</b>\n\n` +
@@ -2088,7 +2126,7 @@ callbacksHandler.action(/^rule_toggle:(\d+)$/, async (ctx) => {
     const rule = await getRuleById(ruleId);
 
     if (!rule) {
-      await ctx.answerCbQuery("❌ Rule not found");
+      await safeAnswerCallback(ctx, "❌ Rule not found");
       return;
     }
 
@@ -2118,12 +2156,13 @@ callbacksHandler.action(/^rule_toggle:(\d+)$/, async (ctx) => {
       ]).reply_markup,
     });
 
-    await ctx.answerCbQuery(
+    await safeAnswerCallback(
+      ctx,
       `✅ Rule ${rule.is_active ? "enabled" : "disabled"}`
     );
   } catch (error) {
     logger.error("Error toggling rule", { error });
-    await ctx.answerCbQuery("❌ Error updating rule");
+    await safeAnswerCallback(ctx, "❌ Error updating rule");
   }
 });
 
@@ -2153,7 +2192,7 @@ callbacksHandler.action(/^rule_delete:(\d+)$/, async (ctx) => {
     }
   );
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2166,13 +2205,13 @@ callbacksHandler.action(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
 
   try {
     await deleteRule(ruleId);
-    await ctx.answerCbQuery("✅ Rule deleted");
+    await safeAnswerCallback(ctx, "✅ Rule deleted");
 
     // Go back to rules list
     await handleBackToRules(ctx);
   } catch (error) {
     logger.error("Error deleting rule", { error });
-    await ctx.answerCbQuery("❌ Error deleting rule");
+    await safeAnswerCallback(ctx, "❌ Error deleting rule");
   }
 });
 
@@ -2181,7 +2220,7 @@ callbacksHandler.action(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
  */
 callbacksHandler.action("back_to_rules", async (ctx) => {
   await handleBackToRules(ctx);
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2486,7 +2525,7 @@ callbacksHandler.action(/^edit_welcome:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -2496,7 +2535,7 @@ callbacksHandler.action(/^edit_welcome:(\d+)$/, async (ctx) => {
   const welcomeMessage = await getActiveWelcomeMessage();
 
   if (!welcomeMessage) {
-    await ctx.answerCbQuery("❌ Welcome message not found");
+    await safeAnswerCallback(ctx, "❌ Welcome message not found");
     return;
   }
 
@@ -2510,7 +2549,7 @@ callbacksHandler.action(/^edit_welcome:(\d+)$/, async (ctx) => {
   // Set session for text input
   welcomeEditSessions.set(user.telegram_id, { id: welcomeId });
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**
@@ -2520,7 +2559,7 @@ callbacksHandler.action("add_welcome", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -2532,7 +2571,7 @@ callbacksHandler.action("add_welcome", async (ctx) => {
   // Set session for text input (no ID for new message)
   welcomeEditSessions.set(user.telegram_id, {});
 
-  await ctx.answerCbQuery();
+  await safeAnswerCallback(ctx);
 });
 
 /**

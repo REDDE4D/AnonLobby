@@ -3,6 +3,7 @@ import cron from "node-cron";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
 import { isBlockedByUserError } from "../utils/telegram";
+import { delay } from "../utils/time";
 import {
   setAuditBotInstance,
   auditSystemEvent,
@@ -42,7 +43,9 @@ import { banUser } from "./services/userService";
  * Create and configure the bot
  */
 function createBot() {
-  const bot = new Telegraf<BotContext>(config.botToken);
+  const bot = new Telegraf<BotContext>(config.botToken, {
+    handlerTimeout: 180000, // 3 minutes timeout (increased from default 90s to handle large relays)
+  });
 
   // Global middleware
   bot.use(privateOnlyMiddleware);
@@ -130,6 +133,8 @@ function setupQuotaEnforcement() {
         try {
           await banUser(user.id, "Failed to meet weekly media requirement");
           logger.info(`Banned user ${user.alias} for failing weekly quota`);
+          // Add delay to prevent rate limiting
+          await delay(100);
         } catch (error) {
           logger.error(`Error banning user ${user.id}`, { error });
           await logCriticalError(
@@ -149,6 +154,8 @@ function setupQuotaEnforcement() {
             "Failed to meet initial onboarding requirement"
           );
           logger.info(`Banned user ${user.alias} for failing initial quota`);
+          // Add delay to prevent rate limiting
+          await delay(100);
         } catch (error) {
           logger.error(`Error banning user ${user.id}`, { error });
           await logCriticalError(
@@ -195,6 +202,8 @@ function setupQuotaEnforcement() {
           if (needsWeeklyReset(user as any)) {
             await resetWeeklyQuota(user.id);
             resetCount++;
+            // Add delay to prevent rate limiting
+            await delay(50);
           }
         } catch (error) {
           logger.error(`Failed to reset quota for user ${user.id}`, { error });
@@ -267,26 +276,32 @@ async function main() {
     setupQuotaEnforcement();
 
     // Graceful shutdown
-    process.once("SIGINT", () => {
+    process.once("SIGINT", async () => {
       logger.info("SIGINT received, shutting down gracefully...");
-      stopPoolMonitoring();
-      logBotShutdown("SIGINT signal received").then(() => {
+      try {
+        stopPoolMonitoring();
+        await logBotShutdown("SIGINT signal received");
         bot.stop("SIGINT");
-        closePool().then(() => {
-          process.exit(0);
-        });
-      });
+        await closePool();
+        process.exit(0);
+      } catch (error) {
+        logger.error("Error during SIGINT shutdown", { error });
+        process.exit(1);
+      }
     });
 
-    process.once("SIGTERM", () => {
+    process.once("SIGTERM", async () => {
       logger.info("SIGTERM received, shutting down gracefully...");
-      stopPoolMonitoring();
-      logBotShutdown("SIGTERM signal received").then(() => {
+      try {
+        stopPoolMonitoring();
+        await logBotShutdown("SIGTERM signal received");
         bot.stop("SIGTERM");
-        closePool().then(() => {
-          process.exit(0);
-        });
-      });
+        await closePool();
+        process.exit(0);
+      } catch (error) {
+        logger.error("Error during SIGTERM shutdown", { error });
+        process.exit(1);
+      }
     });
 
     // Start bot
