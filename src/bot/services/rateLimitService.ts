@@ -30,11 +30,14 @@ setInterval(() => {
   if (isProcessing && processingStartTime) {
     const processingDuration = Date.now() - processingStartTime;
     if (processingDuration > PROCESSING_TIMEOUT_MS) {
-      logger.error("⚠️ CRITICAL: Rate limiter processing stuck - forcing reset", {
-        processingDuration,
-        queueLength: messageQueue.length,
-        timeoutMs: PROCESSING_TIMEOUT_MS,
-      });
+      logger.error(
+        "⚠️ CRITICAL: Rate limiter processing stuck - forcing reset",
+        {
+          processingDuration,
+          queueLength: messageQueue.length,
+          timeoutMs: PROCESSING_TIMEOUT_MS,
+        }
+      );
       // Force reset to allow queue to recover from deadlock
       isProcessing = false;
       processingStartTime = null;
@@ -53,14 +56,17 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 lastSendTimePerChat.startAutoCleanup();
 
 // Configuration
-const MIN_DELAY_MS = 100; // Minimum delay between sends (100ms)
-const MAX_DELAY_MS = 500; // Maximum delay between sends (500ms)
-const PER_CHAT_MIN_DELAY_MS = 1000; // Minimum 1 second between messages to same chat
+// Self-hosted Bot API: Much higher limits than cloud API (no 30/sec restriction)
+// Can safely do 100+ messages/sec with proper delays
+const MIN_DELAY_MS = 10; // Minimum delay between sends (10ms)
+const MAX_DELAY_MS = 15; // Maximum delay between sends (15ms)
+const PER_CHAT_MIN_DELAY_MS = 1000; // Minimum 1 second between messages to same chat (Telegram's core limit)
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second on retry
 const MAX_RETRY_DELAY_MS = 30000; // Max 30 seconds retry delay
 const MAX_ITERATIONS = 1000; // Maximum number of messages to process in one cycle to prevent infinite loops
 const PROCESSING_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes - watchdog timeout
+const CONCURRENT_SENDS = 20; // Process up to 20 messages concurrently (self-hosted API can handle this)
 
 /**
  * Get a random delay between min and max (in milliseconds)
@@ -85,7 +91,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Process the message queue with deadlock protection
+ * Process the message queue with deadlock protection and concurrent processing
  */
 async function processQueue() {
   if (isProcessing) {
@@ -97,94 +103,103 @@ async function processQueue() {
   let iterationCount = 0;
 
   try {
+    // Process messages concurrently in small batches
     while (messageQueue.length > 0 && iterationCount < MAX_ITERATIONS) {
-      iterationCount++;
-
-      const message = messageQueue.shift();
-      if (!message) {
-        break;
+      // Take up to CONCURRENT_SENDS messages from queue
+      const batch: QueuedMessage[] = [];
+      for (let i = 0; i < CONCURRENT_SENDS && messageQueue.length > 0; i++) {
+        const message = messageQueue.shift();
+        if (message) {
+          batch.push(message);
+        }
       }
 
-      try {
-        // Check if we need to wait for per-chat rate limit
-        const lastSend = lastSendTimePerChat.get(message.chatId);
-        if (lastSend) {
-          const timeSinceLastSend = Date.now() - lastSend;
-          if (timeSinceLastSend < PER_CHAT_MIN_DELAY_MS) {
-            const waitTime = PER_CHAT_MIN_DELAY_MS - timeSinceLastSend;
-            logger.debug(
-              `Rate limit: Waiting ${waitTime}ms for chat ${message.chatId}`
-            );
-            await sleep(waitTime);
-          }
-        }
+      if (batch.length === 0) break;
 
-        // Add random delay between sends to appear more natural
-        const randomDelay = getRandomDelay(MIN_DELAY_MS, MAX_DELAY_MS);
-        await sleep(randomDelay);
+      iterationCount += batch.length;
 
-        // Execute the send function
-        const result = await message.sendFunction();
-
-        // Update last send time for this chat
-        lastSendTimePerChat.set(message.chatId, Date.now());
-
-        message.resolve(result);
-      } catch (error: any) {
-        // Check if it's a rate limit error (429)
-        if (error?.response?.error_code === 429) {
-          const retryAfter =
-            error.response.parameters?.retry_after ||
-            getRetryDelay(message.retries) / 1000;
-
-          logger.warn(
-            `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
-              message.retries + 1
-            }/${MAX_RETRIES})`,
-            {
-              chatId: message.chatId,
-              retries: message.retries,
+      // Process batch concurrently
+      await Promise.all(
+        batch.map(async (message) => {
+          try {
+            // Check if we need to wait for per-chat rate limit
+            const lastSend = lastSendTimePerChat.get(message.chatId);
+            if (lastSend) {
+              const timeSinceLastSend = Date.now() - lastSend;
+              if (timeSinceLastSend < PER_CHAT_MIN_DELAY_MS) {
+                const waitTime = PER_CHAT_MIN_DELAY_MS - timeSinceLastSend;
+                await sleep(waitTime);
+              }
             }
-          );
 
-          if (message.retries < MAX_RETRIES) {
-            // Re-queue with incremented retry count
-            const retryDelayMs = retryAfter * 1000;
+            // Add random delay between sends to appear more natural
+            const randomDelay = getRandomDelay(MIN_DELAY_MS, MAX_DELAY_MS);
+            await sleep(randomDelay);
 
-            // Wait the specified time before re-queuing
-            await sleep(retryDelayMs);
+            // Execute the send function
+            const result = await message.sendFunction();
 
-            messageQueue.unshift({
-              ...message,
-              retries: message.retries + 1,
-            });
-          } else {
-            logger.error(
-              `Max retries exceeded for message to chat ${message.chatId}`,
-              { error }
-            );
-            message.reject(
-              new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)
-            );
+            // Update last send time for this chat
+            lastSendTimePerChat.set(message.chatId, Date.now());
+
+            message.resolve(result);
+          } catch (error: any) {
+            // Check if it's a rate limit error (429)
+            if (error?.response?.error_code === 429) {
+              const retryAfter =
+                error.response.parameters?.retry_after ||
+                getRetryDelay(message.retries) / 1000;
+
+              logger.warn(
+                `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
+                  message.retries + 1
+                }/${MAX_RETRIES})`,
+                {
+                  chatId: message.chatId,
+                  retries: message.retries,
+                }
+              );
+
+              if (message.retries < MAX_RETRIES) {
+                // Re-queue with incremented retry count
+                const retryDelayMs = retryAfter * 1000;
+
+                // Wait the specified time before re-queuing
+                await sleep(retryDelayMs);
+
+                messageQueue.unshift({
+                  ...message,
+                  retries: message.retries + 1,
+                });
+              } else {
+                logger.error(
+                  `Max retries exceeded for message to chat ${message.chatId}`,
+                  { error }
+                );
+                message.reject(
+                  new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)
+                );
+              }
+            }
+            // Check for "blocked by user" error
+            else if (error?.response?.error_code === 403) {
+              logger.debug(`Chat ${message.chatId} has blocked the bot`, {
+                errorDescription: error.response.description,
+              });
+              // Don't reject - just silently fail for blocked users
+              message.resolve(null);
+            }
+            // Other errors
+            else {
+              logger.error(`Failed to send message to chat ${message.chatId}`, {
+                error: error?.message || error,
+                errorCode: error?.response?.error_code,
+              });
+              message.reject(error);
+            }
           }
-        }
-        // Check for "blocked by user" error
-        else if (error?.response?.error_code === 403) {
-          logger.debug(`Chat ${message.chatId} has blocked the bot`, {
-            errorDescription: error.response.description,
-          });
-          // Don't reject - just silently fail for blocked users
-          message.resolve(null);
-        }
-        // Other errors
-        else {
-          logger.error(`Failed to send message to chat ${message.chatId}`, {
-            error: error?.message || error,
-            errorCode: error?.response?.error_code,
-          });
-          message.reject(error);
-        }
-      }
+        })
+      );
     }
 
     // Log warning if iteration limit was hit

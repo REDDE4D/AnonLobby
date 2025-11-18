@@ -50,6 +50,9 @@ import { banUser } from "./services/userService";
 function createBot() {
   const bot = new Telegraf<BotContext>(config.botToken, {
     handlerTimeout: 180000, // 3 minutes timeout (increased from default 90s to handle large relays)
+    telegram: {
+      apiRoot: "https://botapi.redde4d.cloud", // Self-hosted Bot API server with higher rate limits
+    },
   });
 
   // Global middleware

@@ -33,6 +33,7 @@ export async function getUserByAlias(alias: string): Promise<User | null> {
 
 /**
  * Create a new user
+ * Uses ON CONFLICT to handle race conditions when the same user connects multiple times simultaneously
  */
 export async function createUser(
   telegramId: number,
@@ -54,6 +55,7 @@ export async function createUser(
 
   const role = isInitialAdmin ? "admin" : "user";
 
+  // Use ON CONFLICT to handle race conditions
   const user = await queryOne<User>(
     `INSERT INTO users (
       telegram_id,
@@ -67,6 +69,12 @@ export async function createUser(
       username,
       language_code
     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    ON CONFLICT (telegram_id) DO UPDATE
+    SET last_active_at = EXCLUDED.last_active_at,
+        first_name = EXCLUDED.first_name,
+        last_name = EXCLUDED.last_name,
+        username = EXCLUDED.username,
+        language_code = EXCLUDED.language_code
     RETURNING *`,
     [
       telegramId,
@@ -118,14 +126,15 @@ export async function setUserAlias(
   // Only set alias_changed_at if:
   // 1. The column exists (migration 004 ran)
   // 2. User is changing their alias (not setting it for the first time)
-  const updateQuery = hasAliasChangedAt && isChangingAlias
-    ? `UPDATE users
+  const updateQuery =
+    hasAliasChangedAt && isChangingAlias
+      ? `UPDATE users
        SET alias = $1,
            joined_at = COALESCE(joined_at, NOW()),
            alias_changed_at = NOW()
        WHERE id = $2
        RETURNING *`
-    : `UPDATE users
+      : `UPDATE users
        SET alias = $1,
            joined_at = COALESCE(joined_at, NOW())
        WHERE id = $2
@@ -166,7 +175,13 @@ export async function updateTelegramInfo(
          username = $4,
          language_code = $5
      WHERE id = $1`,
-    [userId, firstName || null, lastName || null, username || null, languageCode || null]
+    [
+      userId,
+      firstName || null,
+      lastName || null,
+      username || null,
+      languageCode || null,
+    ]
   );
 }
 
@@ -174,9 +189,7 @@ export async function updateTelegramInfo(
  * Update user's last media timestamp
  */
 export async function updateLastMediaAt(userId: number): Promise<void> {
-  await query("UPDATE users SET last_media_at = NOW() WHERE id = $1", [
-    userId,
-  ]);
+  await query("UPDATE users SET last_media_at = NOW() WHERE id = $1", [userId]);
 }
 
 /**
@@ -271,7 +284,9 @@ export async function getActiveUsers(): Promise<User[]> {
  * Get recipients for relay (excludes sender, users who blocked sender, users awaiting approval, rejected users, and users still in initial onboarding)
  * Optimized to avoid N+1 query problem
  */
-export async function getRecipientsForRelay(senderUserId: number): Promise<User[]> {
+export async function getRecipientsForRelay(
+  senderUserId: number
+): Promise<User[]> {
   const { config } = await import("../../utils/config");
 
   return queryMany<User>(
@@ -390,14 +405,17 @@ export function canChangeAlias(user: User): {
 
   const now = new Date();
   const lastChanged = new Date(user.alias_changed_at);
-  const daysSinceChange = (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60 * 24);
+  const daysSinceChange =
+    (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60 * 24);
   const cooldownDays = 7;
 
   if (daysSinceChange < cooldownDays) {
     const daysRemaining = Math.ceil(cooldownDays - daysSinceChange);
     return {
       canChange: false,
-      reason: `You can change your alias again in ${daysRemaining} day${daysRemaining !== 1 ? 's' : ''}`,
+      reason: `You can change your alias again in ${daysRemaining} day${
+        daysRemaining !== 1 ? "s" : ""
+      }`,
       daysRemaining,
     };
   }
@@ -485,8 +503,8 @@ function levenshteinDistance(a: string, b: string): number {
       } else {
         matrix[i][j] = Math.min(
           matrix[i - 1][j - 1] + 1, // substitution
-          matrix[i][j - 1] + 1,     // insertion
-          matrix[i - 1][j] + 1      // deletion
+          matrix[i][j - 1] + 1, // insertion
+          matrix[i - 1][j] + 1 // deletion
         );
       }
     }

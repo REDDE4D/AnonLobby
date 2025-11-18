@@ -34,40 +34,62 @@ import {
 
 /**
  * Configuration for large-scale relay operations (1000+ users)
+ * Optimized for maximum speed while respecting Telegram rate limits
  */
-const RELAY_BATCH_SIZE = 50; // Process recipients in batches of 50
-const RELAY_BATCH_DELAY_MS = 100; // 100ms delay between batches
+const RELAY_BATCH_SIZE = 150; // Process recipients in batches of 150
+const RELAY_BATCH_DELAY_MS = 0; // No delay between batches (delays are per-message)
+const PARALLEL_BATCHES = 3; // Process 3 batches in parallel for faster relay
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system
  * Critical for scaling to 1000+ concurrent recipients
+ * Now supports parallel batch processing for improved performance
  */
 async function processBatched<T>(
   items: any[],
   batchSize: number,
   processor: (item: any) => Promise<T>,
-  onBatchComplete?: (batchNumber: number, totalBatches: number) => void
+  onBatchComplete?: (batchNumber: number, totalBatches: number) => void,
+  parallelBatches: number = 1
 ): Promise<PromiseSettledResult<T>[]> {
   const results: PromiseSettledResult<T>[] = [];
   const totalBatches = Math.ceil(items.length / batchSize);
 
-  for (let i = 0; i < items.length; i += batchSize) {
-    const batch = items.slice(i, i + batchSize);
-    const batchNumber = Math.floor(i / batchSize) + 1;
+  // Process batches in parallel groups
+  for (let i = 0; i < items.length; i += batchSize * parallelBatches) {
+    const parallelPromises: Promise<PromiseSettledResult<T>[]>[] = [];
 
-    // Process batch in parallel
-    const batchResults = await Promise.allSettled(
-      batch.map((item) => processor(item))
-    );
-    results.push(...batchResults);
+    // Create parallel batch promises
+    for (let p = 0; p < parallelBatches; p++) {
+      const batchStart = i + p * batchSize;
+      if (batchStart >= items.length) break;
 
-    // Notify progress
-    if (onBatchComplete) {
-      onBatchComplete(batchNumber, totalBatches);
+      const batch = items.slice(batchStart, batchStart + batchSize);
+      const batchNumber = Math.floor(batchStart / batchSize) + 1;
+
+      // Process this batch
+      const batchPromise = Promise.allSettled(
+        batch.map((item) => processor(item))
+      ).then((batchResults) => {
+        // Notify progress
+        if (onBatchComplete) {
+          onBatchComplete(batchNumber, totalBatches);
+        }
+        return batchResults;
+      });
+
+      parallelPromises.push(batchPromise);
     }
 
-    // Small delay between batches to prevent rate limit spikes
-    if (i + batchSize < items.length) {
+    // Wait for all parallel batches to complete
+    const parallelResults = await Promise.all(parallelPromises);
+    parallelResults.forEach((batchResults) => results.push(...batchResults));
+
+    // Small delay between parallel batch groups to prevent rate limit spikes
+    if (
+      i + batchSize * parallelBatches < items.length &&
+      RELAY_BATCH_DELAY_MS > 0
+    ) {
       await new Promise((resolve) => setTimeout(resolve, RELAY_BATCH_DELAY_MS));
     }
   }
@@ -87,7 +109,6 @@ import { sendApprovalRequest } from "./approvalFlow";
 import {
   relaySingleMessageToRecipient,
   relaySenderSingleMessage,
-  sendBatchedMediaConfirmation,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
 
@@ -413,18 +434,22 @@ async function handleMediaGroupItem(
     `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
   );
 
-  // Send immediate confirmation for first item in group
-  if (buffer.messages.length === 1) {
-    try {
-      await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
-        `📸 Receiving media...`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      logger.warn(`Failed to send media receive confirmation: ${e}`);
-    }
+  // Send immediate confirmation with count for each item in group (direct, not rate limited)
+  try {
+    const confirmMsg = await ctx.telegram.sendMessage(
+      ctx.chat!.id,
+      `✅ Media ${buffer.messages.length} received`
+    );
+    // Delete confirmation after 5 seconds
+    setTimeout(async () => {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+      } catch (e) {
+        // Ignore deletion errors
+      }
+    }, 5000);
+  } catch (e) {
+    logger.warn(`Failed to send media receive confirmation: ${e}`);
   }
 }
 
@@ -708,7 +733,8 @@ async function processMediaGroupInternal(
               `[MEDIA_GROUP] Progress: batch ${batchNum}/${totalBatches} completed for media group ${mediaGroupId}`
             );
           }
-        }
+        },
+        PARALLEL_BATCHES
       ),
       120000, // 2 minute timeout
       `Media group relay to recipients timed out for ${mediaGroupId}`
@@ -773,8 +799,7 @@ async function processMediaGroupInternal(
       }
     }
 
-    // Send confirmation
-    await sendBatchedMediaConfirmation(minimalCtx, messages.length);
+    // Confirmation already sent as each item was received
 
     if (failedRelays > 0) {
       await sendMessageRateLimited(
@@ -862,6 +887,30 @@ async function handleSingleMessage(
       logger.warn(`Could not delete message ${msg.message_id} early: ${e}`);
     }
 
+    // Send immediate confirmation for media (not for text) so user knows message was received
+    if (messageType !== "text") {
+      try {
+        // Send directly without rate limiting to provide instant feedback
+        const confirmMsg = await ctx.telegram.sendMessage(
+          ctx.chat!.id,
+          `✅ Media received`
+        );
+        // Delete confirmation after 5 seconds
+        setTimeout(async () => {
+          try {
+            await ctx.telegram.deleteMessage(
+              ctx.chat!.id,
+              confirmMsg.message_id
+            );
+          } catch (e) {
+            // Ignore deletion errors
+          }
+        }, 5000);
+      } catch (e) {
+        logger.warn(`Failed to send immediate media confirmation: ${e}`);
+      }
+    }
+
     // Update quotas and check for approval
     const currentInitialCount = user.initial_media_count;
     const quotaResult = await updateUserQuota(
@@ -878,7 +927,9 @@ async function handleSingleMessage(
         await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
         return;
       } else if (quotaResult.newCount !== undefined) {
-        await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, 
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
           ` Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
             `Send ${
               config.initialMediaRequirement - quotaResult.newCount
@@ -894,7 +945,9 @@ async function handleSingleMessage(
       logger.debug(
         `User ${user.id} tried to send text before completing initial quota`
       );
-      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, 
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
         `� <b>Initial Requirement Not Met</b>\n\n` +
           `You need to send ${config.initialMediaRequirement} media items (photos, videos, etc.) before you can send text messages.\n` +
           `Current progress: ${user.initial_media_count}/${config.initialMediaRequirement}`,
@@ -1005,7 +1058,8 @@ async function handleSingleMessage(
               `[RELAY] Progress: batch ${batchNum}/${totalBatches} completed for user ${user.id}`
             );
           }
-        }
+        },
+        PARALLEL_BATCHES
       ),
       120000, // 2 minute timeout
       `Single message relay to recipients timed out for user ${user.id}`
@@ -1025,7 +1079,9 @@ async function handleSingleMessage(
     // Notify user if some relays failed
     if (failedRelays > 0) {
       try {
-        await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, 
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
           `� <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
             recipients.length - failedRelays
           }/${
@@ -1072,10 +1128,7 @@ async function handleSingleMessage(
       );
     }
 
-    // Send confirmation only for media (not for text)
-    if (messageType !== "text") {
-      await sendBatchedMediaConfirmation(ctx, 1);
-    }
+    // Confirmation already sent immediately after storing message
   } catch (error) {
     logError(error as Error, { userId: user.id });
   }

@@ -7,30 +7,33 @@ import { withTimeout, TimeoutError } from "../utils/time";
 /**
  * PostgreSQL connection pool
  *
- * Configuration optimized for production:
- * - max: 20 connections (conservative for 300 max_connections database)
- * - idleTimeoutMillis: 30000 (30 seconds before idle connections are closed)
- * - connectionTimeoutMillis: 10000 (10 seconds timeout for connection acquisition)
+ * Configuration optimized for PgBouncer:
+ * - max: 25 connections (PgBouncer default_pool_size = 30, leaving 5 for overhead)
+ * - idleTimeoutMillis: 10000 (10 seconds - PgBouncer handles pooling)
+ * - connectionTimeoutMillis: 5000 (5 seconds - PgBouncer is fast)
  * - Queue management: Alerts when waiting clients exceed threshold
  *
- * Database supports 300 connections. Using 20 (~7%) leaves headroom for:
- * - Other services/admin connections
- * - Connection spikes
- * - Maintenance operations
+ * PgBouncer settings:
+ * - default_pool_size: 30 (physical connections per db+user)
+ * - max_client_conn: 500 (total logical clients)
+ * - max_db_connections: 80 (total to Postgres)
+ * - max_user_connections: 60
+ *
+ * Using 25 connections leaves headroom for PgBouncer's own management
  */
 export const pool = new Pool({
   connectionString: config.databaseUrl,
-  max: 20, // Conservative limit for high-traffic handling
-  idleTimeoutMillis: 30000, // Standard cleanup interval
-  connectionTimeoutMillis: 10000, // Reasonable timeout
+  max: 25, // Optimized for PgBouncer (default_pool_size: 20-30)
+  idleTimeoutMillis: 10000, // 10s - PgBouncer handles actual connection pooling
+  connectionTimeoutMillis: 5000, // 5s - PgBouncer is fast at providing connections
   // Additional safeguards for connection management
-  allowExitOnIdle: true, // Allow pool to shut down when all clients idle
+  allowExitOnIdle: false, // Keep pool alive - PgBouncer manages actual DB connections
   maxUses: 7500, // Recycle connections after 7500 queries to prevent leaks
   // ❌ no statement_timeout here when going through PgBouncer
 });
 
 // Pool monitoring constants
-const MAX_QUEUE_SIZE = 30; // Maximum waiting clients before alerting
+const MAX_QUEUE_SIZE = 80; // Maximum waiting clients before alerting (PgBouncer can handle burst traffic)
 const POOL_WARNING_THRESHOLD = 0.75; // Alert when 75% utilized
 const POOL_CRITICAL_THRESHOLD = 0.9; // Critical alert when 90% utilized
 
@@ -47,6 +50,11 @@ pool.on("connect", () => {
   });
 });
 
+// Track last alert time to prevent spam
+let lastCriticalAlertTime = 0;
+let lastWarningAlertTime = 0;
+const ALERT_COOLDOWN_MS = 60000; // Only alert once per minute
+
 pool.on("acquire", () => {
   const stats = {
     totalConnections: pool.totalCount,
@@ -56,43 +64,63 @@ pool.on("acquire", () => {
 
   logger.debug("Client acquired from pool", stats);
 
+  const now = Date.now();
+
   // Check pool utilization
-  const utilization = pool.totalCount / 20; // max is 20
+  const utilization = pool.totalCount / 25; // max is 25 (PgBouncer optimized)
 
   if (utilization >= POOL_CRITICAL_THRESHOLD) {
-    logger.error("⚠️ CRITICAL: Database pool near exhaustion", {
-      ...stats,
-      utilization: `${(utilization * 100).toFixed(1)}%`,
-      message:
-        "Pool usage is critically high. Consider scaling or optimizing queries.",
-    });
+    // Only log critical alerts once per minute to avoid spam
+    if (now - lastCriticalAlertTime > ALERT_COOLDOWN_MS) {
+      logger.error("⚠️ CRITICAL: Database pool near exhaustion", {
+        ...stats,
+        utilization: `${(utilization * 100).toFixed(1)}%`,
+        message:
+          "Pool usage is critically high. Consider scaling or optimizing queries.",
+      });
+      lastCriticalAlertTime = now;
+    }
   } else if (utilization >= POOL_WARNING_THRESHOLD) {
-    logger.warn("⚠️ WARNING: High database pool utilization", {
-      ...stats,
-      utilization: `${(utilization * 100).toFixed(1)}%`,
-    });
+    // Only log warnings once per minute to avoid spam
+    if (now - lastWarningAlertTime > ALERT_COOLDOWN_MS) {
+      logger.warn("⚠️ WARNING: High database pool utilization", {
+        ...stats,
+        utilization: `${(utilization * 100).toFixed(1)}%`,
+      });
+      lastWarningAlertTime = now;
+    }
   }
 
   // Check waiting clients queue
   if (pool.waitingCount >= MAX_QUEUE_SIZE) {
-    logger.error("⚠️ CRITICAL: Database pool queue is full", {
-      ...stats,
-      maxQueueSize: MAX_QUEUE_SIZE,
-      message:
-        "Too many clients waiting for connections. Service degradation likely.",
-    });
+    // Only send critical error to audit log once per minute
+    if (now - lastCriticalAlertTime > ALERT_COOLDOWN_MS) {
+      logger.error("⚠️ CRITICAL: Database pool queue is full", {
+        ...stats,
+        maxQueueSize: MAX_QUEUE_SIZE,
+        message:
+          "Too many clients waiting for connections. Service degradation likely.",
+      });
 
-    logCriticalError("Database pool queue exhaustion", {
-      ...stats,
-      maxQueueSize: MAX_QUEUE_SIZE,
-    }).catch(() => {});
+      logCriticalError("Database pool queue exhaustion", {
+        ...stats,
+        maxQueueSize: MAX_QUEUE_SIZE,
+      }).catch(() => {});
+
+      lastCriticalAlertTime = now;
+    }
   } else if (pool.waitingCount >= MAX_QUEUE_SIZE * 0.5) {
-    logger.warn("⚠️ WARNING: Database pool queue is filling up", {
-      ...stats,
-      queueUtilization: `${((pool.waitingCount / MAX_QUEUE_SIZE) * 100).toFixed(
-        1
-      )}%`,
-    });
+    // Only log warnings once per minute to avoid spam
+    if (now - lastWarningAlertTime > ALERT_COOLDOWN_MS) {
+      logger.warn("⚠️ WARNING: Database pool queue is filling up", {
+        ...stats,
+        queueUtilization: `${(
+          (pool.waitingCount / MAX_QUEUE_SIZE) *
+          100
+        ).toFixed(1)}%`,
+      });
+      lastWarningAlertTime = now;
+    }
   }
 });
 
@@ -140,7 +168,7 @@ pool.on("error", (err) => {
  * Get connection pool statistics with utilization metrics
  */
 export function getPoolStats() {
-  const maxConnections = 20; // Updated to match pool max
+  const maxConnections = 25; // Updated to match pool max (PgBouncer optimized)
   const utilization = pool.totalCount / maxConnections;
   const queueUtilization = pool.waitingCount / MAX_QUEUE_SIZE;
 
