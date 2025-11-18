@@ -1594,206 +1594,7 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
       user.telegram_id
     );
 
-    // Notify user with welcome message and rules
-    try {
-      const { getActiveRules, formatRulesMessage } = await import(
-        "../services/rulesService"
-      );
-      const { getActiveWelcomeMessage, formatWelcomeMessage } = await import(
-        "../services/welcomeService"
-      );
-      const rules = await getActiveRules();
-      const rulesText = formatRulesMessage(rules);
-      const welcomeMessage = await getActiveWelcomeMessage();
-      const welcomeText = formatWelcomeMessage(welcomeMessage);
-
-      await ctx.telegram.sendMessage(
-        user.telegram_id,
-        `✅ <b>Welcome to the Lobby!</b>\n\n` +
-          `Your initial media submissions have been approved.\n\n` +
-          `Your initial media is being relayed to the lobby now!\n\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          welcomeText +
-          `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          rulesText,
-        { parse_mode: "HTML" }
-      );
-      logger.debug(
-        `Notified user ${user.id} of approval with welcome message and rules`
-      );
-    } catch (e) {
-      logger.error("Failed to notify approved user", {
-        userId: user.id,
-        error: e instanceof Error ? e.message : e,
-      });
-    }
-
-    // Relay user's initial media to the lobby
-    try {
-      const { getMessagesByIds } = await import("../services/mediaService");
-      const { getRecipientsForRelay } = await import("../services/userService");
-      const { getRankEmoji } = await import("../services/rankService");
-      const { formatMediaCaption } = await import("../../utils/telegram");
-
-      const messageIds = JSON.parse(approval.message_ids) as number[];
-      const messages = await getMessagesByIds(messageIds);
-
-      if (messages.length > 0) {
-        const recipients = await getRecipientsForRelay(user.id);
-        const rankEmoji = getRankEmoji(user.reputation);
-        const alias = user.alias!;
-
-        logger.info(
-          `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${user.alias}`
-        );
-
-        // Group messages that can be sent as media groups
-        const mediaGroupTypes = ["photo", "video", "document"];
-        const groupableMessages = messages.filter((m) =>
-          mediaGroupTypes.includes(m.type)
-        );
-        const otherMessages = messages.filter(
-          (m) => !mediaGroupTypes.includes(m.type)
-        );
-
-        // Relay groupable media in batches of 10 to all recipients (including sender)
-        const allRecipients = [...recipients, user];
-
-        for (const recipient of allRecipients) {
-          // Send groupable media in batches
-          for (let i = 0; i < groupableMessages.length; i += 10) {
-            const batch = groupableMessages.slice(i, i + 10);
-            if (batch.length === 0) continue;
-
-            try {
-              const mediaGroup: any[] = [];
-              for (let j = 0; j < batch.length; j++) {
-                const message = batch[j];
-                if (!message.file_data) continue;
-
-                const fileData =
-                  typeof message.file_data === "string"
-                    ? JSON.parse(message.file_data)
-                    : message.file_data;
-
-                const fileId = fileData.file_id;
-                if (!fileId) continue;
-
-                // Add caption to first item only
-                const caption =
-                  j === 0
-                    ? formatMediaCaption(
-                        rankEmoji,
-                        alias,
-                        batch[j].caption || undefined
-                      )
-                    : undefined;
-
-                if (message.type === "photo") {
-                  mediaGroup.push({
-                    type: "photo" as const,
-                    media: fileId,
-                    caption,
-                    parse_mode: "HTML" as const,
-                  });
-                } else if (message.type === "video") {
-                  mediaGroup.push({
-                    type: "video" as const,
-                    media: fileId,
-                    caption,
-                    parse_mode: "HTML" as const,
-                  });
-                } else if (message.type === "document") {
-                  mediaGroup.push({
-                    type: "document" as const,
-                    media: fileId,
-                    caption,
-                    parse_mode: "HTML" as const,
-                  });
-                }
-              }
-
-              if (mediaGroup.length > 0) {
-                await ctx.telegram.sendMediaGroup(
-                  recipient.telegram_id,
-                  mediaGroup as any
-                );
-              }
-            } catch (error) {
-              logger.error(
-                `Failed to relay media group to ${recipient.telegram_id}`,
-                { error }
-              );
-            }
-          }
-
-          // Send non-groupable media individually
-          for (const message of otherMessages) {
-            if (!message.file_data) continue;
-
-            const fileData =
-              typeof message.file_data === "string"
-                ? JSON.parse(message.file_data)
-                : message.file_data;
-
-            const fileId = fileData.file_id;
-            if (!fileId) continue;
-
-            try {
-              const caption = formatMediaCaption(
-                rankEmoji,
-                alias,
-                message.caption || undefined
-              );
-
-              switch (message.type) {
-                case "audio":
-                  await ctx.telegram.sendAudio(recipient.telegram_id, fileId, {
-                    caption,
-                    parse_mode: "HTML",
-                  });
-                  break;
-                case "voice":
-                  await ctx.telegram.sendVoice(recipient.telegram_id, fileId, {
-                    caption,
-                    parse_mode: "HTML",
-                  });
-                  break;
-                case "animation":
-                  await ctx.telegram.sendAnimation(
-                    recipient.telegram_id,
-                    fileId,
-                    { caption, parse_mode: "HTML" }
-                  );
-                  break;
-                case "video_note":
-                  await ctx.telegram.sendVideoNote(
-                    recipient.telegram_id,
-                    fileId
-                  );
-                  break;
-              }
-            } catch (error) {
-              logger.error(
-                `Failed to relay ${message.type} to ${recipient.telegram_id}`,
-                { error }
-              );
-            }
-          }
-        }
-
-        logger.info(
-          `Successfully relayed initial media for approved user ${user.alias}`
-        );
-      }
-    } catch (error) {
-      logger.error("Failed to relay initial media for approved user", {
-        userId: user.id,
-        error: error instanceof Error ? error.message : error,
-      });
-    }
-
-    // Update the message
+    // Update the message IMMEDIATELY (before relaying media)
     try {
       logger.debug(
         `Editing approval message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
@@ -1804,7 +1605,8 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
           `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
           `🆔 User ID: ${user.id}\n` +
           `📱 Telegram ID: ${user.telegram_id}\n\n` +
-          `Approved by: @${ctx.from?.username || ctx.from?.id}`,
+          `Approved by: @${ctx.from?.username || ctx.from?.id}\n\n` +
+          `<i>Relaying initial media to lobby...</i>`,
         { parse_mode: "HTML" }
       );
       logger.debug(`Successfully edited approval message`);
@@ -1817,17 +1619,227 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
       });
     }
 
-    // Cleanup media messages
-    if (ctx.chat?.id) {
-      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
-    }
-
+    // Answer callback IMMEDIATELY
     await safeAnswerCallback(ctx, "✅ User approved");
     logger.info(
       `✅ User ${user.id} (${user.alias}) approved by ${
         ctx.from?.username || ctx.from?.id
       }`
     );
+
+    // Cleanup media messages
+    if (ctx.chat?.id) {
+      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
+    }
+
+    // Notify user and relay media ASYNCHRONOUSLY (don't block the callback response)
+    // This allows the next approval to be processed immediately
+    (async () => {
+      try {
+        // Notify user with welcome message and rules
+        try {
+          const { getActiveRules, formatRulesMessage } = await import(
+            "../services/rulesService"
+          );
+          const { getActiveWelcomeMessage, formatWelcomeMessage } =
+            await import("../services/welcomeService");
+          const rules = await getActiveRules();
+          const rulesText = formatRulesMessage(rules);
+          const welcomeMessage = await getActiveWelcomeMessage();
+          const welcomeText = formatWelcomeMessage(welcomeMessage);
+
+          await ctx.telegram.sendMessage(
+            user.telegram_id,
+            `✅ <b>Welcome to the Lobby!</b>\n\n` +
+              `Your initial media submissions have been approved.\n\n` +
+              `Your initial media is being relayed to the lobby now!\n\n` +
+              `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              welcomeText +
+              `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+              rulesText,
+            { parse_mode: "HTML" }
+          );
+          logger.debug(
+            `Notified user ${user.id} of approval with welcome message and rules`
+          );
+        } catch (e) {
+          logger.error("Failed to notify approved user", {
+            userId: user.id,
+            error: e instanceof Error ? e.message : e,
+          });
+        }
+
+        // Relay user's initial media to the lobby
+        const { getMessagesByIds } = await import("../services/mediaService");
+        const { getRecipientsForRelay } = await import(
+          "../services/userService"
+        );
+        const { getRankEmoji } = await import("../services/rankService");
+        const { formatMediaCaption } = await import("../../utils/telegram");
+
+        const messageIds = JSON.parse(approval.message_ids) as number[];
+        const messages = await getMessagesByIds(messageIds);
+
+        if (messages.length > 0) {
+          const recipients = await getRecipientsForRelay(user.id);
+          const rankEmoji = getRankEmoji(user.reputation);
+          const alias = user.alias!;
+
+          logger.info(
+            `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${user.alias}`
+          );
+
+          // Group messages that can be sent as media groups
+          const mediaGroupTypes = ["photo", "video", "document"];
+          const groupableMessages = messages.filter((m) =>
+            mediaGroupTypes.includes(m.type)
+          );
+          const otherMessages = messages.filter(
+            (m) => !mediaGroupTypes.includes(m.type)
+          );
+
+          // Relay groupable media in batches of 10 to all recipients (including sender)
+          const allRecipients = [...recipients, user];
+
+          for (const recipient of allRecipients) {
+            // Send groupable media in batches
+            for (let i = 0; i < groupableMessages.length; i += 10) {
+              const batch = groupableMessages.slice(i, i + 10);
+              if (batch.length === 0) continue;
+
+              try {
+                const mediaGroup: any[] = [];
+                for (let j = 0; j < batch.length; j++) {
+                  const message = batch[j];
+                  if (!message.file_data) continue;
+
+                  const fileData =
+                    typeof message.file_data === "string"
+                      ? JSON.parse(message.file_data)
+                      : message.file_data;
+
+                  const fileId = fileData.file_id;
+                  if (!fileId) continue;
+
+                  // Add caption to first item only
+                  const caption =
+                    j === 0
+                      ? formatMediaCaption(
+                          rankEmoji,
+                          alias,
+                          batch[j].caption || undefined
+                        )
+                      : undefined;
+
+                  if (message.type === "photo") {
+                    mediaGroup.push({
+                      type: "photo" as const,
+                      media: fileId,
+                      caption,
+                      parse_mode: "HTML" as const,
+                    });
+                  } else if (message.type === "video") {
+                    mediaGroup.push({
+                      type: "video" as const,
+                      media: fileId,
+                      caption,
+                      parse_mode: "HTML" as const,
+                    });
+                  } else if (message.type === "document") {
+                    mediaGroup.push({
+                      type: "document" as const,
+                      media: fileId,
+                      caption,
+                      parse_mode: "HTML" as const,
+                    });
+                  }
+                }
+
+                if (mediaGroup.length > 0) {
+                  await ctx.telegram.sendMediaGroup(
+                    recipient.telegram_id,
+                    mediaGroup as any
+                  );
+                }
+              } catch (error) {
+                logger.error(
+                  `Failed to relay media group to ${recipient.telegram_id}`,
+                  { error }
+                );
+              }
+            }
+
+            // Send non-groupable media individually
+            for (const message of otherMessages) {
+              if (!message.file_data) continue;
+
+              const fileData =
+                typeof message.file_data === "string"
+                  ? JSON.parse(message.file_data)
+                  : message.file_data;
+
+              const fileId = fileData.file_id;
+              if (!fileId) continue;
+
+              try {
+                const caption = formatMediaCaption(
+                  rankEmoji,
+                  alias,
+                  message.caption || undefined
+                );
+
+                switch (message.type) {
+                  case "audio":
+                    await ctx.telegram.sendAudio(recipient.telegram_id, fileId, {
+                      caption,
+                      parse_mode: "HTML",
+                    });
+                    break;
+                  case "voice":
+                    await ctx.telegram.sendVoice(recipient.telegram_id, fileId, {
+                      caption,
+                      parse_mode: "HTML",
+                    });
+                    break;
+                  case "animation":
+                    await ctx.telegram.sendAnimation(
+                      recipient.telegram_id,
+                      fileId,
+                      { caption, parse_mode: "HTML" }
+                    );
+                    break;
+                  case "video_note":
+                    await ctx.telegram.sendVideoNote(
+                      recipient.telegram_id,
+                      fileId
+                    );
+                    break;
+                }
+              } catch (error) {
+                logger.error(
+                  `Failed to relay ${message.type} to ${recipient.telegram_id}`,
+                  { error }
+                );
+              }
+            }
+          }
+
+          logger.info(
+            `Successfully relayed initial media for approved user ${user.alias}`
+          );
+        }
+      } catch (error) {
+        logger.error("Failed to relay initial media for approved user", {
+          userId: user.id,
+          error: error instanceof Error ? error.message : error,
+        });
+      }
+    })().catch((error) => {
+      logger.error("Uncaught error in async media relay", {
+        error: error instanceof Error ? error.message : error,
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+    });
   } catch (error) {
     logger.error("Error in approve callback", {
       error: error instanceof Error ? error.message : error,
