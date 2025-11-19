@@ -7,35 +7,32 @@ import { withTimeout, TimeoutError } from "../utils/time";
 /**
  * PostgreSQL connection pool
  *
- * Configuration optimized for PgBouncer:
- * - max: 25 connections (PgBouncer default_pool_size = 30, leaving 5 for overhead)
- * - idleTimeoutMillis: 10000 (10 seconds - PgBouncer handles pooling)
- * - connectionTimeoutMillis: 5000 (5 seconds - PgBouncer is fast)
- * - Queue management: Alerts when waiting clients exceed threshold
+ * Configuration optimized for SELF-HOSTED setup:
+ * - Hardware: 32GB RAM, AMD Ryzen 7 5825U (8 cores/16 threads)
+ * - PostgreSQL: max_connections = 400, shared_buffers = 8GB
+ * - PgBouncer on same machine (localhost:6432)
+ *   - default_pool_size = 40 (server connections per db+user)
+ *   - max_client_conn = 5000
+ *   - max_db_connections = 200
+ *   - pool_mode = transaction
  *
- * PgBouncer settings:
- * - default_pool_size: 30 (physical connections per db+user)
- * - max_client_conn: 500 (total logical clients)
- * - max_db_connections: 80 (total to Postgres)
- * - max_user_connections: 60
- *
- * Using 25 connections leaves headroom for PgBouncer's own management
+ * Bot pool matches PgBouncer's default_pool_size
  */
 export const pool = new Pool({
   connectionString: config.databaseUrl,
-  max: 25, // Optimized for PgBouncer (default_pool_size: 20-30)
-  idleTimeoutMillis: 10000, // 10s - PgBouncer handles actual connection pooling
-  connectionTimeoutMillis: 5000, // 5s - PgBouncer is fast at providing connections
+  max: 40, // Match PgBouncer's default_pool_size
+  idleTimeoutMillis: 30000, // 30s - keep connections warm
+  connectionTimeoutMillis: 10000, // 10s - local PgBouncer is fast
   // Additional safeguards for connection management
-  allowExitOnIdle: false, // Keep pool alive - PgBouncer manages actual DB connections
-  maxUses: 7500, // Recycle connections after 7500 queries to prevent leaks
+  allowExitOnIdle: false, // Keep pool alive for performance
+  maxUses: 10000, // Recycle connections after 10k queries
   // ❌ no statement_timeout here when going through PgBouncer
 });
 
-// Pool monitoring constants
-const MAX_QUEUE_SIZE = 80; // Maximum waiting clients before alerting (PgBouncer can handle burst traffic)
-const POOL_WARNING_THRESHOLD = 0.75; // Alert when 75% utilized
-const POOL_CRITICAL_THRESHOLD = 0.9; // Critical alert when 90% utilized
+// Pool monitoring constants (self-hosted optimization)
+const MAX_QUEUE_SIZE = 200; // Self-hosted can handle higher queue
+const POOL_WARNING_THRESHOLD = 0.8; // Alert when 80% utilized
+const POOL_CRITICAL_THRESHOLD = 0.95; // Critical alert when 95% utilized
 
 // Connection pool monitoring
 let connectionCount = 0;
@@ -67,7 +64,7 @@ pool.on("acquire", () => {
   const now = Date.now();
 
   // Check pool utilization
-  const utilization = pool.totalCount / 25; // max is 25 (PgBouncer optimized)
+  const utilization = pool.totalCount / 40; // max is 40 (matches PgBouncer)
 
   if (utilization >= POOL_CRITICAL_THRESHOLD) {
     // Only log critical alerts once per minute to avoid spam
@@ -168,7 +165,7 @@ pool.on("error", (err) => {
  * Get connection pool statistics with utilization metrics
  */
 export function getPoolStats() {
-  const maxConnections = 25; // Updated to match pool max (PgBouncer optimized)
+  const maxConnections = 40; // Match PgBouncer default_pool_size
   const utilization = pool.totalCount / maxConnections;
   const queueUtilization = pool.waitingCount / MAX_QUEUE_SIZE;
 

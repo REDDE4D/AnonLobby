@@ -164,3 +164,47 @@ export async function getRelayedMessageId(
     return null;
   }
 }
+
+/**
+ * Batch fetch relayed message IDs for multiple recipients
+ * This eliminates N+1 query pattern by fetching all in one query
+ * Returns a Map of recipientUserId -> telegramMessageId
+ */
+export async function getRelayedMessageIdsBatch(
+  originalMessageDbId: number,
+  recipientUserIds: number[]
+): Promise<Map<number, number>> {
+  const resultMap = new Map<number, number>();
+
+  if (recipientUserIds.length === 0) {
+    return resultMap;
+  }
+
+  try {
+    const result = await query(
+      `SELECT recipient_user_id, telegram_message_id 
+       FROM relayed_messages
+       WHERE message_id = $1 AND recipient_user_id = ANY($2)`,
+      [originalMessageDbId, recipientUserIds]
+    );
+
+    for (const row of result.rows) {
+      resultMap.set(row.recipient_user_id, row.telegram_message_id);
+    }
+
+    logger.debug(`Batch fetched ${result.rows.length} relayed message IDs`, {
+      originalMessageDbId,
+      requestedCount: recipientUserIds.length,
+      foundCount: result.rows.length,
+    });
+
+    return resultMap;
+  } catch (error) {
+    logger.error("Failed to batch fetch relayed message IDs", {
+      originalMessageDbId,
+      recipientCount: recipientUserIds.length,
+      error,
+    });
+    return resultMap;
+  }
+}

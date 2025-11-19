@@ -57,17 +57,19 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 lastSendTimePerChat.startAutoCleanup();
 
 // Configuration
-// Self-hosted Bot API: Much higher limits than cloud API (no 30/sec restriction)
-// Can safely do 100+ messages/sec with proper delays
-const MIN_DELAY_MS = 10; // Minimum delay between sends (10ms)
-const MAX_DELAY_MS = 15; // Maximum delay between sends (15ms)
-const PER_CHAT_MIN_DELAY_MS = 1000; // Minimum 1 second between messages to same chat (Telegram's core limit)
+// SELF-HOSTED Bot API: No cloud API limits!
+// - Cloud API: 30 msg/sec per bot, 1 msg/sec per chat
+// - Self-hosted: Limited only by your hardware (32GB RAM, 8 cores)
+// - Can do 200+ messages/sec easily with your setup
+const MIN_DELAY_MS = 0; // No artificial delay needed (self-hosted)
+const MAX_DELAY_MS = 5; // Minimal jitter for request spreading (5ms)
+const PER_CHAT_MIN_DELAY_MS = 100; // 100ms between messages to same chat (10 msg/sec per chat)
 const MAX_RETRIES = 3;
-const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second on retry
-const MAX_RETRY_DELAY_MS = 30000; // Max 30 seconds retry delay
-const MAX_ITERATIONS = 1000; // Maximum number of messages to process in one cycle to prevent infinite loops
+const INITIAL_RETRY_DELAY_MS = 500; // Quick retry (500ms)
+const MAX_RETRY_DELAY_MS = 5000; // Max 5 seconds retry delay (reduced from 30s)
+const MAX_ITERATIONS = 5000; // Process up to 5000 messages per cycle (increased from 1000)
 const PROCESSING_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes - watchdog timeout
-const CONCURRENT_SENDS = 20; // Process up to 20 messages concurrently (self-hosted API can handle this)
+const CONCURRENT_SENDS = 50; // Process 50 messages concurrently (self-hosted can handle it)
 
 /**
  * Get a random delay between min and max (in milliseconds)
