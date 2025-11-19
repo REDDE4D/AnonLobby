@@ -1918,18 +1918,30 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
       user.telegram_id
     );
 
-    // Notify user
+    // Notify user before deletion
     try {
       await ctx.telegram.sendMessage(
         user.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
           `Your initial media submissions were rejected.\n` +
-          `Please review the rules with /rules and try again.`,
+          `You can rejoin and try again by sending /start.`,
         { parse_mode: "HTML" }
       );
       logger.debug(`Notified user ${user.id} of rejection`);
     } catch (e) {
       logger.error("Failed to notify rejected user", {
+        userId: user.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Delete user from database
+    const { deleteUser } = await import("../services/userService");
+    try {
+      await deleteUser(user.id);
+      logger.info(`Deleted rejected user ${user.alias} (ID: ${user.id})`);
+    } catch (e) {
+      logger.error("Failed to delete rejected user", {
         userId: user.id,
         error: e instanceof Error ? e.message : e,
       });

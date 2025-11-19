@@ -186,12 +186,12 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   processingMessages.add(messageKey);
 
   try {
-    // Wrap the entire relay process with timeout protection (150 seconds)
-    // This is less than Telegraf's 180s timeout to allow graceful error handling
+    // Wrap the entire relay process with timeout protection (210 seconds)
+    // This is less than Telegraf's 240s timeout to allow graceful error handling
     await withTimeout(
       relayMessageWithHandling(ctx, msg),
-      150000, // 150 seconds - under Telegraf's 180s limit
-      `Message relay timed out after 150 seconds for user ${ctx.dbUser.id}`
+      210000, // 210 seconds - under Telegraf's 240s limit
+      `Message relay timed out after 210 seconds for user ${ctx.dbUser.id}`
     );
   } catch (error) {
     if (error instanceof TimeoutError) {
@@ -250,18 +250,6 @@ async function relayMessageWithHandling(
   ctx: BotContext,
   msg: any
 ): Promise<void> {
-  // Check user-level rate limiting (anti-spam)
-  const rateLimitCheck = checkUserRateLimit(ctx.dbUser!.id);
-  if (!rateLimitCheck.allowed) {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
-      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
   const messageType = getMessageType(ctx);
   if (!messageType) {
     return;
@@ -312,6 +300,7 @@ async function relayMessageWithHandling(
         msg.media_group_id
       }, user=${ctx.dbUser!.id}, type=${messageType}`
     );
+    // Media groups are buffered and rate limit is checked when the group is processed
     await handleMediaGroupItem(ctx, msg, messageType, msg.media_group_id);
     return;
   } else {
@@ -320,6 +309,18 @@ async function relayMessageWithHandling(
         ctx.dbUser!.id
       }, type=${messageType}`
     );
+  }
+
+  // Check user-level rate limiting (anti-spam) for single messages
+  const rateLimitCheck = checkUserRateLimit(ctx.dbUser!.id);
+  if (!rateLimitCheck.allowed) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+      { parse_mode: "HTML" }
+    );
+    return;
   }
 
   // Handle single message (text or single media)
@@ -399,7 +400,7 @@ async function handleMediaGroupItem(
           mediaGroupBuffers.delete(mediaGroupId);
           processingMediaGroups.delete(mediaGroupId);
         });
-      }, 1000), // 1 second timeout
+      }, 3000), // 3 second timeout to handle large batches
     };
     mediaGroupBuffers.set(mediaGroupId, buffer);
     logger.info(`[MEDIA_GROUP] Created buffer for ${mediaGroupId}`);
@@ -418,7 +419,7 @@ async function handleMediaGroupItem(
           mediaGroupBuffers.delete(mediaGroupId);
           processingMediaGroups.delete(mediaGroupId);
         });
-      }, 1000);
+      }, 3000); // 3 second timeout to handle large batches
     } else {
       logger.debug(
         `[MEDIA_GROUP] Buffer ${mediaGroupId} is already processing, not resetting timeout`
@@ -458,6 +459,22 @@ async function handleMediaGroupItem(
  */
 async function processMediaGroup(mediaGroupId: string) {
   const buffer = mediaGroupBuffers.get(mediaGroupId);
+
+  // Check rate limit once for the entire media group
+  if (buffer && buffer.messages.length > 0) {
+    const userId = buffer.userId;
+    const rateLimitCheck = checkUserRateLimit(userId);
+    if (!rateLimitCheck.allowed) {
+      await sendMessageRateLimited(
+        buffer.messages[0].ctx.telegram,
+        buffer.messages[0].ctx.chat!.id,
+        `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+        { parse_mode: "HTML" }
+      );
+      mediaGroupBuffers.delete(mediaGroupId);
+      return;
+    }
+  }
   if (!buffer) {
     logger.warn(`[MEDIA_GROUP] Buffer not found for ${mediaGroupId}`);
     return;
@@ -495,7 +512,7 @@ async function processMediaGroup(mediaGroupId: string) {
   );
 
   try {
-    // Wrap the entire processing logic with timeout protection (60 seconds)
+    // Wrap the entire processing logic with timeout protection (120 seconds)
     await withTimeout(
       processMediaGroupInternal(
         messages,
@@ -507,7 +524,7 @@ async function processMediaGroup(mediaGroupId: string) {
         chatId,
         mediaGroupId
       ),
-      60000, // 60 second timeout
+      120000, // 2 minute timeout
       `Media group processing timed out for ${mediaGroupId}`
     );
   } catch (error) {
@@ -679,7 +696,7 @@ async function processMediaGroupInternal(
       `[MEDIA_GROUP] Starting relay to ${recipients.length} recipients for media group ${mediaGroupId}`
     );
 
-    // Wrap relay operations with timeout protection (2 minutes)
+    // Wrap relay operations with timeout protection (3 minutes)
     const relayResults = await withTimeout(
       processBatched(
         recipients,
@@ -755,7 +772,7 @@ async function processMediaGroupInternal(
         },
         PARALLEL_BATCHES
       ),
-      120000, // 2 minute timeout
+      180000, // 3 minute timeout
       `Media group relay to recipients timed out for ${mediaGroupId}`
     );
 
@@ -1006,102 +1023,99 @@ async function handleSingleMessage(
     }
 
     // Relay to all recipients using batched processing for scalability
-    let failedRelays = 0;
-    const startTime = Date.now();
-
     logger.info(
       `[RELAY] Starting relay to ${recipients.length} recipients for user ${user.id}`
-    ); // Wrap relay operations with timeout protection (2 minutes)
-    const relayResults = await withTimeout(
-      processBatched(
-        recipients,
-        RELAY_BATCH_SIZE,
-        async (recipient) => {
-          try {
-            // Look up what message ID this recipient received for the original message being replied to
-            let recipientReplyToMessageId: number | undefined = undefined;
-            if (replyToMessageId) {
-              const relayedMsgId = await getRelayedMessageId(
-                replyToMessageId,
-                recipient.id
-              );
-              if (relayedMsgId) {
-                recipientReplyToMessageId = relayedMsgId;
-              }
-            }
-
-            const relayedMsg = await relaySingleMessageToRecipient(
-              ctx,
-              recipient.telegram_id,
-              msg,
-              messageType,
-              rankEmoji,
-              user.alias!,
-              repliedToAlias,
-              recipientReplyToMessageId
+    );
+    const relayResults = await processBatched(
+      recipients,
+      RELAY_BATCH_SIZE,
+      async (recipient) => {
+        try {
+          // Look up what message ID this recipient received for the original message being replied to
+          let recipientReplyToMessageId: number | undefined = undefined;
+          if (replyToMessageId) {
+            const relayedMsgId = await getRelayedMessageId(
+              replyToMessageId,
+              recipient.id
             );
-
-            // Store in database and cache for reliable lookup (atomically)
-            if (relayedMsg) {
-              await storeMessageMapping(
-                recipient.telegram_id,
-                relayedMsg.message_id,
-                dbMessage.id,
-                recipient.id
-              );
-              return { success: true };
-            } else {
-              // Track failed relay for user notification
-              logger.error("Failed to relay message to recipient", {
-                senderId: user.id,
-                senderAlias: user.alias,
-                recipientId: recipient.id,
-                recipientTelegramId: recipient.telegram_id,
-                messageType,
-              });
-              return { success: false };
+            if (relayedMsgId) {
+              recipientReplyToMessageId = relayedMsgId;
             }
-          } catch (error) {
+          }
+
+          const relayedMsg = await relaySingleMessageToRecipient(
+            ctx,
+            recipient.telegram_id,
+            msg,
+            messageType,
+            rankEmoji,
+            user.alias!,
+            repliedToAlias,
+            recipientReplyToMessageId
+          );
+
+          // Store in database and cache for reliable lookup (atomically)
+          if (relayedMsg) {
+            await storeMessageMapping(
+              recipient.telegram_id,
+              relayedMsg.message_id,
+              dbMessage.id,
+              recipient.id
+            );
+            return { success: true };
+          } else {
+            // Track failed relay for user notification
             logger.error("Failed to relay message to recipient", {
               senderId: user.id,
+              senderAlias: user.alias,
               recipientId: recipient.id,
-              error,
+              recipientTelegramId: recipient.telegram_id,
+              messageType,
             });
             return { success: false };
           }
-        },
-        (batchNum, totalBatches) => {
-          // Log progress for large relays
-          if (totalBatches > 5) {
-            logger.info(
-              `[RELAY] Progress: batch ${batchNum}/${totalBatches} completed for user ${user.id}`
-            );
-          }
-        },
-        PARALLEL_BATCHES
-      ),
-      120000, // 2 minute timeout
-      `Single message relay to recipients timed out for user ${user.id}`
+        } catch (error) {
+          logger.error("Failed to relay message to recipient", {
+            senderId: user.id,
+            recipientId: recipient.id,
+            error,
+          });
+          return { success: false };
+        }
+      },
+      (batchNum, totalBatches) => {
+        // Log progress for large relays
+        if (totalBatches > 5) {
+          logger.info(
+            `[RELAY] Progress: batch ${batchNum}/${totalBatches} completed for user ${user.id}`
+          );
+        }
+      },
+      PARALLEL_BATCHES
     );
 
-    failedRelays = relayResults.filter(
-      (r) =>
+    const successfulRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "fulfilled" && r.value.success
+    ).length;
+
+    const failedRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
         r.status === "rejected" ||
         (r.status === "fulfilled" && !r.value.success)
     ).length;
 
-    const duration = Date.now() - startTime;
     logger.info(
-      `[RELAY] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed) for user ${user.id}`
+      `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients for user ${user.id}`
     );
 
-    // Notify user if some relays failed
+    // Notify user about delivery status
     if (failedRelays > 0) {
       try {
         await sendMessageRateLimited(
           ctx.telegram,
           ctx.chat!.id,
-          `� <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
+          `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
             recipients.length - failedRelays
           }/${
             recipients.length
@@ -1116,9 +1130,7 @@ async function handleSingleMessage(
       }
     }
 
-    // FIXED: Delete original message AFTER successful relay to prevent duplicate
     // NOTE: Message already deleted early to prevent duplicates
-    // This section is kept for backward compatibility but is now a no-op
 
     // Relay back to sender
     let senderReplyToMessageId: number | undefined = undefined;

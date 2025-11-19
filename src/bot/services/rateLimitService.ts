@@ -1,6 +1,7 @@
 import { Telegram } from "telegraf";
 import { logger } from "../../utils/logger";
 import { LRUCache } from "../../utils/lruCache";
+import { config } from "../../utils/config";
 
 /**
  * Rate Limiting Service
@@ -417,7 +418,9 @@ userRateLimits.startAutoCleanup();
 
 // Configuration
 const USER_RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute window
-const USER_MAX_MESSAGES_PER_WINDOW = 20; // Max 20 messages per minute
+// Use configurable rate limit (default 50 messages per minute)
+// This allows bulk media forwarding without triggering spam warnings
+const getUserMaxMessagesPerWindow = () => config.userRateLimitPerMinute;
 const USER_MAX_VIOLATIONS = 3; // Ban after 3 violations
 
 /**
@@ -458,8 +461,9 @@ export function checkUserRateLimit(userId: number): {
 
   // Still in the same window - increment count
   const newCount = userData.messageCount + 1;
+  const maxMessages = getUserMaxMessagesPerWindow();
 
-  if (newCount > USER_MAX_MESSAGES_PER_WINDOW) {
+  if (newCount > maxMessages) {
     // Rate limit exceeded
     const newViolations = userData.violations + 1;
 
@@ -471,7 +475,7 @@ export function checkUserRateLimit(userId: number): {
     const retryAfterMs = USER_RATE_LIMIT_WINDOW_MS - windowElapsed;
 
     logger.warn(
-      `User ${userId} rate limited (${newCount}/${USER_MAX_MESSAGES_PER_WINDOW} messages, violation #${newViolations})`,
+      `User ${userId} rate limited (${newCount}/${maxMessages} messages, violation #${newViolations})`,
       {
         userId,
         messageCount: newCount,

@@ -297,27 +297,13 @@ export async function relaySingleMediaGroupMessage(
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      // Build caption with album number
-      const baseCaption = formatMediaCaption(
+      // Build caption without album number
+      const caption = formatMediaCaption(
         rankEmoji,
         alias,
         msg.caption,
         replyToAlias
       );
-      const albumInfo = `\n<i>Album ${albumNumber}</i>`;
-
-      let caption: string;
-      if (msg.caption) {
-        // Split at the first double newline (after alias header)
-        const parts = baseCaption.split("\n\n");
-        if (parts.length > 1) {
-          caption = parts[0] + albumInfo + "\n\n" + parts.slice(1).join("\n\n");
-        } else {
-          caption = baseCaption + albumInfo;
-        }
-      } else {
-        caption = baseCaption + albumInfo;
-      }
 
       let result: any;
 
@@ -561,29 +547,16 @@ export async function relayMediaGroupToRecipient(
       // Build media array for sendMediaGroup
       const media = messages
         .map((msg, index) => {
-          // Build caption with album number (only for first item to avoid repetition)
+          // Build caption (only for first item to avoid repetition)
           let caption: string | undefined;
           if (index === 0) {
             const msgCaption = ("caption" in msg && msg.caption) || undefined;
-            const baseCaption = formatMediaCaption(
+            caption = formatMediaCaption(
               rankEmoji,
               alias,
               msgCaption,
               replyToAlias
             );
-            const albumInfo = `\n<i>Album ${albumNumber}</i>`;
-
-            if (msgCaption) {
-              const parts = baseCaption.split("\n\n");
-              if (parts.length > 1) {
-                caption =
-                  parts[0] + albumInfo + "\n\n" + parts.slice(1).join("\n\n");
-              } else {
-                caption = baseCaption + albumInfo;
-              }
-            } else {
-              caption = baseCaption + albumInfo;
-            }
           } else if ("caption" in msg && msg.caption) {
             // For other items, only include their original caption if present
             caption = msg.caption;

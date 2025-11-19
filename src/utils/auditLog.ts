@@ -173,7 +173,9 @@ export async function sendBotLog(message: string, context?: any) {
 
     // Only send to Telegram if BOT_LOG_TOPIC_ID is configured
     if (!config.botLogTopicId) {
-      logger.debug("Bot log topic not configured, skipping Telegram notification");
+      logger.debug(
+        "Bot log topic not configured, skipping Telegram notification"
+      );
       logger.info(`BOT_LOG: ${message}`, context);
       return;
     }
@@ -256,10 +258,13 @@ export async function logScheduledJob(
 /**
  * Log quota enforcement results
  */
-export async function logQuotaEnforcement(bannedCount: number, details?: string) {
+export async function logQuotaEnforcement(
+  deletedCount: number,
+  details?: string
+) {
   const message =
     `⏰ <b>Quota Enforcement Completed</b>\n` +
-    `Users banned: ${bannedCount}` +
+    `Users removed: ${deletedCount}` +
     (details ? `\n${details}` : "");
 
   await sendBotLog(message);

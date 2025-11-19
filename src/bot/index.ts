@@ -42,14 +42,14 @@ import {
   resetWeeklyQuota,
   needsWeeklyReset,
 } from "./services/quotaService";
-import { banUser } from "./services/userService";
+import { deleteUser } from "./services/userService";
 
 /**
  * Create and configure the bot
  */
 function createBot() {
   const bot = new Telegraf<BotContext>(config.botToken, {
-    handlerTimeout: 180000, // 3 minutes timeout (increased from default 90s to handle large relays)
+    handlerTimeout: 240000, // 4 minutes timeout (increased from 3 minutes to handle very large relays)
     telegram: {
       apiRoot: "https://botapi.redde4d.cloud", // Self-hosted Bot API server with higher rate limits
     },
@@ -139,14 +139,14 @@ function setupQuotaEnforcement() {
 
       for (const user of weeklyFailures) {
         try {
-          await banUser(user.id, "Failed to meet weekly media requirement");
-          logger.info(`Banned user ${user.alias} for failing weekly quota`);
+          await deleteUser(user.id);
+          logger.info(`Deleted user ${user.alias} for failing weekly quota`);
           // Add delay to prevent rate limiting
           await delay(100);
         } catch (error) {
-          logger.error(`Error banning user ${user.id}`, { error });
+          logger.error(`Error deleting user ${user.id}`, { error });
           await logCriticalError(
-            `Failed to ban user ${user.alias} (ID: ${user.id}) for weekly quota failure`,
+            `Failed to delete user ${user.alias} (ID: ${user.id}) for weekly quota failure`,
             { error: error instanceof Error ? error.message : String(error) }
           ).catch(() => {});
         }
@@ -157,32 +157,29 @@ function setupQuotaEnforcement() {
 
       for (const user of initialFailures) {
         try {
-          await banUser(
-            user.id,
-            "Failed to meet initial onboarding requirement"
-          );
-          logger.info(`Banned user ${user.alias} for failing initial quota`);
+          await deleteUser(user.id);
+          logger.info(`Deleted user ${user.alias} for failing initial quota`);
           // Add delay to prevent rate limiting
           await delay(100);
         } catch (error) {
-          logger.error(`Error banning user ${user.id}`, { error });
+          logger.error(`Error deleting user ${user.id}`, { error });
           await logCriticalError(
-            `Failed to ban user ${user.alias} (ID: ${user.id}) for initial quota failure`,
+            `Failed to delete user ${user.alias} (ID: ${user.id}) for initial quota failure`,
             { error: error instanceof Error ? error.message : String(error) }
           ).catch(() => {});
         }
       }
 
-      const totalBanned = weeklyFailures.length + initialFailures.length;
+      const totalDeleted = weeklyFailures.length + initialFailures.length;
       logger.info(
         `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}`
       );
       await logScheduledJob(
         "Daily Quota Enforcement",
         "completed",
-        `Banned ${totalBanned} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial)`
+        `Deleted ${totalDeleted} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial)`
       );
-      await logQuotaEnforcement(totalBanned);
+      await logQuotaEnforcement(totalDeleted);
     } catch (error) {
       logger.error("Error in quota enforcement job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);

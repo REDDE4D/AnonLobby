@@ -231,6 +231,16 @@ export async function unbanUser(userId: number): Promise<User> {
 }
 
 /**
+ * Delete a user from the database (permanent)
+ * This will cascade delete all related records (messages, blocks, warnings, etc.)
+ */
+export async function deleteUser(userId: number): Promise<boolean> {
+  const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
  * Set user role
  */
 export async function setUserRole(

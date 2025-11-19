@@ -13,6 +13,7 @@ interface Config {
   initialMediaRequirement: number;
   initialMediaWindowMinutes: number;
   initialAdminTelegramId?: string;
+  userRateLimitPerMinute: number;
   // Topic IDs for forum groups (optional)
   approvalTopicId?: number;
   auditLogTopicId?: number;
@@ -62,6 +63,10 @@ function parseConfig(): Config {
       10
     ),
     initialAdminTelegramId: process.env.INITIAL_ADMIN_TELEGRAM_ID,
+    userRateLimitPerMinute: parseInt(
+      process.env.USER_RATE_LIMIT_PER_MINUTE || "50",
+      10
+    ),
     // Parse optional topic IDs for forum groups
     approvalTopicId: process.env.APPROVAL_TOPIC_ID
       ? parseInt(process.env.APPROVAL_TOPIC_ID, 10)
