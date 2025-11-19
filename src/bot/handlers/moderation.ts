@@ -2,6 +2,7 @@ import { Composer } from "telegraf";
 import { BotContext } from "../middleware/auth";
 import {
   getUserByAlias,
+  getUserById,
   banUser,
   unbanUser,
   setUserRole,
@@ -20,6 +21,9 @@ import {
   deleteLastWarning,
   deleteLastKick,
   deleteLastBan,
+  issueMute,
+  unmuteUser,
+  getUserActiveMute,
 } from "../services/moderationService";
 import { getUserInfoForMod } from "../services/statsService";
 import {
@@ -72,6 +76,60 @@ async function extractAliasAndArgs(parts: string[]): Promise<{
 }
 
 /**
+ * Helper function to extract alias from a replied message
+ * Allows admins/mods to use commands by replying to relayed messages
+ */
+async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
+  const user = ctx.dbUser!;
+  const replyMsg = (ctx.message as any).reply_to_message;
+
+  if (!replyMsg) {
+    return null;
+  }
+
+  // Get the database message ID from the mapping
+  const { messageMapping, getOriginalMessageId } = await import(
+    "../middleware/relay/messageMapper"
+  );
+  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
+  let dbMessageId = messageMapping.get(mappingKey);
+
+  // If not in cache, use the function that queries the database
+  if (!dbMessageId) {
+    dbMessageId = getOriginalMessageId(user.telegram_id, replyMsg.message_id);
+
+    // If still not found, try querying database directly
+    if (!dbMessageId) {
+      const { queryOne } = await import("../../db");
+      const result = await queryOne<{ message_id: number }>(
+        `SELECT message_id FROM relayed_messages
+         WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
+        [user.id, replyMsg.message_id]
+      );
+
+      if (result) {
+        dbMessageId = result.message_id;
+      }
+    }
+  }
+
+  if (!dbMessageId) {
+    return null;
+  }
+
+  // Get the original message and sender
+  const { getMessageById } = await import("../services/mediaService");
+  const originalMessage = await getMessageById(dbMessageId);
+
+  if (!originalMessage) {
+    return null;
+  }
+
+  const sender = await getUserById(originalMessage.sender_user_id);
+  return sender?.alias || null;
+}
+
+/**
  * Check if user is admin
  */
 function isAdmin(ctx: BotContext): boolean {
@@ -90,16 +148,24 @@ moderationHandler.command("user", async (ctx) => {
   }
 
   const args = ctx.message.text.split(" ").slice(1);
+
+  // Check if this is a reply to a message
+  let targetAlias: string | null = null;
   if (args.length === 0) {
+    targetAlias = await getAliasFromReply(ctx);
+  } else {
+    targetAlias = args.join(" ");
+  }
+
+  if (!targetAlias) {
     await ctx.reply(
       "❓ <b>User Info</b>\n\n" +
-        "Usage: `/user <alias>`\n\n" +
+        "Usage: `/user <alias>` or reply to a message with `/user`\n\n" +
         "Shows detailed information about a user with moderation actions."
     );
     return;
   }
 
-  const targetAlias = args.join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
@@ -143,39 +209,53 @@ moderationHandler.command("warn", async (ctx) => {
   const user = ctx.dbUser!;
 
   const parts = ctx.message.text.split(" ");
-  if (parts.length < 2) {
-    await ctx.reply(
-      "❓ <b>Warn User</b>\n\n" +
-        "Usage: `/warn <alias> [reason]`\n\n" +
-        "Issues a warning to a user."
-    );
-    return;
-  }
 
-  const {
-    alias: targetAlias,
-    remainingArgs,
-    searchedAlias,
-  } = await extractAliasAndArgs(parts.slice(1));
+  // Check if this is a reply to a message
+  const aliasFromReply = await getAliasFromReply(ctx);
+  let targetAlias: string | null = null;
+  let reason: string;
 
-  if (!targetAlias) {
-    const suggestions = searchedAlias
-      ? await findSimilarAliases(searchedAlias)
-      : [];
-    let message = `❌ User not found. Make sure the alias is correct.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
+  if (aliasFromReply) {
+    // Reply-based: all parts after command are the reason
+    targetAlias = aliasFromReply;
+    reason = parts.slice(1).join(" ") || "No reason provided";
+  } else {
+    // Traditional command usage
+    if (parts.length < 2) {
+      await ctx.reply(
+        "❓ <b>Warn User</b>\n\n" +
+          "Usage: `/warn <alias> [reason]` or reply to a message with `/warn [reason]`\n\n" +
+          "Issues a warning to a user."
+      );
+      return;
     }
 
-    await ctx.reply(message, { parse_mode: "HTML" });
-    return;
-  }
+    const {
+      alias: extractedAlias,
+      remainingArgs,
+      searchedAlias,
+    } = await extractAliasAndArgs(parts.slice(1));
 
-  const reason = remainingArgs.join(" ") || "No reason provided";
+    if (!extractedAlias) {
+      const suggestions = searchedAlias
+        ? await findSimilarAliases(searchedAlias)
+        : [];
+      let message = `❌ User not found. Make sure the alias is correct.`;
+
+      if (suggestions.length > 0) {
+        message += `\n\n<b>Did you mean:</b>\n`;
+        suggestions.forEach((alias) => {
+          message += `• ${escapeHtml(alias)}\n`;
+        });
+      }
+
+      await ctx.reply(message, { parse_mode: "HTML" });
+      return;
+    }
+
+    targetAlias = extractedAlias;
+    reason = remainingArgs.join(" ") || "No reason provided";
+  }
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
@@ -243,39 +323,53 @@ moderationHandler.command("kick", async (ctx) => {
   const user = ctx.dbUser!;
 
   const parts = ctx.message.text.split(" ");
-  if (parts.length < 2) {
-    await ctx.reply(
-      "❓ <b>Kick User</b>\n\n" +
-        "Usage: `/kick <alias> [reason]`\n\n" +
-        "Kicks a user from the lobby (they can rejoin)."
-    );
-    return;
-  }
 
-  const {
-    alias: targetAlias,
-    remainingArgs,
-    searchedAlias,
-  } = await extractAliasAndArgs(parts.slice(1));
+  // Check if this is a reply to a message
+  const aliasFromReply = await getAliasFromReply(ctx);
+  let targetAlias: string | null = null;
+  let reason: string;
 
-  if (!targetAlias) {
-    const suggestions = searchedAlias
-      ? await findSimilarAliases(searchedAlias)
-      : [];
-    let message = `❌ User not found. Make sure the alias is correct.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
+  if (aliasFromReply) {
+    // Reply-based: all parts after command are the reason
+    targetAlias = aliasFromReply;
+    reason = parts.slice(1).join(" ") || "No reason provided";
+  } else {
+    // Traditional command usage
+    if (parts.length < 2) {
+      await ctx.reply(
+        "❓ <b>Kick User</b>\n\n" +
+          "Usage: `/kick <alias> [reason]` or reply to a message with `/kick [reason]`\n\n" +
+          "Kicks a user from the lobby (they can rejoin)."
+      );
+      return;
     }
 
-    await ctx.reply(message, { parse_mode: "HTML" });
-    return;
-  }
+    const {
+      alias: extractedAlias,
+      remainingArgs,
+      searchedAlias,
+    } = await extractAliasAndArgs(parts.slice(1));
 
-  const reason = remainingArgs.join(" ") || "No reason provided";
+    if (!extractedAlias) {
+      const suggestions = searchedAlias
+        ? await findSimilarAliases(searchedAlias)
+        : [];
+      let message = `❌ User not found. Make sure the alias is correct.`;
+
+      if (suggestions.length > 0) {
+        message += `\n\n<b>Did you mean:</b>\n`;
+        suggestions.forEach((alias) => {
+          message += `• ${escapeHtml(alias)}\n`;
+        });
+      }
+
+      await ctx.reply(message, { parse_mode: "HTML" });
+      return;
+    }
+
+    targetAlias = extractedAlias;
+    reason = remainingArgs.join(" ") || "No reason provided";
+  }
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
@@ -343,39 +437,53 @@ moderationHandler.command("ban", async (ctx) => {
   const user = ctx.dbUser!;
 
   const parts = ctx.message.text.split(" ");
-  if (parts.length < 2) {
-    await ctx.reply(
-      "❓ <b>Ban User</b>\n\n" +
-        "Usage: `/ban <alias> [reason]`\n\n" +
-        "Permanently bans a user from the lobby."
-    );
-    return;
-  }
 
-  const {
-    alias: targetAlias,
-    remainingArgs,
-    searchedAlias,
-  } = await extractAliasAndArgs(parts.slice(1));
+  // Check if this is a reply to a message
+  const aliasFromReply = await getAliasFromReply(ctx);
+  let targetAlias: string | null = null;
+  let reason: string;
 
-  if (!targetAlias) {
-    const suggestions = searchedAlias
-      ? await findSimilarAliases(searchedAlias)
-      : [];
-    let message = `❌ User not found. Make sure the alias is correct.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
+  if (aliasFromReply) {
+    // Reply-based: all parts after command are the reason
+    targetAlias = aliasFromReply;
+    reason = parts.slice(1).join(" ") || "No reason provided";
+  } else {
+    // Traditional command usage
+    if (parts.length < 2) {
+      await ctx.reply(
+        "❓ <b>Ban User</b>\n\n" +
+          "Usage: `/ban <alias> [reason]` or reply to a message with `/ban [reason]`\n\n" +
+          "Permanently bans a user from the lobby."
+      );
+      return;
     }
 
-    await ctx.reply(message, { parse_mode: "HTML" });
-    return;
-  }
+    const {
+      alias: extractedAlias,
+      remainingArgs,
+      searchedAlias,
+    } = await extractAliasAndArgs(parts.slice(1));
 
-  const reason = remainingArgs.join(" ") || "No reason provided";
+    if (!extractedAlias) {
+      const suggestions = searchedAlias
+        ? await findSimilarAliases(searchedAlias)
+        : [];
+      let message = `❌ User not found. Make sure the alias is correct.`;
+
+      if (suggestions.length > 0) {
+        message += `\n\n<b>Did you mean:</b>\n`;
+        suggestions.forEach((alias) => {
+          message += `• ${escapeHtml(alias)}\n`;
+        });
+      }
+
+      await ctx.reply(message, { parse_mode: "HTML" });
+      return;
+    }
+
+    targetAlias = extractedAlias;
+    reason = remainingArgs.join(" ") || "No reason provided";
+  }
 
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
@@ -486,6 +594,354 @@ moderationHandler.command("unban", async (ctx) => {
   } catch (error) {
     logger.error("Error unbanning user", { error });
     await logCriticalError(`Failed to unban user ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /mute command - Mute a user for a specified duration
+ */
+moderationHandler.command("mute", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+
+  // Check if this is a reply to a message
+  const aliasFromReply = await getAliasFromReply(ctx);
+  let targetAlias: string | null = null;
+  let durationMinutes: number;
+  let reason: string;
+
+  if (aliasFromReply) {
+    // Reply-based: first arg is duration, rest is reason
+    if (parts.length < 2) {
+      await ctx.reply(
+        "❓ <b>Mute User</b>\n\n" +
+          "Usage: Reply to a message with `/mute <duration> [reason]`\n\n" +
+          "Duration examples:\n" +
+          "• `5m` - 5 minutes\n" +
+          "• `2h` - 2 hours\n" +
+          "• `1d` - 1 day\n" +
+          "• `1w` - 1 week\n\n" +
+          "Example: Reply to a message with `/mute 1h spamming`",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    targetAlias = aliasFromReply;
+    const durationStr = parts[1];
+    const durationMatch = durationStr.match(/^(\d+)([mhdw])$/);
+
+    if (!durationMatch) {
+      await ctx.reply("❌ Invalid duration format. Use: 5m, 2h, 1d, or 1w");
+      return;
+    }
+
+    const amount = parseInt(durationMatch[1]);
+    const unit = durationMatch[2];
+
+    switch (unit) {
+      case "m":
+        durationMinutes = amount;
+        break;
+      case "h":
+        durationMinutes = amount * 60;
+        break;
+      case "d":
+        durationMinutes = amount * 60 * 24;
+        break;
+      case "w":
+        durationMinutes = amount * 60 * 24 * 7;
+        break;
+      default:
+        await ctx.reply("❌ Invalid duration format. Use: 5m, 2h, 1d, or 1w");
+        return;
+    }
+
+    reason = parts.slice(2).join(" ") || "No reason provided";
+  } else {
+    // Traditional command usage
+    if (parts.length < 3) {
+      await ctx.reply(
+        "❓ <b>Mute User</b>\n\n" +
+          "Usage: `/mute <alias> <duration> [reason]` or reply to a message with `/mute <duration> [reason]`\n\n" +
+          "Duration examples:\n" +
+          "• `5m` - 5 minutes\n" +
+          "• `2h` - 2 hours\n" +
+          "• `1d` - 1 day\n" +
+          "• `1w` - 1 week\n\n" +
+          "Example: `/mute JohnDoe 1h spamming`",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Parse duration (format: 5m, 2h, 1d, 1w)
+    const durationStr = parts[parts.length - 1];
+    const durationMatch = durationStr.match(/^(\d+)([mhdw])$/);
+
+    let reasonStartIndex: number;
+
+    if (durationMatch) {
+      // Duration is the last argument
+      const amount = parseInt(durationMatch[1]);
+      const unit = durationMatch[2];
+
+      switch (unit) {
+        case "m":
+          durationMinutes = amount;
+          break;
+        case "h":
+          durationMinutes = amount * 60;
+          break;
+        case "d":
+          durationMinutes = amount * 60 * 24;
+          break;
+        case "w":
+          durationMinutes = amount * 60 * 24 * 7;
+          break;
+        default:
+          await ctx.reply("❌ Invalid duration format. Use: 5m, 2h, 1d, or 1w");
+          return;
+      }
+      reasonStartIndex = parts.length - 1;
+    } else {
+      // Try parsing the second-to-last argument as duration
+      const secondDurationStr = parts[parts.length - 2];
+      const secondDurationMatch = secondDurationStr.match(/^(\d+)([mhdw])$/);
+
+      if (secondDurationMatch) {
+        const amount = parseInt(secondDurationMatch[1]);
+        const unit = secondDurationMatch[2];
+
+        switch (unit) {
+          case "m":
+            durationMinutes = amount;
+            break;
+          case "h":
+            durationMinutes = amount * 60;
+            break;
+          case "d":
+            durationMinutes = amount * 60 * 24;
+            break;
+          case "w":
+            durationMinutes = amount * 60 * 24 * 7;
+            break;
+          default:
+            await ctx.reply(
+              "❌ Invalid duration format. Use: 5m, 2h, 1d, or 1w"
+            );
+            return;
+        }
+        reasonStartIndex = parts.length - 2;
+      } else {
+        await ctx.reply("❌ Invalid duration format. Use: 5m, 2h, 1d, or 1w");
+        return;
+      }
+    }
+
+    // Extract alias and reason
+    const {
+      alias: extractedAlias,
+      remainingArgs,
+      searchedAlias,
+    } = await extractAliasAndArgs(parts.slice(1, reasonStartIndex));
+
+    if (!extractedAlias) {
+      const suggestions = searchedAlias
+        ? await findSimilarAliases(searchedAlias)
+        : [];
+      let message = `❌ User not found. Make sure the alias is correct.`;
+
+      if (suggestions.length > 0) {
+        message += `\n\n<b>Did you mean:</b>\n`;
+        suggestions.forEach((alias) => {
+          message += `• ${escapeHtml(alias)}\n`;
+        });
+      }
+
+      await ctx.reply(message, { parse_mode: "HTML" });
+      return;
+    }
+
+    targetAlias = extractedAlias;
+    reason = remainingArgs.join(" ") || "No reason provided";
+  }
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  if (targetUser.role === "mod" || targetUser.role === "admin") {
+    if (user.role !== "admin") {
+      await ctx.reply("❌ You cannot mute moderators or admins.");
+      return;
+    }
+  }
+
+  try {
+    const mute = await issueMute(
+      targetUser.id,
+      user.id,
+      reason,
+      durationMinutes
+    );
+
+    // Format duration for display
+    let durationDisplay: string;
+    if (durationMinutes < 60) {
+      durationDisplay = `${durationMinutes} minute${
+        durationMinutes !== 1 ? "s" : ""
+      }`;
+    } else if (durationMinutes < 60 * 24) {
+      const hours = Math.floor(durationMinutes / 60);
+      durationDisplay = `${hours} hour${hours !== 1 ? "s" : ""}`;
+    } else if (durationMinutes < 60 * 24 * 7) {
+      const days = Math.floor(durationMinutes / (60 * 24));
+      durationDisplay = `${days} day${days !== 1 ? "s" : ""}`;
+    } else {
+      const weeks = Math.floor(durationMinutes / (60 * 24 * 7));
+      durationDisplay = `${weeks} week${weeks !== 1 ? "s" : ""}`;
+    }
+
+    // Notify target user
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `🔇 <b>You Have Been Muted</b>\n\n` +
+        `Duration: ${durationDisplay}\n` +
+        `Reason: ${reason}\n\n` +
+        `You will not be able to send messages until ${new Date(
+          mute.muted_until
+        ).toLocaleString()}.`,
+      { parse_mode: "HTML" }
+    );
+
+    await ctx.reply(
+      `✅ ${targetAlias} has been muted for ${durationDisplay}.\nExpires: ${new Date(
+        mute.muted_until
+      ).toLocaleString()}`
+    );
+
+    logModAction(user.telegram_id, targetUser.telegram_id, "mute", reason);
+    await auditModAction(
+      user.alias!,
+      targetAlias,
+      "User Muted",
+      `${durationDisplay} - ${reason}`
+    );
+  } catch (error) {
+    logger.error("Error muting user", { error });
+    await logCriticalError(`Failed to mute user ${targetAlias}`, {
+      moderator: user.alias,
+      targetAlias,
+      reason,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
+    await ctx.reply("❌ An error occurred.");
+  }
+});
+
+/**
+ * /unmute command - Remove active mute from a user
+ */
+moderationHandler.command("unmute", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Unmute User</b>\n\n" +
+        "Usage: `/unmute <alias>`\n\n" +
+        "Removes an active mute from a user."
+    );
+    return;
+  }
+
+  const targetAlias = parts.slice(1).join(" ");
+
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  try {
+    // Check if user is muted
+    const activeMute = await getUserActiveMute(targetUser.id);
+    if (!activeMute) {
+      await ctx.reply(`❌ ${targetAlias} is not currently muted.`);
+      return;
+    }
+
+    const success = await unmuteUser(targetUser.id);
+
+    if (success) {
+      // Notify target user
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `🔊 <b>You Have Been Unmuted</b>\n\n` +
+          `You can now send messages to the lobby again.`,
+        { parse_mode: "HTML" }
+      );
+
+      await ctx.reply(`✅ ${targetAlias} has been unmuted.`);
+
+      logModAction(user.telegram_id, targetUser.telegram_id, "unmute");
+      await auditModAction(
+        user.alias!,
+        targetAlias,
+        "User Unmuted",
+        "Mute removed"
+      );
+    } else {
+      await ctx.reply(`❌ Failed to unmute ${targetAlias}.`);
+    }
+  } catch (error) {
+    logger.error("Error unmuting user", { error });
+    await logCriticalError(`Failed to unmute user ${targetAlias}`, {
       moderator: user.alias,
       targetAlias,
       error: error instanceof Error ? error.message : String(error),

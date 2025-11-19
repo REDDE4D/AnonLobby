@@ -117,6 +117,37 @@ export function canSendTextMessage(ctx: BotContext): boolean {
 export async function checkUserMessagePermission(
   userId: number
 ): Promise<string | undefined> {
+  // Check if user is muted
+  const { getUserActiveMute } = await import(
+    "../../services/moderationService"
+  );
+  const activeMute = await getUserActiveMute(userId);
+  if (activeMute) {
+    const timeRemaining =
+      new Date(activeMute.muted_until).getTime() - Date.now();
+    const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+
+    let timeDisplay: string;
+    if (minutesRemaining < 60) {
+      timeDisplay = `${minutesRemaining} minute${
+        minutesRemaining !== 1 ? "s" : ""
+      }`;
+    } else if (minutesRemaining < 60 * 24) {
+      const hours = Math.ceil(minutesRemaining / 60);
+      timeDisplay = `${hours} hour${hours !== 1 ? "s" : ""}`;
+    } else {
+      const days = Math.ceil(minutesRemaining / (60 * 24));
+      timeDisplay = `${days} day${days !== 1 ? "s" : ""}`;
+    }
+
+    return (
+      `🔇 <b>You Are Muted</b>\n\n` +
+      `Reason: ${activeMute.reason}\n` +
+      `Time remaining: ${timeDisplay}\n` +
+      `Expires: ${new Date(activeMute.muted_until).toLocaleString()}`
+    );
+  }
+
   // Check if user was rejected
   if (await hasBeenRejected(userId)) {
     return (

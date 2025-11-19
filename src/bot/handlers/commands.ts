@@ -5,6 +5,7 @@ import {
   validateAlias,
   isAliasTaken,
   getUserByAlias,
+  getUserById,
   canChangeAlias,
   findSimilarAliases,
 } from "../services/userService";
@@ -46,6 +47,17 @@ commandsHandler.command("start", async (ctx) => {
     );
     return;
   }
+
+  // New user - display rules first
+  const { getActiveRules, formatRulesMessage } = await import(
+    "../services/rulesService"
+  );
+
+  const rules = await getActiveRules();
+  const rulesMessage = formatRulesMessage(rules);
+
+  // Send rules
+  await ctx.reply(rulesMessage, { parse_mode: "HTML" });
 
   // New user - ask for alias
   aliasInputMode.set(user.telegram_id, true);
@@ -194,16 +206,56 @@ commandsHandler.command("block", async (ctx) => {
   }
 
   const args = ctx.message.text.split(" ").slice(1);
+
+  // Check if this is a reply to a message
+  let targetAlias: string | null = null;
+
   if (args.length === 0) {
+    // Try to get alias from reply
+    const replyMsg = (ctx.message as any).reply_to_message;
+    if (replyMsg) {
+      const { messageMapping } = await import(
+        "../middleware/relay/messageMapper"
+      );
+      const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
+      let dbMessageId = messageMapping.get(mappingKey);
+
+      if (!dbMessageId) {
+        const { queryOne } = await import("../../db");
+        const result = await queryOne<{ message_id: number }>(
+          `SELECT message_id FROM relayed_messages
+           WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
+          [user.id, replyMsg.message_id]
+        );
+
+        if (result) {
+          dbMessageId = result.message_id;
+        }
+      }
+
+      if (dbMessageId) {
+        const { getMessageById } = await import("../services/mediaService");
+        const originalMessage = await getMessageById(dbMessageId);
+
+        if (originalMessage) {
+          const sender = await getUserById(originalMessage.sender_user_id);
+          targetAlias = sender?.alias || null;
+        }
+      }
+    }
+  } else {
+    targetAlias = args.join(" ");
+  }
+
+  if (!targetAlias) {
     await ctx.reply(
       "❓ <b>Block/Unblock User</b>\n\n" +
-        "Usage: `/block <alias>`\n\n" +
-        "This will toggle blocking for the specified user."
+        "Usage: `/block <alias>` or reply to a message with `/block`\n\n" +
+        "This will toggle blocking for the specified user.",
+      { parse_mode: "HTML" }
     );
     return;
   }
-
-  const targetAlias = args.join(" ");
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {

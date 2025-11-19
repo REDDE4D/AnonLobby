@@ -27,6 +27,17 @@ export interface Kick {
   is_deleted: boolean;
 }
 
+export interface Mute {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  duration_minutes: number;
+  muted_until: Date;
+  created_at: Date;
+  is_active: boolean;
+}
+
 /**
  * Issue a warning to a user
  */
@@ -181,6 +192,93 @@ export async function getUserBans(userId: number): Promise<Ban[]> {
   return queryMany<Ban>(
     `SELECT * FROM bans 
      WHERE user_id = $1 AND is_deleted = FALSE 
+     ORDER BY created_at DESC`,
+    [userId]
+  );
+}
+
+/**
+ * Issue a mute to a user
+ */
+export async function issueMute(
+  userId: number,
+  issuedBy: number | null,
+  reason: string,
+  durationMinutes: number
+): Promise<Mute> {
+  // Deactivate any existing active mutes for this user
+  await query(
+    `UPDATE mutes SET is_active = FALSE WHERE user_id = $1 AND is_active = TRUE`,
+    [userId]
+  );
+
+  // Calculate muted_until timestamp
+  const mutedUntil = new Date(Date.now() + durationMinutes * 60 * 1000);
+
+  const mute = await queryOne<Mute>(
+    `INSERT INTO mutes (user_id, issued_by_user_id, reason, duration_minutes, muted_until)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING *`,
+    [userId, issuedBy, reason, durationMinutes, mutedUntil]
+  );
+
+  if (!mute) {
+    throw new Error("Failed to issue mute");
+  }
+
+  return mute;
+}
+
+/**
+ * Unmute a user (deactivate active mutes)
+ */
+export async function unmuteUser(userId: number): Promise<boolean> {
+  const result = await query(
+    `UPDATE mutes 
+     SET is_active = FALSE 
+     WHERE user_id = $1 AND is_active = TRUE`,
+    [userId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Get the active mute for a user
+ */
+export async function getUserActiveMute(userId: number): Promise<Mute | null> {
+  const mute = await queryOne<Mute>(
+    `SELECT * FROM mutes 
+     WHERE user_id = $1 AND is_active = TRUE AND muted_until > NOW()
+     ORDER BY created_at DESC 
+     LIMIT 1`,
+    [userId]
+  );
+
+  // If mute has expired, deactivate it
+  if (mute && new Date(mute.muted_until) <= new Date()) {
+    await query(`UPDATE mutes SET is_active = FALSE WHERE id = $1`, [mute.id]);
+    return null;
+  }
+
+  return mute;
+}
+
+/**
+ * Check if a user is currently muted
+ */
+export async function isUserMuted(userId: number): Promise<boolean> {
+  const mute = await getUserActiveMute(userId);
+  return mute !== null;
+}
+
+/**
+ * Get all mutes for a user (including expired ones)
+ */
+export async function getUserMutes(userId: number): Promise<Mute[]> {
+  return queryMany<Mute>(
+    `SELECT * FROM mutes 
+     WHERE user_id = $1 
      ORDER BY created_at DESC`,
     [userId]
   );

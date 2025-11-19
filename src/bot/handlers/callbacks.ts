@@ -1,6 +1,10 @@
 import { Composer } from "telegraf";
 import { BotContext } from "../middleware/auth";
-import { auditApprovalAction, logCriticalError } from "../../utils/auditLog";
+import {
+  auditApprovalAction,
+  auditModAction,
+  logCriticalError,
+} from "../../utils/auditLog";
 import { delay } from "../../utils/time";
 import { config } from "../../utils/config";
 import {
@@ -244,6 +248,90 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
     await safeAnswerCallback(ctx, "❌ Error issuing ban");
+  }
+});
+
+/**
+ * Handle mute callback - prompts for duration and reason
+ */
+callbacksHandler.action(/^mute:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+
+  await ctx.answerCbQuery();
+
+  await ctx.reply(
+    `🔇 <b>Mute User: ${alias}</b>\n\n` +
+      `Please use the command:\n` +
+      `<code>/mute ${alias} &lt;duration&gt; [reason]</code>\n\n` +
+      `Duration examples:\n` +
+      `• <code>/mute ${alias} 5m spam</code>\n` +
+      `• <code>/mute ${alias} 2h harassment</code>\n` +
+      `• <code>/mute ${alias} 1d inappropriate content</code>\n` +
+      `• <code>/mute ${alias} 1w repeated violations</code>`,
+    { parse_mode: "HTML" }
+  );
+});
+
+/**
+ * Handle unmute callback
+ */
+callbacksHandler.action(/^unmute:(.+)$/, async (ctx) => {
+  const alias = ctx.match[1];
+  const user = ctx.dbUser!;
+
+  const targetUser = await getUserByAlias(alias);
+  if (!targetUser) {
+    await safeAnswerCallback(ctx, "User not found");
+    return;
+  }
+
+  try {
+    const { getUserActiveMute, unmuteUser } = await import(
+      "../services/moderationService"
+    );
+
+    // Check if user is muted
+    const activeMute = await getUserActiveMute(targetUser.id);
+    if (!activeMute) {
+      await safeAnswerCallback(ctx, `${alias} is not currently muted`);
+      return;
+    }
+
+    const success = await unmuteUser(targetUser.id);
+
+    if (success) {
+      // Notify target user
+      try {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          targetUser.telegram_id,
+          `🔊 <b>You Have Been Unmuted</b>\n\n` +
+            `You can now send messages to the lobby again.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        // Ignore
+      }
+
+      await safeAnswerCallback(ctx, `✅ ${alias} has been unmuted`);
+      logModAction(user.telegram_id, targetUser.telegram_id, "unmute");
+      await auditModAction(
+        user.alias!,
+        alias,
+        "User Unmuted",
+        "Mute removed via callback"
+      );
+    } else {
+      await safeAnswerCallback(ctx, `❌ Failed to unmute ${alias}`);
+    }
+  } catch (error) {
+    logger.error("Error in unmute callback", { error });
+    await logCriticalError(`Failed to unmute user via callback: ${alias}`, {
+      moderator: user.alias,
+      targetAlias: alias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
+    await safeAnswerCallback(ctx, "❌ Error unmuting user");
   }
 });
 
@@ -1475,8 +1563,15 @@ callbacksHandler.action("admin_help", async (ctx) => {
     `  /user &lt;alias&gt; - View user info + mod actions\n` +
     `  /warn &lt;alias&gt; [reason] - Issue warning\n` +
     `  /kick &lt;alias&gt; [reason] - Kick user\n` +
+    `  /mute &lt;alias&gt; &lt;duration&gt; [reason] - Mute user\n` +
+    `  /unmute &lt;alias&gt; - Unmute user\n` +
     `  /ban &lt;alias&gt; [reason] - Ban user\n` +
     `  /unban &lt;alias&gt; - Unban user\n\n` +
+    `<b>🔇 Mute Durations</b>\n` +
+    `  • 5m, 10m, 30m - Minutes\n` +
+    `  • 1h, 2h, 12h - Hours\n` +
+    `  • 1d, 3d, 7d - Days\n` +
+    `  • 1w, 2w - Weeks\n\n` +
     `<b>🗑️ Action Management</b>\n` +
     `  /delwarn &lt;alias&gt; - Delete last warning\n` +
     `  /delkick &lt;alias&gt; - Delete last kick\n` +

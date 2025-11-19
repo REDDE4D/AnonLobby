@@ -65,6 +65,10 @@ export function createUserInfoKeyboard(
       Markup.button.callback("👢 Kick", `kick:${alias}`),
     ],
     [
+      Markup.button.callback("🔇 Mute", `mute:${alias}`),
+      Markup.button.callback("🔊 Unmute", `unmute:${alias}`),
+    ],
+    [
       Markup.button.callback("🚫 Ban", `ban:${alias}`),
       Markup.button.callback(
         isBlocked ? "✅ Unblock" : "🚷 Block",

@@ -112,6 +112,17 @@ export interface Kick {
   is_deleted: boolean;
 }
 
+export interface Mute {
+  id: number;
+  user_id: number;
+  issued_by_user_id: number | null;
+  reason: string;
+  duration_minutes: number;
+  muted_until: Date;
+  created_at: Date;
+  is_active: boolean;
+}
+
 export interface Flag {
   id: number;
   flagged_by_user_id: number;

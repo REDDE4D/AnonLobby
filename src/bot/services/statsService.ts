@@ -153,20 +153,24 @@ export async function getUserInfoForMod(
   const mediaCountByType = await getUserMediaCountByType(userId);
 
   // Build full name
-  const fullName = [user.first_name, user.last_name].filter(Boolean).join(" ") || "Not available";
+  const fullName =
+    [user.first_name, user.last_name].filter(Boolean).join(" ") ||
+    "Not available";
   const usernameDisplay = user.username ? `@${user.username}` : "None";
 
   // Format dates with full date/time
-  const formatFullDateTime = (date: Date | string | null | undefined): string => {
+  const formatFullDateTime = (
+    date: Date | string | null | undefined
+  ): string => {
     if (!date) return "Never";
     const d = new Date(date);
-    return d.toLocaleString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
+    return d.toLocaleString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
     });
   };
 
@@ -200,7 +204,12 @@ export async function getUserInfoForMod(
     .sort((a, b) => b[1] - a[1]);
 
   if (mediaTypes.length > 0) {
-    lines.push(`  • Top Media: ${mediaTypes.slice(0, 3).map(([type, count]) => `${getMediaTypeIcon(type)}${count}`).join(", ")}`);
+    lines.push(
+      `  • Top Media: ${mediaTypes
+        .slice(0, 3)
+        .map(([type, count]) => `${getMediaTypeIcon(type)}${count}`)
+        .join(", ")}`
+    );
   }
 
   lines.push("");
@@ -209,19 +218,51 @@ export async function getUserInfoForMod(
   lines.push(`  • Kicks: ${kicksCount}`);
   lines.push(`  • Bans: ${bansCount}`);
 
+  // Check for active mute
+  const { getUserActiveMute } = await import("./moderationService");
+  const activeMute = await getUserActiveMute(userId);
+
+  if (activeMute) {
+    const timeRemaining =
+      new Date(activeMute.muted_until).getTime() - Date.now();
+    const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+
+    let timeDisplay: string;
+    if (minutesRemaining < 60) {
+      timeDisplay = `${minutesRemaining}m`;
+    } else if (minutesRemaining < 60 * 24) {
+      const hours = Math.ceil(minutesRemaining / 60);
+      timeDisplay = `${hours}h`;
+    } else {
+      const days = Math.ceil(minutesRemaining / (60 * 24));
+      timeDisplay = `${days}d`;
+    }
+
+    lines.push(`  • 🔇 <b>MUTED</b> (${timeDisplay} remaining)`);
+  }
+
   // Status flags
   const statusFlags = [];
   if (user.is_banned) {
-    statusFlags.push(`❌ <b>BANNED</b>${user.ban_reason ? `: ${user.ban_reason}` : ""}`);
+    statusFlags.push(
+      `❌ <b>BANNED</b>${user.ban_reason ? `: ${user.ban_reason}` : ""}`
+    );
   }
   if (user.is_whitelisted) {
     statusFlags.push("✅ <b>Whitelisted</b> (quota bypass)");
+  }
+  if (activeMute) {
+    statusFlags.push(
+      `🔇 <b>Muted until ${new Date(
+        activeMute.muted_until
+      ).toLocaleString()}</b>\n    Reason: ${activeMute.reason}`
+    );
   }
 
   if (statusFlags.length > 0) {
     lines.push("");
     lines.push(`<b>🏷️ Status</b>`);
-    statusFlags.forEach(flag => lines.push(`  ${flag}`));
+    statusFlags.forEach((flag) => lines.push(`  ${flag}`));
   }
 
   return lines.join("\n");
