@@ -146,6 +146,7 @@ Environment variables (see .env.example):
 - `INITIAL_MEDIA_REQUIREMENT` - Optional: Default 5
 - `INITIAL_MEDIA_WINDOW_MINUTES` - Optional: Default 30
 - `INITIAL_ADMIN_TELEGRAM_ID` - Optional: Auto-promote first admin
+- `SKIP_PENDING_UPDATES_ON_RESTART` - Optional: When "true", ignores all pending updates after restart (default: false)
 
 Configuration is parsed and validated in `src/utils/config.ts` - missing required vars throw errors on startup.
 

@@ -37,6 +37,8 @@ interface Config {
   maxMediaGroupSize: number;
   // Health check HTTP server port
   healthCheckPort: number;
+  // Skip pending updates on restart
+  skipPendingUpdatesOnRestart: boolean;
 }
 
 /**
@@ -227,6 +229,9 @@ function parseConfig(): Config {
       "3000",
       "HEALTH_CHECK_PORT"
     ),
+    // Skip pending updates on restart - prevents processing old messages
+    skipPendingUpdatesOnRestart:
+      process.env.SKIP_PENDING_UPDATES_ON_RESTART === "true",
   };
 }
 

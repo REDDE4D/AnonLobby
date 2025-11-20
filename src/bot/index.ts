@@ -377,8 +377,15 @@ async function main() {
     });
 
     // Start bot
-    await bot.launch();
+    await bot.launch({
+      dropPendingUpdates: config.skipPendingUpdatesOnRestart,
+    });
     logger.info("✅ Bot started successfully!");
+    if (config.skipPendingUpdatesOnRestart) {
+      logger.info(
+        "⏭️  Skipped all pending updates from previous session (SKIP_PENDING_UPDATES_ON_RESTART=true)"
+      );
+    }
 
     // Start health check server
     startHealthCheckServer(config.healthCheckPort);
