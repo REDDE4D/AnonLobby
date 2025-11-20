@@ -48,8 +48,9 @@ setInterval(() => {
 
 // Track last send time per chat to respect per-chat limits
 // Using LRUCache with 24-hour TTL to prevent memory leaks
+// Increased maxSize to 50000 to support large-scale deployments (1000+ users)
 const lastSendTimePerChat = new LRUCache<number, number>({
-  maxSize: 10000,
+  maxSize: 50000,
   ttlMs: 24 * 60 * 60 * 1000, // 24 hours
 });
 
@@ -410,8 +411,9 @@ interface UserRateLimitData {
 
 // Track user message rates
 // Using LRUCache with 1-hour TTL
+// Increased maxSize to 50000 to support large-scale deployments (1000+ users)
 const userRateLimits = new LRUCache<number, UserRateLimitData>({
-  maxSize: 10000,
+  maxSize: 50000,
   ttlMs: 60 * 60 * 1000, // 1 hour
 });
 

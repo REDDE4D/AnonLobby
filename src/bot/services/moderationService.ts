@@ -40,12 +40,13 @@ export interface Mute {
 
 /**
  * Issue a warning to a user
+ * Automatically kicks user if they reach 3 warnings
  */
 export async function issueWarning(
   userId: number,
   issuedBy: number | null,
   reason: string
-): Promise<Warning> {
+): Promise<{ warning: Warning; autoKicked: boolean }> {
   const warning = await queryOne<Warning>(
     `INSERT INTO warnings (user_id, issued_by_user_id, reason)
      VALUES ($1, $2, $3)
@@ -57,7 +58,28 @@ export async function issueWarning(
     throw new Error("Failed to issue warning");
   }
 
-  return warning;
+  // Check if user has reached 3 warnings
+  const warningCount = await getActiveWarningsCount(userId);
+  let autoKicked = false;
+
+  if (warningCount >= 3) {
+    // Auto-kick user for accumulating 3 warnings
+    await issueKick(userId, issuedBy, "Automatic kick: 3 warnings accumulated");
+    autoKicked = true;
+  }
+
+  return { warning, autoKicked };
+}
+
+/**
+ * Get active warnings count for user
+ */
+export async function getActiveWarningsCount(userId: number): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    "SELECT COUNT(*) as count FROM warnings WHERE user_id = $1 AND is_deleted = FALSE",
+    [userId]
+  );
+  return parseInt(result?.count || "0");
 }
 
 /**

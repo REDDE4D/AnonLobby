@@ -41,6 +41,34 @@ import { LRUCache } from "../../utils/lruCache";
 
 export const callbacksHandler = new Composer<BotContext>();
 
+/**
+ * Send a moderation notification to all lobby members
+ */
+async function sendLobbyNotification(
+  telegram: any,
+  message: string
+): Promise<void> {
+  try {
+    const allUsers = await getAllUsers();
+    const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
+
+    for (const recipient of activeUsers) {
+      try {
+        await sendMessageRateLimited(telegram, recipient.telegram_id, message, {
+          parse_mode: "HTML",
+        });
+      } catch (error) {
+        logger.error("Failed to send lobby notification", {
+          error,
+          recipientId: recipient.id,
+        });
+      }
+    }
+  } catch (error) {
+    logger.error("Failed to send lobby notifications", { error });
+  }
+}
+
 // Session storage for rule editing (icon selection + text input)
 // Using LRU cache with 15-minute TTL to prevent memory leaks
 interface RuleEditSession {
@@ -115,6 +143,76 @@ async function safeAnswerCallback(
 }
 
 /**
+ * Handle leave confirmation callback
+ */
+callbacksHandler.action("confirm_leave", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await safeAnswerCallback(ctx, "You haven't joined yet");
+    return;
+  }
+
+  try {
+    // Import deleteUser function
+    const { deleteUser } = await import("../services/userService");
+
+    // Delete the user and all their data
+    const deleted = await deleteUser(user.id);
+
+    if (!deleted) {
+      await safeAnswerCallback(ctx, "❌ Failed to leave", true);
+      await ctx.editMessageText(
+        `❌ <b>Error</b>\n\n` +
+          `An error occurred while trying to leave. Please try again or contact an admin.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    await safeAnswerCallback(ctx, "You have left the lobby");
+
+    // Edit the original message to confirm
+    await ctx.editMessageText(
+      `👋 <b>Goodbye!</b>\n\n` +
+        `You have successfully left ${config.lobbyName}.\n\n` +
+        `All your data has been permanently deleted:\n` +
+        `• Your account and alias\n` +
+        `• All your messages\n` +
+        `• Your reputation and statistics\n\n` +
+        `You can always rejoin by using /start again.\n\n` +
+        `Thank you for being part of the lobby! 💫`,
+      { parse_mode: "HTML" }
+    );
+
+    logger.info(`User ${user.telegram_id} (${user.alias}) left the lobby`);
+  } catch (error) {
+    logger.error("Error processing leave request", {
+      error,
+      userId: user.id,
+    });
+    await safeAnswerCallback(ctx, "❌ An error occurred", true);
+    await ctx.editMessageText(
+      `❌ <b>Error</b>\n\n` +
+        `An unexpected error occurred. Please try again later.`,
+      { parse_mode: "HTML" }
+    );
+  }
+});
+
+/**
+ * Handle leave cancellation callback
+ */
+callbacksHandler.action("cancel_leave", async (ctx) => {
+  await safeAnswerCallback(ctx, "Leave cancelled");
+
+  await ctx.editMessageText(
+    `✅ <b>Cancelled</b>\n\n` + `You're still a member of ${config.lobbyName}!`,
+    { parse_mode: "HTML" }
+  );
+});
+
+/**
  * Handle warn callback
  */
 callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
@@ -131,7 +229,9 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
   const reason = "Warning issued via moderation panel";
 
   try {
-    await issueWarning(targetUser.id, user.id, reason);
+    const result = await issueWarning(targetUser.id, user.id, reason);
+    const { getUserWarnings } = await import("../services/moderationService");
+    const warningCount = await getUserWarnings(targetUser.id);
 
     // Notify target
     try {
@@ -140,6 +240,10 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
         targetUser.telegram_id,
         `⚠️ <b>Warning Issued</b>\n\n` +
           `Reason: ${reason}\n\n` +
+          `Warnings: ${warningCount.length}/3\n\n` +
+          (result.autoKicked
+            ? `You have been automatically kicked for accumulating 3 warnings. You can rejoin by sending /start\n\n`
+            : ``) +
           `Please review the rules with /rules`,
         { parse_mode: "HTML" }
       );
@@ -147,7 +251,24 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
       // User may have blocked bot
     }
 
-    await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `⚠️ <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Action: Warning issued\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Warnings: ${warningCount.length}/3` +
+        (result.autoKicked
+          ? `\n\n👢 User was automatically kicked for accumulating 3 warnings.`
+          : ``)
+    );
+
+    await safeAnswerCallback(
+      ctx,
+      `✅ Warning issued to ${alias}` +
+        (result.autoKicked ? `. User was auto-kicked for 3 warnings.` : ``)
+    );
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
   } catch (error) {
     logger.error("Error in warn callback", { error });
@@ -193,6 +314,15 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
       // Ignore
     }
 
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `👢 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Action: Kicked\n` +
+        `Reason: ${escapeHtml(reason)}`
+    );
+
     await safeAnswerCallback(ctx, `✅ ${alias} has been kicked`);
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
   } catch (error) {
@@ -236,6 +366,15 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
     } catch (e) {
       // Ignore
     }
+
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `🚫 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Action: Banned\n` +
+        `Reason: ${escapeHtml(reason)}`
+    );
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
@@ -312,6 +451,15 @@ callbacksHandler.action(/^unmute:(.+)$/, async (ctx) => {
       } catch (e) {
         // Ignore
       }
+
+      // Send notification to lobby
+      await sendLobbyNotification(
+        ctx.telegram,
+        `🔊 <b>Moderation Action</b>\n\n` +
+          `User: ${escapeHtml(alias)}\n` +
+          `Action: Unmuted\n` +
+          `User can now send messages again`
+      );
 
       await safeAnswerCallback(ctx, `✅ ${alias} has been unmuted`);
       logModAction(user.telegram_id, targetUser.telegram_id, "unmute");

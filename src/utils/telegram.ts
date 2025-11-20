@@ -221,6 +221,27 @@ export function isBlockedByUserError(error: any): boolean {
 }
 
 /**
+ * Check if an error indicates a user is deactivated or has blocked the bot
+ * (permanent failures that should result in user removal)
+ */
+export function isUserDeactivatedError(error: any): boolean {
+  if (!error) return false;
+  const errorMessage = error.message || error.description || String(error);
+  const errorCode = error.response?.error_code;
+
+  // Check for explicit deactivation or blocking messages
+  return (
+    errorMessage.includes("user is deactivated") ||
+    errorMessage.includes("User is deactivated") ||
+    errorMessage.includes("bot was blocked by the user") ||
+    errorMessage.includes("bot can't initiate conversation with a user") ||
+    (errorCode === 403 &&
+      (errorMessage.includes("Forbidden") ||
+        errorMessage.includes("user is deactivated")))
+  );
+}
+
+/**
  * Safely send a message to a user, handling the case where they blocked the bot
  * Returns true if message was sent successfully, false if user blocked the bot
  */

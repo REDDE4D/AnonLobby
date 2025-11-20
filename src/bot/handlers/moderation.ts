@@ -24,6 +24,7 @@ import {
   issueMute,
   unmuteUser,
   getUserActiveMute,
+  getUserWarnings,
 } from "../services/moderationService";
 import { getUserInfoForMod } from "../services/statsService";
 import {
@@ -41,6 +42,34 @@ import { config } from "../../utils/config";
 import { sendMessageRateLimited } from "../services/rateLimitService";
 
 export const moderationHandler = new Composer<BotContext>();
+
+/**
+ * Send a moderation notification to all lobby members
+ */
+async function sendLobbyNotification(
+  telegram: any,
+  message: string
+): Promise<void> {
+  try {
+    const allUsers = await getAllUsers();
+    const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
+
+    for (const recipient of activeUsers) {
+      try {
+        await sendMessageRateLimited(telegram, recipient.telegram_id, message, {
+          parse_mode: "HTML",
+        });
+      } catch (error) {
+        logger.error("Failed to send lobby notification", {
+          error,
+          recipientId: recipient.id,
+        });
+      }
+    }
+  } catch (error) {
+    logger.error("Failed to send lobby notifications", { error });
+  }
+}
 
 /**
  * Check if user is mod or admin
@@ -109,11 +138,18 @@ async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
 
       if (result) {
         dbMessageId = result.message_id;
+        // Cache the result for future lookups
+        messageMapping.set(mappingKey, result.message_id);
       }
     }
   }
 
   if (!dbMessageId) {
+    logger.debug("Could not find message mapping for reply", {
+      recipientTelegramId: user.telegram_id,
+      replyToMessageId: replyMsg.message_id,
+      mappingKey,
+    });
     return null;
   }
 
@@ -122,11 +158,28 @@ async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
   const originalMessage = await getMessageById(dbMessageId);
 
   if (!originalMessage) {
+    logger.debug("Could not find original message", {
+      dbMessageId,
+    });
     return null;
   }
 
   const sender = await getUserById(originalMessage.sender_user_id);
-  return sender?.alias || null;
+
+  if (!sender?.alias) {
+    logger.debug("Could not find sender or sender has no alias", {
+      senderUserId: originalMessage.sender_user_id,
+    });
+    return null;
+  }
+
+  logger.debug("Successfully extracted alias from reply", {
+    alias: sender.alias,
+    dbMessageId,
+    senderUserId: sender.id,
+  });
+
+  return sender.alias;
 }
 
 /**
@@ -281,7 +334,8 @@ moderationHandler.command("warn", async (ctx) => {
   }
 
   try {
-    await issueWarning(targetUser.id, user.id, reason);
+    const result = await issueWarning(targetUser.id, user.id, reason);
+    const warningCount = await getUserWarnings(targetUser.id);
 
     // Notify target user
     await sendMessageRateLimited(
@@ -289,11 +343,33 @@ moderationHandler.command("warn", async (ctx) => {
       targetUser.telegram_id,
       `⚠️ <b>Warning Issued</b>\n\n` +
         `Reason: ${reason}\n\n` +
+        `Warnings: ${warningCount.length}/3\n\n` +
+        (result.autoKicked
+          ? `You have been automatically kicked for accumulating 3 warnings. You can rejoin by sending /start\n\n`
+          : ``) +
         `Please review the rules with /rules`,
       { parse_mode: "HTML" }
     );
 
-    await ctx.reply(`✅ Warning issued to ${targetAlias}.`);
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `⚠️ <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(targetAlias)}\n` +
+        `Action: Warning issued\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Warnings: ${warningCount.length}/3` +
+        (result.autoKicked
+          ? `\n\n👢 User was automatically kicked for accumulating 3 warnings.`
+          : ``)
+    );
+
+    await ctx.reply(
+      `✅ Warning issued to ${targetAlias}.` +
+        (result.autoKicked
+          ? ` User was automatically kicked for accumulating 3 warnings.`
+          : ``)
+    );
 
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
     await auditModAction(user.alias!, targetAlias, "Warning Issued", reason);
@@ -405,6 +481,15 @@ moderationHandler.command("kick", async (ctx) => {
         `Reason: ${reason}\n\n` +
         `You can rejoin by sending /start`,
       { parse_mode: "HTML" }
+    );
+
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `👢 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(targetAlias)}\n` +
+        `Action: Kicked\n` +
+        `Reason: ${escapeHtml(reason)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
@@ -520,6 +605,15 @@ moderationHandler.command("ban", async (ctx) => {
         `Reason: ${reason}\n\n` +
         `You can no longer access ${config.lobbyName}.`,
       { parse_mode: "HTML" }
+    );
+
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `🚫 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(targetAlias)}\n` +
+        `Action: Banned\n` +
+        `Reason: ${escapeHtml(reason)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);
@@ -841,6 +935,16 @@ moderationHandler.command("mute", async (ctx) => {
       { parse_mode: "HTML" }
     );
 
+    // Send notification to lobby
+    await sendLobbyNotification(
+      ctx.telegram,
+      `🔇 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(targetAlias)}\n` +
+        `Action: Muted\n` +
+        `Duration: ${durationDisplay}\n` +
+        `Reason: ${escapeHtml(reason)}`
+    );
+
     await ctx.reply(
       `✅ ${targetAlias} has been muted for ${durationDisplay}.\nExpires: ${new Date(
         mute.muted_until
@@ -925,6 +1029,15 @@ moderationHandler.command("unmute", async (ctx) => {
         `🔊 <b>You Have Been Unmuted</b>\n\n` +
           `You can now send messages to the lobby again.`,
         { parse_mode: "HTML" }
+      );
+
+      // Send notification to lobby
+      await sendLobbyNotification(
+        ctx.telegram,
+        `🔊 <b>Moderation Action</b>\n\n` +
+          `User: ${escapeHtml(targetAlias)}\n` +
+          `Action: Unmuted\n` +
+          `User can now send messages again`
       );
 
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);

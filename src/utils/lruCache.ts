@@ -148,12 +148,17 @@ export class LRUCache<K, V> {
             removed++;
           }
         } catch (error) {
-          console.error(`[LRUCache] Error during manual cleanup of entry:`, error);
+          console.error(
+            `[LRUCache] Error during manual cleanup of entry:`,
+            error
+          );
         }
       }
 
       console.log(
-        `[LRUCache] Manual cleanup removed ${removed} entries (threshold: ${forcePercent * 100}% of TTL). Size: ${this.cache.size}/${this.maxSize}`
+        `[LRUCache] Manual cleanup removed ${removed} entries (threshold: ${
+          forcePercent * 100
+        }% of TTL). Size: ${this.cache.size}/${this.maxSize}`
       );
 
       return removed;
@@ -180,18 +185,26 @@ export class LRUCache<K, V> {
 
         // Log cleanup results
         if (removed > 0) {
-          console.log(`[LRUCache] Cleaned up ${removed} expired entries (size: ${sizeBefore} → ${sizeAfter})`);
+          console.log(
+            `[LRUCache] Cleaned up ${removed} expired entries (size: ${sizeBefore} → ${sizeAfter})`
+          );
         }
 
         // Monitor cache size and alert if approaching limit
         const utilizationPercent = (sizeAfter / this.maxSize) * 100;
         if (utilizationPercent > 90) {
           console.warn(
-            `[LRUCache] WARNING: Cache utilization is ${utilizationPercent.toFixed(1)}% (${sizeAfter}/${this.maxSize}). Consider increasing maxSize or reducing TTL.`
+            `[LRUCache] WARNING: Cache utilization is ${utilizationPercent.toFixed(
+              1
+            )}% (${sizeAfter}/${
+              this.maxSize
+            }). Consider increasing maxSize or reducing TTL.`
           );
         } else if (utilizationPercent > 80) {
           console.log(
-            `[LRUCache] Cache utilization: ${utilizationPercent.toFixed(1)}% (${sizeAfter}/${this.maxSize})`
+            `[LRUCache] Cache utilization: ${utilizationPercent.toFixed(
+              1
+            )}% (${sizeAfter}/${this.maxSize})`
           );
         }
 
@@ -200,16 +213,35 @@ export class LRUCache<K, V> {
           console.error(
             `[LRUCache] CRITICAL: Cache is at maximum capacity (${sizeAfter}/${this.maxSize}). Forcing aggressive cleanup...`
           );
-          // Force cleanup of entries older than 50% of TTL
-          const emergencyThreshold = this.ttlMs * 0.5;
-          const now = Date.now();
+          // Try progressive cleanup strategies
           let emergencyRemoved = 0;
+          const now = Date.now();
+
+          // Strategy 1: Remove entries older than 50% of TTL
+          const emergencyThreshold = this.ttlMs * 0.5;
           for (const [key, entry] of this.cache.entries()) {
             if (now - entry.timestamp > emergencyThreshold) {
               this.cache.delete(key);
               emergencyRemoved++;
             }
           }
+
+          // Strategy 2: If that didn't help, remove oldest 20% using LRU
+          if (emergencyRemoved === 0 && this.cache.size >= this.maxSize) {
+            const entriesToRemove = Math.ceil(this.maxSize * 0.2);
+            const iterator = this.cache.keys();
+            for (let i = 0; i < entriesToRemove; i++) {
+              const key = iterator.next().value;
+              if (key !== undefined) {
+                this.cache.delete(key);
+                emergencyRemoved++;
+              }
+            }
+            console.warn(
+              `[LRUCache] TTL-based cleanup failed, used LRU eviction instead`
+            );
+          }
+
           console.warn(
             `[LRUCache] Emergency cleanup removed ${emergencyRemoved} entries. New size: ${this.cache.size}/${this.maxSize}`
           );

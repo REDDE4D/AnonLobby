@@ -101,6 +101,7 @@ commandsHandler.command("help", async (ctx) => {
     `  /flag - Flag inappropriate content\n` +
     `  /rules - View lobby rules\n` +
     `  /welcome - View welcome message\n` +
+    `  /leave - Leave the lobby permanently\n` +
     `  /version - Show bot version\n\n` +
     `<b>📊 Quotas</b>\n` +
     `  • Initial: ${config.initialMediaRequirement} media in ${config.initialMediaWindowMinutes} minutes\n` +
@@ -630,4 +631,40 @@ commandsHandler.command("version", async (ctx) => {
       { parse_mode: "HTML" }
     );
   }
+});
+
+/**
+ * /leave command - permanently leave the lobby
+ */
+commandsHandler.command("leave", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("❌ You haven't joined the lobby yet. Use /start to join.");
+    return;
+  }
+
+  // Import Markup for inline keyboard
+  const { Markup } = await import("telegraf");
+
+  // Send confirmation message with inline buttons
+  await ctx.reply(
+    `⚠️ <b>Leave ${config.lobbyName}</b>\n\n` +
+      `Are you sure you want to permanently leave the lobby?\n\n` +
+      `<b>This action will:</b>\n` +
+      `• Delete your account and all your data\n` +
+      `• Remove all your messages from the lobby\n` +
+      `• Clear your reputation and statistics\n` +
+      `• Cannot be undone\n\n` +
+      `You can always rejoin later by using /start again.`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("✅ Yes, Leave", "confirm_leave"),
+          Markup.button.callback("❌ Cancel", "cancel_leave"),
+        ],
+      ]).reply_markup,
+    }
+  );
 });

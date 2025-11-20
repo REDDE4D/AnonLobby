@@ -42,13 +42,14 @@ export const RELAY_CONFIG = {
 
 /**
  * Cache configuration
+ * Increased for large-scale deployments (1000+ concurrent users)
  */
 export const CACHE_CONFIG = {
-  /** Default max size for LRU caches */
-  DEFAULT_MAX_SIZE: 10000,
+  /** Default max size for LRU caches - increased for scale */
+  DEFAULT_MAX_SIZE: 50000,
 
   /** Small cache max size */
-  SMALL_MAX_SIZE: 5000,
+  SMALL_MAX_SIZE: 10000,
 
   /** Default TTL for caches (24 hours) */
   DEFAULT_TTL_MS: 24 * 60 * 60 * 1000,

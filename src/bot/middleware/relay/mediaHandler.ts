@@ -6,7 +6,11 @@
  */
 
 import { BotContext } from "../auth";
-import { formatTextMessage, formatMediaCaption } from "../../../utils/telegram";
+import {
+  formatTextMessage,
+  formatMediaCaption,
+  isUserDeactivatedError,
+} from "../../../utils/telegram";
 import {
   sendMessageRateLimited,
   sendPhotoRateLimited,
@@ -21,6 +25,15 @@ import {
 import { logger } from "../../../utils/logger";
 import { LRUCache, TimerCache } from "../../../utils/lruCache";
 import { RELAY_CONFIG, CACHE_CONFIG } from "./types";
+
+/**
+ * Result from relay operations that includes information about permanent failures
+ */
+export interface RelayResult {
+  message: any | null;
+  isDeactivated: boolean;
+  recipientTelegramId?: number;
+}
 
 /**
  * Store for batching sequential media uploads
@@ -45,6 +58,7 @@ mediaCountTracker.startAutoCleanup();
 
 /**
  * Relay single message to a recipient with retry logic
+ * Returns RelayResult with message (if successful) and deactivation status
  */
 export async function relaySingleMessageToRecipient(
   ctx: BotContext,
@@ -56,7 +70,7 @@ export async function relaySingleMessageToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES
-): Promise<any> {
+): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: any;
 
@@ -245,10 +259,24 @@ export async function relaySingleMessageToRecipient(
             attempt: attempt + 1,
           });
         }
-        return result;
+        return { message: result, isDeactivated: false };
       }
     } catch (error) {
       lastError = error;
+
+      // Check if error indicates user deactivation/blocking (permanent failure)
+      if (isUserDeactivatedError(error)) {
+        logger.warn("User is deactivated or has blocked bot", {
+          recipientTelegramId,
+          messageType,
+          error,
+        });
+        return {
+          message: null,
+          isDeactivated: true,
+          recipientTelegramId,
+        };
+      }
 
       // Exponential backoff: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
@@ -275,7 +303,7 @@ export async function relaySingleMessageToRecipient(
     error: lastError,
   });
 
-  return null;
+  return { message: null, isDeactivated: false };
 }
 
 /**
@@ -526,6 +554,7 @@ export async function sendBatchedMediaConfirmation(
 /**
  * Relay a complete media group (album) to a recipient
  * Uses sendMediaGroup to send all items together
+ * Returns RelayResult with messages (if successful) and deactivation status
  */
 export async function relayMediaGroupToRecipient(
   ctx: BotContext,
@@ -538,7 +567,7 @@ export async function relayMediaGroupToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES
-): Promise<any[]> {
+): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: any;
 
@@ -607,7 +636,7 @@ export async function relayMediaGroupToRecipient(
 
       if (media.length === 0) {
         logger.error("[MEDIA_GROUP] No valid media items in group");
-        return [];
+        return { message: null, isDeactivated: false };
       }
 
       logger.info(
@@ -643,10 +672,26 @@ export async function relayMediaGroupToRecipient(
               .map((r: any) => r.message_id)
               .join(", ")}]`
         );
-        return result;
+        return { message: result, isDeactivated: false };
       }
     } catch (error) {
       lastError = error;
+
+      // Check if error indicates user deactivation/blocking (permanent failure)
+      if (isUserDeactivatedError(error)) {
+        logger.warn("User is deactivated or has blocked bot", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          count: messages.length,
+          error,
+        });
+        return {
+          message: null,
+          isDeactivated: true,
+          recipientTelegramId,
+        };
+      }
 
       // Exponential backoff: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
@@ -677,5 +722,5 @@ export async function relayMediaGroupToRecipient(
     error: lastError,
   });
 
-  return [];
+  return { message: null, isDeactivated: false };
 }

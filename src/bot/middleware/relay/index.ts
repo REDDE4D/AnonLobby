@@ -15,13 +15,19 @@ import {
   extractFileData,
   getMessageById,
 } from "../../services/mediaService";
-import { getRecipientsForRelay, getUserById } from "../../services/userService";
+import {
+  getRecipientsForRelay,
+  getUserById,
+  getUserByTelegramId,
+  deleteUser,
+} from "../../services/userService";
 import { getRankEmoji } from "../../services/rankService";
 import {
   checkUserRateLimit,
   sendMessageRateLimited,
 } from "../../services/rateLimitService";
 import { logger, logError } from "../../../utils/logger";
+import { logCriticalError } from "../../../utils/auditLog";
 import { config } from "../../../utils/config";
 import { withTimeout, TimeoutError } from "../../../utils/time";
 
@@ -122,6 +128,28 @@ import {
   relaySenderSingleMessage,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
+
+/**
+ * Detect if a message contains links/URLs
+ * Checks common URL patterns including http(s), www, and common TLDs
+ */
+function containsLinks(text: string | undefined): boolean {
+  if (!text) return false;
+
+  // Match common URL patterns
+  const urlPattern =
+    /(?:https?:\/\/|www\.|t\.me\/)[^\s]+|(?:[a-zA-Z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|info|biz|me|tv|app|dev|xyz|link|site|online|store|tech|pro|blog|news|ly|gl|gg|cc|sh|ai|to|it|us|uk|ca|de|fr|ru|cn|jp|br|au|in|es|nl|pl|se|no|dk|fi|be|at|ch|cz|gr|pt|ie|nz|za|il|tr|ar|cl|mx|sg|hk|tw|th|my|id|ph|vn|pk|bd|eg|ng|ke|gh|ug|tz|zm|zw)(?:\/[^\s]*)?/gi;
+
+  return urlPattern.test(text);
+}
+
+/**
+ * Check if user has permission to post links
+ * Only mods and admins can post links
+ */
+function canPostLinks(user: any): boolean {
+  return user.role === "mod" || user.role === "admin";
+}
 
 /**
  * Track which message IDs we're currently processing to prevent duplicates
@@ -273,6 +301,21 @@ async function relayMessageWithHandling(
       `mediaGroupId=${(msg as any).media_group_id || "none"}, ` +
       `messageId=${msg.message_id}`
   );
+
+  // Check for links in message text or caption
+  const messageText =
+    ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
+  if (containsLinks(messageText) && !canPostLinks(ctx.dbUser!)) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      "⚠️ <b>Links Not Allowed</b>\n\n" +
+        "Only moderators and administrators can post links in the lobby.\n" +
+        "Please remove any URLs from your message.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
 
   // Reject messages forwarded from the bot itself
   if (isForwardedFromBot(ctx, msg)) {
@@ -730,6 +773,9 @@ async function processMediaGroupInternal(
     );
 
     // Wrap relay operations with timeout protection (3 minutes)
+    // Track deactivated users for removal
+    const deactivatedUserTelegramIds: number[] = [];
+
     const relayResults = await withTimeout(
       processBatched(
         recipients,
@@ -741,7 +787,7 @@ async function processMediaGroupInternal(
               ? replyMessageIdMap.get(recipient.id)
               : undefined;
 
-            const relayedMessages = await relayMediaGroupToRecipient(
+            const relayResult = await relayMediaGroupToRecipient(
               minimalCtx,
               recipient.telegram_id,
               messages,
@@ -753,29 +799,52 @@ async function processMediaGroupInternal(
               recipientReplyToMessageId
             );
 
-            if (relayedMessages && relayedMessages.length > 0) {
+            // Check if user is deactivated
+            if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+              deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
+              return { success: false, isDeactivated: true };
+            }
+
+            const relayedMessages = relayResult.message;
+            if (
+              relayedMessages &&
+              Array.isArray(relayedMessages) &&
+              relayedMessages.length > 0
+            ) {
               for (
                 let i = 0;
                 i < relayedMessages.length && i < dbMessageIds.length;
                 i++
               ) {
-                await storeMessageMapping(
-                  recipient.telegram_id,
-                  relayedMessages[i].message_id,
-                  dbMessageIds[i],
-                  recipient.id
-                );
+                // Validate message_id before storing to prevent null constraint violation
+                if (relayedMessages[i]?.message_id) {
+                  await storeMessageMapping(
+                    recipient.telegram_id,
+                    relayedMessages[i].message_id,
+                    dbMessageIds[i],
+                    recipient.id
+                  );
+                } else {
+                  logger.warn(
+                    `[MEDIA_GROUP] Skipping message mapping - invalid message_id`,
+                    {
+                      recipientId: recipient.id,
+                      index: i,
+                      relayedMessage: relayedMessages[i],
+                    }
+                  );
+                }
               }
-              return { success: true };
+              return { success: true, isDeactivated: false };
             } else {
-              return { success: false };
+              return { success: false, isDeactivated: false };
             }
           } catch (error) {
             logger.error("Failed to relay media group to recipient", {
               recipientId: recipient.id,
               error,
             });
-            return { success: false };
+            return { success: false, isDeactivated: false };
           }
         },
         (batchNum, totalBatches) => {
@@ -797,6 +866,48 @@ async function processMediaGroupInternal(
         r.status === "rejected" ||
         (r.status === "fulfilled" && !r.value.success)
     ).length;
+
+    // Remove deactivated users from database
+    if (deactivatedUserTelegramIds.length > 0) {
+      logger.info(
+        `[MEDIA_GROUP] Removing ${deactivatedUserTelegramIds.length} deactivated users from database`,
+        { telegramIds: deactivatedUserTelegramIds }
+      );
+
+      for (const telegramId of deactivatedUserTelegramIds) {
+        try {
+          const userToDelete = await getUserByTelegramId(telegramId);
+          if (userToDelete) {
+            await deleteUser(userToDelete.id);
+            logger.info(
+              `[MEDIA_GROUP] Removed deactivated user: ${
+                userToDelete.alias || "Unknown"
+              } (telegram_id: ${telegramId})`,
+              { userId: userToDelete.id, telegramId }
+            );
+
+            // Log to BotLog for admin visibility
+            await logCriticalError(
+              `User automatically removed due to account deactivation/bot blocking`,
+              {
+                userId: userToDelete.id,
+                telegramId,
+                alias: userToDelete.alias,
+                reason: "User account deactivated or bot blocked",
+              }
+            );
+          }
+        } catch (error) {
+          logger.error(
+            `[MEDIA_GROUP] Failed to remove deactivated user ${telegramId}`,
+            {
+              error,
+              telegramId,
+            }
+          );
+        }
+      }
+    }
 
     const duration = Date.now() - startTime;
     logger.info(
@@ -824,7 +935,7 @@ async function processMediaGroupInternal(
       }
     }
 
-    const senderMessages = await relayMediaGroupToRecipient(
+    const senderResult = await relayMediaGroupToRecipient(
       minimalCtx,
       user.telegram_id,
       messages,
@@ -836,18 +947,35 @@ async function processMediaGroupInternal(
       senderReplyToMessageId
     );
 
-    if (senderMessages && senderMessages.length > 0) {
+    const senderMessages = senderResult.message;
+    if (
+      senderMessages &&
+      Array.isArray(senderMessages) &&
+      senderMessages.length > 0
+    ) {
       for (
         let i = 0;
         i < senderMessages.length && i < dbMessageIds.length;
         i++
       ) {
-        await storeMessageMapping(
-          user.telegram_id,
-          senderMessages[i].message_id,
-          dbMessageIds[i],
-          user.id
-        );
+        // Validate message_id before storing to prevent null constraint violation
+        if (senderMessages[i]?.message_id) {
+          await storeMessageMapping(
+            user.telegram_id,
+            senderMessages[i].message_id,
+            dbMessageIds[i],
+            user.id
+          );
+        } else {
+          logger.warn(
+            `[MEDIA_GROUP] Skipping sender message mapping - invalid message_id`,
+            {
+              userId: user.id,
+              index: i,
+              senderMessage: senderMessages[i],
+            }
+          );
+        }
       }
     }
 
@@ -1054,6 +1182,10 @@ async function handleSingleMessage(
     logger.info(
       `[RELAY] Starting relay to ${recipients.length} recipients for user ${user.id}`
     );
+
+    // Track deactivated users for removal
+    const deactivatedUserTelegramIds: number[] = [];
+
     const relayResults = await processBatched(
       recipients,
       RELAY_BATCH_SIZE,
@@ -1064,7 +1196,7 @@ async function handleSingleMessage(
             ? replyMessageIdMap.get(recipient.id)
             : undefined;
 
-          const relayedMsg = await relaySingleMessageToRecipient(
+          const relayResult = await relaySingleMessageToRecipient(
             ctx,
             recipient.telegram_id,
             msg,
@@ -1075,15 +1207,22 @@ async function handleSingleMessage(
             recipientReplyToMessageId
           );
 
+          // Check if user is deactivated
+          if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
+            return { success: false, isDeactivated: true };
+          }
+
+          const relayedMsg = relayResult.message;
           // Store in database and cache for reliable lookup (atomically)
-          if (relayedMsg) {
+          if (relayedMsg && relayedMsg.message_id) {
             await storeMessageMapping(
               recipient.telegram_id,
               relayedMsg.message_id,
               dbMessage.id,
               recipient.id
             );
-            return { success: true };
+            return { success: true, isDeactivated: false };
           } else {
             // Track failed relay for user notification
             logger.error("Failed to relay message to recipient", {
@@ -1093,7 +1232,7 @@ async function handleSingleMessage(
               recipientTelegramId: recipient.telegram_id,
               messageType,
             });
-            return { success: false };
+            return { success: false, isDeactivated: false };
           }
         } catch (error) {
           logger.error("Failed to relay message to recipient", {
@@ -1101,7 +1240,7 @@ async function handleSingleMessage(
             recipientId: recipient.id,
             error,
           });
-          return { success: false };
+          return { success: false, isDeactivated: false };
         }
       },
       (batchNum, totalBatches) => {
@@ -1114,6 +1253,48 @@ async function handleSingleMessage(
       },
       PARALLEL_BATCHES
     );
+
+    // Remove deactivated users from database
+    if (deactivatedUserTelegramIds.length > 0) {
+      logger.info(
+        `[RELAY] Removing ${deactivatedUserTelegramIds.length} deactivated users from database`,
+        { telegramIds: deactivatedUserTelegramIds }
+      );
+
+      for (const telegramId of deactivatedUserTelegramIds) {
+        try {
+          const userToDelete = await getUserByTelegramId(telegramId);
+          if (userToDelete) {
+            await deleteUser(userToDelete.id);
+            logger.info(
+              `[RELAY] Removed deactivated user: ${
+                userToDelete.alias || "Unknown"
+              } (telegram_id: ${telegramId})`,
+              { userId: userToDelete.id, telegramId }
+            );
+
+            // Log to BotLog for admin visibility
+            await logCriticalError(
+              `User automatically removed due to account deactivation/bot blocking`,
+              {
+                userId: userToDelete.id,
+                telegramId,
+                alias: userToDelete.alias,
+                reason: "User account deactivated or bot blocked",
+              }
+            );
+          }
+        } catch (error) {
+          logger.error(
+            `[RELAY] Failed to remove deactivated user ${telegramId}`,
+            {
+              error,
+              telegramId,
+            }
+          );
+        }
+      }
+    }
 
     const successfulRelays = relayResults.filter(
       (r: PromiseSettledResult<any>) =>
@@ -1171,7 +1352,7 @@ async function handleSingleMessage(
       repliedToAlias,
       senderReplyToMessageId
     );
-    if (senderMsg) {
+    if (senderMsg && senderMsg.message_id) {
       await storeMessageMapping(
         user.telegram_id,
         senderMsg.message_id,
