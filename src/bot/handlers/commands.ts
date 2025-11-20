@@ -35,6 +35,110 @@ aliasInputMode.startAutoCleanup();
 commandsHandler.command("start", async (ctx) => {
   const user = ctx.dbUser!;
 
+  // Check for deep link parameters (e.g., /start msg_base64data)
+  const startPayload = ctx.message.text.split(" ")[1];
+  if (startPayload && startPayload.startsWith("msg_")) {
+    // Handle message link deep link
+    try {
+      const encodedData = startPayload.substring(4); // Remove "msg_" prefix
+      const linkData = Buffer.from(encodedData, "base64url").toString();
+      const [messageIdStr, userIdStr] = linkData.split(":");
+      const messageId = parseInt(messageIdStr, 10);
+      const userId = parseInt(userIdStr, 10);
+
+      // Verify this link is for this user
+      if (userId !== user.id) {
+        await ctx.reply(
+          "❌ This message link is for a different user. Please ask an admin to generate a link for you.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // Get the message
+      const { getMessageById } = await import("../services/mediaService");
+      const message = await getMessageById(messageId);
+
+      if (!message) {
+        await ctx.reply("❌ Message not found. It may have been deleted.", {
+          parse_mode: "HTML",
+        });
+        return;
+      }
+
+      // Get the relayed message ID for this user
+      const { getRelayedMessageId } = await import(
+        "../middleware/relay/messageMapper"
+      );
+      const relayedMessageId = await getRelayedMessageId(messageId, user.id);
+
+      if (!relayedMessageId) {
+        await ctx.reply(
+          "❌ This message was not sent to you or has been deleted.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // Get sender info for the reference message
+      const { getUserById } = await import("../services/userService");
+      const sender = await getUserById(message.sender_user_id);
+      const senderAlias = sender?.alias || "Unknown";
+      const rankEmoji = getRankEmoji(sender?.reputation || 0);
+
+      // Send a message that quotes/replies to the original message
+      // This creates a clickable quote that users can tap to jump to the message
+      try {
+        await ctx.telegram.sendMessage(
+          user.telegram_id,
+          `🔗 <b>Here's the message you're looking for:</b>\n\n` +
+            `📤 From: ${rankEmoji} ${escapeHtml(senderAlias)}\n` +
+            `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n\n` +
+            `<i>👆 Tap the quoted message above to jump to it in your chat.</i>`,
+          {
+            parse_mode: "HTML",
+            reply_parameters: {
+              message_id: relayedMessageId,
+            },
+          }
+        );
+
+        logger.info(`User ${user.id} accessed message via deep link`, {
+          messageId,
+          relayedMessageId,
+        });
+      } catch (error) {
+        logger.warn("Could not create quote reference for deep link", {
+          error,
+          messageId,
+          userId: user.id,
+        });
+
+        // Fallback: send without quote
+        await ctx.reply(
+          `🔗 <b>Message Reference</b>\n\n` +
+            `📤 From: ${rankEmoji} ${escapeHtml(senderAlias)}\n` +
+            `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n` +
+            `📊 Type: ${message.type}\n\n` +
+            `<i>Scroll up to find this message in your chat history.</i>`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      return;
+    } catch (error) {
+      logger.error("Error handling message deep link", {
+        error,
+        userId: user.id,
+      });
+      await ctx.reply(
+        "❌ Invalid message link. Please ask an admin for a new link.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+  }
+
   if (user.alias) {
     // User already has an alias
     const rankEmoji = getRankEmoji(user.reputation);
@@ -486,11 +590,22 @@ async function sendFlagNotification(
       sendOptions.message_thread_id = config.flagTopicId;
     }
 
-    await ctx.telegram.sendMessage(
+    const sentMessage = await ctx.telegram.sendMessage(
       config.adminGroupChatId,
       notificationText,
       sendOptions
     );
+
+    // Track the flag notification message for cleanup
+    if (config.flagTopicId) {
+      const { saveTopicMessage } = await import("../../db/index");
+      await saveTopicMessage(
+        sentMessage.message_id,
+        parseInt(config.adminGroupChatId, 10),
+        config.flagTopicId,
+        "flag"
+      );
+    }
 
     // Try to forward the actual message to admin group for easy reference
     try {
@@ -499,12 +614,23 @@ async function sendFlagNotification(
         forwardOptions.message_thread_id = config.flagTopicId;
       }
 
-      await ctx.telegram.forwardMessage(
+      const forwardedMessage = await ctx.telegram.forwardMessage(
         config.adminGroupChatId,
         sender.telegram_id,
         message.original_message_id,
         forwardOptions
       );
+
+      // Track the forwarded message for cleanup
+      if (config.flagTopicId) {
+        const { saveTopicMessage } = await import("../../db/index");
+        await saveTopicMessage(
+          forwardedMessage.message_id,
+          parseInt(config.adminGroupChatId, 10),
+          config.flagTopicId,
+          "flag"
+        );
+      }
 
       logger.info(`Forwarded flagged message ${message.id} to admin group`);
     } catch (error) {

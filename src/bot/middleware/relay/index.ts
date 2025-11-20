@@ -861,10 +861,17 @@ async function processMediaGroupInternal(
       `Media group relay to recipients timed out for ${mediaGroupId}`
     );
 
+    // Separate deactivated users from actual failures
+    const deactivatedRelays = relayResults.filter(
+      (r) => r.status === "fulfilled" && r.value.isDeactivated
+    ).length;
+
+    // Only count non-deactivated failures as actual failures
+    // Note: Most "failures" are temporary network/API issues that don't need user notification
     failedRelays = relayResults.filter(
       (r) =>
         r.status === "rejected" ||
-        (r.status === "fulfilled" && !r.value.success)
+        (r.status === "fulfilled" && !r.value.success && !r.value.isDeactivated)
     ).length;
 
     // Remove deactivated users from database
@@ -911,7 +918,7 @@ async function processMediaGroupInternal(
 
     const duration = Date.now() - startTime;
     logger.info(
-      `[MEDIA_GROUP] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed) for media group ${mediaGroupId}`
+      `[MEDIA_GROUP] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed, ${deactivatedRelays} deactivated) for media group ${mediaGroupId}`
     );
 
     // Relay back to sender
@@ -981,13 +988,20 @@ async function processMediaGroupInternal(
 
     // Confirmation already sent as each item was received
 
-    if (failedRelays > 0) {
+    // Only notify about significant failures (more than 5% of recipients)
+    // Most failures are temporary network/API issues that resolve themselves
+    // Deactivated users are automatically removed and don't count
+    const activeRecipientCount = recipients.length - deactivatedRelays;
+    const failureRate =
+      activeRecipientCount > 0 ? failedRelays / activeRecipientCount : 0;
+
+    if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
       await sendMessageRateLimited(
         telegram,
         chatId,
-        `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
-          recipients.length - failedRelays
-        }/${recipients.length} recipients.`,
+        `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
+          recipients.length - failedRelays - deactivatedRelays
+        }/${activeRecipientCount} active recipients. ${failedRelays} delivery(ies) had issues (likely temporary). This has been logged for review.`,
         { parse_mode: "HTML" }
       );
     }
@@ -1301,27 +1315,38 @@ async function handleSingleMessage(
         r.status === "fulfilled" && r.value.success
     ).length;
 
+    // Count deactivated users separately
+    const deactivatedRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "fulfilled" && r.value.isDeactivated
+    ).length;
+
+    // Only count non-deactivated failures as actual failures
     const failedRelays = relayResults.filter(
       (r: PromiseSettledResult<any>) =>
         r.status === "rejected" ||
-        (r.status === "fulfilled" && !r.value.success)
+        (r.status === "fulfilled" && !r.value.success && !r.value.isDeactivated)
     ).length;
 
     logger.info(
-      `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients for user ${user.id}`
+      `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients (${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${user.id}`
     );
 
-    // Notify user about delivery status
-    if (failedRelays > 0) {
+    // Only notify about significant failures (more than 5% of recipients)
+    // Most failures are temporary network/API issues that resolve themselves
+    // Deactivated users are automatically removed and don't count
+    const activeRecipientCount = recipients.length - deactivatedRelays;
+    const failureRate =
+      activeRecipientCount > 0 ? failedRelays / activeRecipientCount : 0;
+
+    if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
       try {
         await sendMessageRateLimited(
           ctx.telegram,
           ctx.chat!.id,
-          `⚠️ <b>Partial Delivery Failure</b>\n\nYour message was sent to ${
-            recipients.length - failedRelays
-          }/${
-            recipients.length
-          } recipients. ${failedRelays} delivery(ies) failed. This has been logged for review.`,
+          `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
+            recipients.length - failedRelays - deactivatedRelays
+          }/${activeRecipientCount} active recipients. ${failedRelays} delivery(ies) had issues (likely temporary). This has been logged for review.`,
           { parse_mode: "HTML" }
         );
       } catch (error) {

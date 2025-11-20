@@ -21,7 +21,9 @@ export async function sendAuditLog(message: string, context?: any) {
       return;
     }
 
-    const timestamp = new Date().toISOString();
+    const now = new Date();
+    const timestamp =
+      now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
     let auditMessage = `🔍 <b>Audit Log</b>\n`;
     auditMessage += `📅 ${timestamp}\n\n`;
     auditMessage += message;
@@ -40,11 +42,22 @@ export async function sendAuditLog(message: string, context?: any) {
       sendOptions.message_thread_id = config.auditLogTopicId;
     }
 
-    await botInstance.telegram.sendMessage(
+    const sentMessage = await botInstance.telegram.sendMessage(
       config.adminGroupChatId,
       auditMessage,
       sendOptions
     );
+
+    // Track the message for cleanup
+    if (config.auditLogTopicId) {
+      const { saveTopicMessage } = await import("../db/index");
+      await saveTopicMessage(
+        sentMessage.message_id,
+        parseInt(config.adminGroupChatId, 10),
+        config.auditLogTopicId,
+        "audit"
+      );
+    }
 
     logger.info(`AUDIT: ${message}`, context);
   } catch (error) {
@@ -80,6 +93,9 @@ export async function auditModAction(
   reason?: string,
   targetUserId?: number
 ) {
+  const now = new Date();
+  const timestamp =
+    now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
   const message =
     `⚖️ <b>Moderation Action</b>\n` +
     `${"═".repeat(30)}\n\n` +
@@ -91,7 +107,7 @@ export async function auditModAction(
     `<b>⚠️ Action Taken:</b>\n` +
     `├ Type: <b>${action.toUpperCase()}</b>\n` +
     `${reason ? `├ Reason: <i>${reason}</i>\n` : ""}` +
-    `└ Time: ${new Date().toLocaleString()}`;
+    `└ Time: ${timestamp}`;
 
   await sendAuditLog(message);
 }
@@ -137,6 +153,9 @@ export async function auditApprovalAction(
 ) {
   const icon = action === "approved" ? "✅" : "❌";
   const actionText = action === "approved" ? "APPROVED" : "REJECTED";
+  const now = new Date();
+  const timestamp =
+    now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
 
   let message =
     `${icon} <b>User ${actionText}</b>\n` +
@@ -148,7 +167,7 @@ export async function auditApprovalAction(
     `<b>⚖️ Action Details:</b>\n` +
     `├ Decision: <b>${actionText}</b>\n` +
     `├ Admin: <b>${adminAlias}</b>\n` +
-    `└ Time: ${new Date().toLocaleString()}\n\n`;
+    `└ Time: ${timestamp}\n\n`;
 
   if (action === "approved") {
     message += `<i>✓ User can now participate in the lobby</i>`;
@@ -180,7 +199,9 @@ export async function sendBotLog(message: string, context?: any) {
       return;
     }
 
-    const timestamp = new Date().toISOString();
+    const now = new Date();
+    const timestamp =
+      now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
     let logMessage = `🤖 <b>Bot Operational Log</b>\n`;
     logMessage += `📅 ${timestamp}\n\n`;
     logMessage += message;
@@ -197,11 +218,22 @@ export async function sendBotLog(message: string, context?: any) {
       message_thread_id: config.botLogTopicId,
     };
 
-    await botInstance.telegram.sendMessage(
+    const sentMessage = await botInstance.telegram.sendMessage(
       config.adminGroupChatId,
       logMessage,
       sendOptions
     );
+
+    // Track the message for cleanup
+    if (config.botLogTopicId) {
+      const { saveTopicMessage } = await import("../db/index");
+      await saveTopicMessage(
+        sentMessage.message_id,
+        parseInt(config.adminGroupChatId, 10),
+        config.botLogTopicId,
+        "bot_log"
+      );
+    }
 
     logger.info(`BOT_LOG: ${message}`, context);
   } catch (error) {
@@ -214,8 +246,8 @@ export async function sendBotLog(message: string, context?: any) {
  */
 export async function logBotStartup(version?: string) {
   const message =
-    `🚀 <b>Bot Started</b>\n` +
-    `Status: Online\n` +
+    `🚀 <b>Bot Started Successfully</b>\n` +
+    `Status: ✅ Online and Ready\n` +
     (version ? `Version: ${version}\n` : "") +
     `Environment: ${config.nodeEnv}`;
 
@@ -227,7 +259,7 @@ export async function logBotStartup(version?: string) {
  */
 export async function logBotShutdown(reason?: string) {
   const message =
-    `🛑 <b>Bot Shutting Down</b>\n` +
+    `🔄 <b>Bot Restarting</b>\n` +
     (reason ? `Reason: ${reason}` : "Reason: Normal shutdown");
 
   await sendBotLog(message);
@@ -247,10 +279,16 @@ export async function logScheduledJob(
     failed: "❌",
   };
 
+  const statusText = {
+    started: "Started",
+    completed: "Completed Successfully",
+    failed: "Failed",
+  };
+
   const message =
     `${icons[status]} <b>Scheduled Job: ${jobName}</b>\n` +
-    `Status: ${status.toUpperCase()}` +
-    (details ? `\nDetails: ${details}` : "");
+    `Status: ${statusText[status]}` +
+    (details ? `\n${details}` : "");
 
   await sendBotLog(message);
 }
@@ -264,7 +302,7 @@ export async function logQuotaEnforcement(
 ) {
   const message =
     `⏰ <b>Quota Enforcement Completed</b>\n` +
-    `Users removed: ${deletedCount}` +
+    `Inactive users removed: ${deletedCount}` +
     (details ? `\n${details}` : "");
 
   await sendBotLog(message);

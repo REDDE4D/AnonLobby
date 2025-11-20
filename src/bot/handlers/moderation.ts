@@ -48,17 +48,45 @@ export const moderationHandler = new Composer<BotContext>();
  */
 async function sendLobbyNotification(
   telegram: any,
-  message: string
+  message: string,
+  ctx?: BotContext,
+  statusMessage?: { chat_id: number; message_id: number }
 ): Promise<void> {
   try {
     const allUsers = await getAllUsers();
     const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
+
+    let sentCount = 0;
+    let lastUpdatePercent = 0;
 
     for (const recipient of activeUsers) {
       try {
         await sendMessageRateLimited(telegram, recipient.telegram_id, message, {
           parse_mode: "HTML",
         });
+        sentCount++;
+
+        // Update progress every 10% if context and status message provided
+        if (ctx && statusMessage) {
+          const currentPercent = Math.floor(
+            (sentCount / activeUsers.length) * 100
+          );
+          if (currentPercent >= lastUpdatePercent + 10) {
+            lastUpdatePercent = currentPercent;
+            try {
+              await telegram.editMessageText(
+                statusMessage.chat_id,
+                statusMessage.message_id,
+                undefined,
+                `📢 <b>Sending Notification to All Users...</b>\n\n` +
+                  `Progress: ${sentCount}/${activeUsers.length} (${currentPercent}%)`,
+                { parse_mode: "HTML" }
+              );
+            } catch (error) {
+              // Ignore edit errors (message might be too old)
+            }
+          }
+        }
       } catch (error) {
         logger.error("Failed to send lobby notification", {
           error,
@@ -1438,36 +1466,105 @@ moderationHandler.command("announce", async (ctx) => {
     await ctx.reply(
       "❓ <b>Announce</b>\n\n" +
         "Usage: `/announce <message>`\n\n" +
-        "Sends an announcement to all lobby members."
+        "Sends an announcement to all active lobby members.\n" +
+        "The message will be formatted beautifully and pinned in each user's chat.",
+      { parse_mode: "HTML" }
     );
     return;
   }
 
   const announcement = parts.join(" ");
+  // Only get users with aliases (active lobby members)
   const users = await getAllUsers();
+  const activeUsers = users.filter((u) => u.alias && !u.is_banned);
 
   let sentCount = 0;
   let failCount = 0;
+  let pinnedCount = 0;
+
+  // Send initial status message
+  const statusMsg = await ctx.reply(
+    "📢 <b>Sending Announcement...</b>\n\n" +
+      "This may take a moment. Please wait...",
+    { parse_mode: "HTML" }
+  );
 
   try {
-    for (const u of users) {
+    // Create visually attractive announcement message
+    const formattedAnnouncement =
+      `╔════════════════════════╗\n` +
+      `   🔔 <b>ANNOUNCEMENT</b> 🔔\n` +
+      `╚════════════════════════╝\n\n` +
+      `<b>📣 From: ${config.lobbyName}</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `${announcement}\n\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `<i>📌 This message has been pinned for your attention</i>`;
+
+    let lastUpdatePercent = 0;
+
+    for (const u of activeUsers) {
       try {
-        await sendMessageRateLimited(
+        const sentMessage = await sendMessageRateLimited(
           ctx.telegram,
           u.telegram_id,
-          `📢 <b>Announcement from ${config.lobbyName}</b>\n\n${announcement}`,
+          formattedAnnouncement,
           { parse_mode: "HTML" }
         );
         sentCount++;
+
+        // Update progress every 10%
+        const currentPercent = Math.floor(
+          (sentCount / activeUsers.length) * 100
+        );
+        if (currentPercent >= lastUpdatePercent + 10) {
+          lastUpdatePercent = currentPercent;
+          try {
+            await ctx.telegram.editMessageText(
+              ctx.chat!.id,
+              statusMsg.message_id,
+              undefined,
+              `📢 <b>Sending Announcement...</b>\n\n` +
+                `Progress: ${sentCount}/${activeUsers.length} (${currentPercent}%)\n` +
+                `Pinned: ${pinnedCount}\n` +
+                `Failed: ${failCount}`,
+              { parse_mode: "HTML" }
+            );
+          } catch (error) {
+            // Ignore edit errors (message might be too old)
+          }
+        }
+
+        // Try to pin the message in the user's chat
+        try {
+          await ctx.telegram.pinChatMessage(
+            u.telegram_id,
+            sentMessage.message_id,
+            { disable_notification: true }
+          );
+          pinnedCount++;
+        } catch (pinError) {
+          // Pinning may fail if user hasn't started chat with bot or disabled notifications
+          logger.debug(`Could not pin message for user ${u.id}`, { pinError });
+        }
       } catch (error) {
         failCount++;
+        logger.debug(`Failed to send announcement to user ${u.id}`, { error });
       }
     }
 
-    await ctx.reply(
-      `✅ Announcement sent!\n\n` +
-        `Delivered: ${sentCount}\n` +
-        `Failed: ${failCount}`
+    // Update status message with final results
+    await ctx.telegram.editMessageText(
+      ctx.chat!.id,
+      statusMsg.message_id,
+      undefined,
+      `✅ <b>Announcement Delivered!</b>\n\n` +
+        `📊 <b>Statistics:</b>\n` +
+        `  • Total active users: ${activeUsers.length}\n` +
+        `  • Successfully sent: ${sentCount}\n` +
+        `  • Pinned in chats: ${pinnedCount}\n` +
+        `  • Failed: ${failCount}`,
+      { parse_mode: "HTML" }
     );
 
     await auditAdminAction(
@@ -1478,11 +1575,13 @@ moderationHandler.command("announce", async (ctx) => {
 
     logger.info(`Announcement sent by ${user.telegram_id}`, {
       sentCount,
+      pinnedCount,
       failCount,
+      activeUsers: activeUsers.length,
     });
   } catch (error) {
     logger.error("Error sending announcement", { error });
-    await ctx.reply("❌ An error occurred.");
+    await ctx.reply("❌ An error occurred while sending the announcement.");
   }
 });
 
@@ -1987,6 +2086,419 @@ moderationHandler.command("delete", async (ctx) => {
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
     await ctx.reply("❌ An error occurred while deleting the message.");
+  }
+});
+
+/**
+ * /msglink command - Generate a deep link to a message for a specific user (admin only)
+ */
+moderationHandler.command("msglink", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  // Check if user is replying to a message
+  const replyMsg = (ctx.message as any).reply_to_message;
+  if (!replyMsg) {
+    await ctx.reply(
+      "❓ <b>Generate Message Link</b>\n\n" +
+        "Reply to a message and use:\n\n" +
+        "<code>/msglink &lt;user alias&gt;</code>\n\n" +
+        "This will generate a deep link to that specific message for the specified user.\n\n" +
+        "Example:\n" +
+        "1. Reply to a message\n" +
+        "2. Type: <code>/msglink JohnDoe</code>\n" +
+        "3. Share the link with JohnDoe",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // Get target user alias from command
+  const parts = ctx.message.text.split(" ");
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❌ Please specify the user alias.\n\n" +
+        "Usage: <code>/msglink &lt;user alias&gt;</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const targetAlias = parts.slice(1).join(" ");
+
+  // Get target user
+  const targetUser = await getUserByAlias(targetAlias);
+  if (!targetUser) {
+    const suggestions = await findSimilarAliases(targetAlias);
+    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  // Get the database message ID from the mapping
+  const { messageMapping } = await import("../middleware/relay/messageMapper");
+  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
+  let dbMessageId = messageMapping.get(mappingKey);
+
+  // If not in cache, query the database
+  if (!dbMessageId) {
+    const { queryOne } = await import("../../db");
+    const result = await queryOne<{ message_id: number }>(
+      `SELECT message_id FROM relayed_messages
+       WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
+      [user.id, replyMsg.message_id]
+    );
+
+    if (result) {
+      dbMessageId = result.message_id;
+    }
+  }
+
+  if (!dbMessageId) {
+    await ctx.reply("❌ Cannot find this message (too old or not from lobby).");
+    return;
+  }
+
+  try {
+    // Get the relayed message ID for the target user
+    const { getRelayedMessageId } = await import(
+      "../middleware/relay/messageMapper"
+    );
+    const relayedMessageId = await getRelayedMessageId(
+      dbMessageId,
+      targetUser.id
+    );
+
+    if (!relayedMessageId) {
+      await ctx.reply(
+        `❌ This message was not relayed to ${escapeHtml(
+          targetAlias
+        )} (they may have been blocked or the message was deleted).`
+      );
+      return;
+    }
+
+    // Get message info
+    const { getMessageById } = await import("../services/mediaService");
+    const message = await getMessageById(dbMessageId);
+
+    if (!message) {
+      await ctx.reply("❌ Message not found in database.");
+      return;
+    }
+
+    const sender = await getUserById(message.sender_user_id);
+    const senderAlias = sender?.alias || "Unknown";
+
+    // Create a deep link with encoded parameters
+    // Format: base64(messageId:userId)
+    const linkData = `${dbMessageId}:${targetUser.id}`;
+    const encodedData = Buffer.from(linkData).toString("base64url");
+    const botUsername = (await ctx.telegram.getMe()).username;
+    const deepLink = `https://t.me/${botUsername}?start=msg_${encodedData}`;
+
+    await ctx.reply(
+      `🔗 <b>Message Link Generated</b>\n\n` +
+        `👤 For user: ${escapeHtml(targetAlias)}\n` +
+        `📤 From: ${escapeHtml(senderAlias)}\n` +
+        `📊 Type: ${message.type}\n` +
+        `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n\n` +
+        `<b>Deep Link:</b>\n` +
+        `<code>${deepLink}</code>\n\n` +
+        `<b>How to use:</b>\n` +
+        `Send this link to ${escapeHtml(
+          targetAlias
+        )}. When they click it, the bot will forward/quote the message to them.\n\n` +
+        `<i>💡 Tip: The link only works for the specific user and will show the message in context.</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    await auditAdminAction(
+      user.alias!,
+      `Message Link Generated`,
+      `For ${targetAlias}, Message ID: ${dbMessageId}, Link: ${deepLink}`
+    );
+
+    logger.info(
+      `Admin ${user.alias} generated message link for ${targetAlias}`,
+      {
+        dbMessageId,
+        relayedMessageId,
+        targetUserId: targetUser.id,
+        deepLink,
+      }
+    );
+  } catch (error) {
+    logger.error("Error generating message link", { error, userId: user.id });
+    await logCriticalError(
+      `Failed to generate message link for ${targetAlias}`,
+      {
+        admin: user.alias,
+        targetAlias,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    ).catch(() => {});
+    await ctx.reply("❌ An error occurred while generating the message link.");
+  }
+});
+
+/**
+ * /checkblocked command - Test for blocked/deleted users (admin only)
+ */
+moderationHandler.command("checkblocked", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  // Send initial status message
+  const statusMsg = await ctx.reply(
+    "🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n" +
+      "This may take a moment. Please wait...",
+    { parse_mode: "HTML" }
+  );
+
+  try {
+    const allUsers = await getAllUsers();
+    const blockedOrDeleted: Array<{
+      name: string;
+      username: string | null;
+      telegramId: number;
+      alias: string | null;
+      status: "blocked" | "deleted" | "deactivated" | "unreachable";
+    }> = [];
+
+    let checked = 0;
+    let lastUpdatePercent = 0;
+
+    // Test each user
+    for (const testUser of allUsers) {
+      checked++;
+
+      // Update progress every 10%
+      const currentPercent = Math.floor((checked / allUsers.length) * 100);
+      if (currentPercent >= lastUpdatePercent + 10) {
+        lastUpdatePercent = currentPercent;
+        try {
+          await ctx.telegram.editMessageText(
+            ctx.chat!.id,
+            statusMsg.message_id,
+            undefined,
+            `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
+              `Progress: ${checked}/${allUsers.length} (${currentPercent}%)\n` +
+              `Found: ${blockedOrDeleted.length} inaccessible`,
+            { parse_mode: "HTML" }
+          );
+        } catch (error) {
+          // Ignore edit errors (message might be too old)
+        }
+      }
+
+      try {
+        // Try to send a test message (chat action) - this catches more issues than getChat()
+        // Use sendChatAction as it's lightweight and reveals delivery issues
+        await ctx.telegram.sendChatAction(testUser.telegram_id, "typing");
+
+        // Small delay after successful test to avoid rate limits
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } catch (error: any) {
+        // Determine the type of error
+        let status: "blocked" | "deleted" | "deactivated" | "unreachable" =
+          "blocked";
+
+        const errorMsg = error?.message?.toLowerCase() || "";
+        const errorDescription =
+          error?.response?.description?.toLowerCase() || "";
+
+        if (
+          errorMsg.includes("user is deactivated") ||
+          errorDescription.includes("user is deactivated")
+        ) {
+          status = "deactivated";
+        } else if (
+          errorMsg.includes("user not found") ||
+          errorMsg.includes("chat not found") ||
+          errorDescription.includes("user not found") ||
+          errorDescription.includes("chat not found")
+        ) {
+          status = "deleted";
+        } else if (
+          errorMsg.includes("bot was blocked") ||
+          errorMsg.includes("user is deactivated") ||
+          errorDescription.includes("bot was blocked")
+        ) {
+          status = "blocked";
+        } else {
+          // Other delivery failures (network, privacy settings, etc.)
+          status = "unreachable";
+        }
+
+        // Construct name from available data
+        const nameParts = [];
+        if (testUser.first_name) nameParts.push(testUser.first_name);
+        if (testUser.last_name) nameParts.push(testUser.last_name);
+        const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
+
+        blockedOrDeleted.push({
+          name,
+          username: testUser.username || null,
+          telegramId: testUser.telegram_id,
+          alias: testUser.alias,
+          status,
+        });
+
+        logger.info(`Found ${status} user`, {
+          telegramId: testUser.telegram_id,
+          name,
+          alias: testUser.alias,
+          error: errorMsg || errorDescription,
+        });
+      }
+
+      // Small delay to avoid rate limits
+      if (checked % 20 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+
+    // Generate report
+    let report = `🔍 <b>Blocked/Deleted Users Report</b>\n`;
+    report += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    report += `Checked: ${allUsers.length} users\n`;
+    report += `Found: ${blockedOrDeleted.length} inaccessible\n\n`;
+
+    if (blockedOrDeleted.length === 0) {
+      report += `✅ All users are accessible!`;
+    } else {
+      // Group by status
+      const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
+      const deleted = blockedOrDeleted.filter((u) => u.status === "deleted");
+      const deactivated = blockedOrDeleted.filter(
+        (u) => u.status === "deactivated"
+      );
+      const unreachable = blockedOrDeleted.filter(
+        (u) => u.status === "unreachable"
+      );
+
+      if (blocked.length > 0) {
+        report += `🚫 <b>Blocked Bot (${blocked.length})</b>\n`;
+        blocked.forEach((u) => {
+          const usernameStr = u.username ? `@${u.username}` : "No username";
+          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
+          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
+          report += `  ID: <code>${u.telegramId}</code>\n`;
+        });
+        report += `\n`;
+      }
+
+      if (deleted.length > 0) {
+        report += `❌ <b>Deleted Account (${deleted.length})</b>\n`;
+        deleted.forEach((u) => {
+          const usernameStr = u.username ? `@${u.username}` : "No username";
+          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
+          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
+          report += `  ID: <code>${u.telegramId}</code>\n`;
+        });
+        report += `\n`;
+      }
+
+      if (deactivated.length > 0) {
+        report += `⚠️ <b>Deactivated Account (${deactivated.length})</b>\n`;
+        deactivated.forEach((u) => {
+          const usernameStr = u.username ? `@${u.username}` : "No username";
+          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
+          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
+          report += `  ID: <code>${u.telegramId}</code>\n`;
+        });
+        report += `\n`;
+      }
+
+      if (unreachable.length > 0) {
+        report += `📵 <b>Unreachable (${unreachable.length})</b>\n`;
+        report += `<i>Privacy settings, network issues, or other delivery problems</i>\n`;
+        unreachable.forEach((u) => {
+          const usernameStr = u.username ? `@${u.username}` : "No username";
+          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
+          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
+          report += `  ID: <code>${u.telegramId}</code>\n`;
+        });
+      }
+    }
+
+    // Delete status message and send final report
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+    } catch (error) {
+      // Ignore delete errors
+    }
+
+    // Split report if it's too long (Telegram has a 4096 character limit)
+    if (report.length > 4000) {
+      const parts = [];
+      let currentPart = "";
+      const lines = report.split("\n");
+
+      for (const line of lines) {
+        if (currentPart.length + line.length + 1 > 4000) {
+          parts.push(currentPart);
+          currentPart = line + "\n";
+        } else {
+          currentPart += line + "\n";
+        }
+      }
+      if (currentPart) parts.push(currentPart);
+
+      // Send each part
+      for (let i = 0; i < parts.length; i++) {
+        await ctx.reply(
+          i === 0
+            ? parts[i]
+            : `<b>Blocked/Deleted Users (continued ${i + 1}/${
+                parts.length
+              })</b>\n\n${parts[i]}`,
+          { parse_mode: "HTML" }
+        );
+      }
+    } else {
+      await ctx.reply(report, { parse_mode: "HTML" });
+    }
+
+    // Log the action
+    await auditAdminAction(
+      user.alias!,
+      "Checked Blocked/Deleted Users",
+      `Found ${blockedOrDeleted.length} inaccessible out of ${allUsers.length} users`
+    );
+
+    logger.info(`Admin ${user.alias} checked for blocked/deleted users`, {
+      totalUsers: allUsers.length,
+      blockedOrDeletedCount: blockedOrDeleted.length,
+    });
+  } catch (error) {
+    logger.error("Error checking blocked/deleted users", { error });
+    await logCriticalError("Failed to check blocked/deleted users", {
+      admin: user.alias,
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
+
+    await ctx.reply(
+      "❌ An error occurred while checking users. Check the logs for details.",
+      { parse_mode: "HTML" }
+    );
   }
 });
 

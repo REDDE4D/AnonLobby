@@ -234,6 +234,24 @@ function setupQuotaEnforcement() {
     }
   });
 
+  // Clean up old topic messages from database (run every 6 hours)
+  cron.schedule("0 */6 * * *", async () => {
+    logger.info("Running topic message cleanup");
+
+    try {
+      const { cleanupOldTopicMessages } = await import("../db");
+      const deletedCount = await cleanupOldTopicMessages();
+
+      if (deletedCount > 0) {
+        logger.info(
+          `Cleaned up ${deletedCount} old topic message records from database`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in topic message cleanup job", { error });
+    }
+  });
+
   logger.info("Quota enforcement scheduled");
 }
 
@@ -311,7 +329,7 @@ async function main() {
       logger.info("SIGINT received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
-        await logBotShutdown("SIGINT signal received");
+        await logBotShutdown("Manual restart or Ctrl+C");
         bot.stop("SIGINT");
         await closePool();
         process.exit(0);
@@ -325,7 +343,7 @@ async function main() {
       logger.info("SIGTERM received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
-        await logBotShutdown("SIGTERM signal received");
+        await logBotShutdown("System shutdown or deployment");
         bot.stop("SIGTERM");
         await closePool();
         process.exit(0);

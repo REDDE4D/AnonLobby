@@ -1728,14 +1728,16 @@ callbacksHandler.action("admin_help", async (ctx) => {
     `<b>🏛️ Lobby Management</b>\n` +
     `  /members - View all members (search available)\n` +
     `  /flags - View all open flags\n` +
-    `  /announce &lt;message&gt; - Send announcement${
+    `  /announce &lt;message&gt; - Send pinned announcement to active users${
       user.role === "admin"
         ? "\n  /promote &lt;alias&gt; &lt;role&gt; - Change user role\n" +
           "  /whitelist &lt;alias&gt; - Add to whitelist\n" +
           "  /unwhitelist &lt;alias&gt; - Remove from whitelist\n" +
           "  /editrules - Manage lobby rules\n" +
           "  /editwelcome - Manage welcome message\n" +
-          "  /delete - Delete a message (reply to msg)\n\n" +
+          "  /delete - Delete a message (reply to msg)\n" +
+          "  /msglink &lt;alias&gt; - Generate clickable link to message\n" +
+          "  /checkblocked - Check for blocked/deleted users\n\n" +
           "<b>🧹 Topic Management (Admin Only)</b>\n" +
           "  /clearbotlog - Clear bot log topic\n" +
           "  /clearapprovals - Clear approvals topic\n" +
@@ -3078,18 +3080,14 @@ callbacksHandler.action("confirm_clear_flag", async (ctx) => {
 
 /**
  * Helper function to clear all messages in a topic
- * Uses individual deleteMessage calls for each message
- * Note: Can only delete messages less than 48 hours old
- *
- * IMPORTANT: Due to Telegram API limitations, this function cannot reliably
- * determine which topic a message belongs to. As a workaround, it uses
- * forwardMessage to verify topic membership before deletion.
+ * Uses database to track which messages belong to the topic
+ * Can only delete messages less than 48 hours old
  */
 async function clearTopicMessages(
   ctx: BotContext,
   topicId: number
 ): Promise<number> {
-  const chatId = config.adminGroupChatId;
+  const chatId = parseInt(config.adminGroupChatId, 10);
   let totalDeleted = 0;
 
   try {
@@ -3100,89 +3098,89 @@ async function clearTopicMessages(
       throw new Error("Admin group is not a forum/supergroup with topics");
     }
 
-    // Send a marker message to get the latest message ID in this topic
-    const markerMsg = await ctx.telegram.sendMessage(
-      chatId,
-      "🧹 Scanning topic for messages...",
-      { message_thread_id: topicId }
+    // Import database functions
+    const { getTopicMessages, deleteTopicMessages } = await import(
+      "../../db/index"
     );
-    const latestId = markerMsg.message_id;
 
-    // Collect message IDs that belong to this topic by forwarding
-    const messageIdsToDelete: number[] = [];
-    const scanRange = 500; // Scan up to 500 messages back
-    let scannedCount = 0;
+    // Get all message IDs from the database that are < 48 hours old
+    const messageIds = await getTopicMessages(chatId, topicId);
 
-    // Scan backwards from the marker to find messages in this topic
-    for (
-      let messageId = latestId - 1;
-      messageId > 0 && scannedCount < scanRange;
-      messageId--
-    ) {
-      try {
-        // Try to forward the message to the SAME topic
-        // If it succeeds, the message belongs to this topic
-        const forwarded = await ctx.telegram.forwardMessage(
-          chatId,
-          chatId,
-          messageId,
-          { message_thread_id: topicId }
-        );
-
-        // If forward succeeded, this message is in the topic
-        messageIdsToDelete.push(messageId);
-
-        // Delete the forwarded copy immediately
-        await ctx.telegram.deleteMessage(chatId, forwarded.message_id);
-
-        // Small delay to avoid rate limiting
-        if (messageIdsToDelete.length % 10 === 0) {
-          await delay(50);
-        }
-      } catch (error: any) {
-        // Message doesn't exist, can't be forwarded, or is in a different topic
-        // Continue scanning
-      }
-
-      scannedCount++;
-
-      // Progress update every 100 scans
-      if (scannedCount % 100 === 0) {
-        try {
-          await ctx.telegram.editMessageText(
-            chatId,
-            markerMsg.message_id,
-            undefined,
-            `🧹 Scanned ${scannedCount} messages, found ${messageIdsToDelete.length} in this topic...`
-          );
-        } catch {
-          // Ignore edit errors
-        }
-      }
+    if (messageIds.length === 0) {
+      logger.info("No messages found in topic or all messages are too old", {
+        topicId,
+      });
+      return 0;
     }
 
-    // Now delete all the messages we found
-    for (const messageId of messageIdsToDelete) {
+    logger.info(
+      `Found ${messageIds.length} messages in topic to attempt deletion`,
+      { topicId }
+    );
+
+    // Send a status message
+    const statusMsg = await ctx.telegram.sendMessage(
+      chatId,
+      `🧹 Deleting ${messageIds.length} messages from topic...\n\nNote: Only messages less than 48 hours old can be deleted.`,
+      { message_thread_id: topicId }
+    );
+
+    const successfullyDeleted: number[] = [];
+    const failedToDelete: number[] = [];
+
+    // Attempt to delete each message
+    for (const messageId of messageIds) {
       try {
         await ctx.telegram.deleteMessage(chatId, messageId);
+        successfullyDeleted.push(messageId);
         totalDeleted++;
 
-        // Small delay every 10 deletions
+        // Small delay every 10 deletions to avoid rate limiting
         if (totalDeleted % 10 === 0) {
           await delay(100);
         }
-      } catch (error) {
-        // Message might have been deleted already or we lost permission
-        logger.debug(`Failed to delete message ${messageId}`, { error });
+
+        // Progress update every 50 successful deletions
+        if (totalDeleted % 50 === 0) {
+          try {
+            await ctx.telegram.editMessageText(
+              chatId,
+              statusMsg.message_id,
+              undefined,
+              `🧹 Deleted ${totalDeleted}/${messageIds.length} messages...`
+            );
+          } catch {
+            // Ignore edit errors
+          }
+        }
+      } catch (error: any) {
+        // Message deletion failed - could be too old, already deleted, or no permission
+        failedToDelete.push(messageId);
+      }
+
+      // Small delay every 20 attempts to avoid rate limiting
+      if ((successfullyDeleted.length + failedToDelete.length) % 20 === 0) {
+        await delay(50);
       }
     }
 
-    // Delete the marker message
-    await ctx.telegram.deleteMessage(chatId, markerMsg.message_id);
+    // Delete the status message
+    await ctx.telegram.deleteMessage(chatId, statusMsg.message_id);
+
+    // Remove successfully deleted messages from the database
+    if (successfullyDeleted.length > 0) {
+      await deleteTopicMessages(chatId, topicId, successfullyDeleted);
+    }
 
     logger.info(
-      `Cleared topic ${topicId}: deleted ${totalDeleted} out of ${messageIdsToDelete.length} found messages`
+      `Cleared topic ${topicId}: deleted ${totalDeleted} messages, failed ${failedToDelete.length}`,
+      {
+        totalAttempted: messageIds.length,
+        successful: totalDeleted,
+        failed: failedToDelete.length,
+      }
     );
+
     return totalDeleted;
   } catch (error) {
     logger.error("Error clearing topic messages", { error, topicId });

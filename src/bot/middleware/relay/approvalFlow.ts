@@ -108,6 +108,17 @@ export async function sendApprovalRequest(
         sendOptions
       );
 
+      // Track the approval message for cleanup
+      if (config.approvalTopicId) {
+        const { saveTopicMessage } = await import("../../../db/index");
+        await saveTopicMessage(
+          result.message_id,
+          Number(config.adminGroupChatId),
+          config.approvalTopicId,
+          "approval"
+        );
+      }
+
       logger.info(
         `✅ SUCCESS: Approval notification sent to admin group! Message ID: ${result.message_id}`
       );

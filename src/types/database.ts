@@ -145,3 +145,14 @@ export interface LobbyRule {
   rule_text: string;
   created_at: Date;
 }
+
+export type TopicType = "bot_log" | "approval" | "audit" | "flag";
+
+export interface TopicMessage {
+  id: number;
+  message_id: number;
+  chat_id: number;
+  topic_id: number;
+  topic_type: TopicType;
+  created_at: Date;
+}
