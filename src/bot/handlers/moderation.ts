@@ -2693,3 +2693,54 @@ moderationHandler.command("clearflag", async (ctx) => {
     }
   );
 });
+
+/**
+ * /queuestats - Show sender queue and rate limit queue statistics (admin only)
+ */
+moderationHandler.command("queuestats", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Admin only
+  if (user.role !== "admin") {
+    await ctx.reply("⛔ This command is only available to administrators.");
+    return;
+  }
+
+  try {
+    // Import queue stats functions
+    const { getAllSenderQueueStats } = await import(
+      "../middleware/relay/senderThrottle"
+    );
+    const { getQueueStats } = await import("../services/rateLimitService");
+
+    // Get sender queue stats
+    const senderStats = getAllSenderQueueStats();
+
+    // Get rate limit queue stats
+    const rateLimitStats = getQueueStats();
+
+    const statsMessage =
+      "📊 <b>Queue Statistics</b>\n\n" +
+      "<b>Sender Throttle Queue:</b>\n" +
+      `• Active senders: ${senderStats.totalSenders}\n` +
+      `• Messages queued: ${senderStats.totalQueued}\n` +
+      `• Currently processing: ${senderStats.processing}\n\n` +
+      "<b>Rate Limit Queue:</b>\n" +
+      `• Total messages queued: ${rateLimitStats.queueLength}\n` +
+      `• Active user queues: ${rateLimitStats.activeUsers}\n` +
+      `• Currently processing: ${rateLimitStats.processingUsers}\n` +
+      `• Tracked chats: ${rateLimitStats.trackedChats}\n\n` +
+      "The sender throttle prevents relay storms by queuing rapid messages from individual users.\n" +
+      "The rate limit queue manages outbound Telegram API calls to respect rate limits.";
+
+    await ctx.reply(statsMessage, { parse_mode: "HTML" });
+
+    logger.info(`Admin ${user.alias} checked queue statistics`, {
+      senderStats,
+      rateLimitStats,
+    });
+  } catch (error) {
+    logger.error("Error getting queue statistics", { error });
+    await ctx.reply("❌ Failed to retrieve queue statistics.");
+  }
+});

@@ -130,6 +130,12 @@ import {
   relaySenderSingleMessage,
   relayMediaGroupToRecipient,
 } from "./mediaHandler";
+import {
+  queueSenderMessage,
+  shouldThrottleSender,
+  processSenderQueue,
+  getSenderQueueStats,
+} from "./senderThrottle";
 
 /**
  * Detect if a message contains links/URLs
@@ -373,13 +379,72 @@ async function relayMessageWithHandling(
     return;
   }
 
+  const userId = ctx.dbUser!.id;
+
   // Log incoming message details for debugging
   logger.info(
-    `[RELAY] Incoming message: user=${ctx.dbUser!.id}, type=${messageType}, ` +
+    `[RELAY] Incoming message: user=${userId}, type=${messageType}, ` +
       `hasMediaGroupId=${"media_group_id" in msg}, ` +
       `mediaGroupId=${(msg as any).media_group_id || "none"}, ` +
       `messageId=${msg.message_id}`
   );
+
+  // Check if sender should be throttled (has pending messages in queue)
+  // Skip throttling for media groups - they have their own buffering logic
+  const isMediaGroup = "media_group_id" in msg && msg.media_group_id;
+  if (!isMediaGroup && shouldThrottleSender(userId)) {
+    logger.info(
+      `[RELAY] Sender ${userId} is being throttled, queuing message`
+    );
+
+    // Queue this message for later processing
+    const queued = queueSenderMessage(ctx, msg, messageType);
+
+    if (!queued) {
+      // Queue is full - notify user
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        "⚠️ <b>Too Many Messages</b>\n\n" +
+          "You're sending messages too quickly. Please slow down and try again.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Provide immediate feedback - message is queued
+    const stats = getSenderQueueStats(userId);
+    if (stats && stats.queueLength > 0) {
+      try {
+        const feedbackMsg = await ctx.telegram.sendMessage(
+          ctx.chat!.id,
+          `📬 Message queued (${stats.queueLength} in queue)`
+        );
+
+        // Delete feedback after 3 seconds
+        setTimeout(async () => {
+          try {
+            await ctx.telegram.deleteMessage(ctx.chat!.id, feedbackMsg.message_id);
+          } catch (e) {
+            // Ignore deletion errors
+          }
+        }, 3000);
+      } catch (e) {
+        logger.warn("Failed to send queue feedback", { error: e });
+      }
+    }
+
+    // Start processing the queue (will process this and any other queued messages)
+    // This runs in the background - don't await
+    processSenderQueue(userId, handleSingleMessage).catch((error) => {
+      logger.error(
+        `[SENDER_THROTTLE] Error processing queue for user ${userId}`,
+        { error }
+      );
+    });
+
+    return;
+  }
 
   // Check for links in message text or caption
   const messageText =
@@ -478,6 +543,17 @@ async function relayMessageWithHandling(
 
   // Handle single message (text or single media)
   await handleSingleMessage(ctx, msg, messageType);
+
+  // After processing, start processing any queued messages from this sender
+  // This ensures subsequent rapid messages are processed sequentially
+  if (!isMediaGroup) {
+    processSenderQueue(userId, handleSingleMessage).catch((error) => {
+      logger.error(
+        `[SENDER_THROTTLE] Error processing queue for user ${userId} after message`,
+        { error }
+      );
+    });
+  }
 }
 
 /**
