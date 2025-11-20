@@ -118,29 +118,17 @@ export async function setUserAlias(
 
   const isChangingAlias = currentUser.alias !== null;
 
-  // Check if alias_changed_at column exists (migration 004)
-  // This ensures backwards compatibility
-  const columnCheck = await query(
-    `SELECT column_name
-     FROM information_schema.columns
-     WHERE table_name = 'users'
-     AND column_name = 'alias_changed_at'`
-  );
-
-  const hasAliasChangedAt = columnCheck.rows.length > 0;
-
-  // Only set alias_changed_at if:
-  // 1. The column exists (migration 004 ran)
-  // 2. User is changing their alias (not setting it for the first time)
-  const updateQuery =
-    hasAliasChangedAt && isChangingAlias
-      ? `UPDATE users
+  // Update alias and set alias_changed_at timestamp if changing alias
+  // Note: Assumes migration 004 has been run (alias_changed_at column exists)
+  // Run `npm run migrate` before starting the bot if needed
+  const updateQuery = isChangingAlias
+    ? `UPDATE users
        SET alias = $1,
            joined_at = COALESCE(joined_at, NOW()),
            alias_changed_at = NOW()
        WHERE id = $2
        RETURNING *`
-      : `UPDATE users
+    : `UPDATE users
        SET alias = $1,
            joined_at = COALESCE(joined_at, NOW())
        WHERE id = $2

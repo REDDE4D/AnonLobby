@@ -2,6 +2,8 @@
  * Shared types and interfaces for the relay module
  */
 
+import { config } from "../../../utils/config";
+
 /**
  * Album tracker for tracking media groups per user
  */
@@ -42,14 +44,14 @@ export const RELAY_CONFIG = {
 
 /**
  * Cache configuration
- * Increased for large-scale deployments (1000+ concurrent users)
+ * Configurable for different deployment sizes via environment variables
  */
 export const CACHE_CONFIG = {
-  /** Default max size for LRU caches - increased for scale */
-  DEFAULT_MAX_SIZE: 50000,
+  /** Default max size for LRU caches - configurable via CACHE_DEFAULT_MAX_SIZE */
+  DEFAULT_MAX_SIZE: config.cacheDefaultMaxSize,
 
-  /** Small cache max size */
-  SMALL_MAX_SIZE: 10000,
+  /** Small cache max size - configurable via CACHE_SMALL_MAX_SIZE */
+  SMALL_MAX_SIZE: config.cacheSmallMaxSize,
 
   /** Default TTL for caches (24 hours) */
   DEFAULT_TTL_MS: 24 * 60 * 60 * 1000,

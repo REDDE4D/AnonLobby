@@ -463,11 +463,11 @@ export async function queryMany<T extends QueryResultRow = any>(
 /**
  * Begin a transaction with timeout protection
  * @param callback Transaction callback function
- * @param timeoutMs Timeout in milliseconds (default: 30000ms = 30 seconds)
+ * @param timeoutMs Timeout in milliseconds (default from config, typically 30000ms = 30 seconds)
  */
 export async function transaction<T>(
   callback: (client: any) => Promise<T>,
-  timeoutMs: number = 30000
+  timeoutMs: number = config.dbTransactionTimeoutMs
 ): Promise<T> {
   const client = await pool.connect();
   try {

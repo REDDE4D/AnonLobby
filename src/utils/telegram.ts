@@ -6,6 +6,18 @@ import { UserRole } from "../types/database";
  */
 
 /**
+ * Add role suffix to alias (helper function to avoid duplication)
+ */
+function addRoleSuffix(alias: string, role?: UserRole): string {
+  if (role === "admin") {
+    return `${alias} - ADMIN`;
+  } else if (role === "mod") {
+    return `${alias} - MOD`;
+  }
+  return alias;
+}
+
+/**
  * Format a message header with rank emoji and alias
  */
 export function formatAlias(
@@ -13,12 +25,7 @@ export function formatAlias(
   alias: string,
   role?: UserRole
 ): string {
-  let displayAlias = alias;
-  if (role === "admin") {
-    displayAlias += " - ADMIN";
-  } else if (role === "mod") {
-    displayAlias += " - MOD";
-  }
+  const displayAlias = addRoleSuffix(alias, role);
   return `${rankEmoji} ${displayAlias}`;
 }
 
@@ -32,12 +39,7 @@ export function formatTextMessage(
   _replyToAlias?: string,
   role?: UserRole
 ): string {
-  let displayAlias = alias;
-  if (role === "admin") {
-    displayAlias += " - ADMIN";
-  } else if (role === "mod") {
-    displayAlias += " - MOD";
-  }
+  const displayAlias = addRoleSuffix(alias, role);
   const escapedAlias = escapeHtml(displayAlias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
@@ -55,12 +57,7 @@ export function formatMediaCaption(
   _replyToAlias?: string,
   role?: UserRole
 ): string {
-  let displayAlias = alias;
-  if (role === "admin") {
-    displayAlias += " - ADMIN";
-  } else if (role === "mod") {
-    displayAlias += " - MOD";
-  }
+  const displayAlias = addRoleSuffix(alias, role);
   const escapedAlias = escapeHtml(displayAlias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 

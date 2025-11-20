@@ -44,6 +44,9 @@ import {
 } from "./services/quotaService";
 import { deleteUser } from "./services/userService";
 
+// Timing constants for cron jobs
+const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to prevent rate limiting
+
 /**
  * Create and configure the bot
  */
@@ -51,7 +54,7 @@ function createBot() {
   const bot = new Telegraf<BotContext>(config.botToken, {
     handlerTimeout: 240000, // 4 minutes timeout (increased from 3 minutes to handle very large relays)
     telegram: {
-      apiRoot: "https://botapi.redde4d.cloud", // Self-hosted Bot API server with higher rate limits
+      apiRoot: config.telegramApiRoot,
     },
   });
 
@@ -142,7 +145,7 @@ function setupQuotaEnforcement() {
           await deleteUser(user.id);
           logger.info(`Deleted user ${user.alias} for failing weekly quota`);
           // Add delay to prevent rate limiting
-          await delay(100);
+          await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
           await logCriticalError(
@@ -160,7 +163,7 @@ function setupQuotaEnforcement() {
           await deleteUser(user.id);
           logger.info(`Deleted user ${user.alias} for failing initial quota`);
           // Add delay to prevent rate limiting
-          await delay(100);
+          await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
           await logCriticalError(

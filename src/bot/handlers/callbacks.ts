@@ -39,6 +39,11 @@ import {
 import { sendMessageRateLimited } from "../services/rateLimitService";
 import { LRUCache } from "../../utils/lruCache";
 
+// Timing constants for rate limiting
+const MEDIA_GROUP_BATCH_DELAY_MS = 500; // Delay between media group batches
+const INDIVIDUAL_MEDIA_DELAY_MS = 300; // Delay between individual media items
+const DELETION_BATCH_DELAY_MS = 100; // Delay every 10 message deletions
+
 export const callbacksHandler = new Composer<BotContext>();
 
 /**
@@ -1304,7 +1309,7 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           logger.debug(`Sent media group of ${mediaGroup.length} items`);
 
           // Add delay between batches to prevent rate limiting
-          await delay(500);
+          await delay(MEDIA_GROUP_BATCH_DELAY_MS);
         }
       } catch (error) {
         logger.error(`Failed to send media group batch`, {
@@ -1378,7 +1383,7 @@ callbacksHandler.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           logger.debug(`Sent ${message.type} file for message ${message.id}`);
 
           // Add delay between individual media items to prevent rate limiting
-          await delay(300);
+          await delay(INDIVIDUAL_MEDIA_DELAY_MS);
         }
       } catch (error) {
         logger.error(`Failed to send media file for message ${message.id}`, {
@@ -3225,7 +3230,7 @@ async function clearTopicMessages(
 
         // Small delay every 10 deletions to avoid rate limiting
         if (totalDeleted % 10 === 0) {
-          await delay(100);
+          await delay(DELETION_BATCH_DELAY_MS);
         }
 
         // Progress update every 50 successful deletions

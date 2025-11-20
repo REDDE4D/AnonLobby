@@ -26,6 +26,13 @@ interface Config {
   auditLogTopicId?: number;
   botLogTopicId?: number;
   flagTopicId?: number;
+  // Telegram API configuration
+  telegramApiRoot: string;
+  // Cache configuration
+  cacheDefaultMaxSize: number;
+  cacheSmallMaxSize: number;
+  // Database transaction timeout
+  dbTransactionTimeoutMs: number;
 }
 
 /**
@@ -184,6 +191,26 @@ function parseConfig(): Config {
       "BOT_LOG_TOPIC_ID"
     ),
     flagTopicId: parseOptionalInt(process.env.FLAG_TOPIC_ID, "FLAG_TOPIC_ID"),
+    // Telegram API root - defaults to official API, can override with self-hosted
+    telegramApiRoot:
+      process.env.TELEGRAM_API_ROOT || "https://api.telegram.org",
+    // Cache configuration - configurable for different deployment sizes
+    cacheDefaultMaxSize: parseIntWithValidation(
+      process.env.CACHE_DEFAULT_MAX_SIZE,
+      "50000",
+      "CACHE_DEFAULT_MAX_SIZE"
+    ),
+    cacheSmallMaxSize: parseIntWithValidation(
+      process.env.CACHE_SMALL_MAX_SIZE,
+      "10000",
+      "CACHE_SMALL_MAX_SIZE"
+    ),
+    // Database transaction timeout - configurable for different operations
+    dbTransactionTimeoutMs: parseIntWithValidation(
+      process.env.DB_TRANSACTION_TIMEOUT_MS,
+      "30000",
+      "DB_TRANSACTION_TIMEOUT_MS"
+    ),
   };
 }
 
