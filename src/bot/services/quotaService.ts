@@ -1,5 +1,5 @@
 import { query, queryOne } from "../../db";
-import { User } from "./userService";
+import { User } from "./user";
 import { config } from "../../utils/config";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
 

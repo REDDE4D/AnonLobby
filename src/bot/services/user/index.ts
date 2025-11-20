@@ -1,0 +1,41 @@
+// Re-export types for backward compatibility
+export type { User, UserRole } from "../../../types/database";
+
+// Re-export all functions from submodules
+export {
+  getUserByTelegramId,
+  getUserById,
+  getUserByAlias,
+  createUser,
+  updateLastActive,
+  updateTelegramInfo,
+  updateLastMediaAt,
+  deleteUser,
+  getActiveUsers,
+  getAllUsers,
+} from "./userCrud";
+
+export {
+  setUserAlias,
+  isAliasTaken,
+  validateAlias,
+  canChangeAlias,
+  findSimilarAliases,
+} from "./aliasManagement";
+
+export { setUserRole, setWhitelist } from "./roleManagement";
+
+export {
+  banUser,
+  tempBanUser,
+  unbanUser,
+  checkAndUnbanExpiredBans,
+} from "./banManagement";
+
+export { getRecipientsForRelay } from "./recipientFilter";
+
+export {
+  getActiveMembersForList,
+  getInactiveMembersForList,
+  getBannedMembers,
+} from "./memberListing";

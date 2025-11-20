@@ -20,7 +20,7 @@ import {
   getUserById,
   getUserByTelegramId,
   deleteUser,
-} from "../../services/userService";
+} from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import {
   checkUserRateLimit,

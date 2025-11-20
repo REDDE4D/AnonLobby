@@ -1,0 +1,258 @@
+import { queryOne, queryMany } from "../../../db";
+import { User } from "../../../types/database";
+import { getUserById } from "./userCrud";
+
+/**
+ * Set or update a user's alias
+ *
+ * When changing an existing alias, updates the alias_changed_at timestamp to track the 7-day cooldown period.
+ * For first-time alias setting, only updates the alias and joined_at timestamp.
+ *
+ * @param userId - The database ID of the user
+ * @param alias - The new alias to set (must pass validateAlias checks)
+ * @returns Promise resolving to the updated User object
+ * @throws {Error} If user is not found
+ */
+export async function setUserAlias(
+  userId: number,
+  alias: string
+): Promise<User> {
+  // First, get the current user to check if they already have an alias
+  const currentUser = await getUserById(userId);
+  if (!currentUser) {
+    throw new Error("User not found");
+  }
+
+  const isChangingAlias = currentUser.alias !== null;
+
+  // Update alias and set alias_changed_at timestamp if changing alias
+  // Note: Assumes migration 004 has been run (alias_changed_at column exists)
+  // Run `npm run migrate` before starting the bot if needed
+  const updateQuery = isChangingAlias
+    ? `UPDATE users
+       SET alias = $1,
+           joined_at = COALESCE(joined_at, NOW()),
+           alias_changed_at = NOW()
+       WHERE id = $2
+       RETURNING *`
+    : `UPDATE users
+       SET alias = $1,
+           joined_at = COALESCE(joined_at, NOW())
+       WHERE id = $2
+       RETURNING *`;
+
+  const user = await queryOne<User>(updateQuery, [alias, userId]);
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
+ * Check if alias is taken
+ */
+export async function isAliasTaken(
+  alias: string,
+  excludeUserId?: number
+): Promise<boolean> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM users
+     WHERE alias = $1 AND ($2::INTEGER IS NULL OR id != $2)`,
+    [alias, excludeUserId || null]
+  );
+
+  return parseInt(result?.count || "0") > 0;
+}
+
+/**
+ * Validate alias format and security requirements
+ *
+ * Checks for:
+ * - Length: 3-24 characters
+ * - No HTML special characters (XSS prevention)
+ * - No colons (used as callback data separator)
+ * - No newlines/tabs (security and UX)
+ * - No leading/trailing whitespace
+ *
+ * @param alias - The alias string to validate
+ * @returns Object with valid boolean and optional error message
+ */
+export function validateAlias(alias: string): {
+  valid: boolean;
+  error?: string;
+} {
+  if (!alias || alias.length < 3) {
+    return { valid: false, error: "Alias must be at least 3 characters long" };
+  }
+
+  if (alias.length > 24) {
+    return { valid: false, error: "Alias must be at most 24 characters long" };
+  }
+
+  // Check for HTML/script characters (security)
+  if (/<|>|&|"|'/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias cannot contain HTML special characters",
+    };
+  }
+
+  // Disallow colons (used as separators in callback data)
+  if (/:/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias cannot contain colons",
+    };
+  }
+
+  // Disallow newlines and tabs for security/UX
+  if (/[\n\r\t]/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias cannot contain line breaks or tabs",
+    };
+  }
+
+  // Disallow leading/trailing whitespace
+  if (alias !== alias.trim()) {
+    return {
+      valid: false,
+      error: "Alias cannot start or end with spaces",
+    };
+  }
+
+  // Note: Emoji and spaces are now allowed!
+
+  // Basic profanity filter (extend as needed)
+  const bannedWords = ["admin", "mod", "moderator", "system", "bot"];
+  const lowerAlias = alias.toLowerCase();
+  for (const word of bannedWords) {
+    if (lowerAlias.includes(word)) {
+      return { valid: false, error: "This alias is not allowed" };
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Check if user can change alias (7-day cooldown)
+ */
+export function canChangeAlias(user: User): {
+  canChange: boolean;
+  reason?: string;
+  daysRemaining?: number;
+} {
+  if (!user.alias_changed_at) {
+    // First time setting alias or old user without tracking
+    return { canChange: true };
+  }
+
+  const now = new Date();
+  const lastChanged = new Date(user.alias_changed_at);
+  const daysSinceChange =
+    (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60 * 24);
+  const cooldownDays = 7;
+
+  if (daysSinceChange < cooldownDays) {
+    const daysRemaining = Math.ceil(cooldownDays - daysSinceChange);
+    return {
+      canChange: false,
+      reason: `You can change your alias again in ${daysRemaining} day${
+        daysRemaining !== 1 ? "s" : ""
+      }`,
+      daysRemaining,
+    };
+  }
+
+  return { canChange: true };
+}
+
+/**
+ * Calculate Levenshtein distance between two strings
+ * Used for fuzzy matching of aliases
+ *
+ * Performance optimizations to prevent DoS:
+ * - Max string length of 100 characters
+ * - Early termination if length difference is too large
+ */
+function levenshteinDistance(a: string, b: string): number {
+  // Prevent DoS by limiting string length
+  const MAX_LENGTH = 100;
+  if (a.length > MAX_LENGTH || b.length > MAX_LENGTH) {
+    return Infinity; // Return max distance for very long strings
+  }
+
+  const aLower = a.toLowerCase();
+  const bLower = b.toLowerCase();
+
+  // Early termination: if length difference is too large, distance will be large
+  const lengthDiff = Math.abs(aLower.length - bLower.length);
+  if (lengthDiff > 10) {
+    return lengthDiff; // Return length difference as approximate distance
+  }
+
+  const matrix: number[][] = [];
+
+  for (let i = 0; i <= bLower.length; i++) {
+    matrix[i] = [i];
+  }
+
+  for (let j = 0; j <= aLower.length; j++) {
+    matrix[0][j] = j;
+  }
+
+  for (let i = 1; i <= bLower.length; i++) {
+    for (let j = 1; j <= aLower.length; j++) {
+      if (bLower.charAt(i - 1) === aLower.charAt(j - 1)) {
+        matrix[i][j] = matrix[i - 1][j - 1];
+      } else {
+        matrix[i][j] = Math.min(
+          matrix[i - 1][j - 1] + 1, // substitution
+          matrix[i][j - 1] + 1, // insertion
+          matrix[i - 1][j] + 1 // deletion
+        );
+      }
+    }
+  }
+
+  return matrix[bLower.length][aLower.length];
+}
+
+/**
+ * Find similar aliases based on string similarity
+ * Returns up to maxResults aliases sorted by similarity
+ */
+export async function findSimilarAliases(
+  searchAlias: string,
+  maxResults: number = 5
+): Promise<string[]> {
+  // Get all users with aliases
+  const users = await queryMany<User>(
+    `SELECT alias FROM users WHERE alias IS NOT NULL`
+  );
+
+  if (users.length === 0) {
+    return [];
+  }
+
+  // Calculate distance for each alias
+  const aliasesWithDistance = users
+    .map((user) => ({
+      alias: user.alias!,
+      distance: levenshteinDistance(searchAlias, user.alias!),
+    }))
+    .filter((item) => {
+      // Only include if distance is reasonable (not too far off)
+      // Max distance of 3 for short aliases, or 30% of the search term length
+      const maxDistance = Math.max(3, Math.ceil(searchAlias.length * 0.3));
+      return item.distance > 0 && item.distance <= maxDistance;
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, maxResults)
+    .map((item) => item.alias);
+
+  return aliasesWithDistance;
+}

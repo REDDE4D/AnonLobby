@@ -1,5 +1,5 @@
 import { query, queryOne, queryMany } from "../../db";
-import { tempBanUser } from "./userService";
+import { tempBanUser } from "./user";
 
 export interface Warning {
   id: number;

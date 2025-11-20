@@ -5,8 +5,8 @@ import {
   User,
   updateTelegramInfo,
   checkAndUnbanExpiredBans,
-} from "../services/userService";
-import { updateLastActive } from "../services/userService";
+  updateLastActive,
+} from "../services/user";
 import { logger } from "../../utils/logger";
 import { safeSendMessage } from "../../utils/telegram";
 

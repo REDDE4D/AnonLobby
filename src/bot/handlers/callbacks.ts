@@ -15,7 +15,7 @@ import {
   getInactiveMembersForList,
   getBannedMembers,
   findSimilarAliases,
-} from "../services/userService";
+} from "../services/user";
 import {
   issueWarning,
   issueKick,
@@ -176,7 +176,7 @@ callbacksHandler.action("confirm_leave", async (ctx) => {
 
   try {
     // Import deleteUser function
-    const { deleteUser } = await import("../services/userService");
+    const { deleteUser } = await import("../services/user");
 
     // Delete the user and all their data
     const deleted = await deleteUser(user.id);
@@ -1495,7 +1495,7 @@ callbacksHandler.action(/^view_flag:(\d+)$/, async (ctx) => {
   try {
     const { getFlagById } = await import("../services/flagService");
     const { getMessageById } = await import("../services/mediaService");
-    const { getUserById } = await import("../services/userService");
+    const { getUserById } = await import("../services/user");
 
     const flag = await getFlagById(flagId);
     if (!flag) {
@@ -2110,7 +2110,7 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
         // Relay user's initial media to the lobby
         const { getMessagesByIds } = await import("../services/mediaService");
         const { getRecipientsForRelay } = await import(
-          "../services/userService"
+          "../services/user"
         );
         const { getRankEmoji } = await import("../services/rankService");
         const { formatMediaCaption } = await import("../../utils/telegram");
@@ -2391,7 +2391,7 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
     }
 
     // Delete user from database
-    const { deleteUser } = await import("../services/userService");
+    const { deleteUser } = await import("../services/user");
     try {
       await deleteUser(user.id);
       logger.info(`Deleted rejected user ${user.alias} (ID: ${user.id})`);

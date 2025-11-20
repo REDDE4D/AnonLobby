@@ -13,7 +13,7 @@ import {
   getBannedMembers,
   UserRole,
   findSimilarAliases,
-} from "../services/userService";
+} from "../services/user";
 import {
   issueWarning,
   issueKick,
@@ -1821,7 +1821,7 @@ moderationHandler.command("flags", async (ctx) => {
   try {
     const { getOpenFlags } = await import("../services/flagService");
     const { getMessageById } = await import("../services/mediaService");
-    const { getUserById } = await import("../services/userService");
+    const { getUserById } = await import("../services/user");
 
     const flags = await getOpenFlags();
 
@@ -1955,7 +1955,7 @@ moderationHandler.command("delete", async (ctx) => {
     const { deleteMessage, getMessageById } = await import(
       "../services/mediaService"
     );
-    const { getUserById } = await import("../services/userService");
+    const { getUserById } = await import("../services/user");
     const { queryMany } = await import("../../db");
 
     // Get the message details

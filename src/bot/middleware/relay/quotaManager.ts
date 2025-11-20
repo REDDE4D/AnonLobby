@@ -21,7 +21,7 @@ import { hasBeenRejected } from "../../services/approvalService";
 import {
   updateLastMediaAt,
   updateLastActive,
-} from "../../services/userService";
+} from "../../services/user";
 import { logger } from "../../../utils/logger";
 import { config } from "../../../utils/config";
 

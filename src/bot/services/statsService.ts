@@ -1,5 +1,5 @@
 import { queryOne } from "../../db";
-import { getUserById } from "./userService";
+import { getUserById } from "./user";
 import {
   getUserMessageCount,
   getUserMediaCountByType,

@@ -7,7 +7,7 @@ import {
   getUserByAlias,
   getUserById,
   canChangeAlias,
-} from "../services/userService";
+} from "../services/user";
 import { getUserStats, formatStats } from "../services/statsService";
 import { getRankEmoji } from "../services/rankService";
 import { config } from "../../utils/config";
@@ -81,7 +81,7 @@ commandsHandler.command("start", async (ctx) => {
       }
 
       // Get sender info for the reference message
-      const { getUserById } = await import("../services/userService");
+      const { getUserById } = await import("../services/user");
       const sender = await getUserById(message.sender_user_id);
       const senderAlias = sender?.alias || "Unknown";
       const rankEmoji = getRankEmoji(sender?.reputation || 0);
@@ -532,7 +532,7 @@ async function sendFlagNotification(
 ) {
   try {
     const { getMessageById } = await import("../services/mediaService");
-    const { getUserById } = await import("../services/userService");
+    const { getUserById } = await import("../services/user");
 
     const message = await getMessageById(messageId);
     if (!message) {

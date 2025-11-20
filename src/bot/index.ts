@@ -47,7 +47,7 @@ import {
   resetWeeklyQuota,
   needsWeeklyReset,
 } from "./services/quotaService";
-import { deleteUser } from "./services/userService";
+import { deleteUser } from "./services/user";
 
 // Timing constants for cron jobs
 const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to prevent rate limiting
