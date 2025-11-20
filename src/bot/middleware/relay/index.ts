@@ -796,7 +796,9 @@ async function processMediaGroupInternal(
               user.alias!,
               1, // album number (simplified)
               repliedToAlias,
-              recipientReplyToMessageId
+              recipientReplyToMessageId,
+              undefined, // use default retries
+              user.role
             );
 
             // Check if user is deactivated
@@ -951,7 +953,9 @@ async function processMediaGroupInternal(
       user.alias!,
       1,
       repliedToAlias,
-      senderReplyToMessageId
+      senderReplyToMessageId,
+      undefined, // use default retries
+      user.role
     );
 
     const senderMessages = senderResult.message;
@@ -1218,7 +1222,9 @@ async function handleSingleMessage(
             rankEmoji,
             user.alias!,
             repliedToAlias,
-            recipientReplyToMessageId
+            recipientReplyToMessageId,
+            undefined, // use default retries
+            user.role
           );
 
           // Check if user is deactivated
@@ -1375,7 +1381,8 @@ async function handleSingleMessage(
       rankEmoji,
       user.alias!,
       repliedToAlias,
-      senderReplyToMessageId
+      senderReplyToMessageId,
+      user.role
     );
     if (senderMsg && senderMsg.message_id) {
       await storeMessageMapping(

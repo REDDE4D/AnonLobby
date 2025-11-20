@@ -565,17 +565,17 @@ async function sendFlagNotification(
       [
         Markup.button.callback(
           "⚠️ Warn (Auto)",
-          `warn_from_flag:${sender.alias}:${flag.id}`
+          `warn_from_flag:${sender.id}:${flag.id}`
         ),
         Markup.button.callback(
           "⚠️ Warn (Custom)",
-          `warn_custom_flag:${sender.alias}:${flag.id}`
+          `warn_custom_flag:${sender.id}:${flag.id}`
         ),
       ],
       [
         Markup.button.callback(
           "🚫 Ban User",
-          `ban_from_flag:${sender.alias}:${flag.id}`
+          `ban_from_flag:${sender.id}:${flag.id}`
         ),
       ],
     ]);

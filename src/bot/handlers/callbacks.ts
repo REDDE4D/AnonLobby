@@ -215,15 +215,22 @@ callbacksHandler.action("cancel_leave", async (ctx) => {
 /**
  * Handle warn callback
  */
-callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^warn:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason (simplified - just use default)
   const reason = "Warning issued via moderation panel";
@@ -285,15 +292,22 @@ callbacksHandler.action(/^warn:(.+)$/, async (ctx) => {
 /**
  * Handle kick callback
  */
-callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^kick:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   const reason = "Kicked via moderation panel";
 
@@ -340,15 +354,22 @@ callbacksHandler.action(/^kick:(.+)$/, async (ctx) => {
 /**
  * Handle ban callback
  */
-callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^ban:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   const reason = "Banned via moderation panel";
 
@@ -393,8 +414,21 @@ callbacksHandler.action(/^ban:(.+)$/, async (ctx) => {
 /**
  * Handle mute callback - prompts for duration and reason
  */
-callbacksHandler.action(/^mute:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^mute:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
+  if (!targetUser) {
+    await safeAnswerCallback(ctx, "User not found");
+    return;
+  }
+
+  const alias = targetUser.alias || "Unknown";
 
   await ctx.answerCbQuery();
 
@@ -414,15 +448,22 @@ callbacksHandler.action(/^mute:(.+)$/, async (ctx) => {
 /**
  * Handle unmute callback
  */
-callbacksHandler.action(/^unmute:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^unmute:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   try {
     const { getUserActiveMute, unmuteUser } = await import(
@@ -486,15 +527,22 @@ callbacksHandler.action(/^unmute:(.+)$/, async (ctx) => {
 /**
  * Handle block/unblock callback
  */
-callbacksHandler.action(/^block:(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
+callbacksHandler.action(/^block:(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId)) {
+    await safeAnswerCallback(ctx, "Invalid user ID");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   if (targetUser.id === user.id) {
     await safeAnswerCallback(ctx, "❌ Cannot block yourself");
@@ -619,7 +667,7 @@ callbacksHandler.action(/^userinfo:(.+)$/, async (ctx) => {
   try {
     await ctx.editMessageText(userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(alias).reply_markup,
+      reply_markup: createUserInfoKeyboard(targetUser.id).reply_markup,
     });
     await safeAnswerCallback(ctx);
   } catch (error) {
@@ -651,7 +699,7 @@ callbacksHandler.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
   try {
     await ctx.editMessageText(userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(alias, false, true, page, currentTab)
+      reply_markup: createUserInfoKeyboard(targetUser.id, false, true, page, currentTab)
         .reply_markup,
     });
     await safeAnswerCallback(ctx);
@@ -1538,9 +1586,9 @@ callbacksHandler.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
 /**
  * Handle warn from flag callback
  */
-callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
-  const alias = ctx.match[1];
-  const flagId = parseInt(ctx.match[2]);
+callbacksHandler.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -1548,12 +1596,18 @@ callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
     return;
   }
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId) || isNaN(flagId)) {
+    await safeAnswerCallback(ctx, "Invalid callback data");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
+  const alias = targetUser.alias || "Unknown";
   const reason = "Content flagged as inappropriate";
 
   try {
@@ -1593,9 +1647,9 @@ callbacksHandler.action(/^warn_from_flag:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle custom warning from flag callback (asks for reason)
  */
-callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
-  const alias = ctx.match[1];
-  const flagId = parseInt(ctx.match[2]);
+callbacksHandler.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -1603,16 +1657,23 @@ callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
     return;
   }
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId) || isNaN(flagId)) {
+    await safeAnswerCallback(ctx, "Invalid callback data");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
 
+  const alias = targetUser.alias || "Unknown";
+
   // Store session for this moderator
-  const userId = ctx.from?.id;
-  if (userId) {
-    flagWarningSessionsMap.set(userId, { alias, flagId });
+  const moderatorId = ctx.from?.id;
+  if (moderatorId) {
+    flagWarningSessionsMap.set(moderatorId, { alias, flagId });
   }
 
   await safeAnswerCallback(ctx, "✏️ Send warning reason as your next message");
@@ -1636,9 +1697,9 @@ callbacksHandler.action(/^warn_custom_flag:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle ban from flag callback
  */
-callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
-  const alias = ctx.match[1];
-  const flagId = parseInt(ctx.match[2]);
+callbacksHandler.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -1646,11 +1707,18 @@ callbacksHandler.action(/^ban_from_flag:(.+):(\d+)$/, async (ctx) => {
     return;
   }
 
-  const targetUser = await getUserByAlias(alias);
+  if (isNaN(userId) || isNaN(flagId)) {
+    await safeAnswerCallback(ctx, "Invalid callback data");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
   if (!targetUser) {
     await safeAnswerCallback(ctx, "User not found");
     return;
   }
+
+  const alias = targetUser.alias || "Unknown";
 
   const reason = "Banned for flagged content";
 
@@ -1979,7 +2047,9 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
                       ? formatMediaCaption(
                           rankEmoji,
                           alias,
-                          batch[j].caption || undefined
+                          batch[j].caption || undefined,
+                          undefined,
+                          user.role
                         )
                       : undefined;
 
@@ -2037,7 +2107,9 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
                 const caption = formatMediaCaption(
                   rankEmoji,
                   alias,
-                  message.caption || undefined
+                  message.caption || undefined,
+                  undefined,
+                  user.role
                 );
 
                 switch (message.type) {

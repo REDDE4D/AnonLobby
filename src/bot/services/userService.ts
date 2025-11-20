@@ -56,6 +56,7 @@ export async function createUser(
   const role = isInitialAdmin ? "admin" : "user";
 
   // Use ON CONFLICT to handle race conditions
+  // Role logic: Only upgrade from 'user' to 'admin' for initial admin, never downgrade
   const user = await queryOne<User>(
     `INSERT INTO users (
       telegram_id,
@@ -74,7 +75,12 @@ export async function createUser(
         first_name = EXCLUDED.first_name,
         last_name = EXCLUDED.last_name,
         username = EXCLUDED.username,
-        language_code = EXCLUDED.language_code
+        language_code = EXCLUDED.language_code,
+        role = CASE
+          WHEN users.role IN ('admin', 'mod') THEN users.role
+          WHEN EXCLUDED.role = 'admin' THEN 'admin'
+          ELSE users.role
+        END
     RETURNING *`,
     [
       telegramId,

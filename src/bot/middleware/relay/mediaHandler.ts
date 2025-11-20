@@ -69,7 +69,8 @@ export async function relaySingleMessageToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  retries: number = RELAY_CONFIG.MAX_RETRIES
+  retries: number = RELAY_CONFIG.MAX_RETRIES,
+  role?: import("../../../types/database").UserRole
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: any;
@@ -83,7 +84,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.text,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendMessageRateLimited(
           ctx.telegram,
@@ -103,7 +105,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendPhotoRateLimited(
           ctx.telegram,
@@ -124,7 +127,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendVideoRateLimited(
           ctx.telegram,
@@ -145,7 +149,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendDocumentRateLimited(
           ctx.telegram,
@@ -166,7 +171,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendAudioRateLimited(
           ctx.telegram,
@@ -187,7 +193,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendVoiceRateLimited(
           ctx.telegram,
@@ -208,7 +215,8 @@ export async function relaySingleMessageToRecipient(
           rankEmoji,
           alias,
           msg.caption,
-          replyToAlias
+          replyToAlias,
+          role
         );
         result = await sendAnimationRateLimited(
           ctx.telegram,
@@ -318,7 +326,8 @@ export async function relaySingleMediaGroupMessage(
   alias: string,
   albumNumber: number,
   replyToAlias?: string,
-  retries: number = RELAY_CONFIG.MAX_RETRIES
+  retries: number = RELAY_CONFIG.MAX_RETRIES,
+  role?: import("../../../types/database").UserRole
 ): Promise<any> {
   const maxRetries = retries;
   let lastError: any;
@@ -330,7 +339,8 @@ export async function relaySingleMediaGroupMessage(
         rankEmoji,
         alias,
         msg.caption,
-        replyToAlias
+        replyToAlias,
+        role
       );
 
       let result: any;
@@ -474,7 +484,8 @@ export async function relaySenderSingleMessage(
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
-  replyToMessageId?: number
+  replyToMessageId?: number,
+  role?: import("../../../types/database").UserRole
 ): Promise<any> {
   return relaySingleMessageToRecipient(
     ctx,
@@ -484,7 +495,9 @@ export async function relaySenderSingleMessage(
     rankEmoji,
     alias,
     replyToAlias,
-    replyToMessageId
+    replyToMessageId,
+    RELAY_CONFIG.MAX_RETRIES,
+    role
   );
 }
 
@@ -566,7 +579,8 @@ export async function relayMediaGroupToRecipient(
   albumNumber: number,
   replyToAlias?: string,
   replyToMessageId?: number,
-  retries: number = RELAY_CONFIG.MAX_RETRIES
+  retries: number = RELAY_CONFIG.MAX_RETRIES,
+  role?: import("../../../types/database").UserRole
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: any;
@@ -584,7 +598,8 @@ export async function relayMediaGroupToRecipient(
               rankEmoji,
               alias,
               msgCaption,
-              replyToAlias
+              replyToAlias,
+              role
             );
           } else if ("caption" in msg && msg.caption) {
             // For other items, only include their original caption if present

@@ -1,4 +1,5 @@
 import { Markup } from "telegraf";
+import { UserRole } from "../types/database";
 
 /**
  * Telegram utility functions for message formatting and keyboards
@@ -7,8 +8,18 @@ import { Markup } from "telegraf";
 /**
  * Format a message header with rank emoji and alias
  */
-export function formatAlias(rankEmoji: string, alias: string): string {
-  return `${rankEmoji} ${alias}`;
+export function formatAlias(
+  rankEmoji: string,
+  alias: string,
+  role?: UserRole
+): string {
+  let displayAlias = alias;
+  if (role === "admin") {
+    displayAlias += " - ADMIN";
+  } else if (role === "mod") {
+    displayAlias += " - MOD";
+  }
+  return `${rankEmoji} ${displayAlias}`;
 }
 
 /**
@@ -18,9 +29,16 @@ export function formatTextMessage(
   rankEmoji: string,
   alias: string,
   text: string,
-  _replyToAlias?: string
+  _replyToAlias?: string,
+  role?: UserRole
 ): string {
-  const escapedAlias = escapeHtml(alias);
+  let displayAlias = alias;
+  if (role === "admin") {
+    displayAlias += " - ADMIN";
+  } else if (role === "mod") {
+    displayAlias += " - MOD";
+  }
+  const escapedAlias = escapeHtml(displayAlias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
   // Note: _replyToAlias parameter kept for backwards compatibility but not used
@@ -34,9 +52,16 @@ export function formatMediaCaption(
   rankEmoji: string,
   alias: string,
   originalCaption?: string,
-  _replyToAlias?: string
+  _replyToAlias?: string,
+  role?: UserRole
 ): string {
-  const escapedAlias = escapeHtml(alias);
+  let displayAlias = alias;
+  if (role === "admin") {
+    displayAlias += " - ADMIN";
+  } else if (role === "mod") {
+    displayAlias += " - MOD";
+  }
+  const escapedAlias = escapeHtml(displayAlias);
   const header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
   // Note: _replyToAlias parameter kept for backwards compatibility but not used
@@ -51,9 +76,14 @@ export function formatMediaCaption(
 }
 /**
  * Create inline keyboard for user info with moderation actions
+ * @param userId - User ID (not alias) to use in callback data for security
+ * @param isBlocked - Whether the user is blocked
+ * @param showBackButton - Whether to show back button
+ * @param backPage - Page number to return to
+ * @param currentTab - Current tab name
  */
 export function createUserInfoKeyboard(
-  alias: string,
+  userId: number,
   isBlocked: boolean = false,
   showBackButton: boolean = false,
   backPage?: number,
@@ -61,18 +91,18 @@ export function createUserInfoKeyboard(
 ) {
   const buttons = [
     [
-      Markup.button.callback("⚠️ Warn", `warn:${alias}`),
-      Markup.button.callback("👢 Kick", `kick:${alias}`),
+      Markup.button.callback("⚠️ Warn", `warn:${userId}`),
+      Markup.button.callback("👢 Kick", `kick:${userId}`),
     ],
     [
-      Markup.button.callback("🔇 Mute", `mute:${alias}`),
-      Markup.button.callback("🔊 Unmute", `unmute:${alias}`),
+      Markup.button.callback("🔇 Mute", `mute:${userId}`),
+      Markup.button.callback("🔊 Unmute", `unmute:${userId}`),
     ],
     [
-      Markup.button.callback("🚫 Ban", `ban:${alias}`),
+      Markup.button.callback("🚫 Ban", `ban:${userId}`),
       Markup.button.callback(
         isBlocked ? "✅ Unblock" : "🚷 Block",
-        `block:${alias}`
+        `block:${userId}`
       ),
     ],
   ];
@@ -138,13 +168,15 @@ export function createMemberListKeyboard(
 
 /**
  * Create inline keyboard for blocking/unblocking
+ * @param userId - User ID (not alias) to use in callback data for security
+ * @param isBlocked - Whether the user is blocked
  */
-export function createBlockKeyboard(alias: string, isBlocked: boolean) {
+export function createBlockKeyboard(userId: number, isBlocked: boolean) {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback(
         isBlocked ? "✅ Unblock" : "🚷 Block",
-        `block:${alias}`
+        `block:${userId}`
       ),
     ],
   ]);
