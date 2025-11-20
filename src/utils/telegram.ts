@@ -36,15 +36,19 @@ export function formatTextMessage(
   rankEmoji: string,
   alias: string,
   text: string,
-  _replyToAlias?: string,
+  replyToAlias?: string,
   role?: UserRole
 ): string {
   const displayAlias = addRoleSuffix(alias, role);
   const escapedAlias = escapeHtml(displayAlias);
-  const header = `${rankEmoji} <b>${escapedAlias}</b>`;
+  let header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
-  // Note: _replyToAlias parameter kept for backwards compatibility but not used
-  // Native Telegram replies are now used via reply_parameters instead
+  // Add reply indicator if this is a reply
+  if (replyToAlias) {
+    const escapedReplyAlias = escapeHtml(replyToAlias);
+    header += `\n<i>↩️ In reply to ${escapedReplyAlias}</i>`;
+  }
+
   return `${header}\n\n${text}`;
 }
 /**
@@ -54,15 +58,19 @@ export function formatMediaCaption(
   rankEmoji: string,
   alias: string,
   originalCaption?: string,
-  _replyToAlias?: string,
+  replyToAlias?: string,
   role?: UserRole
 ): string {
   const displayAlias = addRoleSuffix(alias, role);
   const escapedAlias = escapeHtml(displayAlias);
-  const header = `${rankEmoji} <b>${escapedAlias}</b>`;
+  let header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
-  // Note: _replyToAlias parameter kept for backwards compatibility but not used
-  // Native Telegram replies are now used via reply_parameters instead
+  // Add reply indicator if this is a reply
+  if (replyToAlias) {
+    const escapedReplyAlias = escapeHtml(replyToAlias);
+    header += `\n<i>↩️ In reply to ${escapedReplyAlias}</i>`;
+  }
+
   let caption = header;
 
   if (originalCaption) {

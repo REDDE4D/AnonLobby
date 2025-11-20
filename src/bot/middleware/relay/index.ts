@@ -26,6 +26,7 @@ import {
   checkUserRateLimit,
   sendMessageRateLimited,
 } from "../../services/rateLimitService";
+import { validateMessage } from "../../services/contentValidationService";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
 import { LRUCache } from "../../../utils/lruCache";
@@ -425,6 +426,26 @@ async function relayMessageWithHandling(
     return;
   }
 
+  // Validate message content (spam detection, length limits, file validation)
+  const validationResult = validateMessage(msg as TelegramMessage);
+  if (!validationResult.isValid) {
+    logger.warn("Message failed content validation", {
+      userId: ctx.dbUser!.id,
+      alias: ctx.dbUser!.alias,
+      reason: validationResult.reason,
+      severity: validationResult.severity,
+    });
+
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠️ <b>Message Rejected</b>\n\n${validationResult.reason}\n\n` +
+        "Please modify your message and try again.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
   // Check for media groups (albums)
   if ("media_group_id" in msg && msg.media_group_id) {
     logger.info(
@@ -475,9 +496,10 @@ async function handleMediaGroupItem(
   let repliedToAlias: string | undefined = undefined;
 
   if ("reply_to_message" in msg && msg.reply_to_message) {
-    const originalDbMessageId = getOriginalMessageId(
+    const originalDbMessageId = await getOriginalMessageId(
       user.telegram_id,
-      msg.reply_to_message.message_id
+      msg.reply_to_message.message_id,
+      user.id
     );
 
     if (originalDbMessageId) {
@@ -559,6 +581,38 @@ async function handleMediaGroupItem(
     }
   }
 
+  // Check media group size limit BEFORE adding to buffer
+  const maxSize = config.maxMediaGroupSize;
+  if (buffer.messages.length >= maxSize) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠️ <b>Media Group Too Large</b>\n\n` +
+        `This media group has reached the maximum size of ${maxSize} items. ` +
+        `Additional items will be rejected. Please send media in smaller batches.`,
+      { parse_mode: "HTML" }
+    );
+    logger.warn(
+      `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer.messages.length}/${maxSize}), rejecting item`
+    );
+    return;
+  }
+
+  // Check rate limit for EACH media item being buffered
+  const rateLimitCheck = checkUserRateLimit(user.id);
+  if (!rateLimitCheck.allowed) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+      { parse_mode: "HTML" }
+    );
+    logger.warn(
+      `[MEDIA_GROUP] Rate limit exceeded for user ${user.id} while buffering media group item`
+    );
+    return;
+  }
+
   // Add to buffer
   buffer.messages.push(msg);
   buffer.dbMessageIds.push(dbMessage.id);
@@ -592,25 +646,13 @@ async function handleMediaGroupItem(
 async function processMediaGroup(mediaGroupId: string) {
   const buffer = mediaGroupBuffers.get(mediaGroupId);
 
-  // Check rate limit once for the entire media group
-  if (buffer && buffer.messages.length > 0) {
-    const userId = buffer.userId;
-    const rateLimitCheck = checkUserRateLimit(userId);
-    if (!rateLimitCheck.allowed) {
-      await sendMessageRateLimited(
-        buffer.messages[0].ctx.telegram,
-        buffer.messages[0].ctx.chat!.id,
-        `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
-        { parse_mode: "HTML" }
-      );
-      mediaGroupBuffers.delete(mediaGroupId);
-      return;
-    }
-  }
   if (!buffer) {
     logger.warn(`[MEDIA_GROUP] Buffer not found for ${mediaGroupId}`);
     return;
   }
+
+  // Rate limiting is now checked per-item during buffering (see handleMediaGroupItem)
+  // No need to check again here
 
   // Check if already processing (race condition protection)
   if (buffer.isProcessing || processingMediaGroups.has(mediaGroupId)) {
@@ -803,9 +845,10 @@ async function processMediaGroupInternal(
     let repliedToAlias: string | undefined = undefined;
     const firstMsg = messages[0];
     if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
-      const originalDbMessageId = getOriginalMessageId(
+      const originalDbMessageId = await getOriginalMessageId(
         user.telegram_id,
-        firstMsg.reply_to_message.message_id
+        firstMsg.reply_to_message.message_id,
+        user.id
       );
       if (originalDbMessageId) {
         const originalMessage = await getMessageById(originalDbMessageId);
@@ -826,9 +869,10 @@ async function processMediaGroupInternal(
     if (repliedToAlias) {
       const firstMsg = messages[0];
       if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
-        originalReplyDbMessageId = getOriginalMessageId(
+        originalReplyDbMessageId = await getOriginalMessageId(
           user.telegram_id,
-          firstMsg.reply_to_message.message_id
+          firstMsg.reply_to_message.message_id,
+          user.id
         );
         if (originalReplyDbMessageId) {
           replyMessageIdMap = await getRelayedMessageIdsBatch(
@@ -1006,9 +1050,10 @@ async function processMediaGroupInternal(
     if (repliedToAlias) {
       const firstMsg = messages[0];
       if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
-        const originalDbMessageId = getOriginalMessageId(
+        const originalDbMessageId = await getOriginalMessageId(
           user.telegram_id,
-          firstMsg.reply_to_message.message_id
+          firstMsg.reply_to_message.message_id,
+          user.id
         );
         if (originalDbMessageId) {
           const relayedMsgId = await getRelayedMessageId(
@@ -1112,9 +1157,10 @@ async function handleSingleMessage(
     let repliedToAlias: string | undefined = undefined;
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
-      const originalDbMessageId = getOriginalMessageId(
+      const originalDbMessageId = await getOriginalMessageId(
         user.telegram_id,
-        msg.reply_to_message.message_id
+        msg.reply_to_message.message_id,
+        user.id
       );
 
       if (originalDbMessageId) {

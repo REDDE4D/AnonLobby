@@ -40,6 +40,11 @@ import {
 } from "../../utils/auditLog";
 import { config } from "../../utils/config";
 import { sendMessageRateLimited } from "../services/rateLimitService";
+import {
+  createProgressBar,
+  createCompletionStatus,
+  shouldUpdateProgress,
+} from "../../utils/progressBar";
 
 export const moderationHandler = new Composer<BotContext>();
 
@@ -57,7 +62,9 @@ async function sendLobbyNotification(
     const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
 
     let sentCount = 0;
-    let lastUpdatePercent = 0;
+    let failedCount = 0;
+    let lastUpdate = 0;
+    const startTime = Date.now();
 
     for (const recipient of activeUsers) {
       try {
@@ -65,33 +72,60 @@ async function sendLobbyNotification(
           parse_mode: "HTML",
         });
         sentCount++;
-
-        // Update progress every 10% if context and status message provided
-        if (ctx && statusMessage) {
-          const currentPercent = Math.floor(
-            (sentCount / activeUsers.length) * 100
-          );
-          if (currentPercent >= lastUpdatePercent + 10) {
-            lastUpdatePercent = currentPercent;
-            try {
-              await telegram.editMessageText(
-                statusMessage.chat_id,
-                statusMessage.message_id,
-                undefined,
-                `📢 <b>Sending Notification to All Users...</b>\n\n` +
-                  `Progress: ${sentCount}/${activeUsers.length} (${currentPercent}%)`,
-                { parse_mode: "HTML" }
-              );
-            } catch (error) {
-              // Ignore edit errors (message might be too old)
-            }
-          }
-        }
       } catch (error) {
         logger.error("Failed to send lobby notification", {
           error,
           recipientId: recipient.id,
         });
+        failedCount++;
+      }
+
+      const totalProcessed = sentCount + failedCount;
+
+      // Update progress with visual progress bar
+      if (ctx && statusMessage && shouldUpdateProgress(totalProcessed, activeUsers.length, lastUpdate)) {
+        lastUpdate = totalProcessed;
+        try {
+          const progressBar = createProgressBar(
+            totalProcessed,
+            activeUsers.length,
+            15,
+            true,
+            startTime
+          );
+
+          await telegram.editMessageText(
+            statusMessage.chat_id,
+            statusMessage.message_id,
+            undefined,
+            `📢 <b>Sending Notification to All Users...</b>\n\n${progressBar}`,
+            { parse_mode: "HTML" }
+          );
+        } catch (error) {
+          // Ignore edit errors (message might be too old)
+        }
+      }
+    }
+
+    // Send final completion status
+    if (ctx && statusMessage) {
+      try {
+        const completionStatus = createCompletionStatus(
+          sentCount,
+          failedCount,
+          activeUsers.length
+        );
+        const duration = Math.round((Date.now() - startTime) / 1000);
+
+        await telegram.editMessageText(
+          statusMessage.chat_id,
+          statusMessage.message_id,
+          undefined,
+          `📢 <b>Notification Sent</b>\n\n${completionStatus}\nCompleted in ${duration}s`,
+          { parse_mode: "HTML" }
+        );
+      } catch (error) {
+        // Ignore edit errors
       }
     }
   } catch (error) {
@@ -145,38 +179,21 @@ async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
   }
 
   // Get the database message ID from the mapping
-  const { messageMapping, getOriginalMessageId } = await import(
+  const { getOriginalMessageId } = await import(
     "../middleware/relay/messageMapper"
   );
-  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
-  let dbMessageId = messageMapping.get(mappingKey);
 
-  // If not in cache, use the function that queries the database
-  if (!dbMessageId) {
-    dbMessageId = getOriginalMessageId(user.telegram_id, replyMsg.message_id);
-
-    // If still not found, try querying database directly
-    if (!dbMessageId) {
-      const { queryOne } = await import("../../db");
-      const result = await queryOne<{ message_id: number }>(
-        `SELECT message_id FROM relayed_messages
-         WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
-        [user.id, replyMsg.message_id]
-      );
-
-      if (result) {
-        dbMessageId = result.message_id;
-        // Cache the result for future lookups
-        messageMapping.set(mappingKey, result.message_id);
-      }
-    }
-  }
+  // getOriginalMessageId now queries database as fallback
+  const dbMessageId = await getOriginalMessageId(
+    user.telegram_id,
+    replyMsg.message_id,
+    user.id
+  );
 
   if (!dbMessageId) {
     logger.debug("Could not find message mapping for reply", {
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
-      mappingKey,
     });
     return null;
   }
@@ -372,8 +389,8 @@ moderationHandler.command("warn", async (ctx) => {
       `⚠️ <b>Warning Issued</b>\n\n` +
         `Reason: ${reason}\n\n` +
         `Warnings: ${warningCount.length}/3\n\n` +
-        (result.autoKicked
-          ? `You have been automatically kicked for accumulating 3 warnings. You can rejoin by sending /start\n\n`
+        (result.autoBanned
+          ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
           : ``) +
         `Please review the rules with /rules`,
       { parse_mode: "HTML" }
@@ -387,15 +404,15 @@ moderationHandler.command("warn", async (ctx) => {
         `Action: Warning issued\n` +
         `Reason: ${escapeHtml(reason)}\n` +
         `Warnings: ${warningCount.length}/3` +
-        (result.autoKicked
-          ? `\n\n👢 User was automatically kicked for accumulating 3 warnings.`
+        (result.autoBanned
+          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
           : ``)
     );
 
     await ctx.reply(
       `✅ Warning issued to ${targetAlias}.` +
-        (result.autoKicked
-          ? ` User was automatically kicked for accumulating 3 warnings.`
+        (result.autoBanned
+          ? ` User was automatically banned for 24 hours for accumulating 3 warnings.`
           : ``)
     );
 
@@ -1916,26 +1933,16 @@ moderationHandler.command("delete", async (ctx) => {
   }
 
   // Get the database message ID from the mapping
-  // First try the cache for performance, then fallback to database
-  const { messageMapping } = await import("../middleware/relay/messageMapper");
-  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
-  let dbMessageId = messageMapping.get(mappingKey);
+  const { getOriginalMessageId } = await import(
+    "../middleware/relay/messageMapper"
+  );
 
-  // If not in cache, query the database
-  if (!dbMessageId) {
-    const { queryOne } = await import("../../db");
-    const result = await queryOne<{ message_id: number }>(
-      `SELECT message_id FROM relayed_messages
-       WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
-      [user.id, replyMsg.message_id]
-    );
-
-    if (result) {
-      dbMessageId = result.message_id;
-      // Update cache for future lookups
-      messageMapping.set(mappingKey, dbMessageId);
-    }
-  }
+  // getOriginalMessageId now queries database as fallback
+  const dbMessageId = await getOriginalMessageId(
+    user.telegram_id,
+    replyMsg.message_id,
+    user.id
+  );
 
   if (!dbMessageId) {
     await ctx.reply(
@@ -2148,23 +2155,16 @@ moderationHandler.command("msglink", async (ctx) => {
   }
 
   // Get the database message ID from the mapping
-  const { messageMapping } = await import("../middleware/relay/messageMapper");
-  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
-  let dbMessageId = messageMapping.get(mappingKey);
+  const { getOriginalMessageId } = await import(
+    "../middleware/relay/messageMapper"
+  );
 
-  // If not in cache, query the database
-  if (!dbMessageId) {
-    const { queryOne } = await import("../../db");
-    const result = await queryOne<{ message_id: number }>(
-      `SELECT message_id FROM relayed_messages
-       WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
-      [user.id, replyMsg.message_id]
-    );
-
-    if (result) {
-      dbMessageId = result.message_id;
-    }
-  }
+  // getOriginalMessageId now queries database as fallback
+  const dbMessageId = await getOriginalMessageId(
+    user.telegram_id,
+    replyMsg.message_id,
+    user.id
+  );
 
   if (!dbMessageId) {
     await ctx.reply("❌ Cannot find this message (too old or not from lobby).");
@@ -2283,23 +2283,31 @@ moderationHandler.command("checkblocked", async (ctx) => {
     }> = [];
 
     let checked = 0;
-    let lastUpdatePercent = 0;
+    let lastUpdate = 0;
+    const startTime = Date.now();
 
     // Test each user
     for (const testUser of allUsers) {
       checked++;
 
-      // Update progress every 10%
-      const currentPercent = Math.floor((checked / allUsers.length) * 100);
-      if (currentPercent >= lastUpdatePercent + 10) {
-        lastUpdatePercent = currentPercent;
+      // Update progress with visual progress bar
+      if (shouldUpdateProgress(checked, allUsers.length, lastUpdate)) {
+        lastUpdate = checked;
         try {
+          const progressBar = createProgressBar(
+            checked,
+            allUsers.length,
+            15,
+            true,
+            startTime
+          );
+
           await ctx.telegram.editMessageText(
             ctx.chat!.id,
             statusMsg.message_id,
             undefined,
             `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
-              `Progress: ${checked}/${allUsers.length} (${currentPercent}%)\n` +
+              `${progressBar}\n` +
               `Found: ${blockedOrDeleted.length} inaccessible`,
             { parse_mode: "HTML" }
           );

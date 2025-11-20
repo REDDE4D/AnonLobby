@@ -28,6 +28,7 @@ export interface User {
   role: UserRole;
   is_banned: boolean;
   ban_reason: string | null;
+  banned_until?: Date | null; // Optional: only exists after migration 019
   is_whitelisted: boolean;
   reputation: number;
   initial_media_count: number;

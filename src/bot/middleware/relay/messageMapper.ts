@@ -125,13 +125,54 @@ export async function storeMessageMapping(
 
 /**
  * Get original message ID from a relayed message
+ * First checks cache, then queries database as fallback
  */
-export function getOriginalMessageId(
+export async function getOriginalMessageId(
   recipientTelegramId: number,
-  relayedMessageId: number
-): number | undefined {
+  relayedMessageId: number,
+  recipientUserId?: number
+): Promise<number | undefined> {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
-  return messageMapping.get(key);
+
+  // Check cache first
+  let dbMessageId = messageMapping.get(key);
+
+  if (dbMessageId) {
+    return dbMessageId;
+  }
+
+  // Fallback to database query if not in cache
+  if (recipientUserId !== undefined) {
+    try {
+      const result = await query(
+        `SELECT message_id FROM relayed_messages
+         WHERE recipient_user_id = $1 AND telegram_message_id = $2
+         LIMIT 1`,
+        [recipientUserId, relayedMessageId]
+      );
+
+      if (result.rows.length > 0) {
+        const foundMessageId = result.rows[0].message_id;
+        // Cache the result for future lookups
+        messageMapping.set(key, foundMessageId);
+        logger.debug("Fetched message mapping from database", {
+          recipientTelegramId,
+          relayedMessageId,
+          dbMessageId: foundMessageId,
+        });
+        return foundMessageId;
+      }
+    } catch (error) {
+      logger.error("Failed to fetch message mapping from database", {
+        recipientTelegramId,
+        relayedMessageId,
+        recipientUserId,
+        error,
+      });
+    }
+  }
+
+  return undefined;
 }
 
 /**

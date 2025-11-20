@@ -602,8 +602,9 @@ export async function relayMediaGroupToRecipient(
               role
             );
           } else if ("caption" in msg && msg.caption) {
-            // For other items, only include their original caption if present
-            caption = msg.caption;
+            // For other items, include their original caption with HTML escaping
+            const { escapeHtml } = require("../../../utils/telegram");
+            caption = escapeHtml(msg.caption);
           }
 
           // Build media object based on type

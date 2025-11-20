@@ -4,7 +4,14 @@ import { config } from "../../utils/config";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
 
 /**
- * Increment user's initial media count
+ * Increment user's initial media count towards onboarding requirement
+ *
+ * Used during the initial onboarding window (default: 30 minutes) to track
+ * whether user has submitted enough media to trigger approval request.
+ *
+ * @param userId - Database ID of the user
+ * @param count - Number to increment by (default: 1)
+ * @returns Promise resolving to the new initial_media_count value
  */
 export async function incrementInitialMediaCount(
   userId: number,
@@ -22,7 +29,14 @@ export async function incrementInitialMediaCount(
 }
 
 /**
- * Increment user's weekly media count and reputation
+ * Increment user's weekly media count and reputation points
+ *
+ * Increments both weekly_media_count (for quota tracking) and reputation (for rank calculation).
+ * These counters track media submissions during the rolling 7-day window.
+ * Weekly count resets after 7 days, but reputation accumulates permanently.
+ *
+ * @param userId - Database ID of the user
+ * @param mediaCount - Number to increment by (default: 1, can be higher for albums)
  */
 export async function incrementWeeklyMediaCount(
   userId: number,
@@ -98,7 +112,18 @@ export function hasMetWeeklyQuota(user: User): boolean {
 }
 
 /**
- * Get users who failed weekly quota and should be removed
+ * Get all users who failed to meet their weekly media quota
+ *
+ * Returns users who:
+ * - Are not whitelisted
+ * - Are not banned
+ * - Have an alias (joined the lobby)
+ * - Started their weekly period more than 7 days ago
+ * - Have submitted fewer media items than required
+ *
+ * Used by the daily quota enforcement cron job to identify users for removal.
+ *
+ * @returns Promise resolving to array of User objects failing weekly quota
  */
 export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
   const weekAgo = addDays(new Date(), -7);
@@ -117,7 +142,18 @@ export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
 }
 
 /**
- * Get users who failed initial onboarding quota
+ * Get all users who failed to meet their initial onboarding quota
+ *
+ * Returns users who:
+ * - Have an expired initial window (default: 30 minutes)
+ * - Submitted fewer media items than required for onboarding
+ * - Have set an alias (started onboarding)
+ * - Have a joined_at timestamp
+ * - Are not banned
+ *
+ * Used by the daily quota enforcement cron job to remove users who didn't complete onboarding.
+ *
+ * @returns Promise resolving to array of User objects failing initial quota
  */
 export async function getUsersFailingInitialQuota(): Promise<User[]> {
   const now = new Date();

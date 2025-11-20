@@ -7,7 +7,21 @@ import { Message as TelegramMessage } from "telegraf/types";
 export type { Message, MessageType, FileData };
 
 /**
- * Store a message in the database
+ * Store a message in the database for relay tracking and history
+ *
+ * This function stores both the original message metadata and any file attachments.
+ * Used for reply chain tracking, moderation history, and media quota counting.
+ *
+ * @param senderUserId - Database ID of the user who sent the message
+ * @param originalMessageId - Telegram message ID from the sender's chat
+ * @param type - Type of message (text, photo, video, etc.)
+ * @param caption - Optional caption for media messages
+ * @param mediaGroupId - Optional Telegram media group ID for albums
+ * @param replyToMessageId - Optional ID of message being replied to
+ * @param repliedToAlias - Optional alias of user being replied to
+ * @param fileData - Optional file metadata (file_id, file_unique_id, etc.)
+ * @returns Promise resolving to the stored Message object
+ * @throws {Error} If message storage fails
  */
 export async function storeMessage(
   senderUserId: number,

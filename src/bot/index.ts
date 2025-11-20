@@ -19,6 +19,11 @@ import {
   stopPoolMonitoring,
   testConnection,
 } from "../db";
+import {
+  startHealthCheckServer,
+  stopHealthCheckServer,
+  setHealthCheckBot,
+} from "../utils/healthCheck";
 
 // Middleware
 import {
@@ -330,8 +335,9 @@ async function main() {
 
     const bot = createBot();
 
-    // Set bot instance for audit logging
+    // Set bot instance for audit logging and health checks
     setAuditBotInstance(bot);
+    setHealthCheckBot(bot);
 
     // Start database pool monitoring
     startPoolMonitoring(5 * 60 * 1000); // Check every 5 minutes
@@ -344,6 +350,7 @@ async function main() {
       logger.info("SIGINT received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
+        await stopHealthCheckServer();
         await logBotShutdown("Manual restart or Ctrl+C");
         bot.stop("SIGINT");
         await closePool();
@@ -358,6 +365,7 @@ async function main() {
       logger.info("SIGTERM received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
+        await stopHealthCheckServer();
         await logBotShutdown("System shutdown or deployment");
         bot.stop("SIGTERM");
         await closePool();
@@ -371,6 +379,10 @@ async function main() {
     // Start bot
     await bot.launch();
     logger.info("✅ Bot started successfully!");
+
+    // Start health check server
+    startHealthCheckServer(config.healthCheckPort);
+
     logger.info("Press Ctrl+C to stop");
 
     // Log startup to audit channel

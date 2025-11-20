@@ -1,4 +1,5 @@
 import { query, queryOne, queryMany } from "../../db";
+import { tempBanUser } from "./userService";
 
 export interface Warning {
   id: number;
@@ -40,13 +41,13 @@ export interface Mute {
 
 /**
  * Issue a warning to a user
- * Automatically kicks user if they reach 3 warnings
+ * Automatically bans user for 24 hours if they reach 3 warnings
  */
 export async function issueWarning(
   userId: number,
   issuedBy: number | null,
   reason: string
-): Promise<{ warning: Warning; autoKicked: boolean }> {
+): Promise<{ warning: Warning; autoBanned: boolean }> {
   const warning = await queryOne<Warning>(
     `INSERT INTO warnings (user_id, issued_by_user_id, reason)
      VALUES ($1, $2, $3)
@@ -60,15 +61,17 @@ export async function issueWarning(
 
   // Check if user has reached 3 warnings
   const warningCount = await getActiveWarningsCount(userId);
-  let autoKicked = false;
+  let autoBanned = false;
 
   if (warningCount >= 3) {
-    // Auto-kick user for accumulating 3 warnings
-    await issueKick(userId, issuedBy, "Automatic kick: 3 warnings accumulated");
-    autoKicked = true;
+    // Auto-ban user for 24 hours for accumulating 3 warnings
+    const banReason = "Automatic 24h ban: 3 warnings accumulated";
+    await issueBan(userId, issuedBy, banReason);
+    await tempBanUser(userId, 24, banReason);
+    autoBanned = true;
   }
 
-  return { warning, autoKicked };
+  return { warning, autoBanned };
 }
 
 /**

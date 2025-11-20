@@ -7,13 +7,13 @@ import {
   getUserByAlias,
   getUserById,
   canChangeAlias,
-  findSimilarAliases,
 } from "../services/userService";
 import { getUserStats, formatStats } from "../services/statsService";
 import { getRankEmoji } from "../services/rankService";
 import { config } from "../../utils/config";
 import { logger } from "../../utils/logger";
 import { toggleBlock } from "../services/blockService";
+import { checkCommandRateLimit } from "../services/rateLimitService";
 import { LRUCache } from "../../utils/lruCache";
 import { escapeHtml } from "../../utils/telegram";
 
@@ -305,6 +305,13 @@ commandsHandler.command("alias", async (ctx) => {
 commandsHandler.command("block", async (ctx) => {
   const user = ctx.dbUser!;
 
+  // Rate limit check
+  const rateLimitCheck = checkCommandRateLimit(user.id, "block");
+  if (!rateLimitCheck.allowed) {
+    await ctx.reply(`⚠️ ${rateLimitCheck.reason}`);
+    return;
+  }
+
   if (!user.alias) {
     await ctx.reply("Please set your alias first with /start");
     return;
@@ -319,24 +326,16 @@ commandsHandler.command("block", async (ctx) => {
     // Try to get alias from reply
     const replyMsg = (ctx.message as any).reply_to_message;
     if (replyMsg) {
-      const { messageMapping } = await import(
+      const { getOriginalMessageId } = await import(
         "../middleware/relay/messageMapper"
       );
-      const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
-      let dbMessageId = messageMapping.get(mappingKey);
 
-      if (!dbMessageId) {
-        const { queryOne } = await import("../../db");
-        const result = await queryOne<{ message_id: number }>(
-          `SELECT message_id FROM relayed_messages
-           WHERE recipient_user_id = $1 AND telegram_message_id = $2`,
-          [user.id, replyMsg.message_id]
-        );
-
-        if (result) {
-          dbMessageId = result.message_id;
-        }
-      }
+      // getOriginalMessageId now queries database as fallback
+      const dbMessageId = await getOriginalMessageId(
+        user.telegram_id,
+        replyMsg.message_id,
+        user.id
+      );
 
       if (dbMessageId) {
         const { getMessageById } = await import("../services/mediaService");
@@ -440,6 +439,13 @@ commandsHandler.command("welcome", async (ctx) => {
 commandsHandler.command("flag", async (ctx) => {
   const user = ctx.dbUser!;
 
+  // Rate limit check
+  const rateLimitCheck = checkCommandRateLimit(user.id, "flag");
+  if (!rateLimitCheck.allowed) {
+    await ctx.reply(`⚠️ ${rateLimitCheck.reason}`);
+    return;
+  }
+
   if (!user.alias) {
     await ctx.reply("Please set your alias first with /start");
     return;
@@ -461,9 +467,16 @@ commandsHandler.command("flag", async (ctx) => {
   }
 
   // Get the database message ID from the mapping
-  const { messageMapping } = await import("../middleware/relay/messageMapper");
-  const mappingKey = `${user.telegram_id}:${replyMsg.message_id}`;
-  const dbMessageId = messageMapping.get(mappingKey);
+  const { getOriginalMessageId } = await import(
+    "../middleware/relay/messageMapper"
+  );
+
+  // getOriginalMessageId now queries database as fallback
+  const dbMessageId = await getOriginalMessageId(
+    user.telegram_id,
+    replyMsg.message_id,
+    user.id
+  );
 
   if (!dbMessageId) {
     await ctx.reply("❌ Cannot flag this message (too old or not from lobby).");

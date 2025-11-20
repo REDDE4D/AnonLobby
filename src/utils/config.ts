@@ -33,6 +33,10 @@ interface Config {
   cacheSmallMaxSize: number;
   // Database transaction timeout
   dbTransactionTimeoutMs: number;
+  // Media group size limit to prevent queue flooding
+  maxMediaGroupSize: number;
+  // Health check HTTP server port
+  healthCheckPort: number;
 }
 
 /**
@@ -210,6 +214,18 @@ function parseConfig(): Config {
       process.env.DB_TRANSACTION_TIMEOUT_MS,
       "30000",
       "DB_TRANSACTION_TIMEOUT_MS"
+    ),
+    // Media group size limit - prevents queue flooding from large albums
+    maxMediaGroupSize: parseIntWithValidation(
+      process.env.MAX_MEDIA_GROUP_SIZE,
+      "10",
+      "MAX_MEDIA_GROUP_SIZE"
+    ),
+    // Health check HTTP server port - for monitoring and load balancer health checks
+    healthCheckPort: parseIntWithValidation(
+      process.env.HEALTH_CHECK_PORT,
+      "3000",
+      "HEALTH_CHECK_PORT"
     ),
   };
 }

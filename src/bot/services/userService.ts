@@ -8,6 +8,8 @@ export type { User, UserRole };
 
 /**
  * Get user by Telegram ID
+ * @param telegramId - The Telegram user ID to search for
+ * @returns Promise resolving to User object or null if not found
  */
 export async function getUserByTelegramId(
   telegramId: number
@@ -18,22 +20,37 @@ export async function getUserByTelegramId(
 }
 
 /**
- * Get user by ID
+ * Get user by database ID
+ * @param id - The internal database ID of the user
+ * @returns Promise resolving to User object or null if not found
  */
 export async function getUserById(id: number): Promise<User | null> {
   return queryOne<User>("SELECT * FROM users WHERE id = $1", [id]);
 }
 
 /**
- * Get user by alias
+ * Get user by their alias
+ * @param alias - The user's alias to search for (case-sensitive)
+ * @returns Promise resolving to User object or null if not found
  */
 export async function getUserByAlias(alias: string): Promise<User | null> {
   return queryOne<User>("SELECT * FROM users WHERE alias = $1", [alias]);
 }
 
 /**
- * Create a new user
- * Uses ON CONFLICT to handle race conditions when the same user connects multiple times simultaneously
+ * Create a new user or update existing user on reconnect
+ *
+ * Uses ON CONFLICT to handle race conditions when the same user connects multiple times simultaneously.
+ * For the initial admin (configured via INITIAL_ADMIN_TELEGRAM_ID), automatically sets role to 'admin'.
+ * On reconnect, updates last_active_at and user profile fields while preserving elevated roles.
+ *
+ * @param telegramId - The user's Telegram ID
+ * @param firstName - Optional first name from Telegram profile
+ * @param lastName - Optional last name from Telegram profile
+ * @param username - Optional username from Telegram profile
+ * @param languageCode - Optional language code from Telegram
+ * @returns Promise resolving to the created or updated User object
+ * @throws {Error} If user creation/update fails
  */
 export async function createUser(
   telegramId: number,
@@ -104,7 +121,15 @@ export async function createUser(
 }
 
 /**
- * Set user alias
+ * Set or update a user's alias
+ *
+ * When changing an existing alias, updates the alias_changed_at timestamp to track the 7-day cooldown period.
+ * For first-time alias setting, only updates the alias and joined_at timestamp.
+ *
+ * @param userId - The database ID of the user
+ * @param alias - The new alias to set (must pass validateAlias checks)
+ * @returns Promise resolving to the updated User object
+ * @throws {Error} If user is not found
  */
 export async function setUserAlias(
   userId: number,
@@ -206,13 +231,42 @@ export async function banUser(userId: number, reason: string): Promise<User> {
 }
 
 /**
+ * Temporarily ban a user for a specified duration
+ * @param userId - User ID to ban
+ * @param durationHours - How many hours the ban should last
+ * @param reason - Reason for the ban
+ */
+export async function tempBanUser(
+  userId: number,
+  durationHours: number,
+  reason: string
+): Promise<User> {
+  const bannedUntil = new Date();
+  bannedUntil.setHours(bannedUntil.getHours() + durationHours);
+
+  const user = await queryOne<User>(
+    `UPDATE users
+     SET is_banned = TRUE, ban_reason = $1, banned_until = $2
+     WHERE id = $3
+     RETURNING *`,
+    [reason, bannedUntil, userId]
+  );
+
+  if (!user) {
+    throw new Error("User not found");
+  }
+
+  return user;
+}
+
+/**
  * Unban a user
  */
 export async function unbanUser(userId: number): Promise<User> {
   const user = await queryOne<User>(
-    `UPDATE users 
-     SET is_banned = FALSE, ban_reason = NULL 
-     WHERE id = $1 
+    `UPDATE users
+     SET is_banned = FALSE, ban_reason = NULL, banned_until = NULL
+     WHERE id = $1
      RETURNING *`,
     [userId]
   );
@@ -222,6 +276,24 @@ export async function unbanUser(userId: number): Promise<User> {
   }
 
   return user;
+}
+
+/**
+ * Check and auto-unban users whose temporary bans have expired
+ * Returns array of user IDs that were unbanned
+ */
+export async function checkAndUnbanExpiredBans(): Promise<number[]> {
+  const expiredBans = await queryMany<User>(
+    `UPDATE users
+     SET is_banned = FALSE, ban_reason = NULL, banned_until = NULL
+     WHERE banned_until IS NOT NULL
+       AND banned_until < NOW()
+       AND is_banned = TRUE
+     RETURNING id`,
+    []
+  );
+
+  return expiredBans.map((user) => user.id);
 }
 
 /**
@@ -285,8 +357,23 @@ export async function getActiveUsers(): Promise<User[]> {
 }
 
 /**
- * Get recipients for relay (excludes sender, users who blocked sender, users awaiting approval, rejected users, and users still in initial onboarding)
- * Optimized to avoid N+1 query problem
+ * Get all users who should receive a relayed message from the sender
+ *
+ * This function implements the core relay filtering logic with optimized SQL joins to avoid N+1 queries.
+ *
+ * **Exclusion criteria:**
+ * - Banned users (is_banned = TRUE)
+ * - Users without aliases (alias IS NULL)
+ * - The sender themselves
+ * - Users who have blocked the sender
+ * - Users with pending approval status
+ * - Users who were rejected from the lobby
+ * - Users still in initial onboarding (unless whitelisted)
+ *
+ * Results are sorted by last_active_at DESC for optimal relay order.
+ *
+ * @param senderUserId - The database ID of the user sending the message
+ * @returns Promise resolving to array of User objects who should receive the message
  */
 export async function getRecipientsForRelay(
   senderUserId: number
@@ -334,7 +421,17 @@ export async function isAliasTaken(
 }
 
 /**
- * Validate alias format
+ * Validate alias format and security requirements
+ *
+ * Checks for:
+ * - Length: 3-24 characters
+ * - No HTML special characters (XSS prevention)
+ * - No colons (used as callback data separator)
+ * - No newlines/tabs (security and UX)
+ * - No leading/trailing whitespace
+ *
+ * @param alias - The alias string to validate
+ * @returns Object with valid boolean and optional error message
  */
 export function validateAlias(alias: string): {
   valid: boolean;

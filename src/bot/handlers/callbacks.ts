@@ -47,6 +47,22 @@ const DELETION_BATCH_DELAY_MS = 100; // Delay every 10 message deletions
 export const callbacksHandler = new Composer<BotContext>();
 
 /**
+ * Check if user has moderation permissions (mod or admin)
+ * Returns true if authorized, false otherwise
+ */
+function hasModerationPermission(user: any): boolean {
+  return user.role === "mod" || user.role === "admin";
+}
+
+/**
+ * Check if user has admin permissions
+ * Returns true if authorized, false otherwise
+ */
+function hasAdminPermission(user: any): boolean {
+  return user.role === "admin";
+}
+
+/**
  * Send a moderation notification to all lobby members
  */
 async function sendLobbyNotification(
@@ -224,6 +240,17 @@ callbacksHandler.action(/^warn:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
+  // Authorization check: only mods and admins can issue warnings
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized warn attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+    });
+    return;
+  }
+
   if (isNaN(userId)) {
     await safeAnswerCallback(ctx, "Invalid user ID");
     return;
@@ -253,8 +280,8 @@ callbacksHandler.action(/^warn:(\d+)$/, async (ctx) => {
         `⚠️ <b>Warning Issued</b>\n\n` +
           `Reason: ${reason}\n\n` +
           `Warnings: ${warningCount.length}/3\n\n` +
-          (result.autoKicked
-            ? `You have been automatically kicked for accumulating 3 warnings. You can rejoin by sending /start\n\n`
+          (result.autoBanned
+            ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
             : ``) +
           `Please review the rules with /rules`,
         { parse_mode: "HTML" }
@@ -271,15 +298,15 @@ callbacksHandler.action(/^warn:(\d+)$/, async (ctx) => {
         `Action: Warning issued\n` +
         `Reason: ${escapeHtml(reason)}\n` +
         `Warnings: ${warningCount.length}/3` +
-        (result.autoKicked
-          ? `\n\n👢 User was automatically kicked for accumulating 3 warnings.`
+        (result.autoBanned
+          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
           : ``)
     );
 
     await safeAnswerCallback(
       ctx,
       `✅ Warning issued to ${alias}` +
-        (result.autoKicked ? `. User was auto-kicked for 3 warnings.` : ``)
+        (result.autoBanned ? `. User was auto-banned for 24h for 3 warnings.` : ``)
     );
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
   } catch (error) {
@@ -300,6 +327,17 @@ callbacksHandler.action(/^warn:(\d+)$/, async (ctx) => {
 callbacksHandler.action(/^kick:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
+
+  // Authorization check: only mods and admins can kick users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized kick attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+    });
+    return;
+  }
 
   if (isNaN(userId)) {
     await safeAnswerCallback(ctx, "Invalid user ID");
@@ -363,6 +401,17 @@ callbacksHandler.action(/^ban:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
+  // Authorization check: only mods and admins can ban users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized ban attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+    });
+    return;
+  }
+
   if (isNaN(userId)) {
     await safeAnswerCallback(ctx, "Invalid user ID");
     return;
@@ -421,6 +470,18 @@ callbacksHandler.action(/^ban:(\d+)$/, async (ctx) => {
  */
 callbacksHandler.action(/^mute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
+  const user = ctx.dbUser!;
+
+  // Authorization check: only mods and admins can mute users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized mute attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+    });
+    return;
+  }
 
   if (isNaN(userId)) {
     await safeAnswerCallback(ctx, "Invalid user ID");
@@ -456,6 +517,17 @@ callbacksHandler.action(/^mute:(\d+)$/, async (ctx) => {
 callbacksHandler.action(/^unmute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
+
+  // Authorization check: only mods and admins can unmute users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized unmute attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+    });
+    return;
+  }
 
   if (isNaN(userId)) {
     await safeAnswerCallback(ctx, "Invalid user ID");
@@ -1596,8 +1668,15 @@ callbacksHandler.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin" && user.role !== "mod") {
-    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
+  // Authorization check: only mods and admins can perform moderation actions from flags
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized moderation from flag attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+      flagId,
+    });
     return;
   }
 
@@ -1657,8 +1736,15 @@ callbacksHandler.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin" && user.role !== "mod") {
-    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
+  // Authorization check: only mods and admins can perform moderation actions from flags
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized moderation from flag attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+      flagId,
+    });
     return;
   }
 
@@ -1707,8 +1793,15 @@ callbacksHandler.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin" && user.role !== "mod") {
-    await safeAnswerCallback(ctx, "❌ Admin/Mod only");
+  // Authorization check: only mods and admins can perform moderation actions from flags
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
+    logger.warn("Unauthorized moderation from flag attempt", {
+      userId: user.id,
+      role: user.role,
+      targetUserId: userId,
+      flagId,
+    });
     return;
   }
 
@@ -1872,6 +1965,18 @@ async function cleanupApprovalMedia(
  */
 callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  // Authorization check: only admins can approve users
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+    logger.warn("Unauthorized approval attempt", {
+      userId: user.id,
+      role: user.role,
+      approvalId,
+    });
+    return;
+  }
 
   logger.debug(
     `Approve callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`
@@ -2201,6 +2306,18 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
  */
 callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  // Authorization check: only admins can reject users
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+    logger.warn("Unauthorized rejection attempt", {
+      userId: user.id,
+      role: user.role,
+      approvalId,
+    });
+    return;
+  }
 
   logger.debug(
     `Reject callback triggered: approvalId=${approvalId}, user=${ctx.from?.id}`

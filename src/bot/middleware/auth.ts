@@ -4,6 +4,7 @@ import {
   createUser,
   User,
   updateTelegramInfo,
+  checkAndUnbanExpiredBans,
 } from "../services/userService";
 import { updateLastActive } from "../services/userService";
 import { logger } from "../../utils/logger";
@@ -67,6 +68,7 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
 /**
  * Middleware to check if user is banned
+ * Also auto-unbans users whose temporary bans have expired
  */
 export const checkBannedMiddleware: Middleware<BotContext> = async (
   ctx,
@@ -76,12 +78,41 @@ export const checkBannedMiddleware: Middleware<BotContext> = async (
     return next();
   }
 
-  if (ctx.dbUser.is_banned) {
-    await safeSendMessage(
-      ctx,
-      `❌ You have been banned from the lobby.\n\n` +
-        `Reason: ${ctx.dbUser.ban_reason || "No reason provided"}`
-    );
+  // Check and unban expired temporary bans
+  try {
+    const unbannedUserIds = await checkAndUnbanExpiredBans();
+
+    // If this user was unbanned, refresh their data
+    if (unbannedUserIds.includes(ctx.dbUser.id)) {
+      logger.info(`User ${ctx.dbUser.id} temporary ban expired, auto-unbanned`);
+      const refreshedUser = await getUserByTelegramId(ctx.dbUser.telegram_id);
+      if (refreshedUser) {
+        ctx.dbUser = refreshedUser;
+      }
+
+      // Notify user their ban has expired
+      await safeSendMessage(
+        ctx,
+        `✅ <b>Ban Expired</b>\n\n` +
+          `Your temporary ban has expired. Welcome back to the lobby!\n\n` +
+          `Please review the rules with /rules`,
+        { parse_mode: "HTML" }
+      );
+    }
+  } catch (error) {
+    logger.error("Error checking expired bans", { error });
+  }
+
+  // Check if user is still banned
+  if (ctx.dbUser?.is_banned) {
+    const banMessage = ctx.dbUser.banned_until
+      ? `❌ <b>You are temporarily banned from the lobby.</b>\n\n` +
+        `Reason: ${ctx.dbUser.ban_reason || "No reason provided"}\n` +
+        `Ban expires: ${new Date(ctx.dbUser.banned_until).toLocaleString()}`
+      : `❌ <b>You have been permanently banned from the lobby.</b>\n\n` +
+        `Reason: ${ctx.dbUser.ban_reason || "No reason provided"}`;
+
+    await safeSendMessage(ctx, banMessage, { parse_mode: "HTML" });
     return;
   }
 
