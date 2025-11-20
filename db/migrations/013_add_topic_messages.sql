@@ -14,10 +14,10 @@ CREATE TABLE IF NOT EXISTS topic_messages (
 );
 
 -- Index for efficient cleanup queries (find messages in a specific topic)
-CREATE INDEX idx_topic_messages_lookup ON topic_messages(chat_id, topic_id, topic_type);
+CREATE INDEX IF NOT EXISTS idx_topic_messages_lookup ON topic_messages(chat_id, topic_id, topic_type);
 
 -- Index for time-based cleanup (delete old messages)
-CREATE INDEX idx_topic_messages_created_at ON topic_messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_topic_messages_created_at ON topic_messages(created_at);
 
 -- Index for finding specific messages
-CREATE INDEX idx_topic_messages_message_id ON topic_messages(message_id);
+CREATE INDEX IF NOT EXISTS idx_topic_messages_message_id ON topic_messages(message_id);
