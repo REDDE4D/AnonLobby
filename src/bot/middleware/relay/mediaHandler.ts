@@ -587,9 +587,39 @@ export async function relayMediaGroupToRecipient(
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
+      // Track seen file IDs to detect and remove duplicates within the media group
+      const seenFileIds = new Set<string>();
+
       // Build media array for sendMediaGroup
       const media = messages
         .map((msg, index) => {
+          // Extract file_id based on media type
+          let fileId: string | undefined;
+          if ("photo" in msg && msg.photo) {
+            fileId = msg.photo[msg.photo.length - 1].file_id;
+          } else if ("video" in msg && msg.video) {
+            fileId = msg.video.file_id;
+          } else if ("document" in msg && msg.document) {
+            fileId = msg.document.file_id;
+          } else if ("audio" in msg && msg.audio) {
+            fileId = msg.audio.file_id;
+          } else if ("animation" in msg && msg.animation) {
+            fileId = msg.animation.file_id;
+          }
+
+          // Skip duplicates silently
+          if (fileId && seenFileIds.has(fileId)) {
+            logger.debug(
+              `[MEDIA_GROUP] Skipping duplicate media: fileId=${fileId}, recipientId=${recipientTelegramId}`
+            );
+            return null;
+          }
+
+          // Mark this file as seen
+          if (fileId) {
+            seenFileIds.add(fileId);
+          }
+
           // Build caption (only for first item to avoid repetition)
           let caption: string | undefined;
           if (index === 0) {
