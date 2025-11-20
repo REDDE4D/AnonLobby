@@ -1899,8 +1899,16 @@ callbacksHandler.action(/^approve:(\d+)$/, async (ctx) => {
 
     logger.info(`Processing approval for user ${user.id} (${user.alias})`);
 
-    // Update approval status
-    await updateApprovalStatus(approvalId, "approved");
+    // Update approval status with optimistic locking (race condition protection)
+    const updatedApproval = await updateApprovalStatus(approvalId, "approved");
+    if (!updatedApproval) {
+      // Approval was already processed by another admin (race condition)
+      logger.warn(
+        `Approval ${approvalId} was already processed (race condition detected)`
+      );
+      await safeAnswerCallback(ctx, "⚠️ Already processed by another admin");
+      return;
+    }
     logger.debug(`Updated approval ${approvalId} status to approved`);
 
     // Log audit
@@ -2220,8 +2228,16 @@ callbacksHandler.action(/^reject:(\d+)$/, async (ctx) => {
 
     logger.info(`Processing rejection for user ${user.id} (${user.alias})`);
 
-    // Update approval status
-    await updateApprovalStatus(approvalId, "rejected");
+    // Update approval status with optimistic locking (race condition protection)
+    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
+    if (!updatedApproval) {
+      // Approval was already processed by another admin (race condition)
+      logger.warn(
+        `Approval ${approvalId} was already processed (race condition detected)`
+      );
+      await safeAnswerCallback(ctx, "⚠️ Already processed by another admin");
+      return;
+    }
     logger.debug(`Updated approval ${approvalId} status to rejected`);
 
     // Log audit

@@ -7,7 +7,12 @@ import { withTimeout, TimeoutError } from "../utils/time";
 /**
  * PostgreSQL connection pool
  *
- * Configuration optimized for SELF-HOSTED setup:
+ * Configuration optimized for both SELF-HOSTED and DIRECT setups:
+ * - Self-hosted with PgBouncer: max connections = 40 (matches default_pool_size)
+ * - Direct PostgreSQL: max connections = 20 (safe for default max_connections=100)
+ * - Configurable via DB_POOL_MAX_CONNECTIONS environment variable
+ *
+ * For self-hosted setup with PgBouncer:
  * - Hardware: 32GB RAM, AMD Ryzen 7 5825U (8 cores/16 threads)
  * - PostgreSQL: max_connections = 400, shared_buffers = 8GB
  * - PgBouncer on same machine (localhost:6432)
@@ -15,19 +20,27 @@ import { withTimeout, TimeoutError } from "../utils/time";
  *   - max_client_conn = 5000
  *   - max_db_connections = 200
  *   - pool_mode = transaction
- *
- * Bot pool matches PgBouncer's default_pool_size
  */
 export const pool = new Pool({
   connectionString: config.databaseUrl,
-  max: 40, // Match PgBouncer's default_pool_size
+  max: config.dbPoolMaxConnections, // Configurable, auto-detects PgBouncer
   idleTimeoutMillis: 10000, // 10s - close idle connections faster to prevent accumulation
-  connectionTimeoutMillis: 10000, // 10s - local PgBouncer is fast
+  connectionTimeoutMillis: 10000, // 10s - fast for local, reasonable for remote
   // Additional safeguards for connection management
   allowExitOnIdle: true, // Allow pool to close idle connections to prevent leaks
   maxUses: 7500, // Recycle connections after 7.5k queries to prevent long-lived connections
   // ❌ no statement_timeout here when going through PgBouncer
 });
+
+// Log pool configuration at startup
+const isPgBouncer =
+  config.databaseUrl.includes(":6432") ||
+  config.databaseUrl.includes("pgbouncer") ||
+  config.databaseUrl.includes("bouncer");
+logger.info(
+  `[DB] Connection pool configured: max=${config.dbPoolMaxConnections} connections` +
+    (isPgBouncer ? " (PgBouncer detected)" : " (Direct PostgreSQL)")
+);
 
 // Pool monitoring constants (self-hosted optimization)
 const MAX_QUEUE_SIZE = 200; // Self-hosted can handle higher queue
@@ -64,7 +77,7 @@ pool.on("acquire", () => {
   const now = Date.now();
 
   // Check pool utilization
-  const utilization = pool.totalCount / 40; // max is 40 (matches PgBouncer)
+  const utilization = pool.totalCount / config.dbPoolMaxConnections;
 
   if (utilization >= POOL_CRITICAL_THRESHOLD) {
     // Only log critical alerts once per minute to avoid spam
@@ -297,12 +310,21 @@ export async function drainIdleConnections(): Promise<void> {
 
 /**
  * Retry configuration for database operations
+ * Now configurable via environment variables (see config.ts)
  */
 const RETRY_CONFIG = {
-  maxRetries: 3,
-  initialDelayMs: 100,
-  maxDelayMs: 5000,
-  backoffMultiplier: 2,
+  get maxRetries() {
+    return config.dbRetryMaxRetries;
+  },
+  get initialDelayMs() {
+    return config.dbRetryInitialDelayMs;
+  },
+  get maxDelayMs() {
+    return config.dbRetryMaxDelayMs;
+  },
+  get backoffMultiplier() {
+    return config.dbRetryBackoffMultiplier;
+  },
 };
 
 /**
@@ -363,9 +385,9 @@ export async function query<T extends QueryResultRow = any>(
         });
       } else {
         logger.debug("Executed query", {
-          text,
           duration,
           rows: result.rowCount,
+          // text removed to prevent logging sensitive data (PII, passwords, etc.)
         });
       }
 
@@ -376,8 +398,7 @@ export async function query<T extends QueryResultRow = any>(
       // Don't retry if this is the last attempt or error is not retryable
       if (attempt === RETRY_CONFIG.maxRetries || !isRetryableError(error)) {
         logger.error("Query error (not retrying)", {
-          text,
-          params,
+          // text and params removed to prevent logging sensitive data
           error,
           attempt,
           isRetryable: isRetryableError(error),
@@ -385,7 +406,7 @@ export async function query<T extends QueryResultRow = any>(
 
         // Log critical query failures to botlog
         logCriticalError("Database query failed", {
-          query: text.substring(0, 200), // Truncate long queries
+          // query text removed to prevent logging sensitive data
           error: error instanceof Error ? error.message : String(error),
           attempt,
           isRetryable: isRetryableError(error),
@@ -402,7 +423,7 @@ export async function query<T extends QueryResultRow = any>(
       );
 
       logger.warn("Query failed, retrying", {
-        text,
+        // text removed to prevent logging sensitive data
         attempt: attempt + 1,
         maxRetries: RETRY_CONFIG.maxRetries,
         delayMs,

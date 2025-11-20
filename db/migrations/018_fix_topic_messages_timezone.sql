@@ -1,0 +1,18 @@
+-- Fix topic_messages.created_at to use TIMESTAMP WITH TIME ZONE for consistency
+-- All other timestamp columns in the database use WITH TIME ZONE
+-- Related to CODE_QUALITY_ANALYSIS.md Issue #19
+
+-- Alter the created_at column to include timezone information
+ALTER TABLE topic_messages
+ALTER COLUMN created_at TYPE TIMESTAMP WITH TIME ZONE
+USING created_at AT TIME ZONE 'UTC';
+
+-- Make it NOT NULL and set default to NOW()
+ALTER TABLE topic_messages
+ALTER COLUMN created_at SET NOT NULL;
+
+ALTER TABLE topic_messages
+ALTER COLUMN created_at SET DEFAULT NOW();
+
+-- Add comment explaining timezone handling
+COMMENT ON COLUMN topic_messages.created_at IS 'Timestamp when the message was sent to the topic. Stored in UTC with timezone information for consistency across the application.';

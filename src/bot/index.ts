@@ -237,6 +237,7 @@ function setupQuotaEnforcement() {
   // Clean up old topic messages from database (run every 6 hours)
   cron.schedule("0 */6 * * *", async () => {
     logger.info("Running topic message cleanup");
+    await logScheduledJob("Topic Message Cleanup", "started");
 
     try {
       const { cleanupOldTopicMessages } = await import("../db");
@@ -247,8 +248,19 @@ function setupQuotaEnforcement() {
           `Cleaned up ${deletedCount} old topic message records from database`
         );
       }
+      await logScheduledJob(
+        "Topic Message Cleanup",
+        "completed",
+        `Cleaned up ${deletedCount} old records`
+      );
     } catch (error) {
       logger.error("Error in topic message cleanup job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("Topic Message Cleanup", "failed", errorMsg);
+      await logCriticalError(`Topic message cleanup job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
     }
   });
 

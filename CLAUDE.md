@@ -125,6 +125,14 @@ Three roles (enum in DB):
 - Uses bot instance set via `setAuditBotInstance()`
 - Provides audit trail for administrative actions
 
+### Timezone Handling
+- **All timestamps are stored in UTC** using PostgreSQL's `TIMESTAMP WITH TIME ZONE` type
+- The database automatically converts timestamps to UTC for storage and from UTC for retrieval
+- JavaScript Date objects are timezone-aware and work correctly with UTC timestamps
+- When comparing dates or calculating time differences, use JavaScript's built-in Date methods which handle UTC conversion
+- **Important**: Never use `TIMESTAMP` without `WITH TIME ZONE` in migrations - always use `TIMESTAMP WITH TIME ZONE`
+- Cron jobs are scheduled in server local time but operate on UTC timestamps from the database
+
 ## Configuration
 
 Environment variables (see .env.example):

@@ -267,23 +267,23 @@ commandsHandler.command("alias", async (ctx) => {
     return;
   }
 
-  // Check cooldown (7 days) - only if column exists
-  if (user.alias_changed_at !== undefined) {
-    const cooldownCheck = canChangeAlias(user);
-    if (!cooldownCheck.canChange) {
-      await ctx.reply(
-        `⏳ <b>Alias Change Cooldown</b>\n\n` +
-          `${cooldownCheck.reason}\n\n` +
-          `Last changed: ${
-            user.alias_changed_at
-              ? new Date(user.alias_changed_at).toLocaleDateString()
-              : "Unknown"
-          }\n` +
-          `Current alias: ${escapeHtml(user.alias)}`,
-        { parse_mode: "HTML" }
-      );
-      return;
-    }
+  // Check cooldown (7 days)
+  // Note: alias_changed_at should never be null after migration 016,
+  // but we handle it defensively by treating null as recent change
+  const cooldownCheck = canChangeAlias(user);
+  if (!cooldownCheck.canChange) {
+    await ctx.reply(
+      `⏳ <b>Alias Change Cooldown</b>\n\n` +
+        `${cooldownCheck.reason}\n\n` +
+        `Last changed: ${
+          user.alias_changed_at
+            ? new Date(user.alias_changed_at).toLocaleDateString()
+            : "Unknown"
+        }\n` +
+        `Current alias: ${escapeHtml(user.alias)}`,
+      { parse_mode: "HTML" }
+    );
+    return;
   }
 
   aliasInputMode.set(user.telegram_id, true);
@@ -364,17 +364,12 @@ commandsHandler.command("block", async (ctx) => {
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
-    const suggestions = await findSimilarAliases(targetAlias);
-    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
-    }
-
-    await ctx.reply(message, { parse_mode: "HTML" });
+    // Generic error message to prevent user enumeration
+    // Don't show suggestions to regular users (security concern)
+    await ctx.reply(
+      `❌ User not found. Please check the alias and try again.`,
+      { parse_mode: "HTML" }
+    );
     return;
   }
 
@@ -700,7 +695,7 @@ commandsHandler.on("text", async (ctx, next) => {
           `Your alias has been successfully updated. Everyone in the lobby will now see your new alias.`,
         { parse_mode: "HTML" }
       );
-      logger.info(`User ${user.telegram_id} changed alias to: ${text}`);
+      logger.info(`User ${user.telegram_id} changed alias`);
     } else {
       // User is setting alias for the first time
       await ctx.reply(
@@ -719,7 +714,7 @@ commandsHandler.on("text", async (ctx, next) => {
           `Type /help for more information!`,
         { parse_mode: "HTML" }
       );
-      logger.info(`User ${user.telegram_id} set alias: ${text}`);
+      logger.info(`User ${user.telegram_id} set alias`);
     }
   } catch (error) {
     logger.error("Error setting alias", { error, userId: user.id });

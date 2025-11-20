@@ -42,24 +42,23 @@ export async function getPendingApproval(
 }
 
 /**
- * Update approval status
+ * Update approval status with optimistic locking
+ * Only updates if the approval is currently pending
+ * Returns null if the approval was already processed (race condition protection)
  */
 export async function updateApprovalStatus(
   id: number,
   status: "approved" | "rejected"
-): Promise<PendingApproval> {
+): Promise<PendingApproval | null> {
   const approval = await queryOne<PendingApproval>(
-    `UPDATE pending_approvals 
-     SET status = $1 
-     WHERE id = $2 
+    `UPDATE pending_approvals
+     SET status = $1, updated_at = NOW()
+     WHERE id = $2 AND status = 'pending'
      RETURNING *`,
     [status, id]
   );
 
-  if (!approval) {
-    throw new Error("Approval not found");
-  }
-
+  // Returns null if no rows were updated (already processed)
   return approval;
 }
 

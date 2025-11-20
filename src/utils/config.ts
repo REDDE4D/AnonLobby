@@ -14,6 +14,13 @@ interface Config {
   initialMediaWindowMinutes: number;
   initialAdminTelegramId?: string;
   userRateLimitPerMinute: number;
+  // Database connection pool settings
+  dbPoolMaxConnections: number;
+  // Database retry configuration
+  dbRetryMaxRetries: number;
+  dbRetryInitialDelayMs: number;
+  dbRetryMaxDelayMs: number;
+  dbRetryBackoffMultiplier: number;
   // Topic IDs for forum groups (optional)
   approvalTopicId?: number;
   auditLogTopicId?: number;
@@ -79,9 +86,42 @@ function parseConfig(): Config {
     return parsed;
   };
 
+  // Detect if using PgBouncer by checking connection string
+  const databaseUrl = process.env.DATABASE_URL!;
+  const isPgBouncer =
+    databaseUrl.includes(":6432") || // PgBouncer default port
+    databaseUrl.includes("pgbouncer") || // PgBouncer in hostname
+    databaseUrl.includes("bouncer"); // Generic bouncer in hostname
+
+  // Smart default for max connections:
+  // - 40 if using PgBouncer (matches default_pool_size)
+  // - 20 if direct PostgreSQL connection (safer for default max_connections=100)
+  const defaultMaxConnections = isPgBouncer ? "40" : "20";
+
+  const maxConnections = parseIntWithValidation(
+    process.env.DB_POOL_MAX_CONNECTIONS,
+    defaultMaxConnections,
+    "DB_POOL_MAX_CONNECTIONS"
+  );
+
+  // Validate reasonable range (1-100)
+  if (maxConnections < 1 || maxConnections > 100) {
+    throw new Error(
+      `DB_POOL_MAX_CONNECTIONS must be between 1 and 100, got ${maxConnections}`
+    );
+  }
+
+  // Warn if using high connection count without PgBouncer
+  if (maxConnections > 30 && !isPgBouncer) {
+    console.warn(
+      `[CONFIG] WARNING: DB_POOL_MAX_CONNECTIONS is set to ${maxConnections} but PgBouncer not detected in DATABASE_URL. ` +
+        `This may exceed PostgreSQL's max_connections limit. Consider using PgBouncer or reducing the pool size.`
+    );
+  }
+
   return {
     botToken: process.env.BOT_TOKEN!,
-    databaseUrl: process.env.DATABASE_URL!,
+    databaseUrl,
     adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID!,
     modGroupChatId: process.env.MOD_GROUP_CHAT_ID!,
     lobbyName: process.env.LOBBY_NAME!,
@@ -106,6 +146,29 @@ function parseConfig(): Config {
       process.env.USER_RATE_LIMIT_PER_MINUTE,
       "50",
       "USER_RATE_LIMIT_PER_MINUTE"
+    ),
+    // Database connection pool configuration
+    dbPoolMaxConnections: maxConnections,
+    // Database retry configuration (with sensible defaults)
+    dbRetryMaxRetries: parseIntWithValidation(
+      process.env.DB_RETRY_MAX_RETRIES,
+      "3",
+      "DB_RETRY_MAX_RETRIES"
+    ),
+    dbRetryInitialDelayMs: parseIntWithValidation(
+      process.env.DB_RETRY_INITIAL_DELAY_MS,
+      "100",
+      "DB_RETRY_INITIAL_DELAY_MS"
+    ),
+    dbRetryMaxDelayMs: parseIntWithValidation(
+      process.env.DB_RETRY_MAX_DELAY_MS,
+      "5000",
+      "DB_RETRY_MAX_DELAY_MS"
+    ),
+    dbRetryBackoffMultiplier: parseIntWithValidation(
+      process.env.DB_RETRY_BACKOFF_MULTIPLIER,
+      "2",
+      "DB_RETRY_BACKOFF_MULTIPLIER"
     ),
     // Parse optional topic IDs for forum groups
     approvalTopicId: parseOptionalInt(

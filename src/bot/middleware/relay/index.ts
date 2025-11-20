@@ -28,6 +28,7 @@ import {
 } from "../../services/rateLimitService";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
+import { LRUCache } from "../../../utils/lruCache";
 import { config } from "../../../utils/config";
 import { withTimeout, TimeoutError } from "../../../utils/time";
 
@@ -185,7 +186,84 @@ interface MediaGroupBuffer {
   isProcessing: boolean; // Flag to prevent duplicate processing
 }
 
-const mediaGroupBuffers = new Map<string, MediaGroupBuffer>();
+/**
+ * Specialized cache for media group buffers that automatically clears timeouts
+ * Prevents memory leaks by using LRU eviction and TTL-based cleanup
+ */
+class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
+  /**
+   * Override delete to clear timeout before removing
+   */
+  delete(key: string): boolean {
+    const entry = this.cache.get(key);
+    if (entry) {
+      try {
+        clearTimeout(entry.value.timeout);
+        logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key}`);
+      } catch (error) {
+        logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, { error });
+      }
+    }
+    return super.delete(key);
+  }
+
+  /**
+   * Override clear to clear all timeouts
+   */
+  clear(): void {
+    for (const entry of this.cache.values()) {
+      try {
+        clearTimeout(entry.value.timeout);
+      } catch (error) {
+        logger.error("[MEDIA_GROUP] Error clearing timeout during clear", { error });
+      }
+    }
+    super.clear();
+  }
+
+  /**
+   * Override cleanup to clear expired timers
+   */
+  cleanup(): number {
+    try {
+      const now = Date.now();
+      let removed = 0;
+
+      for (const [key, entry] of this.cache.entries()) {
+        try {
+          if (now - entry.timestamp > this.ttlMs) {
+            clearTimeout(entry.value.timeout);
+            this.cache.delete(key);
+            removed++;
+            logger.debug(`[MEDIA_GROUP] Cleaned up expired buffer ${key}`);
+          }
+        } catch (error) {
+          logger.error(`[MEDIA_GROUP] Error cleaning up buffer entry ${key}`, { error });
+        }
+      }
+
+      if (removed > 0) {
+        logger.info(`[MEDIA_GROUP] Cleanup removed ${removed} expired buffers`);
+      }
+      return removed;
+    } catch (error) {
+      logger.error("[MEDIA_GROUP] Error during buffer cleanup", { error });
+      return 0;
+    }
+  }
+}
+
+/**
+ * Cache for media group buffers with TTL and automatic cleanup
+ * Max 1000 buffers with 5 minute TTL (much longer than the 3 second processing window)
+ */
+const mediaGroupBuffers = new MediaGroupBufferCache({
+  maxSize: 1000,
+  ttlMs: 5 * 60 * 1000, // 5 minutes
+});
+
+// Start automatic cleanup every 5 minutes
+mediaGroupBuffers.startAutoCleanup(5 * 60 * 1000);
 
 /**
  * Track which media groups are currently being processed to prevent duplicates

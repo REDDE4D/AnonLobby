@@ -57,7 +57,10 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
     return next();
   } catch (error) {
-    logger.error("Error in auth middleware", { error, userId: ctx.from.id });
+    logger.error("Error in auth middleware", {
+      error,
+      userId: ctx.from?.id || "unknown",
+    });
     return next();
   }
 };

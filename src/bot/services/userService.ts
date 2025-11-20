@@ -497,10 +497,26 @@ export async function getBannedMembers(): Promise<User[]> {
 /**
  * Calculate Levenshtein distance between two strings
  * Used for fuzzy matching of aliases
+ *
+ * Performance optimizations to prevent DoS:
+ * - Max string length of 100 characters
+ * - Early termination if length difference is too large
  */
 function levenshteinDistance(a: string, b: string): number {
+  // Prevent DoS by limiting string length
+  const MAX_LENGTH = 100;
+  if (a.length > MAX_LENGTH || b.length > MAX_LENGTH) {
+    return Infinity; // Return max distance for very long strings
+  }
+
   const aLower = a.toLowerCase();
   const bLower = b.toLowerCase();
+
+  // Early termination: if length difference is too large, distance will be large
+  const lengthDiff = Math.abs(aLower.length - bLower.length);
+  if (lengthDiff > 10) {
+    return lengthDiff; // Return length difference as approximate distance
+  }
 
   const matrix: number[][] = [];
 
