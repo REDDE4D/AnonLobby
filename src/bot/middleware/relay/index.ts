@@ -980,9 +980,18 @@ async function processMediaGroupInternal(
             originalReplyDbMessageId,
             recipients.map((r) => r.id)
           );
-          logger.debug(
-            `[MEDIA_GROUP] Batch fetched ${replyMessageIdMap.size} reply message IDs`
-          );
+
+          const missingCount = recipients.length - replyMessageIdMap.size;
+          if (missingCount > 0) {
+            logger.warn(
+              `[MEDIA_GROUP] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
+              `they may not have received the original message (user ${userId} replying to message ${originalReplyDbMessageId}, media group ${mediaGroupId})`
+            );
+          } else {
+            logger.debug(
+              `[MEDIA_GROUP] Batch fetched ${replyMessageIdMap.size} reply message IDs for ${recipients.length} recipients`
+            );
+          }
         }
       }
     }
@@ -1009,6 +1018,13 @@ async function processMediaGroupInternal(
             const recipientReplyToMessageId = originalReplyDbMessageId
               ? replyMessageIdMap.get(recipient.id)
               : undefined;
+
+            // Log when a recipient is missing the reply link
+            if (originalReplyDbMessageId && !recipientReplyToMessageId) {
+              logger.debug(
+                `[MEDIA_GROUP] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${originalReplyDbMessageId}`
+              );
+            }
 
             const relayResult = await relayMediaGroupToRecipient(
               minimalCtx,
@@ -1430,9 +1446,18 @@ async function handleSingleMessage(
         replyToMessageId,
         recipients.map((r) => r.id)
       );
-      logger.debug(
-        `Batch fetched ${replyMessageIdMap.size} reply message IDs for ${recipients.length} recipients`
-      );
+
+      const missingCount = recipients.length - replyMessageIdMap.size;
+      if (missingCount > 0) {
+        logger.warn(
+          `[RELAY] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
+          `they may not have received the original message (user ${user.id} replying to message ${replyToMessageId})`
+        );
+      } else {
+        logger.debug(
+          `[RELAY] Batch fetched ${replyMessageIdMap.size} reply message IDs for ${recipients.length} recipients`
+        );
+      }
     }
 
     // Relay to all recipients using batched processing for scalability
@@ -1452,6 +1477,13 @@ async function handleSingleMessage(
           const recipientReplyToMessageId = replyToMessageId
             ? replyMessageIdMap.get(recipient.id)
             : undefined;
+
+          // Log when a recipient is missing the reply link
+          if (replyToMessageId && !recipientReplyToMessageId) {
+            logger.debug(
+              `[RELAY] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${replyToMessageId}`
+            );
+          }
 
           const relayResult = await relaySingleMessageToRecipient(
             ctx,

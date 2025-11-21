@@ -1,0 +1,283 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../../middleware/auth";
+import { canChangeAlias } from "../../services/user";
+import { getUserStats, formatStats } from "../../services/statsService";
+import { getRankEmoji } from "../../services/rankService";
+import { config } from "../../../utils/config";
+import { logger } from "../../../utils/logger";
+import { escapeHtml } from "../../../utils/telegram";
+import { getAliasInputMode } from "./aliasHandler";
+
+export const userCommands = new Composer<BotContext>();
+
+/**
+ * /start command - onboarding flow
+ */
+userCommands.command("start", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Check for deep link parameters (e.g., /start msg_base64data)
+  const startPayload = ctx.message.text.split(" ")[1];
+  if (startPayload && startPayload.startsWith("msg_")) {
+    // Handle message link deep link
+    try {
+      const encodedData = startPayload.substring(4); // Remove "msg_" prefix
+      const linkData = Buffer.from(encodedData, "base64url").toString();
+      const [messageIdStr, userIdStr] = linkData.split(":");
+      const messageId = parseInt(messageIdStr, 10);
+      const userId = parseInt(userIdStr, 10);
+
+      // Verify this link is for this user
+      if (userId !== user.id) {
+        await ctx.reply(
+          "❌ This message link is for a different user. Please ask an admin to generate a link for you.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // Get the message
+      const { getMessageById } = await import("../../services/mediaService");
+      const message = await getMessageById(messageId);
+
+      if (!message) {
+        await ctx.reply("❌ Message not found. It may have been deleted.", {
+          parse_mode: "HTML",
+        });
+        return;
+      }
+
+      // Get the relayed message ID for this user
+      const { getRelayedMessageId } = await import(
+        "../../middleware/relay/messageMapper"
+      );
+      const relayedMessageId = await getRelayedMessageId(messageId, user.id);
+
+      if (!relayedMessageId) {
+        await ctx.reply(
+          "❌ This message was not sent to you or has been deleted.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // Get sender info for the reference message
+      const { getUserById } = await import("../../services/user");
+      const sender = await getUserById(message.sender_user_id);
+      const senderAlias = sender?.alias || "Unknown";
+      const rankEmoji = getRankEmoji(sender?.reputation || 0);
+
+      // Send a message that quotes/replies to the original message
+      // This creates a clickable quote that users can tap to jump to the message
+      try {
+        await ctx.telegram.sendMessage(
+          user.telegram_id,
+          `🔗 <b>Here's the message you're looking for:</b>\n\n` +
+            `📤 From: ${rankEmoji} ${escapeHtml(senderAlias)}\n` +
+            `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n\n` +
+            `<i>👆 Tap the quoted message above to jump to it in your chat.</i>`,
+          {
+            parse_mode: "HTML",
+            reply_parameters: {
+              message_id: relayedMessageId,
+            },
+          }
+        );
+
+        logger.info(`User ${user.id} accessed message via deep link`, {
+          messageId,
+          relayedMessageId,
+        });
+      } catch (error) {
+        logger.warn("Could not create quote reference for deep link", {
+          error,
+          messageId,
+          userId: user.id,
+        });
+
+        // Fallback: send without quote
+        await ctx.reply(
+          `🔗 <b>Message Reference</b>\n\n` +
+            `📤 From: ${rankEmoji} ${escapeHtml(senderAlias)}\n` +
+            `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n` +
+            `📊 Type: ${message.type}\n\n` +
+            `<i>Scroll up to find this message in your chat history.</i>`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      return;
+    } catch (error) {
+      logger.error("Error handling message deep link", {
+        error,
+        userId: user.id,
+      });
+      await ctx.reply(
+        "❌ Invalid message link. Please ask an admin for a new link.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+  }
+
+  if (user.alias) {
+    // User already has an alias
+    const rankEmoji = getRankEmoji(user.reputation);
+    await ctx.reply(
+      `Welcome back to <b>${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(
+        user.alias
+      )}!\n\n` +
+        `Send any message to chat with the lobby, or use /help for more info.`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // New user - display rules first
+  const { getActiveRules, formatRulesMessage } = await import(
+    "../../services/rulesService"
+  );
+
+  const rules = await getActiveRules();
+  const rulesMessage = formatRulesMessage(rules);
+
+  // Send rules
+  await ctx.reply(rulesMessage, { parse_mode: "HTML" });
+
+  // New user - ask for alias
+  const aliasInputMode = getAliasInputMode();
+  aliasInputMode.set(user.telegram_id, true);
+
+  await ctx.reply(
+    `🎭 Welcome to <b>${config.lobbyName}</b>!\n\n` +
+      `This is an anonymous lobby where you chat with others using an alias.\n\n` +
+      `<b>Getting Started:</b>\n` +
+      `1️⃣ Choose an alias (display name)\n` +
+      `2️⃣ Send ${config.initialMediaRequirement} media items within ${config.initialMediaWindowMinutes} minutes\n` +
+      `3️⃣ Send ${config.weeklyMediaRequirement} media items per week to stay active\n\n` +
+      `<b>Please choose your alias:</b>\n` +
+      `• 3-24 characters\n` +
+      `• Can include emoji and spaces\n` +
+      `• Must be unique\n\n` +
+      `Send your desired alias now:`,
+    { parse_mode: "HTML" }
+  );
+});
+
+/**
+ * /help command
+ */
+userCommands.command("help", async (ctx) => {
+  const user = ctx.dbUser!;
+  const isAdmin = user.role === "admin" || user.role === "mod";
+
+  const helpText =
+    `📚 <b>${config.lobbyName} Help</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `<b>💬 How It Works</b>\n` +
+    `  • Messages relayed anonymously to all members\n` +
+    `  • Your alias and rank shown with each message\n` +
+    `  • Quotas keep the lobby active\n\n` +
+    `<b>⚡ Commands</b>\n` +
+    `  /start - Start or restart onboarding\n` +
+    `  /help - Show this help message\n` +
+    `  /stats - View your statistics\n` +
+    `  /alias - Change your alias\n` +
+    `  /block &lt;alias&gt; - Block/unblock user\n` +
+    `  /flag - Flag inappropriate content\n` +
+    `  /rules - View lobby rules\n` +
+    `  /welcome - View welcome message\n` +
+    `  /leave - Leave the lobby permanently\n` +
+    `  /version - Show bot version\n\n` +
+    `<b>📊 Quotas</b>\n` +
+    `  • Initial: ${config.initialMediaRequirement} media in ${config.initialMediaWindowMinutes} minutes\n` +
+    `  • Weekly: ${config.weeklyMediaRequirement} media per week\n\n` +
+    `<b>🏆 Ranks (20 Levels)</b>\n` +
+    `  🔰 Newcomer (0-9) → 📗 Beginner (10-24) → 📘 Novice (25-49)\n` +
+    `  🥉 Bronze (50-149) → 🥈 Silver (150-399) → 🥇 Gold (400-799)\n` +
+    `  🏆 Platinum (800-1249) → 💎 Diamond (1250-1999)\n` +
+    `  👑 Master (2000-2999) → ⭐ Legend (3000-4999)\n` +
+    `  🌟 Mythic (5000-7499) → 💫 Divine (7500+)\n\n` +
+    `<b>✨ Features</b>\n` +
+    `  • Reply to messages for threads\n` +
+    `  • Send media albums/groups\n` +
+    `  • Block unwanted users\n` +
+    `  • Flag inappropriate content\n\n` +
+    `<i>Earn reputation by sending media and rise through the ranks!</i>`;
+
+  if (isAdmin) {
+    const { Markup } = await import("telegraf");
+    await ctx.reply(helpText, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [Markup.button.callback("🔧 Admin Commands", "admin_help")],
+      ]).reply_markup,
+    });
+  } else {
+    await ctx.reply(helpText, { parse_mode: "HTML" });
+  }
+});
+
+/**
+ * /stats command
+ */
+userCommands.command("stats", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  const stats = await getUserStats(user.id);
+  if (!stats) {
+    await ctx.reply("❌ Could not retrieve your stats.");
+    return;
+  }
+
+  await ctx.reply(formatStats(stats), { parse_mode: "HTML" });
+});
+
+/**
+ * /alias command
+ */
+userCommands.command("alias", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  // Check cooldown (7 days)
+  // Note: alias_changed_at should never be null after migration 016,
+  // but we handle it defensively by treating null as recent change
+  const cooldownCheck = canChangeAlias(user);
+  if (!cooldownCheck.canChange) {
+    await ctx.reply(
+      `⏳ <b>Alias Change Cooldown</b>\n\n` +
+        `${cooldownCheck.reason}\n\n` +
+        `Last changed: ${
+          user.alias_changed_at
+            ? new Date(user.alias_changed_at).toLocaleDateString()
+            : "Unknown"
+        }\n` +
+        `Current alias: ${escapeHtml(user.alias)}`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const aliasInputMode = getAliasInputMode();
+  aliasInputMode.set(user.telegram_id, true);
+
+  await ctx.reply(
+    `🔄 <b>Change Alias</b>\n\n` +
+      `Current alias: ${escapeHtml(user.alias)}\n\n` +
+      `Send your new alias:\n` +
+      `• 3-24 characters\n` +
+      `• Can include emoji and spaces\n` +
+      `• Must be unique`,
+    { parse_mode: "HTML" }
+  );
+});
