@@ -191,6 +191,8 @@ Admin commands include all moderator commands plus:
 - `/promote <alias> <role>` - Change user role (user/mod/admin)
 - `/whitelist <alias>` - Add user to whitelist (bypass quotas)
 - `/unwhitelist <alias>` - Remove from whitelist
+- `/queuestats` - View current queue statistics
+- `/clearqueues` - Clear all message queues (emergency recovery)
 
 ## Project Structure
 

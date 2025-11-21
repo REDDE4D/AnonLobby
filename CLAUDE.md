@@ -5,19 +5,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ### Development
+
 - `npm run dev` - Run bot in development mode with ts-node and auto-reload
 - `npm run build` - Compile TypeScript to JavaScript in `dist/` directory
 - `npm start` - Start the compiled bot in production mode
 - `npm run lint` - Run ESLint on the TypeScript source files
 
 ### Database
+
 - `npm run migrate` - Run database migrations (creates/updates PostgreSQL schema)
 - Database migrations are located in `db/migrations/` and executed in order
 
 ### Testing
+
 - No test suite is currently configured (test script exits with error)
 
 ### Scaling (Production)
+
 - See `SCALING.md` for detailed scaling guide for 1000+ users
 - `docker-compose.pgbouncer.yml` - PgBouncer connection pooling setup
 - Migration 011 adds performance indexes for high-scale operations
@@ -27,9 +31,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Architecture Overview
 
 ### Core Message Flow
+
 The bot operates as an **anonymous relay system** where users interact 1:1 with the bot in private chats, and messages are relayed to all active lobby members with aliases instead of real names.
 
 **Key relay logic (src/bot/middleware/relay/):**
+
 - Messages from users are intercepted by `relayMiddleware`
 - Original messages are deleted from sender's chat
 - Messages are relayed to all active users (except those who have blocked the sender)
@@ -40,14 +46,18 @@ The bot operates as an **anonymous relay system** where users interact 1:1 with 
 - **Batched relay** - Messages are relayed in batches of 50 users with 100ms delays between batches for scalability
 
 ### Approval System
+
 New users must complete an **initial onboarding requirement** (default: 5 media items in 30 minutes). When met, their submission triggers an approval workflow:
+
 - `approvalService.ts` creates a pending approval record
 - Admin group receives notification with approve/reject buttons
 - User cannot send messages to lobby until approved
 - This system was added after initial implementation (migration 002)
 
 ### Middleware Chain (src/bot/index.ts)
+
 The Telegraf middleware executes in this order:
+
 1. `privateOnlyMiddleware` - Ensures bot only works in private chats
 2. `authMiddleware` - Loads or creates user from database into `ctx.dbUser`
 3. `checkBannedMiddleware` - Blocks banned users
@@ -58,13 +68,16 @@ The Telegraf middleware executes in this order:
 8. `moderationHandler` - Handles mod/admin commands (role checks inside)
 
 ### Database Layer (src/db/index.ts)
+
 - Direct PostgreSQL queries using `pg` library (no ORM)
 - Helper functions: `query()`, `queryOne()`, `queryMany()`
 - Pool connection with graceful shutdown via `closePool()`
 - Schema defined in SQL migrations, not code
 
 ### Service Architecture
+
 Services are stateless modules that encapsulate business logic:
+
 - **userService**: User CRUD, role management, banning
 - **mediaService**: Message storage, type detection, media counting
 - **quotaService**: Weekly/initial quota tracking and enforcement
@@ -77,11 +90,14 @@ Services are stateless modules that encapsulate business logic:
 - **rulesService**: Lobby rules management (added in migration 003)
 
 ### Scheduled Jobs
+
 Two cron jobs run automatically (src/bot/index.ts):
+
 1. **Daily quota enforcement** (midnight): Bans users who failed weekly/initial quotas
 2. **Hourly quota reset**: Resets weekly counters for users after 7 days
 
 ### State Management
+
 - **Database**: Persistent state (users, messages, blocks, moderation records)
 - **In-memory**:
   - `mediaGroupBuffer` (Map) - Buffers album messages for 1 second
@@ -91,20 +107,26 @@ Two cron jobs run automatically (src/bot/index.ts):
 ## Important Implementation Details
 
 ### Alias System
+
 - Aliases must be 3-24 characters (enforced by DB constraint and validation)
 - Must be unique across all users
 - Displayed with rank emoji prefix in all relayed messages
 - Users set alias during `/start` onboarding
 
 ### Quota System
+
 Two separate quota requirements:
+
 1. **Initial (onboarding)**: 5 media in 30 minutes → triggers approval request
 2. **Weekly**: 25 media per rolling 7-day period → auto-ban if not met
+
 - Whitelisted users bypass all quota requirements
 - `initial_window_expires_at` and `weekly_period_start` track time windows
 
 ### Rank System
+
 Reputation points earned by sending media translate to ranks:
+
 - 🥉 Bronze (0-49 points)
 - 🥈 Silver (50-199 points)
 - 🥇 Gold (200-499 points)
@@ -114,18 +136,22 @@ Reputation points earned by sending media translate to ranks:
 Rank emoji is calculated on-the-fly from reputation, not stored.
 
 ### Role-Based Access
+
 Three roles (enum in DB):
+
 - `user` - Default role, can use basic commands
 - `mod` - Can warn/kick/ban users, view member list
 - `admin` - All mod permissions + promote users, whitelist, announcements
 - Mods cannot moderate other mods/admins (only admins can)
 
 ### Audit Logging (src/utils/auditLog.ts)
+
 - System events and moderation actions logged to admin group
 - Uses bot instance set via `setAuditBotInstance()`
 - Provides audit trail for administrative actions
 
 ### Timezone Handling
+
 - **All timestamps are stored in UTC** using PostgreSQL's `TIMESTAMP WITH TIME ZONE` type
 - The database automatically converts timestamps to UTC for storage and from UTC for retrieval
 - JavaScript Date objects are timezone-aware and work correctly with UTC timestamps
@@ -136,6 +162,7 @@ Three roles (enum in DB):
 ## Configuration
 
 Environment variables (see .env.example):
+
 - `BOT_TOKEN` - Required: Telegram bot token from @BotFather
 - `DATABASE_URL` - Required: PostgreSQL connection string
 - `ADMIN_GROUP_CHAT_ID` - Required: Chat ID for admin notifications
@@ -147,31 +174,65 @@ Environment variables (see .env.example):
 - `INITIAL_MEDIA_WINDOW_MINUTES` - Optional: Default 30
 - `INITIAL_ADMIN_TELEGRAM_ID` - Optional: Auto-promote first admin
 - `SKIP_PENDING_UPDATES_ON_RESTART` - Optional: When "true", ignores all pending updates after restart (default: false)
+- `CLEAR_QUEUES_ON_RESTART` - Optional: When "true", clears all message queues and resets bot state on restart (default: false)
+- `MAINTENANCE_MODE` - Optional: When "true", blocks media processing and only accepts text messages (default: false)
 
 Configuration is parsed and validated in `src/utils/config.ts` - missing required vars throw errors on startup.
+
+## Production Deployment
+
+The bot is deployed on a production server with the following details:
+
+- **CPU**: 8-core/16-thread AMD Ryzen 7 5800U
+- **RAM**: 32GB
+- **OS**: Debian 12
+- **Database**: PostgreSQL 18 running locally
+- **Bot API**: Self-hosted Bot API at `https://botapi.redde4d.cloud`
+- **PgBouncer**: Used for connection pooling running on the same server
+
+- **SSH Access**: `ssh redde4d@10.25.25.245`
+- **Bot Directory**: `/home/redde4d/lobbybot`
+- **Process Manager**: PM2 (bot runs as a PM2 service)
+- **Services**: Bot application, PostgreSQL database, PgBouncer connection pooler
+- **SUDO Password**: Seppel1995
+
+### Common Production Tasks
+
+- **View bot logs**: `ssh redde4d@10.25.25.245 "pm2 logs NutHouse"`
+- **Restart bot**: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
+- **Deploy changes**:
+  1. Build locally: `npm run build`
+  2. Sync files: `rsync -avz --exclude node_modules --exclude .git dist/ redde4d@10.25.25.245:/home/redde4d/lobbybot/dist/`
+  3. Restart: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
 
 ## Development Patterns
 
 ### Error Handling
+
 - All handlers wrapped in try/catch
 - Errors logged via Winston with context (user ID, action, etc.)
 - Users receive generic error messages on failure
 - Non-critical errors (like message deletion failures) are silently ignored
 
 ### Logging
+
 Winston logger configured in `src/utils/logger.ts`:
+
 - Development: Pretty console output at debug level
 - Production: File logging (`logs/error.log`, `logs/combined.log`) + console
 - Use `logger.info()`, `logger.error()`, `logger.warn()`, `logError()` helper
 
 ### Message Formatting
+
 Telegram HTML formatting helpers in `src/utils/telegram.ts`:
+
 - `formatTextMessage()` - Formats text with rank + alias header
 - `formatMediaCaption()` - Formats media captions
 - `createApprovalKeyboard()` - Inline keyboards for approvals
 - All relayed messages use HTML parse mode
 
 ### Type Safety
+
 - TypeScript strict mode enabled
 - Custom `BotContext` extends Telegraf context with `dbUser` property
 - Database rows typed as `any` (could be improved with proper interfaces)
@@ -179,24 +240,28 @@ Telegram HTML formatting helpers in `src/utils/telegram.ts`:
 ## Common Tasks
 
 ### Adding a new command
+
 1. Add command handler in `src/bot/handlers/commands.ts` or `moderation.ts`
 2. Register with `bot.command('name', handler)` pattern
 3. Add role checks if needed (see existing mod/admin commands)
 4. Update help text in `/help` command
 
 ### Adding a new service
+
 1. Create file in `src/bot/services/`
 2. Export functions that take primitives (user ID, alias, etc.)
 3. Use `query()`, `queryOne()`, `queryMany()` for DB access
 4. Import and use in handlers or middleware
 
 ### Adding database columns
+
 1. Create new migration file in `db/migrations/` with incrementing number
 2. Write SQL ALTER TABLE statements
 3. Run `npm run migrate` to apply
 4. Update relevant services to use new columns
 
 ### Testing changes locally
+
 1. Set up PostgreSQL database
 2. Copy `.env.example` to `.env` and configure
 3. Run `npm run migrate` to create schema

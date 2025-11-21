@@ -1,10 +1,8 @@
-import { Telegram } from "telegraf";
-import { logger } from "../../utils/logger";
-import { LRUCache } from "../../utils/lruCache";
-import { config } from "../../utils/config";
+import { logger } from "../../../utils/logger";
+import { LRUCache } from "../../../utils/lruCache";
 
 /**
- * Rate Limiting Service
+ * Telegram API Rate Limiting and Queue Management
  *
  * Prevents hitting Telegram's API rate limits and spam detection by:
  * - Queuing outbound messages
@@ -83,15 +81,6 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 // Start automatic cleanup (runs every hour)
 lastSendTimePerChat.startAutoCleanup();
 
-// Command-specific rate limiting
-// Tracks usage of sensitive commands per user to prevent abuse
-const commandRateLimits = new LRUCache<string, number[]>({
-  maxSize: 10000,
-  ttlMs: 60 * 60 * 1000, // 1 hour
-});
-
-commandRateLimits.startAutoCleanup();
-
 // Configuration
 // SELF-HOSTED Bot API: No cloud API limits!
 // - Cloud API: 30 msg/sec per bot, 1 msg/sec per chat
@@ -99,12 +88,12 @@ commandRateLimits.startAutoCleanup();
 // - Can do 200+ messages/sec easily with your setup
 const MIN_DELAY_MS = 0; // No artificial delay needed (self-hosted)
 const MAX_DELAY_MS = 5; // Minimal jitter for request spreading (5ms)
-const PER_CHAT_MIN_DELAY_MS = 100; // 100ms between messages to same chat (10 msg/sec per chat)
+const PER_CHAT_MIN_DELAY_MS = 50; // 50ms between messages to same chat (20 msg/sec per chat) - reduced from 100ms
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY_MS = 500; // Quick retry (500ms)
 const MAX_RETRY_DELAY_MS = 5000; // Max 5 seconds retry delay (reduced from 30s)
-const MAX_ITERATIONS = 5000; // Process up to 5000 messages per cycle (increased from 1000)
-const CONCURRENT_SENDS = 50; // Process 50 messages concurrently (self-hosted can handle it)
+const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle (increased from 5000)
+const CONCURRENT_SENDS = 200; // Process 200 users concurrently (increased from 50)
 
 /**
  * Get a random delay between min and max (in milliseconds)
@@ -306,15 +295,14 @@ async function processUserQueue(chatId: number): Promise<void> {
     // Remove from processing set
     processingUsers.delete(chatId);
 
-    // If queue still has messages, schedule next processing
+    // If queue still has messages, continue processing immediately (no delay)
     if (queue.length > 0) {
-      setImmediate(() =>
-        processUserQueue(chatId).catch((error) => {
-          logger.error(`Error in scheduled processUserQueue for ${chatId}`, {
-            error,
-          });
-        })
-      );
+      // Process immediately without waiting - this prevents message stacking
+      processUserQueue(chatId).catch((error) => {
+        logger.error(`Error in continued processUserQueue for ${chatId}`, {
+          error,
+        });
+      });
     } else {
       // Clean up empty queue
       userQueues.delete(chatId);
@@ -342,6 +330,10 @@ async function processAllQueues(): Promise<void> {
       return;
     }
 
+    logger.debug(
+      `[QUEUE] Processing ${chatsToProcess.length} user queues (batch size: ${CONCURRENT_SENDS})`
+    );
+
     // Process up to CONCURRENT_SENDS users in parallel
     const batch = chatsToProcess.slice(0, CONCURRENT_SENDS);
 
@@ -354,6 +346,26 @@ async function processAllQueues(): Promise<void> {
     );
   } finally {
     globalProcessingActive = false;
+
+    // Check if more messages arrived while processing or if queues still have messages
+    // This prevents the race condition where messages queued after processing starts
+    // could be left without a processor
+    const remainingChats = Array.from(userQueues.keys()).filter((chatId) => {
+      const queue = userQueues.get(chatId);
+      return queue && queue.length > 0 && !processingUsers.has(chatId);
+    });
+
+    if (remainingChats.length > 0) {
+      logger.debug(
+        `[QUEUE] ${remainingChats.length} queues still have messages, restarting processor`
+      );
+      // Restart processing without blocking (prevent stack overflow)
+      setTimeout(() => {
+        processAllQueues().catch((error) => {
+          logger.error("[QUEUE] Error restarting queue processor", { error });
+        });
+      }, 0);
+    }
   }
 }
 
@@ -388,6 +400,9 @@ export function queueMessage<T>(
       return;
     }
 
+    // Track queue length before adding
+    const queueLengthBefore = queue.length;
+
     // Add message to user's queue
     queue.push({
       sendFunction,
@@ -398,130 +413,19 @@ export function queueMessage<T>(
       priority,
     });
 
-    // Start processing all queues
-    // Use setImmediate to avoid blocking
-    setImmediate(() => {
-      processAllQueues().catch((error) => {
-        logger.error("Error in processAllQueues", { error });
-      });
+    // Log queue additions for monitoring (only if queue was already populated)
+    if (queueLengthBefore > 0 && queue.length % 10 === 0) {
+      logger.debug(
+        `[QUEUE] Chat ${chatId} queue growing: ${queue.length} messages pending`
+      );
+    }
+
+    // Start processing immediately without deferring
+    // This prevents message buildup during high-volume relays
+    processAllQueues().catch((error) => {
+      logger.error("Error in processAllQueues", { error });
     });
   });
-}
-
-/**
- * Wrapper for sendMessage with rate limiting
- */
-export async function sendMessageRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  text: string,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendMessage(chatId, text, extra));
-}
-
-/**
- * Wrapper for sendPhoto with rate limiting
- */
-export async function sendPhotoRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  photo: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendPhoto(chatId, photo, extra));
-}
-
-/**
- * Wrapper for sendVideo with rate limiting
- */
-export async function sendVideoRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  video: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendVideo(chatId, video, extra));
-}
-
-/**
- * Wrapper for sendDocument with rate limiting
- */
-export async function sendDocumentRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  document: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () =>
-    telegram.sendDocument(chatId, document, extra)
-  );
-}
-
-/**
- * Wrapper for sendAudio with rate limiting
- */
-export async function sendAudioRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  audio: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendAudio(chatId, audio, extra));
-}
-
-/**
- * Wrapper for sendVoice with rate limiting
- */
-export async function sendVoiceRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  voice: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () => telegram.sendVoice(chatId, voice, extra));
-}
-
-/**
- * Wrapper for sendAnimation with rate limiting
- */
-export async function sendAnimationRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  animation: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () =>
-    telegram.sendAnimation(chatId, animation, extra)
-  );
-}
-
-/**
- * Wrapper for sendSticker with rate limiting
- */
-export async function sendStickerRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  sticker: any,
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () =>
-    telegram.sendSticker(chatId, sticker, extra)
-  );
-}
-
-/**
- * Wrapper for sendMediaGroup with rate limiting
- */
-export async function sendMediaGroupRateLimited(
-  telegram: Telegram,
-  chatId: number,
-  media: any[],
-  extra?: any
-): Promise<any> {
-  return queueMessage(chatId, () =>
-    telegram.sendMediaGroup(chatId, media, extra)
-  );
 }
 
 /**
@@ -556,200 +460,4 @@ export function clearQueue() {
   globalProcessingActive = false;
   lastSendTimePerChat.clear();
   logger.info("Rate limit queues cleared");
-}
-
-// ============================================================================
-// User-Level Rate Limiting (Anti-Spam)
-// ============================================================================
-
-interface UserRateLimitData {
-  messageCount: number;
-  windowStart: number;
-  violations: number;
-}
-
-// Track user message rates
-// Using LRUCache with 1-hour TTL
-// Increased maxSize to 50000 to support large-scale deployments (1000+ users)
-const userRateLimits = new LRUCache<number, UserRateLimitData>({
-  maxSize: 50000,
-  ttlMs: 60 * 60 * 1000, // 1 hour
-});
-
-// Start automatic cleanup
-userRateLimits.startAutoCleanup();
-
-// Configuration
-const USER_RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute window
-// Use configurable rate limit (default 50 messages per minute)
-// This allows bulk media forwarding without triggering spam warnings
-const getUserMaxMessagesPerWindow = () => config.userRateLimitPerMinute;
-const USER_MAX_VIOLATIONS = 3; // Ban after 3 violations
-
-/**
- * Check if a user is rate limited
- * Returns true if the user should be allowed to send a message
- * Returns false if the user is being rate limited
- */
-export function checkUserRateLimit(userId: number): {
-  allowed: boolean;
-  reason?: string;
-  retryAfterMs?: number;
-} {
-  const now = Date.now();
-  const userData = userRateLimits.get(userId);
-
-  // First message from this user
-  if (!userData) {
-    userRateLimits.set(userId, {
-      messageCount: 1,
-      windowStart: now,
-      violations: 0,
-    });
-    return { allowed: true };
-  }
-
-  // Check if we're still in the same window
-  const windowElapsed = now - userData.windowStart;
-
-  if (windowElapsed >= USER_RATE_LIMIT_WINDOW_MS) {
-    // New window - reset count
-    userRateLimits.set(userId, {
-      messageCount: 1,
-      windowStart: now,
-      violations: userData.violations,
-    });
-    return { allowed: true };
-  }
-
-  // Still in the same window - increment count
-  const newCount = userData.messageCount + 1;
-  const maxMessages = getUserMaxMessagesPerWindow();
-
-  if (newCount > maxMessages) {
-    // Rate limit exceeded
-    const newViolations = userData.violations + 1;
-
-    userRateLimits.set(userId, {
-      ...userData,
-      violations: newViolations,
-    });
-
-    const retryAfterMs = USER_RATE_LIMIT_WINDOW_MS - windowElapsed;
-
-    logger.warn(
-      `User ${userId} rate limited (${newCount}/${maxMessages} messages, violation #${newViolations})`,
-      {
-        userId,
-        messageCount: newCount,
-        violations: newViolations,
-      }
-    );
-
-    if (newViolations >= USER_MAX_VIOLATIONS) {
-      return {
-        allowed: false,
-        reason: `Too many messages. You have been temporarily blocked for spam. Please contact an admin.`,
-        retryAfterMs,
-      };
-    }
-
-    return {
-      allowed: false,
-      reason: `You are sending messages too quickly. Please wait ${Math.ceil(
-        retryAfterMs / 1000
-      )} seconds before sending another message.`,
-      retryAfterMs,
-    };
-  }
-
-  // Update count
-  userRateLimits.set(userId, {
-    ...userData,
-    messageCount: newCount,
-  });
-
-  return { allowed: true };
-}
-
-/**
- * Reset rate limit violations for a user (admin function)
- */
-export function resetUserRateLimit(userId: number): void {
-  userRateLimits.delete(userId);
-  logger.info(`Rate limit reset for user ${userId}`);
-}
-
-/**
- * Get user rate limit statistics
- */
-export function getUserRateLimitStats(
-  userId: number
-): UserRateLimitData | null {
-  return userRateLimits.get(userId) || null;
-}
-
-/**
- * Check if user can execute a sensitive command
- * Prevents spam/abuse of commands like /flag, /block, etc.
- *
- * Rate limits:
- * - /flag: 5 per minute
- * - /block: 10 per minute
- * - /user: 20 per minute (for lookups)
- *
- * @param userId - The user ID
- * @param command - The command name (e.g., "flag", "block", "user")
- * @returns {allowed: boolean, reason?: string, retryAfterSec?: number}
- */
-export function checkCommandRateLimit(
-  userId: number,
-  command: string
-): { allowed: boolean; reason?: string; retryAfterSec?: number } {
-  // Configure limits per command (uses per minute)
-  const limits: { [key: string]: { max: number; windowMs: number } } = {
-    flag: { max: 5, windowMs: 60000 }, // 5 flags per minute
-    block: { max: 10, windowMs: 60000 }, // 10 blocks per minute
-    user: { max: 20, windowMs: 60000 }, // 20 user lookups per minute
-  };
-
-  const limit = limits[command];
-  if (!limit) {
-    // No rate limit for this command
-    return { allowed: true };
-  }
-
-  const key = `${userId}:${command}`;
-  const now = Date.now();
-  const timestamps = commandRateLimits.get(key) || [];
-
-  // Remove timestamps outside the current window
-  const validTimestamps = timestamps.filter((ts) => now - ts < limit.windowMs);
-
-  if (validTimestamps.length >= limit.max) {
-    // Rate limit exceeded
-    const oldestTimestamp = Math.min(...validTimestamps);
-    const retryAfterMs = limit.windowMs - (now - oldestTimestamp);
-    const retryAfterSec = Math.ceil(retryAfterMs / 1000);
-
-    logger.warn(`Command rate limit exceeded`, {
-      userId,
-      command,
-      count: validTimestamps.length,
-      max: limit.max,
-      retryAfterSec,
-    });
-
-    return {
-      allowed: false,
-      reason: `Rate limit exceeded. You can use /${command} again in ${retryAfterSec} second(s).`,
-      retryAfterSec,
-    };
-  }
-
-  // Allow command and record timestamp
-  validTimestamps.push(now);
-  commandRateLimits.set(key, validTimestamps);
-
-  return { allowed: true };
 }

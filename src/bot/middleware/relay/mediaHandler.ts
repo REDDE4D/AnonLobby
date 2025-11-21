@@ -21,7 +21,7 @@ import {
   sendAnimationRateLimited,
   sendStickerRateLimited,
   sendMediaGroupRateLimited,
-} from "../../services/rateLimitService";
+} from "../../services/rateLimit";
 import { logger } from "../../../utils/logger";
 import { LRUCache, TimerCache } from "../../../utils/lruCache";
 import { RELAY_CONFIG, CACHE_CONFIG } from "./types";

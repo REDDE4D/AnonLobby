@@ -12,7 +12,7 @@
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import { logger } from "../../../utils/logger";
-import { sendMessageRateLimited } from "../../services/rateLimitService";
+import { sendMessageRateLimited } from "../../services/rateLimit";
 
 /**
  * Queued message for processing
@@ -60,7 +60,9 @@ setInterval(() => {
       now - queueState.lastProcessedTime > QUEUE_TIMEOUT_MS
     ) {
       senderQueues.delete(userId);
-      logger.debug(`[SENDER_THROTTLE] Cleaned up stale queue for user ${userId}`);
+      logger.debug(
+        `[SENDER_THROTTLE] Cleaned up stale queue for user ${userId}`
+      );
     }
   }
 }, 60000); // Check every minute
@@ -257,4 +259,12 @@ export function getAllSenderQueueStats() {
       (state) => state.processing
     ).length,
   };
+}
+
+/**
+ * Clear all sender queues and reset state (for emergency recovery)
+ */
+export function clearAllSenderQueues() {
+  senderQueues.clear();
+  logger.info("[SENDER_THROTTLE] All sender queues cleared");
 }

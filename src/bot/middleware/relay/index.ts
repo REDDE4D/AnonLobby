@@ -25,7 +25,7 @@ import { getRankEmoji } from "../../services/rankService";
 import {
   checkUserRateLimit,
   sendMessageRateLimited,
-} from "../../services/rateLimitService";
+} from "../../services/rateLimit";
 import { validateMessage } from "../../services/contentValidationService";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
@@ -208,7 +208,9 @@ class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
         clearTimeout(entry.value.timeout);
         logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key}`);
       } catch (error) {
-        logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, { error });
+        logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, {
+          error,
+        });
       }
     }
     return super.delete(key);
@@ -222,7 +224,9 @@ class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
       try {
         clearTimeout(entry.value.timeout);
       } catch (error) {
-        logger.error("[MEDIA_GROUP] Error clearing timeout during clear", { error });
+        logger.error("[MEDIA_GROUP] Error clearing timeout during clear", {
+          error,
+        });
       }
     }
     super.clear();
@@ -245,7 +249,9 @@ class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
             logger.debug(`[MEDIA_GROUP] Cleaned up expired buffer ${key}`);
           }
         } catch (error) {
-          logger.error(`[MEDIA_GROUP] Error cleaning up buffer entry ${key}`, { error });
+          logger.error(`[MEDIA_GROUP] Error cleaning up buffer entry ${key}`, {
+            error,
+          });
         }
       }
 
@@ -310,12 +316,16 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   processingMessages.add(messageKey);
 
   try {
-    // Wrap the entire relay process with timeout protection (210 seconds)
-    // This is less than Telegraf's 240s timeout to allow graceful error handling
+    // Wrap the entire relay process with timeout protection
+    // Self-hosted Bot API: 7 minutes (needs to download/upload media)
+    // Official API: 3.5 minutes (uses file_id, faster)
+    const timeoutMs = config.messageRelayTimeoutMs;
     await withTimeout(
       relayMessageWithHandling(ctx, msg),
-      210000, // 210 seconds - under Telegraf's 240s limit
-      `Message relay timed out after 210 seconds for user ${ctx.dbUser.id}`
+      timeoutMs,
+      `Message relay timed out after ${timeoutMs / 1000} seconds for user ${
+        ctx.dbUser.id
+      }`
     );
   } catch (error) {
     if (error instanceof TimeoutError) {
@@ -364,7 +374,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     processingMessages.delete(messageKey);
   }
 
-  return next();
+  // Note: We don't call next() here because relay middleware is terminal
+  // The message has been fully handled at this point
 };
 
 /**
@@ -381,6 +392,20 @@ async function relayMessageWithHandling(
 
   const userId = ctx.dbUser!.id;
 
+  // Check maintenance mode - block media processing, allow text only
+  if (config.maintenanceMode && messageType !== "text") {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      "🔧 <b>Maintenance Mode</b>\n\n" +
+        "Media processing is temporarily disabled for maintenance. " +
+        "Only text messages are currently being accepted.\n\n" +
+        "Please try again later.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
   // Log incoming message details for debugging
   logger.info(
     `[RELAY] Incoming message: user=${userId}, type=${messageType}, ` +
@@ -393,9 +418,7 @@ async function relayMessageWithHandling(
   // Skip throttling for media groups - they have their own buffering logic
   const isMediaGroup = "media_group_id" in msg && msg.media_group_id;
   if (!isMediaGroup && shouldThrottleSender(userId)) {
-    logger.info(
-      `[RELAY] Sender ${userId} is being throttled, queuing message`
-    );
+    logger.info(`[RELAY] Sender ${userId} is being throttled, queuing message`);
 
     // Queue this message for later processing
     const queued = queueSenderMessage(ctx, msg, messageType);
@@ -424,7 +447,10 @@ async function relayMessageWithHandling(
         // Delete feedback after 3 seconds
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(ctx.chat!.id, feedbackMsg.message_id);
+            await ctx.telegram.deleteMessage(
+              ctx.chat!.id,
+              feedbackMsg.message_id
+            );
           } catch (e) {
             // Ignore deletion errors
           }
@@ -543,17 +569,6 @@ async function relayMessageWithHandling(
 
   // Handle single message (text or single media)
   await handleSingleMessage(ctx, msg, messageType);
-
-  // After processing, start processing any queued messages from this sender
-  // This ensures subsequent rapid messages are processed sequentially
-  if (!isMediaGroup) {
-    processSenderQueue(userId, handleSingleMessage).catch((error) => {
-      logger.error(
-        `[SENDER_THROTTLE] Error processing queue for user ${userId} after message`,
-        { error }
-      );
-    });
-  }
 }
 
 /**
@@ -1223,8 +1238,8 @@ async function handleSingleMessage(
 ) {
   const user = ctx.dbUser!;
 
-  logger.debug(
-    `handleSingleMessage: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
+  logger.info(
+    `[HANDLE_SINGLE] START: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
   );
 
   try {
@@ -1285,28 +1300,27 @@ async function handleSingleMessage(
       logger.warn(`Could not delete message ${msg.message_id} early: ${e}`);
     }
 
-    // Send immediate confirmation for media (not for text) so user knows message was received
-    if (messageType !== "text") {
-      try {
-        // Send directly without rate limiting to provide instant feedback
-        const confirmMsg = await ctx.telegram.sendMessage(
-          ctx.chat!.id,
-          `✅ Media received`
-        );
-        // Delete confirmation after 5 seconds
-        setTimeout(async () => {
-          try {
-            await ctx.telegram.deleteMessage(
-              ctx.chat!.id,
-              confirmMsg.message_id
-            );
-          } catch (e) {
-            // Ignore deletion errors
-          }
-        }, 5000);
-      } catch (e) {
-        logger.warn(`Failed to send immediate media confirmation: ${e}`);
-      }
+    // Send immediate confirmation so user knows message was received
+    // For text: brief confirmation, For media: more prominent
+    const confirmationText = messageType === "text" ? "✓" : "✅ Media received";
+    const confirmationTimeout = messageType === "text" ? 2000 : 5000; // Text: 2s, Media: 5s
+
+    try {
+      // Send directly without rate limiting to provide instant feedback
+      const confirmMsg = await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        confirmationText
+      );
+      // Delete confirmation after timeout
+      setTimeout(async () => {
+        try {
+          await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+        } catch (e) {
+          // Ignore deletion errors
+        }
+      }, confirmationTimeout);
+    } catch (e) {
+      logger.warn(`Failed to send immediate confirmation: ${e}`);
     }
 
     // Update quotas and check for approval
@@ -1596,5 +1610,46 @@ async function handleSingleMessage(
     // Confirmation already sent immediately after storing message
   } catch (error) {
     logError(error as Error, { userId: user.id });
+
+    // Log critical error to bot log topic for admin visibility
+    await logCriticalError(
+      `Failed to relay message from user ${user.id} (${user.alias})`,
+      {
+        userId: user.id,
+        userAlias: user.alias,
+        messageType,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      }
+    ).catch((logErr) => {
+      logger.error("Failed to log relay error to botlog", { logErr });
+    });
+
+    // Notify user that relay failed
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        `❌ <b>Message Relay Failed</b>\n\n` +
+          `There was an error processing your message. This has been logged for review.\n\n` +
+          `Please try again in a moment.`,
+        { parse_mode: "HTML" }
+      );
+    } catch (notifyError) {
+      logger.error("Failed to notify user about relay error", { notifyError });
+    }
   }
+}
+
+/**
+ * Clear all relay state (for emergency recovery)
+ * Clears processing message tracking and media group buffers
+ */
+export function clearAllRelayState() {
+  processingMessages.clear();
+  processingMediaGroups.clear();
+  mediaGroupBuffers.clear();
+  logger.info(
+    "[RELAY] All relay state cleared (processingMessages, processingMediaGroups, mediaGroupBuffers)"
+  );
 }

@@ -13,7 +13,7 @@ import { getRankEmoji } from "../services/rankService";
 import { config } from "../../utils/config";
 import { logger } from "../../utils/logger";
 import { toggleBlock } from "../services/blockService";
-import { checkCommandRateLimit } from "../services/rateLimitService";
+import { checkCommandRateLimit } from "../services/rateLimit";
 import { LRUCache } from "../../utils/lruCache";
 import { escapeHtml } from "../../utils/telegram";
 

@@ -10,7 +10,7 @@ import {
   createPendingApproval,
   getUserPendingApprovals,
 } from "../../services/approvalService";
-import { sendMessageRateLimited } from "../../services/rateLimitService";
+import { sendMessageRateLimited } from "../../services/rateLimit";
 import { createApprovalKeyboard } from "../../../utils/telegram";
 import { logger, logError } from "../../../utils/logger";
 import { config } from "../../../utils/config";

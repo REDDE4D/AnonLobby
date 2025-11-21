@@ -57,7 +57,7 @@ const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to preve
  */
 function createBot() {
   const bot = new Telegraf<BotContext>(config.botToken, {
-    handlerTimeout: 240000, // 4 minutes timeout (increased from 3 minutes to handle very large relays)
+    handlerTimeout: 480000, // 8 minutes timeout for self-hosted Bot API (allows time for media downloads/uploads)
     telegram: {
       apiRoot: config.telegramApiRoot,
     },
@@ -276,6 +276,28 @@ function setupQuotaEnforcement() {
 }
 
 /**
+ * Clear all queues and reset bot state
+ * Used for emergency recovery or on restart when CLEAR_QUEUES_ON_RESTART is enabled
+ */
+async function clearAllQueues() {
+  logger.info("🧹 Clearing all queues and resetting bot state...");
+
+  // Import clear functions
+  const { clearQueue } = await import("./services/rateLimit");
+  const { clearAllSenderQueues } = await import(
+    "./middleware/relay/senderThrottle"
+  );
+  const { clearAllRelayState } = await import("./middleware/relay");
+
+  // Clear all queues
+  clearQueue(); // Rate limit queue
+  clearAllSenderQueues(); // Sender throttle queue
+  clearAllRelayState(); // Processing messages and media group buffers
+
+  logger.info("✅ All queues cleared and bot state reset");
+}
+
+/**
  * Main function to start the bot
  */
 async function main() {
@@ -338,6 +360,14 @@ async function main() {
     // Set bot instance for audit logging and health checks
     setAuditBotInstance(bot);
     setHealthCheckBot(bot);
+
+    // Clear all queues if configured
+    if (config.clearQueuesOnRestart) {
+      await clearAllQueues();
+      logger.info(
+        "⚠️ CLEAR_QUEUES_ON_RESTART is enabled - all queues have been cleared"
+      );
+    }
 
     // Start database pool monitoring
     startPoolMonitoring(5 * 60 * 1000); // Check every 5 minutes

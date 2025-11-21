@@ -36,7 +36,7 @@ import {
   getPendingApproval,
   updateApprovalStatus,
 } from "../services/approvalService";
-import { sendMessageRateLimited } from "../services/rateLimitService";
+import { sendMessageRateLimited } from "../services/rateLimit";
 import { LRUCache } from "../../utils/lruCache";
 
 // Timing constants for rate limiting

@@ -39,7 +39,7 @@ import {
   logCriticalError,
 } from "../../utils/auditLog";
 import { config } from "../../utils/config";
-import { sendMessageRateLimited } from "../services/rateLimitService";
+import { sendMessageRateLimited } from "../services/rateLimit";
 import {
   createProgressBar,
   createCompletionStatus,
@@ -83,7 +83,11 @@ async function sendLobbyNotification(
       const totalProcessed = sentCount + failedCount;
 
       // Update progress with visual progress bar
-      if (ctx && statusMessage && shouldUpdateProgress(totalProcessed, activeUsers.length, lastUpdate)) {
+      if (
+        ctx &&
+        statusMessage &&
+        shouldUpdateProgress(totalProcessed, activeUsers.length, lastUpdate)
+      ) {
         lastUpdate = totalProcessed;
         try {
           const progressBar = createProgressBar(
@@ -2711,7 +2715,7 @@ moderationHandler.command("queuestats", async (ctx) => {
     const { getAllSenderQueueStats } = await import(
       "../middleware/relay/senderThrottle"
     );
-    const { getQueueStats } = await import("../services/rateLimitService");
+    const { getQueueStats } = await import("../services/rateLimit");
 
     // Get sender queue stats
     const senderStats = getAllSenderQueueStats();
@@ -2742,5 +2746,55 @@ moderationHandler.command("queuestats", async (ctx) => {
   } catch (error) {
     logger.error("Error getting queue statistics", { error });
     await ctx.reply("❌ Failed to retrieve queue statistics.");
+  }
+});
+
+// Clear all queues (emergency recovery command)
+moderationHandler.command("clearqueues", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Admin only
+  if (user.role !== "admin") {
+    await ctx.reply("⛔ This command is only available to administrators.");
+    return;
+  }
+
+  try {
+    logger.info(`Admin ${user.alias} is clearing all queues`);
+
+    // Import clear functions
+    const { clearQueue } = await import("../services/rateLimit");
+    const { clearAllSenderQueues } = await import(
+      "../middleware/relay/senderThrottle"
+    );
+    const { clearAllRelayState } = await import("../middleware/relay");
+
+    // Clear all queues
+    clearQueue(); // Rate limit queue
+    clearAllSenderQueues(); // Sender throttle queue
+    clearAllRelayState(); // Processing messages and media group buffers
+
+    const successMessage =
+      "🧹 <b>All Queues Cleared</b>\n\n" +
+      "✅ Rate limit queue cleared\n" +
+      "✅ Sender throttle queue cleared\n" +
+      "✅ Relay state reset\n" +
+      "✅ Media group buffers cleared\n\n" +
+      "The bot is now in a clean state and ready to process new messages.";
+
+    await ctx.reply(successMessage, { parse_mode: "HTML" });
+
+    // Log to audit
+    const { auditAdminAction } = await import("../../utils/auditLog");
+    await auditAdminAction(
+      user.alias!,
+      "Clear Queues",
+      "Manually cleared all message queues and reset bot state"
+    );
+
+    logger.info(`Admin ${user.alias} successfully cleared all queues`);
+  } catch (error) {
+    logger.error("Error clearing queues", { error });
+    await ctx.reply("❌ Failed to clear queues. Check logs for details.");
   }
 });

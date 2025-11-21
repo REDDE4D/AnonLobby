@@ -39,6 +39,13 @@ interface Config {
   healthCheckPort: number;
   // Skip pending updates on restart
   skipPendingUpdatesOnRestart: boolean;
+  // Clear queues on restart
+  clearQueuesOnRestart: boolean;
+  // Maintenance mode - blocks media processing, only accepts text
+  maintenanceMode: boolean;
+  // Message relay timeout (in milliseconds)
+  // Self-hosted Bot API needs longer timeout due to media file downloads
+  messageRelayTimeoutMs: number;
 }
 
 /**
@@ -232,6 +239,21 @@ function parseConfig(): Config {
     // Skip pending updates on restart - prevents processing old messages
     skipPendingUpdatesOnRestart:
       process.env.SKIP_PENDING_UPDATES_ON_RESTART === "true",
+    // Clear queues on restart - resets bot state for recovery
+    clearQueuesOnRestart: process.env.CLEAR_QUEUES_ON_RESTART === "true",
+    // Maintenance mode - blocks media processing, only accepts text
+    maintenanceMode: process.env.MAINTENANCE_MODE === "true",
+    // Message relay timeout - longer for self-hosted Bot API
+    // Self-hosted: 7 minutes (needs to download/upload media files)
+    // Official API: 3.5 minutes (uses file_id references, faster)
+    messageRelayTimeoutMs: parseIntWithValidation(
+      process.env.MESSAGE_RELAY_TIMEOUT_MS,
+      process.env.TELEGRAM_API_ROOT &&
+        process.env.TELEGRAM_API_ROOT !== "https://api.telegram.org"
+        ? "420000" // 7 minutes for self-hosted
+        : "210000", // 3.5 minutes for official API
+      "MESSAGE_RELAY_TIMEOUT_MS"
+    ),
   };
 }
 
