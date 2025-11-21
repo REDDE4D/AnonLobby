@@ -27,9 +27,9 @@ interface QueuedMessage {
  * Higher priority messages are processed first
  */
 export enum MessagePriority {
-  URGENT = 3,    // Single messages, admin notifications
-  NORMAL = 2,    // Small media groups (≤3 items)
-  BULK = 1,      // Large media groups (>3 items)
+  URGENT = 3, // Single messages, admin notifications
+  NORMAL = 2, // Small media groups (≤3 items)
+  BULK = 1, // Large media groups (>3 items)
 }
 
 /**
@@ -224,11 +224,70 @@ async function processUserQueue(chatId: number): Promise<void> {
           // Don't reject - just silently fail for blocked users
           message.resolve(null);
         }
+        // Check for network errors (ECONNRESET, ETIMEDOUT, ENOTFOUND, etc.)
+        else if (
+          error?.code === "ECONNRESET" ||
+          error?.code === "ETIMEDOUT" ||
+          error?.code === "ENOTFOUND" ||
+          error?.code === "ECONNREFUSED" ||
+          error?.type === "system" ||
+          error?.cause?.code ||
+          (error?.message &&
+            (error.message.includes("ECONNRESET") ||
+              error.message.includes("ETIMEDOUT") ||
+              error.message.includes("ENOTFOUND") ||
+              error.message.includes("socket hang up") ||
+              error.message.includes("network timeout") ||
+              (error.message.includes("request to") &&
+                error.message.includes("failed"))))
+        ) {
+          logger.warn(
+            `Network error sending to chat ${message.chatId}, will retry`,
+            {
+              errorCode: error?.code,
+              errorType: error?.type,
+              errorMessage: error?.message,
+              errorCause: error?.cause?.message || error?.cause?.code,
+              attempt: message.retries + 1,
+              maxRetries: MAX_RETRIES,
+            }
+          );
+
+          if (message.retries < MAX_RETRIES) {
+            // Re-queue with incremented retry count and exponential backoff
+            const retryDelayMs = getRetryDelay(message.retries);
+            await sleep(retryDelayMs);
+
+            queue.unshift({
+              ...message,
+              retries: message.retries + 1,
+            });
+          } else {
+            logger.error(
+              `Max retries exceeded for message to chat ${message.chatId} due to network errors`,
+              {
+                error: error?.message || error,
+                errorCode: error?.code,
+              }
+            );
+            message.reject(
+              new Error(
+                `Network error after ${MAX_RETRIES} retries: ${
+                  error?.message || error
+                }`
+              )
+            );
+          }
+        }
         // Other errors
         else {
           logger.error(`Failed to send message to chat ${message.chatId}`, {
             error: error?.message || error,
             errorCode: error?.response?.error_code,
+            errorDescription: error?.response?.description,
+            errorType: error?.name || error?.constructor?.name,
+            errorCause: error?.cause?.message || error?.cause,
+            errorStack: error?.stack,
           });
           message.reject(error);
         }
@@ -249,9 +308,13 @@ async function processUserQueue(chatId: number): Promise<void> {
 
     // If queue still has messages, schedule next processing
     if (queue.length > 0) {
-      setImmediate(() => processUserQueue(chatId).catch((error) => {
-        logger.error(`Error in scheduled processUserQueue for ${chatId}`, { error });
-      }));
+      setImmediate(() =>
+        processUserQueue(chatId).catch((error) => {
+          logger.error(`Error in scheduled processUserQueue for ${chatId}`, {
+            error,
+          });
+        })
+      );
     } else {
       // Clean up empty queue
       userQueues.delete(chatId);

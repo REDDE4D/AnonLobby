@@ -376,6 +376,29 @@ async function main() {
       }
     });
 
+    // Clear pending updates if configured
+    if (config.skipPendingUpdatesOnRestart) {
+      logger.info("🗑️  Deleting all pending updates...");
+      try {
+        // Get bot info to ensure connection works
+        const botInfo = await bot.telegram.getMe();
+        logger.info(`Bot username: @${botInfo.username}`);
+
+        // Delete webhook and drop all pending updates
+        // This is the official way to clear all pending updates
+        await bot.telegram.deleteWebhook({ drop_pending_updates: true });
+        logger.info(
+          "✅ Successfully deleted all pending updates from Telegram servers"
+        );
+      } catch (error) {
+        logger.error("Failed to delete pending updates", { error });
+        await logCriticalError("Failed to delete pending updates on restart", {
+          error: error instanceof Error ? error.message : String(error),
+        }).catch(() => {});
+        // Continue with bot startup even if deletion fails
+      }
+    }
+
     // Start bot
     await bot.launch({
       dropPendingUpdates: config.skipPendingUpdatesOnRestart,
@@ -383,7 +406,7 @@ async function main() {
     logger.info("✅ Bot started successfully!");
     if (config.skipPendingUpdatesOnRestart) {
       logger.info(
-        "⏭️  Skipped all pending updates from previous session (SKIP_PENDING_UPDATES_ON_RESTART=true)"
+        "⏭️  All pending updates from previous session have been deleted (SKIP_PENDING_UPDATES_ON_RESTART=true)"
       );
     }
 

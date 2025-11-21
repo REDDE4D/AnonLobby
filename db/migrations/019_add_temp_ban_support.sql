@@ -6,7 +6,7 @@ ALTER TABLE users
 ADD COLUMN banned_until TIMESTAMP WITH TIME ZONE DEFAULT NULL;
 
 -- Create index for efficiently finding users with expired bans
-CREATE INDEX idx_users_banned_until ON users(banned_until)
+CREATE INDEX IF NOT EXISTS idx_users_banned_until ON users(banned_until)
 WHERE banned_until IS NOT NULL;
 
 -- Comment explaining the column
