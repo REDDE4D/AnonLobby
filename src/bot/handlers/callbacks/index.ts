@@ -1,0 +1,37 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../../middleware/auth";
+
+// Import all callback modules
+import { userCallbacks } from "./userCallbacks";
+import { moderationCallbacks } from "./moderationCallbacks";
+import { approvalCallbacks } from "./approvalCallbacks";
+import { memberListCallbacks } from "./memberListCallbacks";
+import { flagCallbacks } from "./flagCallbacks";
+import { rulesCallbacks } from "./rulesCallbacks";
+import { welcomeCallbacks } from "./welcomeCallbacks";
+import { topicCleanupCallbacks } from "./topicCleanupCallbacks";
+
+/**
+ * Main callbacks handler that combines all callback modules
+ *
+ * This composer aggregates all callback handlers from individual modules:
+ * - User callbacks (leave, cancel, admin help)
+ * - Moderation callbacks (warn, kick, ban, mute, unmute, block, delete actions)
+ * - Approval callbacks (approve, reject new users)
+ * - Member list callbacks (view members, search, pagination, user info)
+ * - Flag callbacks (view, dismiss, warn/ban from flags)
+ * - Rules callbacks (edit, add, toggle, delete rules)
+ * - Welcome callbacks (edit, add welcome messages)
+ * - Topic cleanup callbacks (clear various topics in admin group)
+ */
+export const callbacksHandler = new Composer<BotContext>();
+
+// Register all callback modules
+callbacksHandler.use(userCallbacks);
+callbacksHandler.use(moderationCallbacks);
+callbacksHandler.use(approvalCallbacks);
+callbacksHandler.use(memberListCallbacks);
+callbacksHandler.use(flagCallbacks);
+callbacksHandler.use(rulesCallbacks);
+callbacksHandler.use(welcomeCallbacks);
+callbacksHandler.use(topicCleanupCallbacks);

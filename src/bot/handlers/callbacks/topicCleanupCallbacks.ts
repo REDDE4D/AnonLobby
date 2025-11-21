@@ -1,0 +1,275 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../../middleware/auth";
+import { config } from "../../../utils/config";
+import { logger } from "../../../utils/logger";
+import { delay } from "../../../utils/time";
+import { safeAnswerCallback } from "./shared/helpers";
+import { DELETION_BATCH_DELAY_MS } from "./shared/constants";
+
+export const topicCleanupCallbacks = new Composer<BotContext>();
+
+/**
+ * Confirm clear bot log topic
+ */
+topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing bot log topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.botLogTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Bot Log Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the bot log topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Bot log cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared bot log topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing bot log topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the bot log topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear approvals topic
+ */
+topicCleanupCallbacks.action("confirm_clear_approvals", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing approvals topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.approvalTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Approvals Topic Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the approvals topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Approvals cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared approvals topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing approvals topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the approvals topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear audit log topic
+ */
+topicCleanupCallbacks.action("confirm_clear_audit", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing audit log topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.auditLogTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Audit Log Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the audit log topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Audit log cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared audit log topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing audit log topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the audit log topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Confirm clear flag topic
+ */
+topicCleanupCallbacks.action("confirm_clear_flag", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only", true);
+    return;
+  }
+
+  await ctx.editMessageText("🔄 Clearing flag topic...", {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const deletedCount = await clearTopicMessages(ctx, config.flagTopicId!);
+
+    await ctx.editMessageText(
+      `✅ <b>Flag Topic Cleared</b>\n\n` +
+        `Successfully deleted ${deletedCount} message(s) from the flag topic.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Flags cleared");
+    logger.info(`Admin ${user.id} (${user.alias}) cleared flag topic`, {
+      deletedCount,
+    });
+  } catch (error) {
+    logger.error("Error clearing flag topic", { error, userId: user.id });
+    await ctx.editMessageText(
+      "❌ An error occurred while clearing the flag topic.\n" +
+        "Some messages may have been deleted.",
+      { parse_mode: "HTML" }
+    );
+    await safeAnswerCallback(ctx, "❌ Error occurred");
+  }
+});
+
+/**
+ * Helper function to clear all messages in a topic
+ * Uses database to track which messages belong to the topic
+ * Can only delete messages less than 48 hours old
+ */
+async function clearTopicMessages(
+  ctx: BotContext,
+  topicId: number
+): Promise<number> {
+  const chatId = parseInt(config.adminGroupChatId, 10);
+  let totalDeleted = 0;
+
+  try {
+    // Get chat to verify it's a forum
+    const chat = await ctx.telegram.getChat(chatId);
+
+    if (!("is_forum" in chat) || !chat.is_forum) {
+      throw new Error("Admin group is not a forum/supergroup with topics");
+    }
+
+    // Import database functions
+    const { getTopicMessages, deleteTopicMessages } = await import(
+      "../../../db/index"
+    );
+
+    // Get all message IDs from the database that are < 48 hours old
+    const messageIds = await getTopicMessages(chatId, topicId);
+
+    if (messageIds.length === 0) {
+      logger.info("No messages found in topic or all messages are too old", {
+        topicId,
+      });
+      return 0;
+    }
+
+    logger.info(
+      `Found ${messageIds.length} messages in topic to attempt deletion`,
+      { topicId }
+    );
+
+    // Send a status message
+    const statusMsg = await ctx.telegram.sendMessage(
+      chatId,
+      `🧹 Deleting ${messageIds.length} messages from topic...\n\nNote: Only messages less than 48 hours old can be deleted.`,
+      { message_thread_id: topicId }
+    );
+
+    const successfullyDeleted: number[] = [];
+    const failedToDelete: number[] = [];
+
+    // Attempt to delete each message
+    for (const messageId of messageIds) {
+      try {
+        await ctx.telegram.deleteMessage(chatId, messageId);
+        successfullyDeleted.push(messageId);
+        totalDeleted++;
+
+        // Small delay every 10 deletions to avoid rate limiting
+        if (totalDeleted % 10 === 0) {
+          await delay(DELETION_BATCH_DELAY_MS);
+        }
+
+        // Progress update every 50 successful deletions
+        if (totalDeleted % 50 === 0) {
+          try {
+            await ctx.telegram.editMessageText(
+              chatId,
+              statusMsg.message_id,
+              undefined,
+              `🧹 Deleted ${totalDeleted}/${messageIds.length} messages...`
+            );
+          } catch {
+            // Ignore edit errors
+          }
+        }
+      } catch (error: any) {
+        // Message deletion failed - could be too old, already deleted, or no permission
+        failedToDelete.push(messageId);
+      }
+
+      // Small delay every 20 attempts to avoid rate limiting
+      if ((successfullyDeleted.length + failedToDelete.length) % 20 === 0) {
+        await delay(50);
+      }
+    }
+
+    // Delete the status message
+    await ctx.telegram.deleteMessage(chatId, statusMsg.message_id);
+
+    // Remove successfully deleted messages from the database
+    if (successfullyDeleted.length > 0) {
+      await deleteTopicMessages(chatId, topicId, successfullyDeleted);
+    }
+
+    logger.info(
+      `Cleared topic ${topicId}: deleted ${totalDeleted} messages, failed ${failedToDelete.length}`,
+      {
+        totalAttempted: messageIds.length,
+        successful: totalDeleted,
+        failed: failedToDelete.length,
+      }
+    );
+
+    return totalDeleted;
+  } catch (error) {
+    logger.error("Error clearing topic messages", { error, topicId });
+    throw error;
+  }
+}
