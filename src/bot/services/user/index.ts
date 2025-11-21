@@ -32,7 +32,10 @@ export {
   checkAndUnbanExpiredBans,
 } from "./banManagement";
 
-export { getRecipientsForRelay } from "./recipientFilter";
+export {
+  getRecipientsForRelay,
+  invalidateRecipientCache,
+} from "./recipientFilter";
 
 export {
   getActiveMembersForList,

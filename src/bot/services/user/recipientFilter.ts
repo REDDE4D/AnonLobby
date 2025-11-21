@@ -1,10 +1,25 @@
 import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
+import { LRUCache } from "../../../utils/lruCache";
+
+/**
+ * Cache for recipient lists with 10-second TTL
+ * This dramatically reduces database queries during high-volume periods
+ * Cache key is the sender's user ID
+ */
+const recipientCache = new LRUCache<number, User[]>({
+  maxSize: 1000, // Cache for up to 1000 different senders
+  ttlMs: 10 * 1000, // 10 second TTL
+});
+
+// Start automatic cleanup every 30 seconds
+recipientCache.startAutoCleanup(30 * 1000);
 
 /**
  * Get all users who should receive a relayed message from the sender
  *
  * This function implements the core relay filtering logic with optimized SQL joins to avoid N+1 queries.
+ * Results are cached for 10 seconds to reduce database load during high-volume periods.
  *
  * **Exclusion criteria:**
  * - Banned users (is_banned = TRUE)
@@ -23,9 +38,16 @@ import { User } from "../../../types/database";
 export async function getRecipientsForRelay(
   senderUserId: number
 ): Promise<User[]> {
+  // Check cache first
+  const cached = recipientCache.get(senderUserId);
+  if (cached) {
+    return cached;
+  }
+
   const { config } = await import("../../../utils/config");
 
-  return queryMany<User>(
+  // Fetch from database
+  const recipients = await queryMany<User>(
     `SELECT u.* FROM users u
      LEFT JOIN blocks b ON (b.blocker_user_id = u.id AND b.blocked_user_id = $1)
      LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
@@ -40,4 +62,18 @@ export async function getRecipientsForRelay(
      ORDER BY u.last_active_at DESC`,
     [senderUserId, config.initialMediaRequirement]
   );
+
+  // Store in cache
+  recipientCache.set(senderUserId, recipients);
+
+  return recipients;
+}
+
+/**
+ * Invalidate the recipient cache
+ * Call this when user states change (ban/unban, alias change, block/unblock, etc.)
+ * to ensure cache consistency
+ */
+export function invalidateRecipientCache(): void {
+  recipientCache.clear();
 }

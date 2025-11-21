@@ -114,9 +114,9 @@ function parseConfig(): Config {
     databaseUrl.includes("bouncer"); // Generic bouncer in hostname
 
   // Smart default for max connections:
-  // - 40 if using PgBouncer (matches default_pool_size)
+  // - 50 if using PgBouncer (increased for better burst handling)
   // - 20 if direct PostgreSQL connection (safer for default max_connections=100)
-  const defaultMaxConnections = isPgBouncer ? "40" : "20";
+  const defaultMaxConnections = isPgBouncer ? "50" : "20";
 
   const maxConnections = parseIntWithValidation(
     process.env.DB_POOL_MAX_CONNECTIONS,

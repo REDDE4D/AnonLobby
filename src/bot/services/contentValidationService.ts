@@ -73,8 +73,10 @@ export function validateTextContent(
     }
 
     // Check percentage of repeated characters
+    // Only count the extra repetitions (subtract 1 from each match length)
+    // Example: "ooo" has 3 chars but only 2 are repetitions (first 'o' is original)
     const repeatedCharsTotal = repeatedCharMatch.reduce(
-      (sum, m) => sum + m.length,
+      (sum, m) => sum + (m.length - 1),
       0
     );
     const repeatedPercent = repeatedCharsTotal / text.length;

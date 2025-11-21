@@ -7,7 +7,7 @@ import { logCriticalError } from "../utils/auditLog";
  * PostgreSQL connection pool
  *
  * Configuration optimized for both SELF-HOSTED and DIRECT setups:
- * - Self-hosted with PgBouncer: max connections = 40 (matches default_pool_size)
+ * - Self-hosted with PgBouncer: max connections = 50 (increased for better burst handling)
  * - Direct PostgreSQL: max connections = 20 (safe for default max_connections=100)
  * - Configurable via DB_POOL_MAX_CONNECTIONS environment variable
  *
@@ -180,7 +180,7 @@ pool.on("error", (err) => {
  * Get connection pool statistics with utilization metrics
  */
 export function getPoolStats() {
-  const maxConnections = 40; // Match PgBouncer default_pool_size
+  const maxConnections = config.dbPoolMaxConnections;
   const utilization = pool.totalCount / maxConnections;
   const queueUtilization = pool.waitingCount / MAX_QUEUE_SIZE;
 
@@ -239,7 +239,7 @@ export function startPoolMonitoring(intervalMs: number = 5 * 60 * 1000): void {
       const stats = logPoolStats();
 
       // Check for connection accumulation
-      const maxConnections = 40; // Match pool max config
+      const maxConnections = config.dbPoolMaxConnections;
       if (
         pool.idleCount === pool.totalCount &&
         pool.totalCount >= maxConnections * 0.8
