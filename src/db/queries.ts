@@ -61,9 +61,9 @@ function isRetryableError(error: any): boolean {
 /**
  * Execute a query with parameters and automatic retry on transient failures
  */
-export async function query<T extends QueryResultRow = any>(
+export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
-  params?: any[]
+  params?: unknown[]
 ): Promise<QueryResult<T>> {
   const start = Date.now();
   let lastError: any;
@@ -137,9 +137,9 @@ export async function query<T extends QueryResultRow = any>(
 /**
  * Execute a query and return a single row or null
  */
-export async function queryOne<T extends QueryResultRow = any>(
+export async function queryOne<T extends QueryResultRow = QueryResultRow>(
   text: string,
-  params?: any[]
+  params?: unknown[]
 ): Promise<T | null> {
   const result = await query<T>(text, params);
   return result.rows[0] || null;
@@ -148,9 +148,9 @@ export async function queryOne<T extends QueryResultRow = any>(
 /**
  * Execute a query and return all rows
  */
-export async function queryMany<T extends QueryResultRow = any>(
+export async function queryMany<T extends QueryResultRow = QueryResultRow>(
   text: string,
-  params?: any[]
+  params?: unknown[]
 ): Promise<T[]> {
   const result = await query<T>(text, params);
   return result.rows;

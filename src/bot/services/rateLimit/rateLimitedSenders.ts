@@ -1,4 +1,6 @@
 import { Telegram } from "telegraf";
+import { Message, InputFile } from "telegraf/types";
+import { MediaGroup } from "telegraf/typings/telegram-types";
 import { queueMessage } from "./telegramRateLimit";
 
 /**
@@ -15,8 +17,8 @@ export async function sendMessageRateLimited(
   telegram: Telegram,
   chatId: number,
   text: string,
-  extra?: any
-): Promise<any> {
+  extra?: Record<string, unknown>
+): Promise<Message.TextMessage> {
   return queueMessage(chatId, () => telegram.sendMessage(chatId, text, extra));
 }
 
@@ -26,9 +28,9 @@ export async function sendMessageRateLimited(
 export async function sendPhotoRateLimited(
   telegram: Telegram,
   chatId: number,
-  photo: any,
-  extra?: any
-): Promise<any> {
+  photo: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.PhotoMessage> {
   return queueMessage(chatId, () => telegram.sendPhoto(chatId, photo, extra));
 }
 
@@ -38,9 +40,9 @@ export async function sendPhotoRateLimited(
 export async function sendVideoRateLimited(
   telegram: Telegram,
   chatId: number,
-  video: any,
-  extra?: any
-): Promise<any> {
+  video: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.VideoMessage> {
   return queueMessage(chatId, () => telegram.sendVideo(chatId, video, extra));
 }
 
@@ -50,9 +52,9 @@ export async function sendVideoRateLimited(
 export async function sendDocumentRateLimited(
   telegram: Telegram,
   chatId: number,
-  document: any,
-  extra?: any
-): Promise<any> {
+  document: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.DocumentMessage> {
   return queueMessage(chatId, () =>
     telegram.sendDocument(chatId, document, extra)
   );
@@ -64,9 +66,9 @@ export async function sendDocumentRateLimited(
 export async function sendAudioRateLimited(
   telegram: Telegram,
   chatId: number,
-  audio: any,
-  extra?: any
-): Promise<any> {
+  audio: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.AudioMessage> {
   return queueMessage(chatId, () => telegram.sendAudio(chatId, audio, extra));
 }
 
@@ -76,9 +78,9 @@ export async function sendAudioRateLimited(
 export async function sendVoiceRateLimited(
   telegram: Telegram,
   chatId: number,
-  voice: any,
-  extra?: any
-): Promise<any> {
+  voice: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.VoiceMessage> {
   return queueMessage(chatId, () => telegram.sendVoice(chatId, voice, extra));
 }
 
@@ -88,9 +90,9 @@ export async function sendVoiceRateLimited(
 export async function sendAnimationRateLimited(
   telegram: Telegram,
   chatId: number,
-  animation: any,
-  extra?: any
-): Promise<any> {
+  animation: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.AnimationMessage> {
   return queueMessage(chatId, () =>
     telegram.sendAnimation(chatId, animation, extra)
   );
@@ -102,9 +104,9 @@ export async function sendAnimationRateLimited(
 export async function sendStickerRateLimited(
   telegram: Telegram,
   chatId: number,
-  sticker: any,
-  extra?: any
-): Promise<any> {
+  sticker: InputFile,
+  extra?: Record<string, unknown>
+): Promise<Message.StickerMessage> {
   return queueMessage(chatId, () =>
     telegram.sendSticker(chatId, sticker, extra)
   );
@@ -116,9 +118,9 @@ export async function sendStickerRateLimited(
 export async function sendMediaGroupRateLimited(
   telegram: Telegram,
   chatId: number,
-  media: any[],
-  extra?: any
-): Promise<any> {
+  media: MediaGroup,
+  extra?: Record<string, unknown>
+): Promise<Array<Message.PhotoMessage | Message.VideoMessage | Message.DocumentMessage | Message.AudioMessage>> {
   return queueMessage(chatId, () =>
     telegram.sendMediaGroup(chatId, media, extra)
   );

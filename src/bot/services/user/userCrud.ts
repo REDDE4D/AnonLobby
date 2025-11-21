@@ -20,6 +20,7 @@ export async function getUserByTelegramId(
  * Get user by database ID
  * @param id - The internal database ID of the user
  * @returns Promise resolving to User object or null if not found
+ * @throws Error on database query failure
  */
 export async function getUserById(id: number): Promise<User | null> {
   return queryOne<User>("SELECT * FROM users WHERE id = $1", [id]);
@@ -163,6 +164,9 @@ export async function updateLastMediaAt(userId: number): Promise<void> {
 /**
  * Delete a user from the database (permanent)
  * This will cascade delete all related records (messages, blocks, warnings, etc.)
+ * @param userId - The user's database ID
+ * @returns Promise resolving to true if user was deleted, false if user not found
+ * @throws Error on database query failure
  */
 export async function deleteUser(userId: number): Promise<boolean> {
   const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);

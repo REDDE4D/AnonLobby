@@ -1,0 +1,455 @@
+/**
+ * Single Message Processor Module
+ *
+ * Handles processing and relaying of single messages (text or single media items)
+ * including reply chain tracking and batch relay operations.
+ */
+
+import { BotContext } from "../auth";
+import { Message as TelegramMessage } from "telegraf/types";
+import { MessageType } from "../../../types/database";
+import {
+  storeMessage,
+  extractFileData,
+  getMessageById,
+} from "../../services/mediaService";
+import {
+  getUserById,
+  getRecipientsForRelay,
+} from "../../services/user";
+import { getRankEmoji } from "../../services/rankService";
+import { sendMessageRateLimited } from "../../services/rateLimit";
+import { logger, logError } from "../../../utils/logger";
+import { logCriticalError } from "../../../utils/auditLog";
+import { config } from "../../../utils/config";
+import {
+  getOriginalMessageId,
+  getRelayedMessageId,
+  getRelayedMessageIdsBatch,
+  storeMessageMapping,
+  storeMessageMappingBatch,
+} from "./messageMapper";
+import {
+  updateUserQuota,
+  canSendTextMessage,
+  checkUserMessagePermission,
+} from "./quotaManager";
+import { sendApprovalRequest } from "./approvalFlow";
+import {
+  relaySingleMessageToRecipient,
+  relaySenderSingleMessage,
+} from "./mediaHandler/index";
+import {
+  processBatched,
+  RELAY_BATCH_SIZE,
+  PARALLEL_BATCHES,
+} from "./relayOrchestrator";
+import {
+  removeDeactivatedUsers,
+  countDeactivatedRelays,
+} from "./deactivatedUserHandler";
+
+/**
+ * Handle single message (text or single media, including media group items)
+ */
+export async function handleSingleMessage(
+  ctx: BotContext,
+  msg: TelegramMessage,
+  messageType: MessageType
+) {
+  const user = ctx.dbUser!;
+
+  logger.info(
+    `[HANDLE_SINGLE] START: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
+  );
+
+  try {
+    // Check if this is a reply to another message
+    let replyToMessageId: number | undefined = undefined;
+    let repliedToAlias: string | undefined = undefined;
+
+    if ("reply_to_message" in msg && msg.reply_to_message) {
+      const originalDbMessageId = await getOriginalMessageId(
+        user.telegram_id,
+        msg.reply_to_message.message_id,
+        user.id
+      );
+
+      if (originalDbMessageId) {
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
+          if (originalSender) {
+            replyToMessageId = originalDbMessageId;
+            repliedToAlias = originalSender.alias || undefined;
+            logger.debug(
+              `Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`
+            );
+          }
+        }
+      }
+    }
+
+    // Store message in DB with file data and reply info
+    const fileData = extractFileData(msg);
+    const caption =
+      ("caption" in msg && msg.caption) ||
+      ("text" in msg && msg.text) ||
+      undefined;
+    const dbMessage = await storeMessage(
+      user.id,
+      msg.message_id,
+      messageType,
+      caption,
+      undefined,
+      replyToMessageId,
+      repliedToAlias,
+      fileData
+    );
+    logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
+
+    // Delete original message immediately after storing to prevent duplicates
+    // We have all the data we need (file_id, caption, etc.) stored in the database
+    try {
+      await ctx.deleteMessage(msg.message_id);
+      logger.debug(
+        `Deleted original message ${msg.message_id} from user ${user.id} (early delete)`
+      );
+    } catch (e) {
+      logger.warn(`Could not delete message ${msg.message_id} early: ${e}`);
+    }
+
+    // Send immediate confirmation so user knows message was received
+    // For text: brief confirmation, For media: more prominent
+    const confirmationText = messageType === "text" ? "✓" : "✅ Media received";
+    const confirmationTimeout = messageType === "text" ? 2000 : 5000; // Text: 2s, Media: 5s
+
+    try {
+      // Send directly without rate limiting to provide instant feedback
+      const confirmMsg = await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        confirmationText
+      );
+      // Delete confirmation after timeout
+      setTimeout(async () => {
+        try {
+          await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+        } catch (e) {
+          // Ignore deletion errors
+        }
+      }, confirmationTimeout);
+    } catch (e) {
+      logger.warn(`Failed to send immediate confirmation: ${e}`);
+    }
+
+    // Update quotas and check for approval
+    const currentInitialCount = user.initial_media_count;
+    const quotaResult = await updateUserQuota(
+      ctx,
+      user.id,
+      messageType,
+      currentInitialCount
+    );
+
+    // Handle initial quota collection for media
+    if (!quotaResult.shouldContinue) {
+      // Message already deleted early, no need to delete again
+      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+        await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
+        return;
+      } else if (quotaResult.newCount !== undefined) {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
+          `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
+            `Send ${
+              config.initialMediaRequirement - quotaResult.newCount
+            } more to complete initial requirement.`,
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+    }
+
+    // Check if user can send text messages (non-media only)
+    if (messageType === "text" && !canSendTextMessage(ctx)) {
+      logger.debug(
+        `User ${user.id} tried to send text before completing initial quota`
+      );
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
+          `You need to send ${config.initialMediaRequirement} media items (photos, videos, etc.) before you can send text messages.\n` +
+          `Current progress: ${user.initial_media_count}/${config.initialMediaRequirement}`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Check if user has permission to send messages
+    const permissionError = await checkUserMessagePermission(user.id);
+    if (permissionError) {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        permissionError,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Get recipients
+    const recipients = await getRecipientsForRelay(user.id);
+    const rankEmoji = getRankEmoji(user.reputation);
+
+    // For very large audiences, send immediate acknowledgment
+    if (recipients.length > 200) {
+      try {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
+          `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        // Ignore if acknowledgment fails
+      }
+    }
+
+    // Batch fetch reply message IDs for all recipients (eliminates N+1 queries)
+    let replyMessageIdMap = new Map<number, number>();
+    if (replyToMessageId) {
+      replyMessageIdMap = await getRelayedMessageIdsBatch(
+        replyToMessageId,
+        recipients.map((r) => r.id)
+      );
+
+      const missingCount = recipients.length - replyMessageIdMap.size;
+      if (missingCount > 0) {
+        logger.warn(
+          `[RELAY] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
+          `they may not have received the original message (user ${user.id} replying to message ${replyToMessageId})`
+        );
+      } else {
+        logger.debug(
+          `[RELAY] Batch fetched ${replyMessageIdMap.size} reply message IDs for ${recipients.length} recipients`
+        );
+      }
+    }
+
+    // Relay to all recipients using batched processing for scalability
+    logger.info(
+      `[RELAY] Starting relay to ${recipients.length} recipients for user ${user.id}`
+    );
+
+    // Track deactivated users for removal
+    const deactivatedUserTelegramIds: number[] = [];
+
+    const relayResults = await processBatched(
+      recipients,
+      RELAY_BATCH_SIZE,
+      async (recipient) => {
+        try {
+          // Use pre-fetched reply message ID from batch query
+          const recipientReplyToMessageId = replyToMessageId
+            ? replyMessageIdMap.get(recipient.id)
+            : undefined;
+
+          // Log when a recipient is missing the reply link
+          if (replyToMessageId && !recipientReplyToMessageId) {
+            logger.debug(
+              `[RELAY] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${replyToMessageId}`
+            );
+          }
+
+          const relayResult = await relaySingleMessageToRecipient(
+            ctx,
+            recipient.telegram_id,
+            msg,
+            messageType,
+            rankEmoji,
+            user.alias!,
+            repliedToAlias,
+            recipientReplyToMessageId,
+            undefined, // use default retries
+            user.role
+          );
+
+          // Check if user is deactivated
+          if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
+            return { success: false, isDeactivated: true, mapping: null };
+          }
+
+          const relayedMsg = relayResult.message;
+          // Return mapping data for batch insert (don't store yet)
+          if (relayedMsg && relayedMsg.message_id) {
+            return {
+              success: true,
+              isDeactivated: false,
+              mapping: {
+                recipientTelegramId: recipient.telegram_id,
+                relayedMessageId: relayedMsg.message_id,
+                originalMessageDbId: dbMessage.id,
+                recipientUserId: recipient.id,
+              },
+            };
+          } else {
+            // Track failed relay for user notification
+            logger.error("Failed to relay message to recipient", {
+              senderId: user.id,
+              senderAlias: user.alias,
+              recipientId: recipient.id,
+              recipientTelegramId: recipient.telegram_id,
+              messageType,
+            });
+            return { success: false, isDeactivated: false, mapping: null };
+          }
+        } catch (error) {
+          logger.error("Failed to relay message to recipient", {
+            senderId: user.id,
+            recipientId: recipient.id,
+            error,
+          });
+          return { success: false, isDeactivated: false, mapping: null };
+        }
+      },
+      (batchNum, totalBatches) => {
+        // Log progress for large relays
+        if (totalBatches > 5) {
+          logger.info(
+            `[RELAY] Progress: batch ${batchNum}/${totalBatches} completed for user ${user.id}`
+          );
+        }
+      },
+      PARALLEL_BATCHES
+    );
+
+    // Batch store all message mappings at once (50x faster than individual stores)
+    const mappingsToStore = [];
+    for (const result of relayResults) {
+      if (result.status === "fulfilled" && result.value.mapping !== null) {
+        mappingsToStore.push(result.value.mapping);
+      }
+    }
+
+    if (mappingsToStore.length > 0) {
+      await storeMessageMappingBatch(mappingsToStore);
+      logger.debug(
+        `Batch stored ${mappingsToStore.length} message mappings for single message relay`
+      );
+    }
+
+    // Remove deactivated users from database
+    await removeDeactivatedUsers(deactivatedUserTelegramIds);
+
+    const successfulRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "fulfilled" && r.value.success
+    ).length;
+
+    // Count deactivated users separately
+    const deactivatedRelays = countDeactivatedRelays(relayResults);
+
+    // Only count non-deactivated failures as actual failures
+    const failedRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "rejected" ||
+        (r.status === "fulfilled" && !r.value.success && !r.value.isDeactivated)
+    ).length;
+
+    logger.info(
+      `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients (${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${user.id}`
+    );
+
+    // Only notify about significant failures (more than 5% of recipients)
+    // Most failures are temporary network/API issues that resolve themselves
+    // Deactivated users are automatically removed and don't count
+    const activeRecipientCount = recipients.length - deactivatedRelays;
+    const failureRate =
+      activeRecipientCount > 0 ? failedRelays / activeRecipientCount : 0;
+
+    if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
+      try {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
+          `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
+            recipients.length - failedRelays - deactivatedRelays
+          }/${activeRecipientCount} active recipients. ${failedRelays} delivery(ies) had issues (likely temporary). This has been logged for review.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (error) {
+        logger.error("Failed to notify user about relay failures", {
+          userId: user.id,
+          error,
+        });
+      }
+    }
+
+    // NOTE: Message already deleted early to prevent duplicates
+
+    // Relay back to sender
+    let senderReplyToMessageId: number | undefined = undefined;
+    if (replyToMessageId) {
+      const relayedMsgId = await getRelayedMessageId(replyToMessageId, user.id);
+      if (relayedMsgId) {
+        senderReplyToMessageId = relayedMsgId;
+      }
+    }
+
+    const senderMsg = await relaySenderSingleMessage(
+      ctx,
+      msg,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      repliedToAlias,
+      senderReplyToMessageId,
+      user.role
+    );
+    if (senderMsg && senderMsg.message_id) {
+      await storeMessageMapping(
+        user.telegram_id,
+        senderMsg.message_id,
+        dbMessage.id,
+        user.id
+      );
+    }
+
+    // Confirmation already sent immediately after storing message
+  } catch (error) {
+    logError(error as Error, { userId: user.id });
+
+    // Log critical error to bot log topic for admin visibility
+    await logCriticalError(
+      `Failed to relay message from user ${user.id} (${user.alias})`,
+      {
+        userId: user.id,
+        userAlias: user.alias,
+        messageType,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      }
+    ).catch((logErr) => {
+      logger.error("Failed to log relay error to botlog", { logErr });
+    });
+
+    // Notify user that relay failed
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        `❌ <b>Message Relay Failed</b>\n\n` +
+          `There was an error processing your message. This has been logged for review.\n\n` +
+          `Please try again in a moment.`,
+        { parse_mode: "HTML" }
+      );
+    } catch (notifyError) {
+      logger.error("Failed to notify user about relay error", { notifyError });
+    }
+  }
+}

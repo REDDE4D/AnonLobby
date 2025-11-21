@@ -246,14 +246,15 @@ export function createApprovalKeyboard(userId: number, approvalId: string) {
 /**
  * Check if an error is a "bot was blocked by user" error
  */
-export function isBlockedByUserError(error: any): boolean {
+export function isBlockedByUserError(error: unknown): boolean {
   if (!error) return false;
-  const errorMessage = error.message || error.description || String(error);
+  const err = error as { message?: string; description?: string; response?: { error_code?: number } };
+  const errorMessage = err.message || err.description || String(error);
   return (
     errorMessage.includes("bot was blocked by the user") ||
     errorMessage.includes("bot can't initiate conversation with a user") ||
     errorMessage.includes("user is deactivated") ||
-    (error.response?.error_code === 403 && errorMessage.includes("Forbidden"))
+    (err.response?.error_code === 403 && errorMessage.includes("Forbidden"))
   );
 }
 
@@ -261,10 +262,11 @@ export function isBlockedByUserError(error: any): boolean {
  * Check if an error indicates a user is deactivated or has blocked the bot
  * (permanent failures that should result in user removal)
  */
-export function isUserDeactivatedError(error: any): boolean {
+export function isUserDeactivatedError(error: unknown): boolean {
   if (!error) return false;
-  const errorMessage = error.message || error.description || String(error);
-  const errorCode = error.response?.error_code;
+  const err = error as { message?: string; description?: string; response?: { error_code?: number } };
+  const errorMessage = err.message || err.description || String(error);
+  const errorCode = err.response?.error_code;
 
   // Check for explicit deactivation or blocking messages
   return (
@@ -283,14 +285,14 @@ export function isUserDeactivatedError(error: any): boolean {
  * Returns true if message was sent successfully, false if user blocked the bot
  */
 export async function safeSendMessage(
-  ctx: any,
+  ctx: { reply: (message: string, options?: Record<string, unknown>) => Promise<unknown>; from?: { id?: number; username?: string }; chat?: { id?: number } },
   message: string,
-  options?: any
+  options?: Record<string, unknown>
 ): Promise<boolean> {
   try {
     await ctx.reply(message, options);
     return true;
-  } catch (error: any) {
+  } catch (error: unknown) {
     if (isBlockedByUserError(error)) {
       const { logger } = await import("./logger");
       logger.info("User has blocked the bot", {

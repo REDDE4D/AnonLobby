@@ -1,0 +1,816 @@
+/**
+ * Media Group Processor Module
+ *
+ * Handles buffering and processing of media groups (albums) sent by users.
+ * Includes timeout handling, group assembly, and relay orchestration.
+ */
+
+import { BotContext } from "../auth";
+import { Message as TelegramMessage } from "telegraf/types";
+import { MessageType } from "../../../types/database";
+import {
+  storeMessage,
+  extractFileData,
+  getMessageById,
+} from "../../services/mediaService";
+import {
+  getUserById,
+  getRecipientsForRelay,
+} from "../../services/user";
+import { getRankEmoji } from "../../services/rankService";
+import {
+  checkUserRateLimit,
+  sendMessageRateLimited,
+} from "../../services/rateLimit";
+import { logger, logError } from "../../../utils/logger";
+import { LRUCache } from "../../../utils/lruCache";
+import { config } from "../../../utils/config";
+import { withTimeout, TimeoutError } from "../../../utils/time";
+import {
+  getOriginalMessageId,
+  getRelayedMessageId,
+  getRelayedMessageIdsBatch,
+  storeMessageMappingBatch,
+} from "./messageMapper";
+import { updateUserQuota, checkUserMessagePermission } from "./quotaManager";
+import { sendApprovalRequest } from "./approvalFlow";
+import { relayMediaGroupToRecipient } from "./mediaHandler/index";
+import {
+  processBatched,
+  RELAY_BATCH_SIZE,
+  PARALLEL_BATCHES,
+} from "./relayOrchestrator";
+import {
+  removeDeactivatedUsers,
+  countDeactivatedRelays,
+} from "./deactivatedUserHandler";
+
+/**
+ * Buffer for collecting media group items before sending
+ */
+export interface MediaGroupBuffer {
+  messages: any[];
+  messageType: MessageType;
+  userId: number;
+  dbMessageIds: number[];
+  timeout: NodeJS.Timeout;
+  telegram: any; // Store telegram instance to avoid stale context
+  chatId: number; // Store chat ID for operations
+  isProcessing: boolean; // Flag to prevent duplicate processing
+}
+
+/**
+ * Specialized cache for media group buffers that automatically clears timeouts
+ * Prevents memory leaks by using LRU eviction and TTL-based cleanup
+ */
+class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
+  /**
+   * Override delete to clear timeout before removing
+   */
+  delete(key: string): boolean {
+    const entry = this.cache.get(key);
+    if (entry) {
+      try {
+        clearTimeout(entry.value.timeout);
+        logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key}`);
+      } catch (error) {
+        logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, {
+          error,
+        });
+      }
+    }
+    return super.delete(key);
+  }
+
+  /**
+   * Override clear to clear all timeouts
+   */
+  clear(): void {
+    for (const entry of this.cache.values()) {
+      try {
+        clearTimeout(entry.value.timeout);
+      } catch (error) {
+        logger.error("[MEDIA_GROUP] Error clearing timeout during clear", {
+          error,
+        });
+      }
+    }
+    super.clear();
+  }
+
+  /**
+   * Override cleanup to clear expired timers
+   */
+  cleanup(): number {
+    try {
+      const now = Date.now();
+      let removed = 0;
+
+      for (const [key, entry] of this.cache.entries()) {
+        try {
+          if (now - entry.timestamp > this.ttlMs) {
+            clearTimeout(entry.value.timeout);
+            this.cache.delete(key);
+            removed++;
+            logger.debug(`[MEDIA_GROUP] Cleaned up expired buffer ${key}`);
+          }
+        } catch (error) {
+          logger.error(`[MEDIA_GROUP] Error cleaning up buffer entry ${key}`, {
+            error,
+          });
+        }
+      }
+
+      if (removed > 0) {
+        logger.info(`[MEDIA_GROUP] Cleanup removed ${removed} expired buffers`);
+      }
+      return removed;
+    } catch (error) {
+      logger.error("[MEDIA_GROUP] Error during buffer cleanup", { error });
+      return 0;
+    }
+  }
+}
+
+/**
+ * Cache for media group buffers with TTL and automatic cleanup
+ * Max 1000 buffers with 5 minute TTL (much longer than the 3 second processing window)
+ */
+export const mediaGroupBuffers = new MediaGroupBufferCache({
+  maxSize: 1000,
+  ttlMs: 5 * 60 * 1000, // 5 minutes
+});
+
+// Start automatic cleanup every 5 minutes
+mediaGroupBuffers.startAutoCleanup(5 * 60 * 1000);
+
+/**
+ * Track which media groups are currently being processed to prevent duplicates
+ */
+export const processingMediaGroups = new Set<string>();
+
+/**
+ * Handle media group item - buffer items and send as group
+ */
+export async function handleMediaGroupItem(
+  ctx: BotContext,
+  msg: TelegramMessage,
+  messageType: MessageType,
+  mediaGroupId: string
+) {
+  const user = ctx.dbUser!;
+
+  // Check if this is a reply to another message
+  let replyToMessageId: number | undefined = undefined;
+  let repliedToAlias: string | undefined = undefined;
+
+  if ("reply_to_message" in msg && msg.reply_to_message) {
+    const originalDbMessageId = await getOriginalMessageId(
+      user.telegram_id,
+      msg.reply_to_message.message_id,
+      user.id
+    );
+
+    if (originalDbMessageId) {
+      const originalMessage = await getMessageById(originalDbMessageId);
+      if (originalMessage) {
+        const originalSender = await getUserById(
+          originalMessage.sender_user_id
+        );
+        if (originalSender) {
+          replyToMessageId = originalDbMessageId;
+          repliedToAlias = originalSender.alias || undefined;
+        }
+      }
+    }
+  }
+
+  // Store message in DB
+  const fileData = extractFileData(msg);
+  const caption = ("caption" in msg && msg.caption) || undefined;
+  const dbMessage = await storeMessage(
+    user.id,
+    msg.message_id,
+    messageType,
+    caption,
+    mediaGroupId,
+    replyToMessageId,
+    repliedToAlias,
+    fileData
+  );
+
+  // Get or create buffer for this media group
+  let buffer = mediaGroupBuffers.get(mediaGroupId);
+
+  if (!buffer) {
+    // Create new buffer with telegram instance to avoid stale context
+    buffer = {
+      messages: [],
+      messageType,
+      userId: user.id,
+      dbMessageIds: [],
+      telegram: ctx.telegram,
+      chatId: ctx.chat!.id,
+      isProcessing: false,
+      timeout: setTimeout(() => {
+        // Wrap in try-catch to prevent unhandled promise rejections
+        processMediaGroup(mediaGroupId).catch((error) => {
+          logger.error(
+            `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+            { error }
+          );
+          // Clean up buffer and processing flag on error
+          mediaGroupBuffers.delete(mediaGroupId);
+          processingMediaGroups.delete(mediaGroupId);
+        });
+      }, 3000), // 3 second timeout to handle large batches
+    };
+    mediaGroupBuffers.set(mediaGroupId, buffer);
+    logger.info(`[MEDIA_GROUP] Created buffer for ${mediaGroupId}`);
+  } else {
+    // Only update timeout if not already processing
+    if (!buffer.isProcessing) {
+      clearTimeout(buffer.timeout);
+      buffer.timeout = setTimeout(() => {
+        // Wrap in try-catch to prevent unhandled promise rejections
+        processMediaGroup(mediaGroupId).catch((error) => {
+          logger.error(
+            `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+            { error }
+          );
+          // Clean up buffer and processing flag on error
+          mediaGroupBuffers.delete(mediaGroupId);
+          processingMediaGroups.delete(mediaGroupId);
+        });
+      }, 3000); // 3 second timeout to handle large batches
+    } else {
+      logger.debug(
+        `[MEDIA_GROUP] Buffer ${mediaGroupId} is already processing, not resetting timeout`
+      );
+    }
+  }
+
+  // Check media group size limit BEFORE adding to buffer
+  const maxSize = config.maxMediaGroupSize;
+  if (buffer.messages.length >= maxSize) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠️ <b>Media Group Too Large</b>\n\n` +
+        `This media group has reached the maximum size of ${maxSize} items. ` +
+        `Additional items will be rejected. Please send media in smaller batches.`,
+      { parse_mode: "HTML" }
+    );
+    logger.warn(
+      `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer.messages.length}/${maxSize}), rejecting item`
+    );
+    return;
+  }
+
+  // Check rate limit for EACH media item being buffered
+  const rateLimitCheck = checkUserRateLimit(user.id);
+  if (!rateLimitCheck.allowed) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+      { parse_mode: "HTML" }
+    );
+    logger.warn(
+      `[MEDIA_GROUP] Rate limit exceeded for user ${user.id} while buffering media group item`
+    );
+    return;
+  }
+
+  // Add to buffer
+  buffer.messages.push(msg);
+  buffer.dbMessageIds.push(dbMessage.id);
+
+  logger.info(
+    `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
+  );
+
+  // Send immediate confirmation with count for each item in group (direct, not rate limited)
+  try {
+    const confirmMsg = await ctx.telegram.sendMessage(
+      ctx.chat!.id,
+      `✅ Media ${buffer.messages.length} received`
+    );
+    // Delete confirmation after 5 seconds
+    setTimeout(async () => {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+      } catch (e) {
+        // Ignore deletion errors
+      }
+    }, 5000);
+  } catch (e) {
+    logger.warn(`Failed to send media receive confirmation: ${e}`);
+  }
+}
+
+/**
+ * Process a complete media group after timeout with timeout protection
+ */
+async function processMediaGroup(mediaGroupId: string) {
+  const buffer = mediaGroupBuffers.get(mediaGroupId);
+
+  if (!buffer) {
+    logger.warn(`[MEDIA_GROUP] Buffer not found for ${mediaGroupId}`);
+    return;
+  }
+
+  // Rate limiting is now checked per-item during buffering (see handleMediaGroupItem)
+  // No need to check again here
+
+  // Check if already processing (race condition protection)
+  if (buffer.isProcessing || processingMediaGroups.has(mediaGroupId)) {
+    logger.warn(
+      `[MEDIA_GROUP] Already processing ${mediaGroupId}, skipping duplicate`
+    );
+    return;
+  }
+
+  // Mark as processing
+  buffer.isProcessing = true;
+  processingMediaGroups.add(mediaGroupId);
+
+  // Remove from buffers
+  mediaGroupBuffers.delete(mediaGroupId);
+
+  const { messages, messageType, userId, dbMessageIds, telegram, chatId } =
+    buffer;
+
+  // Fetch fresh user data from DB instead of using stale ctx
+  const user = await getUserById(userId);
+  if (!user) {
+    logger.error(
+      `[MEDIA_GROUP] User ${userId} not found when processing media group ${mediaGroupId}`
+    );
+    return;
+  }
+
+  logger.info(
+    `[MEDIA_GROUP] Processing ${messages.length} items for ${mediaGroupId}`
+  );
+
+  try {
+    // Wrap the entire processing logic with timeout protection (120 seconds)
+    await withTimeout(
+      processMediaGroupInternal(
+        messages,
+        messageType,
+        userId,
+        user,
+        dbMessageIds,
+        telegram,
+        chatId,
+        mediaGroupId
+      ),
+      120000, // 2 minute timeout
+      `Media group processing timed out for ${mediaGroupId}`
+    );
+  } catch (error) {
+    if (error instanceof TimeoutError) {
+      logger.error(
+        `[MEDIA_GROUP] Timeout processing media group ${mediaGroupId}`,
+        { error: error.message, userId, messageCount: messages.length }
+      );
+      // Notify user about timeout
+      try {
+        await sendMessageRateLimited(
+          telegram,
+          chatId,
+          "⚠️ <b>Processing Timeout</b>\n\n" +
+            "Your media group took too long to process. Please try again with fewer items or contact support.",
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        logger.error("Failed to send timeout notification", { error: e });
+      }
+    } else {
+      logError(error as Error, { userId, mediaGroupId });
+    }
+  } finally {
+    // Always clean up processing flag
+    processingMediaGroups.delete(mediaGroupId);
+  }
+}
+
+/**
+ * Internal media group processing logic (separated for timeout wrapping)
+ */
+async function processMediaGroupInternal(
+  messages: any[],
+  messageType: MessageType,
+  userId: number,
+  user: any,
+  dbMessageIds: number[],
+  telegram: any,
+  chatId: number,
+  mediaGroupId: string
+) {
+  try {
+    // Create minimal context object for functions that need it
+    const minimalCtx = {
+      telegram,
+      chat: { id: chatId },
+      dbUser: user, // Add dbUser property that quotaManager requires
+      reply: async (text: string, extra?: any) => {
+        return await sendMessageRateLimited(telegram, chatId, text, extra);
+      },
+      deleteMessage: async (messageId: number) => {
+        return await telegram.deleteMessage(chatId, messageId);
+      },
+    } as any;
+
+    // Update quotas
+    const currentInitialCount = user.initial_media_count;
+    const quotaResult = await updateUserQuota(
+      minimalCtx,
+      userId,
+      messageType,
+      currentInitialCount,
+      messages.length
+    );
+
+    // Handle initial quota collection BEFORE deleting messages
+    if (!quotaResult.shouldContinue) {
+      // Delete original messages
+      // Delete all messages in parallel (5-10x faster)
+      await Promise.allSettled(
+        messages.map((msg) =>
+          telegram
+            .deleteMessage(chatId, msg.message_id)
+            .catch((e: any) =>
+              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+            )
+        )
+      );
+
+      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+        await sendApprovalRequest(
+          minimalCtx,
+          user,
+          quotaResult.allInitialMediaIds
+        );
+      } else if (quotaResult.newCount !== undefined) {
+        await sendMessageRateLimited(
+          telegram,
+          chatId,
+          `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
+            `Send ${
+              config.initialMediaRequirement - quotaResult.newCount
+            } more to complete initial requirement.`,
+          { parse_mode: "HTML" }
+        );
+      }
+      return;
+    }
+
+    // Check permissions BEFORE deleting messages
+    const permissionError = await checkUserMessagePermission(userId);
+    if (permissionError) {
+      // Delete original messages
+      // Delete all messages in parallel (5-10x faster)
+      await Promise.allSettled(
+        messages.map((msg) =>
+          telegram
+            .deleteMessage(chatId, msg.message_id)
+            .catch((e: any) =>
+              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+            )
+        )
+      );
+
+      await sendMessageRateLimited(telegram, chatId, permissionError, {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // Delete original messages after all checks pass
+    // Delete all messages in parallel (5-10x faster)
+    await Promise.allSettled(
+      messages.map((msg) =>
+        telegram
+          .deleteMessage(chatId, msg.message_id)
+          .catch((e: any) =>
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+          )
+      )
+    );
+
+    // Get recipients and relay
+    const recipients = await getRecipientsForRelay(userId);
+    const rankEmoji = getRankEmoji(user.reputation);
+
+    // For very large audiences, send immediate acknowledgment
+    if (recipients.length > 200) {
+      try {
+        await sendMessageRateLimited(
+          telegram,
+          chatId,
+          `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        // Ignore if acknowledgment fails
+      }
+    }
+
+    // Get reply info from first message
+    let repliedToAlias: string | undefined = undefined;
+    const firstMsg = messages[0];
+    if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+      const originalDbMessageId = await getOriginalMessageId(
+        user.telegram_id,
+        firstMsg.reply_to_message.message_id,
+        user.id
+      );
+      if (originalDbMessageId) {
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
+          if (originalSender) {
+            repliedToAlias = originalSender.alias || undefined;
+          }
+        }
+      }
+    }
+
+    // Batch fetch reply message IDs for all recipients (eliminates N+1 queries)
+    let replyMessageIdMap = new Map<number, number>();
+    let originalReplyDbMessageId: number | undefined = undefined;
+    if (repliedToAlias) {
+      const firstMsg = messages[0];
+      if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+        originalReplyDbMessageId = await getOriginalMessageId(
+          user.telegram_id,
+          firstMsg.reply_to_message.message_id,
+          user.id
+        );
+        if (originalReplyDbMessageId) {
+          replyMessageIdMap = await getRelayedMessageIdsBatch(
+            originalReplyDbMessageId,
+            recipients.map((r) => r.id)
+          );
+
+          const missingCount = recipients.length - replyMessageIdMap.size;
+          if (missingCount > 0) {
+            logger.warn(
+              `[MEDIA_GROUP] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
+              `they may not have received the original message (user ${userId} replying to message ${originalReplyDbMessageId}, media group ${mediaGroupId})`
+            );
+          } else {
+            logger.debug(
+              `[MEDIA_GROUP] Batch fetched ${replyMessageIdMap.size} reply message IDs for ${recipients.length} recipients`
+            );
+          }
+        }
+      }
+    }
+
+    // Relay to all recipients as media group using batched processing
+    let failedRelays = 0;
+    const startTime = Date.now();
+
+    logger.info(
+      `[MEDIA_GROUP] Starting relay to ${recipients.length} recipients for media group ${mediaGroupId}`
+    );
+
+    // Wrap relay operations with timeout protection (3 minutes)
+    // Track deactivated users for removal
+    const deactivatedUserTelegramIds: number[] = [];
+
+    const relayResults = await withTimeout(
+      processBatched(
+        recipients,
+        RELAY_BATCH_SIZE,
+        async (recipient) => {
+          try {
+            // Use pre-fetched reply message ID from batch query
+            const recipientReplyToMessageId = originalReplyDbMessageId
+              ? replyMessageIdMap.get(recipient.id)
+              : undefined;
+
+            // Log when a recipient is missing the reply link
+            if (originalReplyDbMessageId && !recipientReplyToMessageId) {
+              logger.debug(
+                `[MEDIA_GROUP] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${originalReplyDbMessageId}`
+              );
+            }
+
+            const relayResult = await relayMediaGroupToRecipient(
+              minimalCtx,
+              recipient.telegram_id,
+              messages,
+              messageType,
+              rankEmoji,
+              user.alias!,
+              1, // album number (simplified)
+              repliedToAlias,
+              recipientReplyToMessageId,
+              undefined, // use default retries
+              user.role
+            );
+
+            // Check if user is deactivated
+            if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+              deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
+              return { success: false, isDeactivated: true };
+            }
+
+            const relayedMessages = relayResult.message;
+            if (
+              relayedMessages &&
+              Array.isArray(relayedMessages) &&
+              relayedMessages.length > 0
+            ) {
+              // Collect mappings for batch insert
+              const mappings = [];
+              for (
+                let i = 0;
+                i < relayedMessages.length && i < dbMessageIds.length;
+                i++
+              ) {
+                // Validate message_id before storing to prevent null constraint violation
+                if (relayedMessages[i]?.message_id) {
+                  mappings.push({
+                    recipientTelegramId: recipient.telegram_id,
+                    relayedMessageId: relayedMessages[i].message_id,
+                    originalMessageDbId: dbMessageIds[i],
+                    recipientUserId: recipient.id,
+                  });
+                } else {
+                  logger.warn(
+                    `[MEDIA_GROUP] Skipping message mapping - invalid message_id`,
+                    {
+                      recipientId: recipient.id,
+                      index: i,
+                      relayedMessage: relayedMessages[i],
+                    }
+                  );
+                }
+              }
+
+              // Batch store all mappings for this recipient
+              if (mappings.length > 0) {
+                await storeMessageMappingBatch(mappings);
+              }
+
+              return { success: true, isDeactivated: false };
+            } else {
+              return { success: false, isDeactivated: false };
+            }
+          } catch (error) {
+            logger.error("Failed to relay media group to recipient", {
+              recipientId: recipient.id,
+              error,
+            });
+            return { success: false, isDeactivated: false };
+          }
+        },
+        (batchNum, totalBatches) => {
+          // Log progress for large relays
+          if (totalBatches > 5) {
+            logger.info(
+              `[MEDIA_GROUP] Progress: batch ${batchNum}/${totalBatches} completed for media group ${mediaGroupId}`
+            );
+          }
+        },
+        PARALLEL_BATCHES
+      ),
+      180000, // 3 minute timeout
+      `Media group relay to recipients timed out for ${mediaGroupId}`
+    );
+
+    // Separate deactivated users from actual failures
+    const deactivatedRelays = countDeactivatedRelays(relayResults);
+
+    // Only count non-deactivated failures as actual failures
+    // Note: Most "failures" are temporary network/API issues that don't need user notification
+    failedRelays = relayResults.filter(
+      (r) =>
+        r.status === "rejected" ||
+        (r.status === "fulfilled" && !r.value.success && !r.value.isDeactivated)
+    ).length;
+
+    // Remove deactivated users from database
+    await removeDeactivatedUsers(deactivatedUserTelegramIds);
+
+    const duration = Date.now() - startTime;
+    logger.info(
+      `[MEDIA_GROUP] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed, ${deactivatedRelays} deactivated) for media group ${mediaGroupId}`
+    );
+
+    // Relay back to sender
+    let senderReplyToMessageId: number | undefined = undefined;
+    if (repliedToAlias) {
+      const firstMsg = messages[0];
+      if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
+        const originalDbMessageId = await getOriginalMessageId(
+          user.telegram_id,
+          firstMsg.reply_to_message.message_id,
+          user.id
+        );
+        if (originalDbMessageId) {
+          const relayedMsgId = await getRelayedMessageId(
+            originalDbMessageId,
+            user.id
+          );
+          if (relayedMsgId) {
+            senderReplyToMessageId = relayedMsgId;
+          }
+        }
+      }
+    }
+
+    const senderResult = await relayMediaGroupToRecipient(
+      minimalCtx,
+      user.telegram_id,
+      messages,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      1,
+      repliedToAlias,
+      senderReplyToMessageId,
+      undefined, // use default retries
+      user.role
+    );
+
+    const senderMessages = senderResult.message;
+    if (
+      senderMessages &&
+      Array.isArray(senderMessages) &&
+      senderMessages.length > 0
+    ) {
+      // Collect sender mappings for batch insert
+      const senderMappings = [];
+      for (
+        let i = 0;
+        i < senderMessages.length && i < dbMessageIds.length;
+        i++
+      ) {
+        // Validate message_id before storing to prevent null constraint violation
+        if (senderMessages[i]?.message_id) {
+          senderMappings.push({
+            recipientTelegramId: user.telegram_id,
+            relayedMessageId: senderMessages[i].message_id,
+            originalMessageDbId: dbMessageIds[i],
+            recipientUserId: user.id,
+          });
+        } else {
+          logger.warn(
+            `[MEDIA_GROUP] Skipping sender message mapping - invalid message_id`,
+            {
+              userId: user.id,
+              index: i,
+              senderMessage: senderMessages[i],
+            }
+          );
+        }
+      }
+
+      // Batch store all sender mappings
+      if (senderMappings.length > 0) {
+        await storeMessageMappingBatch(senderMappings);
+      }
+    }
+
+    // Confirmation already sent as each item was received
+
+    // Only notify about significant failures (more than 5% of recipients)
+    // Most failures are temporary network/API issues that resolve themselves
+    // Deactivated users are automatically removed and don't count
+    const activeRecipientCount = recipients.length - deactivatedRelays;
+    const failureRate =
+      activeRecipientCount > 0 ? failedRelays / activeRecipientCount : 0;
+
+    if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
+      await sendMessageRateLimited(
+        telegram,
+        chatId,
+        `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
+          recipients.length - failedRelays - deactivatedRelays
+        }/${activeRecipientCount} active recipients. ${failedRelays} delivery(ies) had issues (likely temporary). This has been logged for review.`,
+        { parse_mode: "HTML" }
+      );
+    }
+  } catch (error) {
+    logError(error as Error, { userId, mediaGroupId });
+  }
+}
+
+/**
+ * Clear all media group processing state
+ * Used for emergency recovery
+ */
+export function clearMediaGroupState(): void {
+  processingMediaGroups.clear();
+  mediaGroupBuffers.clear();
+  logger.debug("[MEDIA_GROUP] Cleared all media group processing state");
+}

@@ -1,4 +1,5 @@
 import http from "http";
+import { Telegraf } from "telegraf";
 import { pool } from "../db";
 import { logger } from "./logger";
 
@@ -12,13 +13,13 @@ interface HealthStatus {
 }
 
 let server: http.Server | null = null;
-let telegramBot: any = null;
+let telegramBot: Telegraf | null = null;
 
 /**
  * Set the bot instance for health checks
  * @param bot - The Telegraf bot instance
  */
-export function setHealthCheckBot(bot: any): void {
+export function setHealthCheckBot(bot: Telegraf): void {
   telegramBot = bot;
 }
 

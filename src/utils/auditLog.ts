@@ -1,19 +1,20 @@
+import { Telegraf } from "telegraf";
 import { config } from "./config";
 import { logger } from "./logger";
 
-let botInstance: any = null;
+let botInstance: Telegraf | null = null;
 
 /**
  * Set the bot instance for audit logging
  */
-export function setAuditBotInstance(bot: any) {
+export function setAuditBotInstance(bot: Telegraf) {
   botInstance = bot;
 }
 
 /**
  * Send audit log to admin/mod channel
  */
-export async function sendAuditLog(message: string, context?: any) {
+export async function sendAuditLog(message: string, context?: Record<string, unknown>) {
   try {
     if (!botInstance) {
       logger.warn("Audit log: Bot instance not set, logging to console only");
@@ -35,7 +36,7 @@ export async function sendAuditLog(message: string, context?: any) {
       }
     }
 
-    const sendOptions: any = { parse_mode: "HTML" };
+    const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
 
     // If using a forum/topics group, specify the audit log topic ID
     if (config.auditLogTopicId) {
@@ -182,7 +183,7 @@ export async function auditApprovalAction(
  * Send operational bot log to admin group (bot log topic)
  * This is separate from audit logs - used for bot operations, cron jobs, stats, etc.
  */
-export async function sendBotLog(message: string, context?: any) {
+export async function sendBotLog(message: string, context?: Record<string, unknown>) {
   try {
     if (!botInstance) {
       logger.warn("Bot log: Bot instance not set, logging to console only");
@@ -213,7 +214,7 @@ export async function sendBotLog(message: string, context?: any) {
       }
     }
 
-    const sendOptions: any = {
+    const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
       parse_mode: "HTML",
       message_thread_id: config.botLogTopicId,
     };
@@ -311,7 +312,7 @@ export async function logQuotaEnforcement(
 /**
  * Log critical errors to bot log topic
  */
-export async function logCriticalError(errorMessage: string, context?: any) {
+export async function logCriticalError(errorMessage: string, context?: Record<string, unknown>) {
   const message = `🚨 <b>Critical Error</b>\n\n` + errorMessage;
 
   await sendBotLog(message, context);
