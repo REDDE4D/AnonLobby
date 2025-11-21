@@ -56,7 +56,11 @@ export async function issueWarning(
   );
 
   if (!warning) {
-    throw new Error("Failed to issue warning");
+    throw new Error(
+      `Failed to issue warning for user_id=${userId}, ` +
+        `issued_by=${issuedBy}, reason="${reason}". ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   // Check if user has reached 3 warnings
@@ -120,7 +124,11 @@ export async function issueKick(
   );
 
   if (!kick) {
-    throw new Error("Failed to issue kick");
+    throw new Error(
+      `Failed to issue kick for user_id=${userId}, ` +
+        `issued_by=${issuedBy}, reason="${reason}". ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return kick;
@@ -161,7 +169,11 @@ export async function issueBan(
   );
 
   if (!ban) {
-    throw new Error("Failed to issue ban");
+    throw new Error(
+      `Failed to issue ban for user_id=${userId}, ` +
+        `issued_by=${issuedBy}, reason="${reason}". ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return ban;
@@ -248,7 +260,11 @@ export async function issueMute(
   );
 
   if (!mute) {
-    throw new Error("Failed to issue mute");
+    throw new Error(
+      `Failed to issue mute for user_id=${userId}, ` +
+        `issued_by=${issuedBy}, duration=${durationMinutes}min, reason="${reason}". ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return mute;

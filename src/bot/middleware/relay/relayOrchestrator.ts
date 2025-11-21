@@ -92,23 +92,57 @@ export async function processBatched<T>(
 
 /**
  * Track which message IDs we're currently processing to prevent duplicates
+ * Maps message key to timestamp when processing started
  * Note: Entries are automatically removed in the finally block after processing
  */
-export const processingMessages = new Set<string>();
+export const processingMessages = new Map<string, number>();
+
+/**
+ * Maximum time a message should be processing (8 minutes = handler timeout)
+ * After this time, we consider the message stuck and remove it
+ */
+const PROCESSING_TIMEOUT_MS = 8 * 60 * 1000; // 8 minutes
 
 /**
  * Periodic cleanup for processingMessages to prevent memory leaks
- * (In case finally blocks don't execute due to crashes)
+ * Removes messages that have been processing for longer than PROCESSING_TIMEOUT_MS
+ * (In case finally blocks don't execute due to crashes or errors)
  */
 setInterval(() => {
-  // Clear all if Set gets too large (indicates a potential memory leak)
-  if (processingMessages.size > 1000) {
-    logger.warn(
-      `[RELAY] processingMessages Set is large (${processingMessages.size}), clearing`
-    );
-    processingMessages.clear();
+  const now = Date.now();
+  let clearedCount = 0;
+  const stuckMessages: string[] = [];
+
+  for (const [key, startedAt] of processingMessages.entries()) {
+    const processingTime = now - startedAt;
+
+    if (processingTime > PROCESSING_TIMEOUT_MS) {
+      processingMessages.delete(key);
+      clearedCount++;
+      stuckMessages.push(key);
+
+      logger.warn(`[RELAY] Cleared stuck processing message: ${key}`, {
+        processingTime,
+        processingTimeMinutes: Math.round(processingTime / 60000),
+      });
+    }
   }
-}, 60000); // Every minute
+
+  if (clearedCount > 0) {
+    logger.info(
+      `[RELAY] Cleaned up ${clearedCount} stuck processing messages`,
+      {
+        remainingCount: processingMessages.size,
+        stuckMessages: stuckMessages.slice(0, 10), // Log first 10 for debugging
+      }
+    );
+  } else if (processingMessages.size > 100) {
+    // Log warning if many messages are legitimately processing
+    logger.debug(
+      `[RELAY] ${processingMessages.size} messages currently processing`
+    );
+  }
+}, 30000); // Every 30 seconds
 
 /**
  * Clear all processing message tracking state

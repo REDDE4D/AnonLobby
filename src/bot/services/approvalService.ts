@@ -23,7 +23,11 @@ export async function createPendingApproval(
   );
 
   if (!approval) {
-    throw new Error("Failed to create pending approval");
+    throw new Error(
+      `Failed to create pending approval for user_id=${userId}, ` +
+        `message_count=${messageIds.length}. ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return approval;

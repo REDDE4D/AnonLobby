@@ -6,8 +6,8 @@
  */
 
 import { BotContext } from "../auth";
-import { Message as TelegramMessage } from "telegraf/types";
-import { MessageType } from "../../../types/database";
+import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { MessageType, User } from "../../../types/database";
 import {
   storeMessage,
   extractFileData,
@@ -49,12 +49,12 @@ import {
  * Buffer for collecting media group items before sending
  */
 export interface MediaGroupBuffer {
-  messages: any[];
+  messages: TelegramMessage[];
   messageType: MessageType;
   userId: number;
   dbMessageIds: number[];
   timeout: NodeJS.Timeout;
-  telegram: any; // Store telegram instance to avoid stale context
+  telegram: Telegram; // Store telegram instance to avoid stale context
   chatId: number; // Store chat ID for operations
   isProcessing: boolean; // Flag to prevent duplicate processing
 }
@@ -150,6 +150,12 @@ mediaGroupBuffers.startAutoCleanup(5 * 60 * 1000);
 export const processingMediaGroups = new Set<string>();
 
 /**
+ * Locks for media group operations to prevent race conditions
+ * Maps media group ID to a Promise that completes when the operation is done
+ */
+const mediaGroupLocks = new Map<string, Promise<void>>();
+
+/**
  * Handle media group item - buffer items and send as group
  */
 export async function handleMediaGroupItem(
@@ -160,152 +166,266 @@ export async function handleMediaGroupItem(
 ) {
   const user = ctx.dbUser!;
 
-  // Check if this is a reply to another message
-  let replyToMessageId: number | undefined = undefined;
-  let repliedToAlias: string | undefined = undefined;
+  // Wait for any existing lock on this media group to prevent race conditions
+  const existingLock = mediaGroupLocks.get(mediaGroupId);
+  if (existingLock) {
+    await existingLock;
+  }
 
-  if ("reply_to_message" in msg && msg.reply_to_message) {
-    const originalDbMessageId = await getOriginalMessageId(
-      user.telegram_id,
-      msg.reply_to_message.message_id,
-      user.id
-    );
+  // Create a new lock for this operation
+  let resolveLock: () => void;
+  const lockPromise = new Promise<void>((resolve) => {
+    resolveLock = resolve;
+  });
+  mediaGroupLocks.set(mediaGroupId, lockPromise);
 
-    if (originalDbMessageId) {
-      const originalMessage = await getMessageById(originalDbMessageId);
-      if (originalMessage) {
-        const originalSender = await getUserById(
-          originalMessage.sender_user_id
-        );
-        if (originalSender) {
-          replyToMessageId = originalDbMessageId;
-          repliedToAlias = originalSender.alias || undefined;
+  try {
+    // Check if this is a reply to another message
+    let replyToMessageId: number | undefined = undefined;
+    let repliedToAlias: string | undefined = undefined;
+
+    if ("reply_to_message" in msg && msg.reply_to_message) {
+      const originalDbMessageId = await getOriginalMessageId(
+        user.telegram_id,
+        msg.reply_to_message.message_id,
+        user.id
+      );
+
+      if (originalDbMessageId) {
+        const originalMessage = await getMessageById(originalDbMessageId);
+        if (originalMessage) {
+          const originalSender = await getUserById(
+            originalMessage.sender_user_id
+          );
+          if (originalSender) {
+            replyToMessageId = originalDbMessageId;
+            repliedToAlias = originalSender.alias || undefined;
+          }
         }
       }
     }
-  }
 
-  // Store message in DB
-  const fileData = extractFileData(msg);
-  const caption = ("caption" in msg && msg.caption) || undefined;
-  const dbMessage = await storeMessage(
-    user.id,
-    msg.message_id,
-    messageType,
-    caption,
-    mediaGroupId,
-    replyToMessageId,
-    repliedToAlias,
-    fileData
-  );
-
-  // Get or create buffer for this media group
-  let buffer = mediaGroupBuffers.get(mediaGroupId);
-
-  if (!buffer) {
-    // Create new buffer with telegram instance to avoid stale context
-    buffer = {
-      messages: [],
+    // Store message in DB
+    const fileData = extractFileData(msg);
+    const caption = ("caption" in msg && msg.caption) || undefined;
+    const dbMessage = await storeMessage(
+      user.id,
+      msg.message_id,
       messageType,
-      userId: user.id,
-      dbMessageIds: [],
-      telegram: ctx.telegram,
-      chatId: ctx.chat!.id,
-      isProcessing: false,
-      timeout: setTimeout(() => {
-        // Wrap in try-catch to prevent unhandled promise rejections
-        processMediaGroup(mediaGroupId).catch((error) => {
-          logger.error(
-            `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
-            { error }
-          );
-          // Clean up buffer and processing flag on error
-          mediaGroupBuffers.delete(mediaGroupId);
-          processingMediaGroups.delete(mediaGroupId);
-        });
-      }, 3000), // 3 second timeout to handle large batches
-    };
-    mediaGroupBuffers.set(mediaGroupId, buffer);
-    logger.info(`[MEDIA_GROUP] Created buffer for ${mediaGroupId}`);
-  } else {
-    // Only update timeout if not already processing
-    if (!buffer.isProcessing) {
-      clearTimeout(buffer.timeout);
-      buffer.timeout = setTimeout(() => {
-        // Wrap in try-catch to prevent unhandled promise rejections
-        processMediaGroup(mediaGroupId).catch((error) => {
-          logger.error(
-            `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
-            { error }
-          );
-          // Clean up buffer and processing flag on error
-          mediaGroupBuffers.delete(mediaGroupId);
-          processingMediaGroups.delete(mediaGroupId);
-        });
-      }, 3000); // 3 second timeout to handle large batches
-    } else {
-      logger.debug(
-        `[MEDIA_GROUP] Buffer ${mediaGroupId} is already processing, not resetting timeout`
+      caption,
+      mediaGroupId,
+      replyToMessageId,
+      repliedToAlias,
+      fileData
+    );
+
+    // Get or create buffer for this media group
+    let buffer = mediaGroupBuffers.get(mediaGroupId);
+
+    if (!buffer) {
+      // Create new buffer with telegram instance to avoid stale context
+      buffer = {
+        messages: [],
+        messageType,
+        userId: user.id,
+        dbMessageIds: [],
+        telegram: ctx.telegram,
+        chatId: ctx.chat!.id,
+        isProcessing: false,
+        timeout: setTimeout(() => {
+          // Wrap in try-catch to prevent unhandled promise rejections
+          processMediaGroup(mediaGroupId).catch((error) => {
+            logger.error(
+              `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+              { error }
+            );
+
+            // Notify user about failure
+            const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
+            if (failedBuffer) {
+              sendMessageRateLimited(
+                failedBuffer.telegram,
+                failedBuffer.chatId,
+                "❌ Failed to process your media group. Please try sending again.",
+                { parse_mode: "HTML" }
+              ).catch((notifyError) =>
+                logger.error("Failed to notify user about media group failure", {
+                  notifyError,
+                })
+              );
+            }
+
+            // Clean up buffer and processing flag on error
+            mediaGroupBuffers.delete(mediaGroupId);
+            processingMediaGroups.delete(mediaGroupId);
+          });
+        }, 3000), // 3 second timeout to handle large batches
+      };
+      mediaGroupBuffers.set(mediaGroupId, buffer);
+      logger.info(
+        `[MEDIA_GROUP] Created buffer for ${mediaGroupId} (user ${user.id})`
       );
-    }
-  }
+    } else {
+      // Validate media group ownership to prevent ID collision
+      if (buffer.userId !== user.id) {
+        logger.error(
+          `[MEDIA_GROUP] Media group ID collision detected: ${mediaGroupId}`,
+          {
+            bufferUserId: buffer.userId,
+            currentUserId: user.id,
+            bufferUserAlias: user.alias,
+          }
+        );
 
-  // Check media group size limit BEFORE adding to buffer
-  const maxSize = config.maxMediaGroupSize;
-  if (buffer.messages.length >= maxSize) {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
-      `⚠️ <b>Media Group Too Large</b>\n\n` +
-        `This media group has reached the maximum size of ${maxSize} items. ` +
-        `Additional items will be rejected. Please send media in smaller batches.`,
-      { parse_mode: "HTML" }
-    );
-    logger.warn(
-      `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer.messages.length}/${maxSize}), rejecting item`
-    );
-    return;
-  }
+        // Delete stale buffer and create new one
+        mediaGroupBuffers.delete(mediaGroupId);
 
-  // Check rate limit for EACH media item being buffered
-  const rateLimitCheck = checkUserRateLimit(user.id);
-  if (!rateLimitCheck.allowed) {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
-      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
-      { parse_mode: "HTML" }
-    );
-    logger.warn(
-      `[MEDIA_GROUP] Rate limit exceeded for user ${user.id} while buffering media group item`
-    );
-    return;
-  }
+        // Create new buffer for current user
+        buffer = {
+          messages: [],
+          messageType,
+          userId: user.id,
+          dbMessageIds: [],
+          telegram: ctx.telegram,
+          chatId: ctx.chat!.id,
+          isProcessing: false,
+          timeout: setTimeout(() => {
+            processMediaGroup(mediaGroupId).catch((error) => {
+              logger.error(
+                `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+                { error }
+              );
 
-  // Add to buffer
-  buffer.messages.push(msg);
-  buffer.dbMessageIds.push(dbMessage.id);
+              // Notify user about failure
+              const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
+              if (failedBuffer) {
+                sendMessageRateLimited(
+                  failedBuffer.telegram,
+                  failedBuffer.chatId,
+                  "❌ Failed to process your media group. Please try sending again.",
+                  { parse_mode: "HTML" }
+                ).catch((notifyError) =>
+                  logger.error(
+                    "Failed to notify user about media group failure",
+                    { notifyError }
+                  )
+                );
+              }
 
-  logger.info(
-    `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
-  );
+              mediaGroupBuffers.delete(mediaGroupId);
+              processingMediaGroups.delete(mediaGroupId);
+            });
+          }, 3000),
+        };
+        mediaGroupBuffers.set(mediaGroupId, buffer);
+        logger.info(
+          `[MEDIA_GROUP] Created new buffer after collision for ${mediaGroupId} (user ${user.id})`
+        );
+      } else {
+        // Only update timeout if not already processing
+        if (!buffer.isProcessing) {
+          clearTimeout(buffer.timeout);
+          buffer.timeout = setTimeout(() => {
+            // Wrap in try-catch to prevent unhandled promise rejections
+            processMediaGroup(mediaGroupId).catch((error) => {
+              logger.error(
+                `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+                { error }
+              );
 
-  // Send immediate confirmation with count for each item in group (direct, not rate limited)
-  try {
-    const confirmMsg = await ctx.telegram.sendMessage(
-      ctx.chat!.id,
-      `✅ Media ${buffer.messages.length} received`
-    );
-    // Delete confirmation after 5 seconds
-    setTimeout(async () => {
-      try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
-      } catch (e) {
-        // Ignore deletion errors
+              // Notify user about failure
+              const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
+              if (failedBuffer) {
+                sendMessageRateLimited(
+                  failedBuffer.telegram,
+                  failedBuffer.chatId,
+                  "❌ Failed to process your media group. Please try sending again.",
+                  { parse_mode: "HTML" }
+                ).catch((notifyError) =>
+                  logger.error(
+                    "Failed to notify user about media group failure",
+                    { notifyError }
+                  )
+                );
+              }
+
+              // Clean up buffer and processing flag on error
+              mediaGroupBuffers.delete(mediaGroupId);
+              processingMediaGroups.delete(mediaGroupId);
+            });
+          }, 3000); // 3 second timeout to handle large batches
+        } else {
+          logger.debug(
+            `[MEDIA_GROUP] Buffer ${mediaGroupId} is already processing, not resetting timeout`
+          );
+        }
       }
-    }, 5000);
-  } catch (e) {
-    logger.warn(`Failed to send media receive confirmation: ${e}`);
+    }
+
+    // Check media group size limit BEFORE adding to buffer
+    const maxSize = config.maxMediaGroupSize;
+    if (buffer.messages.length >= maxSize) {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        `⚠️ <b>Media Group Too Large</b>\n\n` +
+          `This media group has reached the maximum size of ${maxSize} items. ` +
+          `Additional items will be rejected. Please send media in smaller batches.`,
+        { parse_mode: "HTML" }
+      );
+      logger.warn(
+        `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer.messages.length}/${maxSize}), rejecting item`
+      );
+      return;
+    }
+
+    // Check rate limit for EACH media item being buffered
+    const rateLimitCheck = checkUserRateLimit(user.id);
+    if (!rateLimitCheck.allowed) {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
+        { parse_mode: "HTML" }
+      );
+      logger.warn(
+        `[MEDIA_GROUP] Rate limit exceeded for user ${user.id} while buffering media group item`
+      );
+      return;
+    }
+
+    // Add to buffer
+    buffer.messages.push(msg);
+    buffer.dbMessageIds.push(dbMessage.id);
+
+    logger.info(
+      `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
+    );
+
+    // Send immediate confirmation with count for each item in group (direct, not rate limited)
+    try {
+      const confirmMsg = await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        `✅ Media ${buffer.messages.length} received`
+      );
+      // Delete confirmation after 5 seconds
+      setTimeout(async () => {
+        try {
+          await ctx.telegram.deleteMessage(
+            ctx.chat!.id,
+            confirmMsg.message_id
+          );
+        } catch (e) {
+          // Ignore deletion errors
+        }
+      }, 5000);
+    } catch (e) {
+      logger.warn(`Failed to send media receive confirmation: ${e}`);
+    }
+  } finally {
+    // Always release the lock
+    resolveLock!();
+    mediaGroupLocks.delete(mediaGroupId);
   }
 }
 
@@ -401,12 +521,12 @@ async function processMediaGroup(mediaGroupId: string) {
  * Internal media group processing logic (separated for timeout wrapping)
  */
 async function processMediaGroupInternal(
-  messages: any[],
+  messages: TelegramMessage[],
   messageType: MessageType,
   userId: number,
-  user: any,
+  user: User,
   dbMessageIds: number[],
-  telegram: any,
+  telegram: Telegram,
   chatId: number,
   mediaGroupId: string
 ) {

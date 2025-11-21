@@ -33,7 +33,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * Determine if an error is retryable
  */
-function isRetryableError(error: any): boolean {
+function isRetryableError(error: unknown): boolean {
   // Retry on connection errors, timeouts, and transient errors
   const retryableErrors = [
     "ECONNREFUSED",
@@ -47,11 +47,18 @@ function isRetryableError(error: any): boolean {
     "08004", // sqlserver_rejected_establishment_of_sqlconnection
   ];
 
-  const errorCode = error?.code;
-  const errorMessage = error?.message?.toLowerCase() || "";
+  // Type guard: check if error is an object with code and/or message properties
+  const errorCode =
+    error && typeof error === "object" && "code" in error
+      ? (error as { code?: string }).code
+      : undefined;
+  const errorMessage =
+    error && typeof error === "object" && "message" in error
+      ? String((error as { message?: unknown }).message).toLowerCase()
+      : "";
 
   return (
-    retryableErrors.includes(errorCode) ||
+    (errorCode && retryableErrors.includes(errorCode)) ||
     errorMessage.includes("connection") ||
     errorMessage.includes("timeout") ||
     errorMessage.includes("econnrefused")

@@ -205,8 +205,10 @@ async function storeRelayedMessageBatch(
 
 /**
  * Atomically store message mapping in both DB and cache
- * DB is written first, cache is only updated on success
- * This prevents race conditions where cache expires before DB write
+ * Uses cache-aside pattern to prevent race conditions:
+ * 1. Delete from cache first to prevent stale reads during DB write
+ * 2. Write to database
+ * 3. Only update cache if DB succeeds
  */
 export async function storeMessageMapping(
   recipientTelegramId: number,
@@ -214,7 +216,12 @@ export async function storeMessageMapping(
   originalMessageDbId: number,
   recipientUserId: number
 ): Promise<boolean> {
-  // Store in database first with retry logic
+  const key = `${recipientTelegramId}:${relayedMessageId}`;
+
+  // Delete from cache first to prevent stale reads during concurrent writes
+  messageMapping.delete(key);
+
+  // Store in database with retry logic
   const dbSuccess = await storeRelayedMessage(
     originalMessageDbId,
     recipientUserId,
@@ -231,8 +238,7 @@ export async function storeMessageMapping(
     return false;
   }
 
-  // Only set cache if DB succeeded
-  const key = `${recipientTelegramId}:${relayedMessageId}`;
+  // Set cache only after successful DB write
   messageMapping.set(key, originalMessageDbId);
 
   return true;
@@ -241,7 +247,10 @@ export async function storeMessageMapping(
 /**
  * Bulk store message mappings for multiple recipients
  * This is 50x faster than individual storeMessageMapping calls
- * Stores in both database and cache for consistency
+ * Uses cache-aside pattern to prevent race conditions:
+ * 1. Delete all keys from cache first
+ * 2. Write batch to database
+ * 3. Only update cache if DB succeeds
  */
 export async function storeMessageMappingBatch(
   mappings: Array<{
@@ -255,6 +264,12 @@ export async function storeMessageMappingBatch(
     return true;
   }
 
+  // Delete all keys from cache first to prevent stale reads during concurrent writes
+  for (const mapping of mappings) {
+    const key = `${mapping.recipientTelegramId}:${mapping.relayedMessageId}`;
+    messageMapping.delete(key);
+  }
+
   // Prepare batch for database
   const dbMappings = mappings.map((m) => ({
     messageId: m.originalMessageDbId,
@@ -262,7 +277,7 @@ export async function storeMessageMappingBatch(
     telegramMessageId: m.relayedMessageId,
   }));
 
-  // Store in database first with retry logic
+  // Store in database with retry logic
   const dbSuccess = await storeRelayedMessageBatch(dbMappings);
 
   if (!dbSuccess) {
@@ -272,7 +287,7 @@ export async function storeMessageMappingBatch(
     return false;
   }
 
-  // Only update cache if DB succeeded
+  // Update cache only after successful DB write
   for (const mapping of mappings) {
     const key = `${mapping.recipientTelegramId}:${mapping.relayedMessageId}`;
     messageMapping.set(key, mapping.originalMessageDbId);

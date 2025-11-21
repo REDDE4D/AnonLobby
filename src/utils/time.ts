@@ -18,9 +18,12 @@ export function addDays(date: Date, days: number): Date {
 
 /**
  * Check if a date is expired (in the past)
+ * Uses UTC timestamps for timezone-independent comparison
+ * @param date The date to check
+ * @returns true if the date is in the past
  */
 export function isExpired(date: Date): boolean {
-  return date.getTime() < Date.now();
+  return date.getTime() < Date.now(); // Both in UTC milliseconds
 }
 
 /**
@@ -32,10 +35,16 @@ export function daysDifference(date1: Date, date2: Date): number {
 }
 
 /**
- * Check if 7 days have passed since the given date
+ * Check if 7 days (one week) have passed since the given date
+ * Uses UTC timestamps to avoid timezone issues (DST, server relocation)
+ * @param date The starting date to check from
+ * @returns true if 7 or more days have passed
  */
 export function hasWeekPassed(date: Date): boolean {
-  return daysDifference(date, new Date()) >= 7;
+  const now = Date.now(); // Current time in UTC milliseconds
+  const weekInMs = 7 * 24 * 60 * 60 * 1000; // Exactly 7 days in milliseconds
+  const dateMs = date.getTime(); // Convert date to UTC milliseconds
+  return (now - dateMs) >= weekInMs;
 }
 
 /**

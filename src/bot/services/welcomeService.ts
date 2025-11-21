@@ -68,7 +68,10 @@ export async function createWelcomeMessage(
   );
 
   if (!welcomeMessage) {
-    throw new Error("Failed to create welcome message");
+    throw new Error(
+      `Failed to create welcome message (length=${message.length}). ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return welcomeMessage;

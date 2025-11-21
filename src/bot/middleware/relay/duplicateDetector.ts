@@ -13,6 +13,7 @@ import {
   extractFileData,
   checkDuplicateFile,
 } from "../../services/mediaService";
+import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
 
@@ -180,7 +181,7 @@ export function addToMediaGroupBuffer(
     }
     const firstMessageTime = (existing as any).firstMessageTime || timestamp;
     const timeSinceFirst = timestamp - firstMessageTime;
-    console.log(
+    logger.debug(
       `[BUFFER] Added to existing buffer: mediaGroupId=${mediaGroupId}, ` +
         `messageId=${message.message_id}, bufferSize=${existing.messages.length}, ` +
         `timeSinceFirst=${timeSinceFirst}ms`
@@ -199,7 +200,7 @@ export function addToMediaGroupBuffer(
   };
   mediaGroupBuffers.set(mediaGroupId, newBuffer);
 
-  console.log(
+  logger.debug(
     `[BUFFER] Created new buffer: mediaGroupId=${mediaGroupId}, ` +
       `messageId=${message.message_id}, userId=${userId}`
   );

@@ -112,7 +112,10 @@ export async function createUser(
   );
 
   if (!user) {
-    throw new Error("Failed to create user");
+    throw new Error(
+      `Failed to create user with telegram_id=${telegramId}. ` +
+        `Database returned null. Check for constraint violations or connection issues.`
+    );
   }
 
   return user;

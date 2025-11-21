@@ -33,7 +33,11 @@ export async function blockUser(
   );
 
   if (!block) {
-    throw new Error("Failed to create block");
+    throw new Error(
+      `Failed to create block: blocker_user_id=${blockerUserId}, ` +
+        `blocked_user_id=${blockedUserId}. ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return block;

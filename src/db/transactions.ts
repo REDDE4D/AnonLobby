@@ -1,3 +1,4 @@
+import { PoolClient } from "pg";
 import { pool, getPoolStats } from "./pool";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
@@ -10,7 +11,7 @@ import { withTimeout, TimeoutError } from "../utils/time";
  * @param timeoutMs Timeout in milliseconds (default from config, typically 30000ms = 30 seconds)
  */
 export async function transaction<T>(
-  callback: (client: any) => Promise<T>,
+  callback: (client: PoolClient) => Promise<T>,
   timeoutMs: number = config.dbTransactionTimeoutMs
 ): Promise<T> {
   const client = await pool.connect();

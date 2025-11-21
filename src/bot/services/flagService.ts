@@ -27,7 +27,11 @@ export async function createFlag(
   );
 
   if (!flag) {
-    throw new Error("Failed to create flag");
+    throw new Error(
+      `Failed to create flag for message_id=${messageId}, ` +
+        `flagged_by=${flaggedByUserId}, reason="${reason}". ` +
+        `Database returned null. Check constraints.`
+    );
   }
 
   return flag;

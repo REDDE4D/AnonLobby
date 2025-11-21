@@ -58,7 +58,11 @@ export async function storeMessage(
   );
 
   if (!message) {
-    throw new Error("Failed to store message");
+    throw new Error(
+      `Failed to store message for user_id=${senderUserId}, ` +
+        `telegram_message_id=${originalMessageId}, type=${type}. ` +
+        `Database returned null. Check for constraint violations.`
+    );
   }
 
   return message;

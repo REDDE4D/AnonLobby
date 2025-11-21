@@ -56,7 +56,10 @@ export async function createRule(
   );
 
   if (!rule) {
-    throw new Error("Failed to create rule");
+    throw new Error(
+      `Failed to create rule #${ruleNumber}: "${title}". ` +
+        `Database returned null. Check constraints or duplicate rule number.`
+    );
   }
 
   return rule;

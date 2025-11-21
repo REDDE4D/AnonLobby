@@ -338,8 +338,19 @@ export async function testConnection(): Promise<{
         WHERE name IN ('max_connections', 'superuser_reserved_connections')
       `);
 
-      const settings = result.rows.reduce((acc: any, row: any) => {
-        acc[row.name] = parseInt(row.setting, 10);
+      interface DbSettings {
+        max_connections?: number;
+        superuser_reserved_connections?: number;
+      }
+
+      interface SettingRow {
+        name: string;
+        setting: string;
+      }
+
+      const settings = result.rows.reduce<DbSettings>((acc, row: SettingRow) => {
+        const key = row.name as keyof DbSettings;
+        acc[key] = parseInt(row.setting, 10);
         return acc;
       }, {});
 

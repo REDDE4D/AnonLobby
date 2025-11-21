@@ -3,6 +3,8 @@
  * Prevents memory leaks by automatically evicting old entries
  */
 
+import { logger } from "./logger";
+
 export interface CacheEntry<T> {
   value: T;
   timestamp: number;
@@ -24,6 +26,8 @@ export class LRUCache<K, V> {
   private readonly maxSize: number;
   protected readonly ttlMs: number;
   private cleanupInterval: NodeJS.Timeout | null = null;
+  private lastEmergencyCleanup: number = 0;
+  private readonly EMERGENCY_CLEANUP_COOLDOWN = 5 * 60 * 1000; // 5 minutes
 
   constructor(options: LRUCacheOptions) {
     this.cache = new Map();
@@ -117,14 +121,14 @@ export class LRUCache<K, V> {
             removed++;
           }
         } catch (error) {
-          console.error(`[LRUCache] Error cleaning up entry:`, error);
+          logger.error(`[LRUCache] Error cleaning up entry`, { error });
           // Continue with next entry
         }
       }
 
       return removed;
     } catch (error) {
-      console.error("[LRUCache] Error during cleanup:", error);
+      logger.error("[LRUCache] Error during cleanup", { error });
       return 0;
     }
   }
@@ -148,14 +152,13 @@ export class LRUCache<K, V> {
             removed++;
           }
         } catch (error) {
-          console.error(
-            `[LRUCache] Error during manual cleanup of entry:`,
-            error
-          );
+          logger.error(`[LRUCache] Error during manual cleanup of entry`, {
+            error,
+          });
         }
       }
 
-      console.log(
+      logger.info(
         `[LRUCache] Manual cleanup removed ${removed} entries (threshold: ${
           forcePercent * 100
         }% of TTL). Size: ${this.cache.size}/${this.maxSize}`
@@ -163,7 +166,7 @@ export class LRUCache<K, V> {
 
       return removed;
     } catch (error) {
-      console.error("[LRUCache] Error during manual cleanup:", error);
+      logger.error("[LRUCache] Error during manual cleanup", { error });
       return 0;
     }
   }
@@ -185,7 +188,7 @@ export class LRUCache<K, V> {
 
         // Log cleanup results
         if (removed > 0) {
-          console.log(
+          logger.info(
             `[LRUCache] Cleaned up ${removed} expired entries (size: ${sizeBefore} → ${sizeAfter})`
           );
         }
@@ -193,7 +196,7 @@ export class LRUCache<K, V> {
         // Monitor cache size and alert if approaching limit
         const utilizationPercent = (sizeAfter / this.maxSize) * 100;
         if (utilizationPercent > 90) {
-          console.warn(
+          logger.warn(
             `[LRUCache] WARNING: Cache utilization is ${utilizationPercent.toFixed(
               1
             )}% (${sizeAfter}/${
@@ -201,7 +204,7 @@ export class LRUCache<K, V> {
             }). Consider increasing maxSize or reducing TTL.`
           );
         } else if (utilizationPercent > 80) {
-          console.log(
+          logger.debug(
             `[LRUCache] Cache utilization: ${utilizationPercent.toFixed(
               1
             )}% (${sizeAfter}/${this.maxSize})`
@@ -210,12 +213,34 @@ export class LRUCache<K, V> {
 
         // Emergency cleanup if cache is completely full
         if (sizeAfter >= this.maxSize) {
-          console.error(
+          const now = Date.now();
+
+          // Check cooldown to prevent rapid emergency cleanups
+          if (now - this.lastEmergencyCleanup < this.EMERGENCY_CLEANUP_COOLDOWN) {
+            logger.warn(
+              `[LRUCache] Cache full but emergency cleanup on cooldown. Consider increasing maxSize.`,
+              {
+                currentSize: sizeAfter,
+                maxSize: this.maxSize,
+                cooldownRemaining: Math.round(
+                  (this.EMERGENCY_CLEANUP_COOLDOWN -
+                    (now - this.lastEmergencyCleanup)) /
+                    1000
+                ),
+              }
+            );
+            return;
+          }
+
+          logger.error(
             `[LRUCache] CRITICAL: Cache is at maximum capacity (${sizeAfter}/${this.maxSize}). Forcing aggressive cleanup...`
           );
+
+          // Record emergency cleanup timestamp
+          this.lastEmergencyCleanup = now;
+
           // Try progressive cleanup strategies
           let emergencyRemoved = 0;
-          const now = Date.now();
 
           // Strategy 1: Remove entries older than 50% of TTL
           const emergencyThreshold = this.ttlMs * 0.5;
@@ -237,17 +262,17 @@ export class LRUCache<K, V> {
                 emergencyRemoved++;
               }
             }
-            console.warn(
+            logger.warn(
               `[LRUCache] TTL-based cleanup failed, used LRU eviction instead`
             );
           }
 
-          console.warn(
+          logger.warn(
             `[LRUCache] Emergency cleanup removed ${emergencyRemoved} entries. New size: ${this.cache.size}/${this.maxSize}`
           );
         }
       } catch (error) {
-        console.error("[LRUCache] Error during automatic cleanup:", error);
+        logger.error("[LRUCache] Error during automatic cleanup", { error });
         // Continue running cleanup even if one iteration fails
       }
     }, intervalMs);
@@ -354,14 +379,14 @@ export class TimerCache<K> extends LRUCache<K, NodeJS.Timeout> {
             removed++;
           }
         } catch (error) {
-          console.error(`[TimerCache] Error cleaning up timer entry:`, error);
+          logger.error(`[TimerCache] Error cleaning up timer entry`, { error });
           // Continue with next entry
         }
       }
 
       return removed;
     } catch (error) {
-      console.error("[TimerCache] Error during cleanup:", error);
+      logger.error("[TimerCache] Error during cleanup", { error });
       return 0;
     }
   }

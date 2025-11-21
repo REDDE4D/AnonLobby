@@ -60,8 +60,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     return;
   }
 
-  // Mark message as being processed
-  processingMessages.add(messageKey);
+  // Mark message as being processed with timestamp
+  processingMessages.set(messageKey, Date.now());
 
   try {
     // Wrap the entire relay process with timeout protection
