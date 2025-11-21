@@ -92,6 +92,9 @@ async function storeRelayedMessage(
  * Bulk store relayed messages in database for multiple recipients
  * This provides significant performance improvement over individual INSERTs
  * Uses retry logic with exponential backoff
+ *
+ * Performance optimization: Splits large batches into chunks of 50 to avoid
+ * PostgreSQL parameter limits and improve query performance
  */
 async function storeRelayedMessageBatch(
   mappings: Array<{
@@ -105,68 +108,99 @@ async function storeRelayedMessageBatch(
     return true;
   }
 
-  const maxRetries = retries;
-  let lastError: any;
+  const CHUNK_SIZE = 50; // Process in chunks of 50 to avoid parameter limits
+  const startTime = Date.now();
 
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      // Build VALUES clause for bulk insert: ($1,$2,$3), ($4,$5,$6), ...
-      const valuesClauses: string[] = [];
-      const params: any[] = [];
+  // Split into chunks for better performance
+  const chunks: typeof mappings[] = [];
+  for (let i = 0; i < mappings.length; i += CHUNK_SIZE) {
+    chunks.push(mappings.slice(i, i + CHUNK_SIZE));
+  }
 
-      for (let i = 0; i < mappings.length; i++) {
-        const offset = i * 3;
-        valuesClauses.push(`($${offset + 1}, $${offset + 2}, $${offset + 3})`);
-        params.push(
-          mappings[i].messageId,
-          mappings[i].recipientUserId,
-          mappings[i].telegramMessageId
+  logger.debug(
+    `[PERF] Splitting ${mappings.length} message mappings into ${chunks.length} chunks`
+  );
+
+  // Process each chunk with retry logic
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+    const chunk = chunks[chunkIndex];
+    const maxRetries = retries;
+    let lastError: any;
+    let success = false;
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        // Build VALUES clause for bulk insert: ($1,$2,$3), ($4,$5,$6), ...
+        const valuesClauses: string[] = [];
+        const params: any[] = [];
+
+        for (let i = 0; i < chunk.length; i++) {
+          const offset = i * 3;
+          valuesClauses.push(`($${offset + 1}, $${offset + 2}, $${offset + 3})`);
+          params.push(
+            chunk[i].messageId,
+            chunk[i].recipientUserId,
+            chunk[i].telegramMessageId
+          );
+        }
+
+        await query(
+          `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
+           VALUES ${valuesClauses.join(", ")}
+           ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
+          params
         );
+
+        success = true;
+        break; // Success - exit retry loop
+      } catch (error) {
+        lastError = error;
+
+        // Exponential backoff: 100ms, 200ms, 400ms
+        if (attempt < maxRetries - 1) {
+          const backoffMs =
+            Math.pow(2, attempt) * RELAY_CONFIG.DB_BACKOFF_BASE_MS;
+          logger.warn("Failed to batch store relayed messages chunk, retrying", {
+            chunkIndex: chunkIndex + 1,
+            totalChunks: chunks.length,
+            chunkSize: chunk.length,
+            attempt: attempt + 1,
+            maxRetries,
+            backoffMs,
+            error,
+          });
+          await new Promise((resolve) => setTimeout(resolve, backoffMs));
+        }
       }
+    }
 
-      await query(
-        `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
-         VALUES ${valuesClauses.join(", ")}
-         ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
-        params
-      );
-
-      // Success - log on retry attempts or large batches
-      if (attempt > 0 || mappings.length > 100) {
-        logger.info("Successfully stored relayed messages in batch", {
-          count: mappings.length,
-          attempt: attempt + 1,
-        });
-      }
-
-      return true;
-    } catch (error) {
-      lastError = error;
-
-      // Exponential backoff: 100ms, 200ms, 400ms
-      if (attempt < maxRetries - 1) {
-        const backoffMs =
-          Math.pow(2, attempt) * RELAY_CONFIG.DB_BACKOFF_BASE_MS;
-        logger.warn("Failed to batch store relayed messages, retrying", {
-          count: mappings.length,
-          attempt: attempt + 1,
+    // If chunk failed after all retries, fail entire batch
+    if (!success) {
+      logger.error(
+        "Failed to batch store relayed messages chunk after all retries",
+        {
+          chunkIndex: chunkIndex + 1,
+          totalChunks: chunks.length,
+          chunkSize: chunk.length,
           maxRetries,
-          backoffMs,
-          error,
-        });
-        await new Promise((resolve) => setTimeout(resolve, backoffMs));
-      }
+          error: lastError,
+        }
+      );
+      return false;
     }
   }
 
-  // All retries failed
-  logger.error("Failed to batch store relayed messages after all retries", {
-    count: mappings.length,
-    maxRetries,
-    error: lastError,
-  });
+  const queryTime = Date.now() - startTime;
+  logger.info(
+    `[PERF] Batch stored ${mappings.length} message mappings in ${queryTime}ms (${chunks.length} chunks)`,
+    {
+      count: mappings.length,
+      chunks: chunks.length,
+      queryTime,
+    }
+  );
 
-  return false;
+  return true;
 }
 
 /**

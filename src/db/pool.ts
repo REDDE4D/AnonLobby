@@ -23,11 +23,11 @@ import { logCriticalError } from "../utils/auditLog";
 export const pool = new Pool({
   connectionString: config.databaseUrl,
   max: config.dbPoolMaxConnections, // Configurable, auto-detects PgBouncer
-  idleTimeoutMillis: 10000, // 10s - close idle connections faster to prevent accumulation
-  connectionTimeoutMillis: 10000, // 10s - fast for local, reasonable for remote
+  idleTimeoutMillis: 30000, // 30s - balanced between reuse and cleanup (increased from 10s for better performance)
+  connectionTimeoutMillis: 15000, // 15s - allows for connection acquisition during high load (increased from 10s)
   // Additional safeguards for connection management
   allowExitOnIdle: true, // Allow pool to close idle connections to prevent leaks
-  maxUses: 7500, // Recycle connections after 7.5k queries to prevent long-lived connections
+  maxUses: 10000, // Recycle connections after 10k queries (increased from 7.5k for better reuse)
   // ❌ no statement_timeout here when going through PgBouncer
 });
 

@@ -1,15 +1,16 @@
 import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
 import { LRUCache } from "../../../utils/lruCache";
+import { logger } from "../../../utils/logger";
 
 /**
- * Cache for recipient lists with 10-second TTL
+ * Cache for recipient lists with 60-second TTL
  * This dramatically reduces database queries during high-volume periods
  * Cache key is the sender's user ID
  */
 const recipientCache = new LRUCache<number, User[]>({
   maxSize: 1000, // Cache for up to 1000 different senders
-  ttlMs: 10 * 1000, // 10 second TTL
+  ttlMs: 60 * 1000, // 60 second TTL (increased from 10s for better performance)
 });
 
 // Start automatic cleanup every 30 seconds
@@ -41,26 +42,39 @@ export async function getRecipientsForRelay(
   // Check cache first
   const cached = recipientCache.get(senderUserId);
   if (cached) {
+    logger.debug(`[PERF] Recipient cache HIT for sender ${senderUserId}`);
     return cached;
   }
 
   const { config } = await import("../../../utils/config");
 
-  // Fetch from database
+  // Fetch from database with performance monitoring
+  const startTime = Date.now();
+
+  // Optimized query using NOT EXISTS instead of LEFT JOINs
+  // SELECT only needed columns (id, telegram_id, alias) instead of all fields
   const recipients = await queryMany<User>(
-    `SELECT u.* FROM users u
-     LEFT JOIN blocks b ON (b.blocker_user_id = u.id AND b.blocked_user_id = $1)
-     LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
-     LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
+    `SELECT u.id, u.telegram_id, u.alias
+     FROM users u
      WHERE u.is_banned = FALSE
        AND u.alias IS NOT NULL
        AND u.id != $1
-       AND b.id IS NULL
-       AND pa_pending.id IS NULL
-       AND pa_rejected.id IS NULL
        AND (u.initial_media_count >= $2 OR u.is_whitelisted = TRUE)
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE b.blocker_user_id = u.id AND b.blocked_user_id = $1
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM pending_approvals pa
+         WHERE pa.user_id = u.id AND pa.status IN ('pending', 'rejected')
+       )
      ORDER BY u.last_active_at DESC`,
     [senderUserId, config.initialMediaRequirement]
+  );
+
+  const queryTime = Date.now() - startTime;
+  logger.info(
+    `[PERF] getRecipientsForRelay query took ${queryTime}ms for ${recipients.length} recipients (sender: ${senderUserId})`
   );
 
   // Store in cache

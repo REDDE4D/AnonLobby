@@ -87,13 +87,13 @@ lastSendTimePerChat.startAutoCleanup();
 // - Self-hosted: Limited only by your hardware (32GB RAM, 8 cores)
 // - Can do 200+ messages/sec easily with your setup
 const MIN_DELAY_MS = 0; // No artificial delay needed (self-hosted)
-const MAX_DELAY_MS = 5; // Minimal jitter for request spreading (5ms)
-const PER_CHAT_MIN_DELAY_MS = 50; // 50ms between messages to same chat (20 msg/sec per chat) - reduced from 100ms
+const MAX_DELAY_MS = 0; // No jitter needed with self-hosted (was 5ms)
+const PER_CHAT_MIN_DELAY_MS = 0; // No per-chat delay needed (self-hosted can handle it)
 const MAX_RETRIES = 3;
 const INITIAL_RETRY_DELAY_MS = 500; // Quick retry (500ms)
 const MAX_RETRY_DELAY_MS = 5000; // Max 5 seconds retry delay (reduced from 30s)
 const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle (increased from 5000)
-const CONCURRENT_SENDS = 200; // Process 200 users concurrently (increased from 50)
+const CONCURRENT_SENDS = 80; // Process 80 users concurrently (optimal for single-threaded Bot API)
 
 /**
  * Get a random delay between min and max (in milliseconds)

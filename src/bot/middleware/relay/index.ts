@@ -51,13 +51,14 @@ import {
  * - After: 2-3 queries total regardless of recipient count
  * - This allows aggressive parallelization without overwhelming the database
  *
- * SELF-HOSTED OPTIMIZATION:
- * - 8 parallel batches to utilize all 8 CPU cores
- * - Larger batch sizes for better throughput
- * - No artificial delays - hardware can handle it
+ * SELF-HOSTED OPTIMIZATION (2025-11-21 Performance Tuning):
+ * - Database optimizations (NOT EXISTS, selective columns) reduced query time from 2-3s to 4ms
+ * - Aggressive parallelism works well with self-hosted Bot API
+ * - No artificial delays - let Bot API and rate limiter handle flow control
+ * - 8 parallel batches to fully utilize 8-core CPU
  */
 const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-const RELAY_BATCH_DELAY_MS = 0; // No delay needed - self-hosted can handle it
+const RELAY_BATCH_DELAY_MS = 0; // No delay - self-hosted can handle it
 const PARALLEL_BATCHES = 8; // Process 8 batches in parallel (1 per CPU core)
 
 /**

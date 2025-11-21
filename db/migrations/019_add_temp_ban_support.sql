@@ -1,9 +1,9 @@
 -- Migration 019: Add temporary ban support
 -- Adds banned_until column to support auto-expiring bans (e.g., 24-hour bans after 3 warnings)
 
--- Add banned_until column to track when temporary bans expire
+-- Add banned_until column to track when temporary bans expire (skip if exists)
 ALTER TABLE users
-ADD COLUMN banned_until TIMESTAMP WITH TIME ZONE DEFAULT NULL;
+ADD COLUMN IF NOT EXISTS banned_until TIMESTAMP WITH TIME ZONE DEFAULT NULL;
 
 -- Create index for efficiently finding users with expired bans
 CREATE INDEX IF NOT EXISTS idx_users_banned_until ON users(banned_until)
