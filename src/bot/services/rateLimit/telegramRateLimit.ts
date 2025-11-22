@@ -167,11 +167,13 @@ async function processUserQueue(chatId: number): Promise<void> {
         lastSendTimePerChat.set(message.chatId, Date.now());
 
         message.resolve(result);
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Check if it's a rate limit error (429)
-        if (error?.response?.error_code === 429) {
+        const errorResponse = (error && typeof error === "object" && "response" in error) ? error.response : null;
+        const errorCode = errorResponse && typeof errorResponse === "object" && "error_code" in errorResponse ? errorResponse.error_code : null;
+        if (errorCode === 429) {
           const retryAfter =
-            error.response.parameters?.retry_after ||
+            (errorResponse && typeof errorResponse === "object" && "parameters" in errorResponse && errorResponse.parameters && typeof errorResponse.parameters === "object" && "retry_after" in errorResponse.parameters ? errorResponse.parameters.retry_after as number : null) ||
             getRetryDelay(message.retries) / 1000;
 
           logger.warn(

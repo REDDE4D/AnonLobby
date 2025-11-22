@@ -5,6 +5,8 @@
  * for posting links (mod/admin-only feature).
  */
 
+import { User } from "../../../types/database";
+
 /**
  * Detect if a message contains links/URLs
  * Checks common URL patterns including http(s), www, and common TLDs
@@ -23,6 +25,6 @@ export function containsLinks(text: string | undefined): boolean {
  * Check if user has permission to post links
  * Only mods and admins can post links
  */
-export function canPostLinks(user: any): boolean {
+export function canPostLinks(user: User): boolean {
   return user.role === "mod" || user.role === "admin";
 }

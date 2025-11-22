@@ -239,7 +239,7 @@ async function clearTopicMessages(
             // Ignore edit errors
           }
         }
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Message deletion failed - could be too old, already deleted, or no permission
         failedToDelete.push(messageId);
       }

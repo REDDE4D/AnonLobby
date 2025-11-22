@@ -1,4 +1,5 @@
 import { Composer, Markup } from "telegraf";
+import { Message } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
@@ -621,7 +622,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     const message = ctx.callbackQuery?.message;
     const threadId =
       message && "message_thread_id" in message
-        ? (message as any).message_thread_id
+        ? (message as Message.CommonMessage).message_thread_id
         : undefined;
     if (threadId) {
       sendOptions.message_thread_id = threadId;
@@ -721,7 +722,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
           const sentMessages = await ctx.telegram.sendMediaGroup(
             ctx.chat!.id,
-            mediaGroup as any, // Telegraf typing issue - this is correct
+            mediaGroup,
             mediaOptions
           );
 
@@ -760,7 +761,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
       try {
         const caption = message.caption || undefined;
-        const mediaOptions: any = { caption };
+        const mediaOptions: { caption?: string; message_thread_id?: number } = { caption };
         if (threadId) {
           mediaOptions.message_thread_id = threadId;
         }

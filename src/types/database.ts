@@ -74,7 +74,13 @@ export interface FileData {
     height: number;
     file_size?: number;
   };
-  thumbnail?: any; // Telegram thumbnail object
+  thumbnail?: {
+    file_id: string;
+    file_unique_id: string;
+    width: number;
+    height: number;
+    file_size?: number;
+  };
   mime_type?: string;
   file_name?: string;
 }

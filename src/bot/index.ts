@@ -48,6 +48,7 @@ import {
   needsWeeklyReset,
 } from "./services/quotaService";
 import { deleteUser } from "./services/user";
+import { User } from "../types/database";
 
 // Timing constants for cron jobs
 const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to prevent rate limiting
@@ -205,14 +206,14 @@ function setupQuotaEnforcement() {
 
     try {
       const { queryMany } = await import("../db");
-      const users = await queryMany(
+      const users = await queryMany<User>(
         "SELECT * FROM users WHERE weekly_period_start IS NOT NULL"
       );
 
       let resetCount = 0;
       for (const user of users) {
         try {
-          if (needsWeeklyReset(user as any)) {
+          if (needsWeeklyReset(user)) {
             await resetWeeklyQuota(user.id);
             resetCount++;
             // Add delay to prevent rate limiting

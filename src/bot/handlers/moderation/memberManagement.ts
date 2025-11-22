@@ -330,14 +330,14 @@ memberManagementHandler.command("checkblocked", async (ctx) => {
 
         // Small delay after successful test to avoid rate limits
         await new Promise((resolve) => setTimeout(resolve, 50));
-      } catch (error: any) {
+      } catch (error: unknown) {
         // Determine the type of error
         let status: "blocked" | "deleted" | "deactivated" | "unreachable" =
           "blocked";
 
-        const errorMsg = error?.message?.toLowerCase() || "";
+        const errorMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
         const errorDescription =
-          error?.response?.description?.toLowerCase() || "";
+          (error && typeof error === "object" && "response" in error && error.response && typeof error.response === "object" && "description" in error.response ? String(error.response.description) : "").toLowerCase();
 
         if (
           errorMsg.includes("user is deactivated") ||

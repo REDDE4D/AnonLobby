@@ -1,3 +1,5 @@
+import { Telegram } from "telegraf";
+import { Message } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -16,7 +18,7 @@ import {
  * Send a moderation notification to all lobby members
  */
 export async function sendLobbyNotification(
-  telegram: any,
+  telegram: Telegram,
   message: string,
   ctx?: BotContext,
   statusMessage?: { chat_id: number; message_id: number }
@@ -147,7 +149,7 @@ export async function extractAliasAndArgs(parts: string[]): Promise<{
  */
 export async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
   const user = ctx.dbUser!;
-  const replyMsg = (ctx.message as any).reply_to_message;
+  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
 
   if (!replyMsg) {
     return null;

@@ -8,12 +8,14 @@ import {
   FlagWarningSession,
   WelcomeEditSession,
 } from "./types";
+import { User } from "../../../../types/database";
+import { Telegram } from "telegraf";
 
 /**
  * Check if user has moderation permissions (mod or admin)
  * Returns true if authorized, false otherwise
  */
-export function hasModerationPermission(user: any): boolean {
+export function hasModerationPermission(user: User): boolean {
   return user.role === "mod" || user.role === "admin";
 }
 
@@ -21,7 +23,7 @@ export function hasModerationPermission(user: any): boolean {
  * Check if user has admin permissions
  * Returns true if authorized, false otherwise
  */
-export function hasAdminPermission(user: any): boolean {
+export function hasAdminPermission(user: User): boolean {
   return user.role === "admin";
 }
 
@@ -29,7 +31,7 @@ export function hasAdminPermission(user: any): boolean {
  * Send a moderation notification to all lobby members
  */
 export async function sendLobbyNotification(
-  telegram: any,
+  telegram: Telegram,
   message: string
 ): Promise<void> {
   try {

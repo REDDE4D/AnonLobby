@@ -4,7 +4,6 @@
  * Handles relaying media groups (albums) to recipients
  */
 
-import { Message as TelegramMessage } from "telegraf/types";
 import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "telegraf/types";
 import { BotContext } from "../../auth";
 import { formatMediaCaption, isUserDeactivatedError, escapeHtml } from "../../../../utils/telegram";

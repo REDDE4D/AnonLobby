@@ -1,4 +1,5 @@
 import { Composer } from "telegraf";
+import { Message } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -93,7 +94,7 @@ contentManagementHandler.command("delete", async (ctx) => {
   let reason = "Unknown";
 
   // Check if user is replying to a message
-  const replyMsg = (ctx.message as any).reply_to_message;
+  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
   if (!replyMsg) {
     await ctx.reply(
       "❓ <b>Delete Message</b>\n\n" +
@@ -280,7 +281,7 @@ contentManagementHandler.command("delete", async (ctx) => {
     }
 
     // Extract reason from command
-    const messageText = (ctx.message as any).text || "";
+    const messageText = (ctx.message as Message.TextMessage).text || "";
     reason = messageText.replace("/delete", "").trim() || "Deleted by admin";
 
     await ctx.reply(
@@ -333,7 +334,7 @@ contentManagementHandler.command("msglink", async (ctx) => {
   const user = ctx.dbUser!;
 
   // Check if user is replying to a message
-  const replyMsg = (ctx.message as any).reply_to_message;
+  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
   if (!replyMsg) {
     await ctx.reply(
       "❓ <b>Generate Message Link</b>\n\n" +

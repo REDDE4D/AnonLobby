@@ -312,7 +312,7 @@ export async function getOriginalMessageId(
   const key = `${recipientTelegramId}:${relayedMessageId}`;
 
   // Check cache first
-  let dbMessageId = messageMapping.get(key);
+  const dbMessageId = messageMapping.get(key);
 
   if (dbMessageId) {
     return dbMessageId;

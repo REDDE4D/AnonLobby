@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { logger } from "./logger";
 
 dotenv.config();
 
@@ -133,7 +134,7 @@ function parseConfig(): Config {
 
   // Warn if using high connection count without PgBouncer
   if (maxConnections > 30 && !isPgBouncer) {
-    console.warn(
+    logger.warn(
       `[CONFIG] WARNING: DB_POOL_MAX_CONNECTIONS is set to ${maxConnections} but PgBouncer not detected in DATABASE_URL. ` +
         `This may exceed PostgreSQL's max_connections limit. Consider using PgBouncer or reducing the pool size.`
     );
