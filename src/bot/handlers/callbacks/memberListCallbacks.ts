@@ -1,5 +1,5 @@
 import { Composer, Markup } from "telegraf";
-import { Message } from "telegraf/types";
+import { Message, InputMediaPhoto, InputMediaVideo, InputMediaDocument } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
@@ -660,13 +660,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
       try {
         // Build media group
-        type MediaGroupItem = {
-          type: "photo" | "video" | "document";
-          media: string;
-          caption?: string;
-          parse_mode?: "HTML";
-        };
-        const mediaGroup: MediaGroupItem[] = [];
+        const mediaGroup: (InputMediaPhoto | InputMediaVideo | InputMediaDocument)[] = [];
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
 
@@ -722,7 +716,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
           const sentMessages = await ctx.telegram.sendMediaGroup(
             ctx.chat!.id,
-            mediaGroup,
+            mediaGroup as any,
             mediaOptions
           );
 

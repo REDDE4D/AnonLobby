@@ -148,14 +148,14 @@ export function isForwardedFromBot(
   if (!botId) return false;
 
   // Check if message has forward information
-  if ("forward_from" in msg && msg.forward_from && "id" in msg.forward_from) {
-    if (msg.forward_from.id === botId) {
+  if ("forward_from" in msg && msg.forward_from && "id" in (msg.forward_from as any)) {
+    if ((msg.forward_from as any).id === botId) {
       return true;
     }
   }
 
-  if ("forward_from_chat" in msg && msg.forward_from_chat && "id" in msg.forward_from_chat) {
-    if (msg.forward_from_chat.id === botId) {
+  if ("forward_from_chat" in msg && msg.forward_from_chat && "id" in (msg.forward_from_chat as any)) {
+    if ((msg.forward_from_chat as any).id === botId) {
       return true;
     }
   }

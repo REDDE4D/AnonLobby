@@ -171,7 +171,7 @@ socialCommands.command("flag", async (ctx) => {
     const flag = await createFlag(user.id, dbMessageId, reason);
 
     // Send notification to admin group
-    await sendFlagNotification(ctx, flag, dbMessageId, user.alias!, reason);
+    await sendFlagNotification(ctx, flag as any, dbMessageId, user.alias!, reason);
 
     await ctx.reply(
       "✅ <b>Content Flagged</b>\n\n" +

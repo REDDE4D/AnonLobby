@@ -75,7 +75,7 @@ export async function sendPhotoToRecipient(
   return await sendPhotoRateLimited(
     telegram,
     recipientTelegramId,
-    msg.photo[msg.photo.length - 1].file_id,
+    msg.photo[msg.photo.length - 1].file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -111,7 +111,7 @@ export async function sendVideoToRecipient(
   return await sendVideoRateLimited(
     telegram,
     recipientTelegramId,
-    msg.video.file_id,
+    msg.video.file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -147,7 +147,7 @@ export async function sendDocumentToRecipient(
   return await sendDocumentRateLimited(
     telegram,
     recipientTelegramId,
-    msg.document.file_id,
+    msg.document.file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -183,7 +183,7 @@ export async function sendAudioToRecipient(
   return await sendAudioRateLimited(
     telegram,
     recipientTelegramId,
-    msg.audio.file_id,
+    msg.audio.file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -219,7 +219,7 @@ export async function sendVoiceToRecipient(
   return await sendVoiceRateLimited(
     telegram,
     recipientTelegramId,
-    msg.voice.file_id,
+    msg.voice.file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -255,7 +255,7 @@ export async function sendAnimationToRecipient(
   return await sendAnimationRateLimited(
     telegram,
     recipientTelegramId,
-    msg.animation.file_id,
+    msg.animation.file_id as any,
     {
       caption,
       parse_mode: "HTML",
@@ -297,7 +297,7 @@ export async function sendStickerToRecipient(
   return await sendStickerRateLimited(
     telegram,
     recipientTelegramId,
-    msg.sticker.file_id,
+    msg.sticker.file_id as any,
     {}
   );
 }

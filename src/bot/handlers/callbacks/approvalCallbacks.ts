@@ -1,5 +1,5 @@
 import { Composer } from "telegraf";
-import { InputMediaPhoto, InputMediaVideo } from "telegraf/types";
+import { InputMediaPhoto, InputMediaVideo, InputMediaDocument } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import { auditApprovalAction } from "../../../utils/auditLog";
 import { escapeHtml } from "../../../utils/telegram";
@@ -240,7 +240,7 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
               if (batch.length === 0) continue;
 
               try {
-                const mediaGroup: (InputMediaPhoto | InputMediaVideo)[] = [];
+                const mediaGroup: (InputMediaPhoto | InputMediaVideo | InputMediaDocument)[] = [];
                 for (let j = 0; j < batch.length; j++) {
                   const message = batch[j];
                   if (!message.file_data) continue;
@@ -292,7 +292,7 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
                 if (mediaGroup.length > 0) {
                   await ctx.telegram.sendMediaGroup(
                     recipient.telegram_id,
-                    mediaGroup
+                    mediaGroup as any
                   );
                 }
               } catch (error) {

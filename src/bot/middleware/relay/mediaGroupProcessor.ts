@@ -229,7 +229,7 @@ export async function handleMediaGroupItem(
         messageType,
         userId: user.id,
         dbMessageIds: [],
-        telegram: ctx.telegram,
+        telegram: ctx.telegram as any,
         chatId: ctx.chat!.id,
         isProcessing: false,
         timeout: setTimeout(() => {
@@ -244,7 +244,7 @@ export async function handleMediaGroupItem(
             const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
             if (failedBuffer) {
               sendMessageRateLimited(
-                failedBuffer.telegram,
+                failedBuffer.telegram as any,
                 failedBuffer.chatId,
                 "❌ Failed to process your media group. Please try sending again.",
                 { parse_mode: "HTML" }
@@ -286,7 +286,7 @@ export async function handleMediaGroupItem(
           messageType,
           userId: user.id,
           dbMessageIds: [],
-          telegram: ctx.telegram,
+          telegram: ctx.telegram as any,
           chatId: ctx.chat!.id,
           isProcessing: false,
           timeout: setTimeout(() => {
@@ -300,7 +300,7 @@ export async function handleMediaGroupItem(
               const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
               if (failedBuffer) {
                 sendMessageRateLimited(
-                  failedBuffer.telegram,
+                  failedBuffer.telegram as any,
                   failedBuffer.chatId,
                   "❌ Failed to process your media group. Please try sending again.",
                   { parse_mode: "HTML" }
@@ -337,7 +337,7 @@ export async function handleMediaGroupItem(
               const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
               if (failedBuffer) {
                 sendMessageRateLimited(
-                  failedBuffer.telegram,
+                  failedBuffer.telegram as any,
                   failedBuffer.chatId,
                   "❌ Failed to process your media group. Please try sending again.",
                   { parse_mode: "HTML" }
@@ -364,7 +364,7 @@ export async function handleMediaGroupItem(
 
     // Check media group size limit BEFORE adding to buffer
     const maxSize = config.maxMediaGroupSize;
-    if (buffer.messages.length >= maxSize) {
+    if (buffer!.messages.length >= maxSize) {
       await sendMessageRateLimited(
         ctx.telegram,
         ctx.chat!.id,
@@ -374,7 +374,7 @@ export async function handleMediaGroupItem(
         { parse_mode: "HTML" }
       );
       logger.warn(
-        `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer.messages.length}/${maxSize}), rejecting item`
+        `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer!.messages.length}/${maxSize}), rejecting item`
       );
       return;
     }
@@ -395,18 +395,18 @@ export async function handleMediaGroupItem(
     }
 
     // Add to buffer
-    buffer.messages.push(msg);
-    buffer.dbMessageIds.push(dbMessage.id);
+    buffer!.messages.push(msg);
+    buffer!.dbMessageIds.push(dbMessage.id);
 
     logger.info(
-      `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer.messages.length} items)`
+      `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer!.messages.length} items)`
     );
 
     // Send immediate confirmation with count for each item in group (direct, not rate limited)
     try {
       const confirmMsg = await ctx.telegram.sendMessage(
         ctx.chat!.id,
-        `✅ Media ${buffer.messages.length} received`
+        `✅ Media ${buffer!.messages.length} received`
       );
       // Delete confirmation after 5 seconds
       setTimeout(async () => {
@@ -499,7 +499,7 @@ async function processMediaGroup(mediaGroupId: string) {
       // Notify user about timeout
       try {
         await sendMessageRateLimited(
-          telegram,
+          telegram as any,
           chatId,
           "⚠️ <b>Processing Timeout</b>\n\n" +
             "Your media group took too long to process. Please try again with fewer items or contact support.",
@@ -533,16 +533,16 @@ async function processMediaGroupInternal(
   try {
     // Create minimal context object for functions that need it
     const minimalCtx = {
-      telegram,
+      telegram: telegram as any,
       chat: { id: chatId },
       dbUser: user, // Add dbUser property that quotaManager requires
       reply: async (text: string, extra?: Record<string, unknown>) => {
-        return await sendMessageRateLimited(telegram, chatId, text, extra);
+        return await sendMessageRateLimited(telegram as any, chatId, text, extra);
       },
       deleteMessage: async (messageId: number) => {
-        return await telegram.deleteMessage(chatId, messageId);
+        return await (telegram as any).deleteMessage(chatId, messageId);
       },
-    } as BotContext;
+    } as any as BotContext;
 
     // Update quotas
     const currentInitialCount = user.initial_media_count;
@@ -560,11 +560,9 @@ async function processMediaGroupInternal(
       // Delete all messages in parallel (5-10x faster)
       await Promise.allSettled(
         messages.map((msg) =>
-          telegram
-            .deleteMessage(chatId, msg.message_id)
-            .catch((e: unknown) =>
-              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-            )
+          (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+          )
         )
       );
 
@@ -576,7 +574,7 @@ async function processMediaGroupInternal(
         );
       } else if (quotaResult.newCount !== undefined) {
         await sendMessageRateLimited(
-          telegram,
+          telegram as any,
           chatId,
           `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
             `Send ${
@@ -595,15 +593,13 @@ async function processMediaGroupInternal(
       // Delete all messages in parallel (5-10x faster)
       await Promise.allSettled(
         messages.map((msg) =>
-          telegram
-            .deleteMessage(chatId, msg.message_id)
-            .catch((e: unknown) =>
-              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-            )
+          (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+          )
         )
       );
 
-      await sendMessageRateLimited(telegram, chatId, permissionError, {
+      await sendMessageRateLimited(telegram as any, chatId, permissionError, {
         parse_mode: "HTML",
       });
       return;
@@ -613,11 +609,9 @@ async function processMediaGroupInternal(
     // Delete all messages in parallel (5-10x faster)
     await Promise.allSettled(
       messages.map((msg) =>
-        telegram
-          .deleteMessage(chatId, msg.message_id)
-          .catch((e: unknown) =>
-            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-          )
+        (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
+          logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+        )
       )
     );
 
@@ -629,7 +623,7 @@ async function processMediaGroupInternal(
     if (recipients.length > 200) {
       try {
         await sendMessageRateLimited(
-          telegram,
+          telegram as any,
           chatId,
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
@@ -726,7 +720,7 @@ async function processMediaGroupInternal(
             const relayResult = await relayMediaGroupToRecipient(
               minimalCtx,
               recipient.telegram_id,
-              messages,
+              messages as any,
               messageType,
               rankEmoji,
               user.alias!,
@@ -808,7 +802,7 @@ async function processMediaGroupInternal(
     );
 
     // Separate deactivated users from actual failures
-    const deactivatedRelays = countDeactivatedRelays(relayResults);
+    const deactivatedRelays = countDeactivatedRelays(relayResults as any);
 
     // Only count non-deactivated failures as actual failures
     // Note: Most "failures" are temporary network/API issues that don't need user notification
@@ -851,7 +845,7 @@ async function processMediaGroupInternal(
     const senderResult = await relayMediaGroupToRecipient(
       minimalCtx,
       user.telegram_id,
-      messages,
+      messages as any,
       messageType,
       rankEmoji,
       user.alias!,
@@ -912,7 +906,7 @@ async function processMediaGroupInternal(
 
     if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
       await sendMessageRateLimited(
-        telegram,
+        telegram as any,
         chatId,
         `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
           recipients.length - failedRelays - deactivatedRelays

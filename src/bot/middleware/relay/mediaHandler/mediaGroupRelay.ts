@@ -147,9 +147,9 @@ export async function relayMediaGroupToRecipient(
 
       // Send media group
       const result = await sendMediaGroupRateLimited(
-        ctx.telegram,
+        ctx.telegram as any,
         recipientTelegramId,
-        media,
+        media as any,
         {
           reply_parameters: replyToMessageId
             ? {
@@ -170,7 +170,7 @@ export async function relayMediaGroupToRecipient(
               .map((r) => r.message_id)
               .join(", ")}]`
         );
-        return { message: result, isDeactivated: false };
+        return { message: result as any, isDeactivated: false };
       }
     } catch (error) {
       lastError = error;
