@@ -179,7 +179,17 @@ pool.on("error", (err) => {
 /**
  * Get connection pool statistics with utilization metrics
  */
-export function getPoolStats() {
+export function getPoolStats(): {
+  totalConnections: number;
+  idleConnections: number;
+  waitingClients: number;
+  maxConnections: number;
+  utilization: string;
+  queueUtilization: string;
+  connectionCount: number;
+  errorCount: number;
+  status: "critical" | "warning" | "healthy";
+} {
   const maxConnections = config.dbPoolMaxConnections;
   const utilization = pool.totalCount / maxConnections;
   const queueUtilization = pool.waitingCount / MAX_QUEUE_SIZE;
@@ -207,7 +217,7 @@ export function getPoolStats() {
 /**
  * Log pool statistics (useful for monitoring)
  */
-export function logPoolStats() {
+export function logPoolStats(): ReturnType<typeof getPoolStats> {
   const stats = getPoolStats();
 
   if (stats.status === "critical") {

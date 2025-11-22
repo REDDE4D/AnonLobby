@@ -12,11 +12,11 @@ import { LRUCache } from "../../../utils/lruCache";
  */
 
 interface QueuedMessage {
-  sendFunction: () => Promise<any>;
+  sendFunction: () => Promise<unknown>;
   chatId: number;
   retries: number;
-  resolve: (value: any) => void;
-  reject: (error: any) => void;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
   priority: MessagePriority;
 }
 
@@ -431,7 +431,12 @@ export function queueMessage<T>(
 /**
  * Get queue statistics (for debugging/monitoring)
  */
-export function getQueueStats() {
+export function getQueueStats(): {
+  queueLength: number;
+  activeUsers: number;
+  processingUsers: number;
+  trackedChats: number;
+} {
   const totalMessages = Array.from(userQueues.values()).reduce(
     (sum, queue) => sum + queue.length,
     0
@@ -440,14 +445,14 @@ export function getQueueStats() {
     queueLength: totalMessages,
     activeUsers: userQueues.size,
     processingUsers: processingUsers.size,
-    trackedChats: lastSendTimePerChat.size,
+    trackedChats: lastSendTimePerChat.size(),
   };
 }
 
 /**
  * Clear queue and reset state (for testing or emergency stops)
  */
-export function clearQueue() {
+export function clearQueue(): void {
   // Reject all pending messages
   for (const queue of userQueues.values()) {
     queue.forEach((msg) =>

@@ -14,7 +14,7 @@ export class BotError extends Error {
   public readonly code: string;
   public readonly userMessage: string;
   public readonly severity: ErrorSeverity;
-  public readonly context?: Record<string, any>;
+  public readonly context?: Record<string, unknown>;
   public readonly timestamp: Date;
 
   constructor(
@@ -22,7 +22,7 @@ export class BotError extends Error {
     code: string,
     userMessage: string,
     severity: ErrorSeverity = "medium",
-    context?: Record<string, any>
+    context?: Record<string, unknown>
   ) {
     super(message);
     this.name = this.constructor.name;
@@ -60,7 +60,7 @@ export class BotError extends Error {
  */
 
 export class UserNotFoundError extends BotError {
-  constructor(identifier: string | number, context?: Record<string, any>) {
+  constructor(identifier: string | number, context?: Record<string, unknown>) {
     super(
       `User not found: ${identifier}`,
       "USER_NOT_FOUND",
@@ -72,7 +72,7 @@ export class UserNotFoundError extends BotError {
 }
 
 export class UserBannedError extends BotError {
-  constructor(userId: number, reason?: string, context?: Record<string, any>) {
+  constructor(userId: number, reason?: string, context?: Record<string, unknown>) {
     super(
       `User ${userId} is banned: ${reason || "No reason provided"}`,
       "USER_BANNED",
@@ -84,7 +84,7 @@ export class UserBannedError extends BotError {
 }
 
 export class UserBlockedError extends BotError {
-  constructor(blockedBy: number, userId: number, context?: Record<string, any>) {
+  constructor(blockedBy: number, userId: number, context?: Record<string, unknown>) {
     super(
       `User ${userId} is blocked by ${blockedBy}`,
       "USER_BLOCKED",
@@ -96,7 +96,7 @@ export class UserBlockedError extends BotError {
 }
 
 export class AliasAlreadyExistsError extends BotError {
-  constructor(alias: string, context?: Record<string, any>) {
+  constructor(alias: string, context?: Record<string, unknown>) {
     super(
       `Alias already exists: ${alias}`,
       "ALIAS_EXISTS",
@@ -108,7 +108,7 @@ export class AliasAlreadyExistsError extends BotError {
 }
 
 export class AliasInvalidError extends BotError {
-  constructor(alias: string, reason: string, context?: Record<string, any>) {
+  constructor(alias: string, reason: string, context?: Record<string, unknown>) {
     super(
       `Invalid alias: ${alias} - ${reason}`,
       "ALIAS_INVALID",
@@ -120,7 +120,7 @@ export class AliasInvalidError extends BotError {
 }
 
 export class AliasCooldownError extends BotError {
-  constructor(daysRemaining: number, context?: Record<string, any>) {
+  constructor(daysRemaining: number, context?: Record<string, unknown>) {
     super(
       `Alias change on cooldown: ${daysRemaining} days remaining`,
       "ALIAS_COOLDOWN",
@@ -136,7 +136,7 @@ export class AliasCooldownError extends BotError {
  */
 
 export class QuotaNotMetError extends BotError {
-  constructor(required: number, current: number, type: "initial" | "weekly", context?: Record<string, any>) {
+  constructor(required: number, current: number, type: "initial" | "weekly", context?: Record<string, unknown>) {
     super(
       `${type} quota not met: ${current}/${required}`,
       "QUOTA_NOT_MET",
@@ -148,7 +148,7 @@ export class QuotaNotMetError extends BotError {
 }
 
 export class ApprovalPendingError extends BotError {
-  constructor(userId: number, context?: Record<string, any>) {
+  constructor(userId: number, context?: Record<string, unknown>) {
     super(
       `User ${userId} approval is pending`,
       "APPROVAL_PENDING",
@@ -160,7 +160,7 @@ export class ApprovalPendingError extends BotError {
 }
 
 export class ApprovalRejectedError extends BotError {
-  constructor(userId: number, reason?: string, context?: Record<string, any>) {
+  constructor(userId: number, reason?: string, context?: Record<string, unknown>) {
     super(
       `User ${userId} approval was rejected: ${reason || "No reason provided"}`,
       "APPROVAL_REJECTED",
@@ -176,7 +176,7 @@ export class ApprovalRejectedError extends BotError {
  */
 
 export class InsufficientPermissionsError extends BotError {
-  constructor(requiredRole: string, userRole: string, context?: Record<string, any>) {
+  constructor(requiredRole: string, userRole: string, context?: Record<string, unknown>) {
     super(
       `Insufficient permissions: requires ${requiredRole}, user has ${userRole}`,
       "INSUFFICIENT_PERMISSIONS",
@@ -188,7 +188,7 @@ export class InsufficientPermissionsError extends BotError {
 }
 
 export class CannotModerateError extends BotError {
-  constructor(reason: string, context?: Record<string, any>) {
+  constructor(reason: string, context?: Record<string, unknown>) {
     super(
       `Cannot moderate: ${reason}`,
       "CANNOT_MODERATE",
@@ -204,25 +204,27 @@ export class CannotModerateError extends BotError {
  */
 
 export class DatabaseError extends BotError {
-  constructor(operation: string, originalError: any, context?: Record<string, any>) {
+  constructor(operation: string, originalError: unknown, context?: Record<string, unknown>) {
+    const errorMessage = originalError instanceof Error ? originalError.message : String(originalError);
     super(
-      `Database error during ${operation}: ${originalError.message}`,
+      `Database error during ${operation}: ${errorMessage}`,
       "DATABASE_ERROR",
       "A database error occurred. Please try again later.",
       "high",
-      { operation, originalError: originalError.message, ...context }
+      { operation, originalError: errorMessage, ...context }
     );
   }
 }
 
 export class DatabaseConnectionError extends BotError {
-  constructor(originalError: any, context?: Record<string, any>) {
+  constructor(originalError: unknown, context?: Record<string, unknown>) {
+    const errorMessage = originalError instanceof Error ? originalError.message : String(originalError);
     super(
-      `Database connection error: ${originalError.message}`,
+      `Database connection error: ${errorMessage}`,
       "DATABASE_CONNECTION_ERROR",
       "Cannot connect to database. Please try again later.",
       "critical",
-      { originalError: originalError.message, ...context }
+      { originalError: errorMessage, ...context }
     );
   }
 }
@@ -232,7 +234,7 @@ export class DatabaseConnectionError extends BotError {
  */
 
 export class MessageNotFoundError extends BotError {
-  constructor(messageId: number, context?: Record<string, any>) {
+  constructor(messageId: number, context?: Record<string, unknown>) {
     super(
       `Message not found: ${messageId}`,
       "MESSAGE_NOT_FOUND",
@@ -244,19 +246,20 @@ export class MessageNotFoundError extends BotError {
 }
 
 export class MessageRelayError extends BotError {
-  constructor(recipientId: number, originalError: any, context?: Record<string, any>) {
+  constructor(recipientId: number, originalError: unknown, context?: Record<string, unknown>) {
+    const errorMessage = originalError instanceof Error ? originalError.message : String(originalError);
     super(
-      `Failed to relay message to ${recipientId}: ${originalError.message}`,
+      `Failed to relay message to ${recipientId}: ${errorMessage}`,
       "MESSAGE_RELAY_ERROR",
       "Failed to deliver message to some recipients.",
       "medium",
-      { recipientId, originalError: originalError.message, ...context }
+      { recipientId, originalError: errorMessage, ...context }
     );
   }
 }
 
 export class RateLimitError extends BotError {
-  constructor(retryAfter?: number, context?: Record<string, any>) {
+  constructor(retryAfter?: number, context?: Record<string, unknown>) {
     super(
       `Rate limit exceeded${retryAfter ? `, retry after ${retryAfter}s` : ""}`,
       "RATE_LIMIT_EXCEEDED",
@@ -272,7 +275,7 @@ export class RateLimitError extends BotError {
  */
 
 export class ValidationError extends BotError {
-  constructor(field: string, reason: string, context?: Record<string, any>) {
+  constructor(field: string, reason: string, context?: Record<string, unknown>) {
     super(
       `Validation error for ${field}: ${reason}`,
       "VALIDATION_ERROR",
@@ -284,7 +287,7 @@ export class ValidationError extends BotError {
 }
 
 export class InputTooLongError extends BotError {
-  constructor(field: string, maxLength: number, actualLength: number, context?: Record<string, any>) {
+  constructor(field: string, maxLength: number, actualLength: number, context?: Record<string, unknown>) {
     super(
       `Input too long for ${field}: ${actualLength}/${maxLength} characters`,
       "INPUT_TOO_LONG",
@@ -300,7 +303,7 @@ export class InputTooLongError extends BotError {
  */
 
 export class ConfigurationError extends BotError {
-  constructor(setting: string, reason: string, context?: Record<string, any>) {
+  constructor(setting: string, reason: string, context?: Record<string, unknown>) {
     super(
       `Configuration error for ${setting}: ${reason}`,
       "CONFIGURATION_ERROR",
@@ -316,19 +319,20 @@ export class ConfigurationError extends BotError {
  */
 
 export class TelegramAPIError extends BotError {
-  constructor(operation: string, originalError: any, context?: Record<string, any>) {
+  constructor(operation: string, originalError: unknown, context?: Record<string, unknown>) {
+    const errorMessage = originalError instanceof Error ? originalError.message : String(originalError);
     super(
-      `Telegram API error during ${operation}: ${originalError.message}`,
+      `Telegram API error during ${operation}: ${errorMessage}`,
       "TELEGRAM_API_ERROR",
       "Telegram service error. Please try again.",
       "medium",
-      { operation, originalError: originalError.message, ...context }
+      { operation, originalError: errorMessage, ...context }
     );
   }
 }
 
 export class UserBlockedBotError extends BotError {
-  constructor(userId: number, context?: Record<string, any>) {
+  constructor(userId: number, context?: Record<string, unknown>) {
     super(
       `User ${userId} has blocked the bot`,
       "USER_BLOCKED_BOT",
@@ -342,20 +346,28 @@ export class UserBlockedBotError extends BotError {
 /**
  * Utility function to check if error is a known BotError
  */
-export function isBotError(error: any): error is BotError {
+export function isBotError(error: unknown): error is BotError {
   return error instanceof BotError;
 }
 
 /**
  * Utility function to extract user message from any error
  */
-export function getUserMessage(error: any): string {
+export function getUserMessage(error: unknown): string {
   if (isBotError(error)) {
     return error.userMessage;
   }
 
   // Handle known Telegram errors
-  if (error?.response?.description) {
+  if (
+    error &&
+    typeof error === "object" &&
+    "response" in error &&
+    error.response &&
+    typeof error.response === "object" &&
+    "description" in error.response &&
+    typeof error.response.description === "string"
+  ) {
     const description = error.response.description;
     if (description.includes("bot was blocked")) {
       return "Cannot send message: user has blocked the bot.";
@@ -372,14 +384,18 @@ export function getUserMessage(error: any): string {
 /**
  * Utility function to determine error severity from any error
  */
-export function getErrorSeverity(error: any): ErrorSeverity {
+export function getErrorSeverity(error: unknown): ErrorSeverity {
   if (isBotError(error)) {
     return error.severity;
   }
 
   // Try to infer severity from error type/code
-  const errorCode = error?.code;
-  const errorMessage = error?.message?.toLowerCase() || "";
+  const errorCode =
+    error && typeof error === "object" && "code" in error ? error.code : undefined;
+  const errorMessage =
+    error && typeof error === "object" && "message" in error && typeof error.message === "string"
+      ? error.message.toLowerCase()
+      : "";
 
   if (
     errorMessage.includes("database") ||

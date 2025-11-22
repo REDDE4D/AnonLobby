@@ -1,12 +1,8 @@
 import { query, queryOne, queryMany } from "../../db";
+import { PendingApproval, ApprovalStatus } from "../../types/database";
 
-export interface PendingApproval {
-  id: number;
-  user_id: number;
-  message_ids: string; // JSON array of message IDs
-  created_at: Date;
-  status: "pending" | "approved" | "rejected";
-}
+// Re-export for convenience
+export type { ApprovalStatus };
 
 /**
  * Create a pending approval request

@@ -55,10 +55,15 @@ flagCallbacks.action(/^view_flag:(\d+)$/, async (ctx) => {
       flag.reason || "No reason provided"
     )}`;
 
-    const sendOptions: any = { parse_mode: "HTML" };
-    const threadId = (ctx.callbackQuery?.message as any)?.message_thread_id;
-    if (threadId) {
-      sendOptions.message_thread_id = threadId;
+    interface SendOptions {
+      parse_mode: "HTML";
+      message_thread_id?: number;
+    }
+
+    const sendOptions: SendOptions = { parse_mode: "HTML" };
+    const callbackMessage = ctx.callbackQuery?.message;
+    if (callbackMessage && "message_thread_id" in callbackMessage) {
+      sendOptions.message_thread_id = callbackMessage.message_thread_id;
     }
 
     // If it's a text message, send as text
@@ -92,9 +97,16 @@ flagCallbacks.action(/^view_flag:(\d+)$/, async (ctx) => {
       const caption =
         header +
         (message.caption ? `\n\n<b>Caption:</b>\n${message.caption}` : "");
-      const mediaOptions: any = { caption, parse_mode: "HTML" };
-      if (threadId) {
-        mediaOptions.message_thread_id = threadId;
+
+      interface MediaOptions {
+        caption: string;
+        parse_mode: "HTML";
+        message_thread_id?: number;
+      }
+
+      const mediaOptions: MediaOptions = { caption, parse_mode: "HTML" };
+      if (callbackMessage && "message_thread_id" in callbackMessage) {
+        mediaOptions.message_thread_id = callbackMessage.message_thread_id;
       }
 
       // Send the appropriate media type
@@ -180,10 +192,13 @@ flagCallbacks.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
     const { updateFlagStatus } = await import("../../services/flagService");
     await updateFlagStatus(flagId, "dismissed");
 
-    await ctx.editMessageText(
-      (ctx.callbackQuery?.message as any)?.text + "\n\n✅ <b>Dismissed</b>",
-      { parse_mode: "HTML" }
-    );
+    const callbackMessage = ctx.callbackQuery?.message;
+    const originalText =
+      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+
+    await ctx.editMessageText(originalText + "\n\n✅ <b>Dismissed</b>", {
+      parse_mode: "HTML",
+    });
     await safeAnswerCallback(ctx, "✅ Flag dismissed");
     logger.info(`Flag ${flagId} dismissed by ${user.alias}`);
   } catch (error) {
@@ -246,9 +261,12 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
       // User may have blocked bot
     }
 
+    const callbackMessage = ctx.callbackQuery?.message;
+    const originalText =
+      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+
     await ctx.editMessageText(
-      (ctx.callbackQuery?.message as any)?.text +
-        `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
+      originalText + `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
       { parse_mode: "HTML" }
     );
     await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
@@ -302,10 +320,15 @@ flagCallbacks.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "✏️ Send warning reason as your next message");
 
   // Send instruction message
-  const sendOptions: any = { parse_mode: "HTML" };
-  const threadId = (ctx.callbackQuery?.message as any)?.message_thread_id;
-  if (threadId) {
-    sendOptions.message_thread_id = threadId;
+  interface SendOptions {
+    parse_mode: "HTML";
+    message_thread_id?: number;
+  }
+
+  const sendOptions: SendOptions = { parse_mode: "HTML" };
+  const callbackMessage = ctx.callbackQuery?.message;
+  if (callbackMessage && "message_thread_id" in callbackMessage) {
+    sendOptions.message_thread_id = callbackMessage.message_thread_id;
   }
 
   await ctx.telegram.sendMessage(
@@ -370,11 +393,13 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
       // Ignore
     }
 
-    await ctx.editMessageText(
-      (ctx.callbackQuery?.message as any)?.text +
-        `\n\n🚫 <b>${alias} has been banned</b>`,
-      { parse_mode: "HTML" }
-    );
+    const callbackMessage = ctx.callbackQuery?.message;
+    const originalText =
+      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+
+    await ctx.editMessageText(originalText + `\n\n🚫 <b>${alias} has been banned</b>`, {
+      parse_mode: "HTML",
+    });
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
     logger.info(`Flag ${flagId} resolved - ${alias} banned`);

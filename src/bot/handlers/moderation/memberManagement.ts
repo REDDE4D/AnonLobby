@@ -51,7 +51,7 @@ async function getMemberCounts(): Promise<{
 /**
  * Helper function to get members by tab type
  */
-async function getMembersByTab(tab: "active" | "inactive" | "banned") {
+async function getMembersByTab(tab: "active" | "inactive" | "banned"): Promise<Array<{ alias: string }>> {
   let members;
   switch (tab) {
     case "active":
@@ -74,7 +74,7 @@ async function getMembersByTab(tab: "active" | "inactive" | "banned") {
 /**
  * Helper function to create tab buttons for members list
  */
-async function createTabButtons(currentTab: "active" | "inactive" | "banned") {
+async function createTabButtons(currentTab: "active" | "inactive" | "banned"): Promise<ReturnType<typeof import("telegraf").Markup.button.callback>[]> {
   const { Markup } = await import("telegraf");
   const counts = await getMemberCounts();
 

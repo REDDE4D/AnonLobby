@@ -1,12 +1,5 @@
 import { query, queryOne, queryMany } from "../../db";
-
-export interface WelcomeMessage {
-  id: number;
-  message: string;
-  is_active: boolean;
-  created_at: Date;
-  updated_at: Date;
-}
+import { WelcomeMessage } from "../../types/database";
 
 /**
  * Get the active welcome message

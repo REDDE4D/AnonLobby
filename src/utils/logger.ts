@@ -1,4 +1,5 @@
 import winston from "winston";
+import { isBotError, getErrorSeverity, getUserMessage } from "./errors";
 import { config } from "./config";
 
 /**
@@ -70,7 +71,7 @@ if (config.nodeEnv === "development") {
 export function logUserAction(
   telegramId: number,
   action: string,
-  details?: any
+  details?: Record<string, unknown>
 ) {
   logger.info(`User action: ${action}`, {
     telegramId,
@@ -100,12 +101,17 @@ export function logModAction(
  * Log error with context
  * Enhanced to handle custom BotError instances
  */
-export function logError(error: Error, context?: any) {
-  const { isBotError, getErrorSeverity } = require("./errors");
-
+export function logError(error: Error, context?: Record<string, unknown>): void {
   // Check if this is a custom BotError
   if (isBotError(error)) {
-    const botError = error as any;
+    const botError = error as Error & {
+      severity: string;
+      name: string;
+      code: string;
+      userMessage: string;
+      context?: Record<string, unknown>;
+      timestamp: Date;
+    };
     const logLevel = severityToLogLevel(botError.severity);
 
     logger[logLevel]("Bot error occurred", {
@@ -153,9 +159,12 @@ function severityToLogLevel(severity: string): "error" | "warn" | "info" {
  * Log error and return user-friendly message
  * Useful for error handling in command handlers
  */
-export function logErrorAndGetMessage(error: any, context?: any): string {
-  logError(error, context);
+export function logErrorAndGetMessage(error: unknown, context?: Record<string, unknown>): string {
+  if (error instanceof Error) {
+    logError(error, context);
+  } else {
+    logger.error("Unknown error occurred", { error, ...context });
+  }
 
-  const { getUserMessage } = require("./errors");
   return getUserMessage(error);
 }

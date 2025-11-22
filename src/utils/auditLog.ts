@@ -7,14 +7,14 @@ let botInstance: Telegraf | null = null;
 /**
  * Set the bot instance for audit logging
  */
-export function setAuditBotInstance(bot: Telegraf) {
+export function setAuditBotInstance(bot: Telegraf): void {
   botInstance = bot;
 }
 
 /**
  * Send audit log to admin/mod channel
  */
-export async function sendAuditLog(message: string, context?: Record<string, unknown>) {
+export async function sendAuditLog(message: string, context?: Record<string, unknown>): Promise<void> {
   try {
     if (!botInstance) {
       logger.warn("Audit log: Bot instance not set, logging to console only");

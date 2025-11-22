@@ -318,7 +318,7 @@ rulesCallbacks.action("back_to_rules", async (ctx) => {
 /**
  * Helper to show rules list
  */
-async function handleBackToRules(ctx: any) {
+async function handleBackToRules(ctx: BotContext): Promise<void> {
   const { getAllRules } = await import("../../services/rulesService");
 
   const rules = await getAllRules();
@@ -349,7 +349,7 @@ async function handleBackToRules(ctx: any) {
 /**
  * Helper to create icon selector keyboard
  */
-async function createIconSelector(ruleId?: number) {
+async function createIconSelector(ruleId?: number): Promise<ReturnType<typeof Markup.inlineKeyboard>["reply_markup"]> {
   const icons = [
     "🤝",
     "🚫",

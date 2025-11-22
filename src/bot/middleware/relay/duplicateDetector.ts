@@ -37,11 +37,12 @@ const processedMediaGroups = new LRUCache<string, boolean>({
  * Interface for buffered media group messages
  */
 export interface MediaGroupBuffer {
-  messages: any[];
-  timer: NodeJS.Timeout;
+  messages: TelegramMessage[];
+  timer: NodeJS.Timeout | null;
   userId: number;
   messageType: import("../../../types/database").MessageType;
-  ctx?: any; // Store context for processing
+  ctx?: BotContext;
+  firstMessageTime?: number;
 }
 
 /**
@@ -147,13 +148,16 @@ export function isForwardedFromBot(
   if (!botId) return false;
 
   // Check if message has forward information
-  const msgAny = msg as any;
-  if (msgAny.forward_from?.id === botId) {
-    return true;
+  if ("forward_from" in msg && msg.forward_from && "id" in msg.forward_from) {
+    if (msg.forward_from.id === botId) {
+      return true;
+    }
   }
 
-  if (msgAny.forward_from_chat?.id === botId) {
-    return true;
+  if ("forward_from_chat" in msg && msg.forward_from_chat && "id" in msg.forward_from_chat) {
+    if (msg.forward_from_chat.id === botId) {
+      return true;
+    }
   }
 
   return false;
@@ -165,10 +169,10 @@ export function isForwardedFromBot(
  */
 export function addToMediaGroupBuffer(
   mediaGroupId: string,
-  message: any,
+  message: TelegramMessage,
   userId: number,
   messageType: MessageType,
-  ctx?: any
+  ctx?: BotContext
 ): boolean {
   const existing = mediaGroupBuffers.get(mediaGroupId);
   const timestamp = Date.now();
@@ -179,7 +183,7 @@ export function addToMediaGroupBuffer(
     if (ctx) {
       existing.ctx = ctx;
     }
-    const firstMessageTime = (existing as any).firstMessageTime || timestamp;
+    const firstMessageTime = existing.firstMessageTime || timestamp;
     const timeSinceFirst = timestamp - firstMessageTime;
     logger.debug(
       `[BUFFER] Added to existing buffer: mediaGroupId=${mediaGroupId}, ` +
@@ -190,9 +194,9 @@ export function addToMediaGroupBuffer(
   }
 
   // Create new buffer - will be processed by timeout
-  const newBuffer: any = {
+  const newBuffer: MediaGroupBuffer = {
     messages: [message],
-    timer: null as any, // Will be set by caller
+    timer: null, // Will be set by caller
     userId,
     messageType,
     ctx,

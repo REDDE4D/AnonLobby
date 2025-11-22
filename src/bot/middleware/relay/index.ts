@@ -323,7 +323,7 @@ async function relayMessageWithHandling(
  * Clear all relay state (for emergency recovery)
  * Clears processing message tracking and media group buffers
  */
-export function clearAllRelayState() {
+export function clearAllRelayState(): void {
   processingMessages.clear();
   clearMediaGroupState();
   logger.info(

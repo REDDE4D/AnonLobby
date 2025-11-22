@@ -1,11 +1,5 @@
 import { query, queryOne, queryMany } from "../../db";
-
-export interface Block {
-  id: number;
-  blocker_user_id: number;
-  blocked_user_id: number;
-  created_at: Date;
-}
+import { Block } from "../../types/database";
 
 /**
  * Block a user

@@ -4,12 +4,19 @@
  * Handles relaying media groups (albums) to recipients
  */
 
+import { Message as TelegramMessage } from "telegraf/types";
+import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "telegraf/types";
 import { BotContext } from "../../auth";
 import { formatMediaCaption, isUserDeactivatedError, escapeHtml } from "../../../../utils/telegram";
 import { sendMediaGroupRateLimited } from "../../../services/rateLimit";
 import { logger } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
-import { RelayResult } from "./singleMessageRelay";
+import { RelayResult, SupportedMessageTypes } from "./singleMessageRelay";
+
+/**
+ * Union type for input media items in a media group
+ */
+type InputMediaItem = InputMediaPhoto | InputMediaVideo | InputMediaDocument | InputMediaAudio | InputMediaAnimation;
 
 /**
  * Relay a complete media group (album) to a recipient
@@ -19,7 +26,7 @@ import { RelayResult } from "./singleMessageRelay";
 export async function relayMediaGroupToRecipient(
   ctx: BotContext,
   recipientTelegramId: number,
-  messages: any[],
+  messages: SupportedMessageTypes[],
   messageType: string,
   rankEmoji: string,
   alias: string,
@@ -30,7 +37,7 @@ export async function relayMediaGroupToRecipient(
   role?: import("../../../../types/database").UserRole
 ): Promise<RelayResult> {
   const maxRetries = retries;
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
@@ -38,8 +45,8 @@ export async function relayMediaGroupToRecipient(
       const seenFileIds = new Set<string>();
 
       // Build media array for sendMediaGroup
-      const media = messages
-        .map((msg, index) => {
+      const media: InputMediaItem[] = messages
+        .map((msg, index): InputMediaItem | null => {
           // Extract file_id based on media type
           let fileId: string | undefined;
           if ("photo" in msg && msg.photo) {
@@ -90,41 +97,41 @@ export async function relayMediaGroupToRecipient(
               media: msg.photo[msg.photo.length - 1].file_id,
               caption,
               parse_mode: "HTML" as const,
-            };
+            } as InputMediaPhoto;
           } else if ("video" in msg && msg.video) {
             return {
               type: "video",
               media: msg.video.file_id,
               caption,
               parse_mode: "HTML" as const,
-            };
+            } as InputMediaVideo;
           } else if ("document" in msg && msg.document) {
             return {
               type: "document",
               media: msg.document.file_id,
               caption,
               parse_mode: "HTML" as const,
-            };
+            } as InputMediaDocument;
           } else if ("audio" in msg && msg.audio) {
             return {
               type: "audio",
               media: msg.audio.file_id,
               caption,
               parse_mode: "HTML" as const,
-            };
+            } as InputMediaAudio;
           } else if ("animation" in msg && msg.animation) {
             return {
               type: "animation",
               media: msg.animation.file_id,
               caption,
               parse_mode: "HTML" as const,
-            };
+            } as InputMediaAnimation;
           }
 
           // Fallback - should not happen
           return null;
         })
-        .filter(Boolean);
+        .filter((item): item is InputMediaItem => item !== null);
 
       if (media.length === 0) {
         logger.error("[MEDIA_GROUP] No valid media items in group");
@@ -136,14 +143,14 @@ export async function relayMediaGroupToRecipient(
           `count=${media.length}, album=${albumNumber}, attempt=${
             attempt + 1
           }, ` +
-          `mediaTypes=[${media.map((m: any) => m.type).join(", ")}]`
+          `mediaTypes=[${media.map((m) => m.type).join(", ")}]`
       );
 
       // Send media group
       const result = await sendMediaGroupRateLimited(
         ctx.telegram,
         recipientTelegramId,
-        media as any,
+        media,
         {
           reply_parameters: replyToMessageId
             ? {
@@ -161,7 +168,7 @@ export async function relayMediaGroupToRecipient(
             `messageType=${messageType}, albumNumber=${albumNumber}, ` +
             `sentCount=${messages.length}, resultCount=${result.length}, ` +
             `attempt=${attempt + 1}, resultMessageIds=[${result
-              .map((r: any) => r.message_id)
+              .map((r) => r.message_id)
               .join(", ")}]`
         );
         return { message: result, isDeactivated: false };

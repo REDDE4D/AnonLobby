@@ -176,7 +176,7 @@ export function createMemberListKeyboard(
  * @param userId - User ID (not alias) to use in callback data for security
  * @param isBlocked - Whether the user is blocked
  */
-export function createBlockKeyboard(userId: number, isBlocked: boolean) {
+export function createBlockKeyboard(userId: number, isBlocked: boolean): ReturnType<typeof Markup.inlineKeyboard> {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback(
@@ -190,7 +190,7 @@ export function createBlockKeyboard(userId: number, isBlocked: boolean) {
 /**
  * Create inline keyboard for flagging
  */
-export function createFlagKeyboard() {
+export function createFlagKeyboard(): ReturnType<typeof Markup.inlineKeyboard> {
   return Markup.inlineKeyboard([
     [Markup.button.callback("🚩 Flag Content", "flag")],
   ]);
@@ -228,7 +228,7 @@ export function truncateText(text: string, maxLength: number = 100): string {
 /**
  * Create approval keyboard for admin group
  */
-export function createApprovalKeyboard(userId: number, approvalId: string) {
+export function createApprovalKeyboard(userId: number, approvalId: string): ReturnType<typeof Markup.inlineKeyboard> {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback("✅ Approve", `approve:${approvalId}`),

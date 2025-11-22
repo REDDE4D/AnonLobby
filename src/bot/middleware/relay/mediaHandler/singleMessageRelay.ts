@@ -4,6 +4,7 @@
  * Handles relaying individual messages to recipients with retry logic
  */
 
+import { Message as TelegramMessage } from "telegraf/types";
 import { BotContext } from "../../auth";
 import { isUserDeactivatedError } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
@@ -20,10 +21,23 @@ import {
 } from "./mediaTypeHandlers";
 
 /**
+ * Union type for all supported message types
+ */
+export type SupportedMessageTypes =
+  | TelegramMessage.TextMessage
+  | TelegramMessage.PhotoMessage
+  | TelegramMessage.VideoMessage
+  | TelegramMessage.DocumentMessage
+  | TelegramMessage.AudioMessage
+  | TelegramMessage.VoiceMessage
+  | TelegramMessage.AnimationMessage
+  | TelegramMessage.StickerMessage;
+
+/**
  * Result from relay operations that includes information about permanent failures
  */
 export interface RelayResult {
-  message: any | null;
+  message: SupportedMessageTypes | null;
   isDeactivated: boolean;
   recipientTelegramId?: number;
 }
@@ -35,7 +49,7 @@ export interface RelayResult {
 export async function relaySingleMessageToRecipient(
   ctx: BotContext,
   recipientTelegramId: number,
-  msg: any,
+  msg: SupportedMessageTypes,
   messageType: string,
   rankEmoji: string,
   alias: string,
@@ -45,95 +59,95 @@ export async function relaySingleMessageToRecipient(
   role?: import("../../../../types/database").UserRole
 ): Promise<RelayResult> {
   const maxRetries = retries;
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      let result: any;
+      let result: SupportedMessageTypes | undefined;
 
       // Route to appropriate handler based on message type
-      if (messageType === "text") {
+      if (messageType === "text" && "text" in msg) {
         result = await sendTextToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.TextMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "photo") {
+      } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.PhotoMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "video") {
+      } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.VideoMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "document") {
+      } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.DocumentMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "audio") {
+      } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.AudioMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "voice") {
+      } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.VoiceMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "animation") {
+      } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.AnimationMessage,
           rankEmoji,
           alias,
           replyToAlias,
           replyToMessageId,
           role
         );
-      } else if (messageType === "sticker") {
+      } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.StickerMessage,
           rankEmoji,
           alias,
           replyToAlias,
@@ -204,7 +218,7 @@ export async function relaySingleMessageToRecipient(
 export async function relaySingleMediaGroupMessage(
   ctx: BotContext,
   recipientTelegramId: number,
-  msg: any,
+  msg: SupportedMessageTypes,
   messageType: string,
   rankEmoji: string,
   alias: string,
@@ -212,86 +226,86 @@ export async function relaySingleMediaGroupMessage(
   replyToAlias?: string,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
   role?: import("../../../../types/database").UserRole
-): Promise<any> {
+): Promise<SupportedMessageTypes | null> {
   const maxRetries = retries;
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      let result: any;
+      let result: SupportedMessageTypes | undefined;
 
       // Route to appropriate handler based on message type (no reply parameters for media group items)
-      if (messageType === "photo") {
+      if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.PhotoMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "video") {
+      } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.VideoMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "document") {
+      } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.DocumentMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "audio") {
+      } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.AudioMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "animation") {
+      } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.AnimationMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "voice") {
+      } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.VoiceMessage,
           rankEmoji,
           alias,
           replyToAlias,
           undefined,
           role
         );
-      } else if (messageType === "sticker") {
+      } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
           ctx.telegram,
           recipientTelegramId,
-          msg,
+          msg as TelegramMessage.StickerMessage,
           rankEmoji,
           alias,
           replyToAlias,

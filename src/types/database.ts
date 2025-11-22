@@ -133,18 +133,26 @@ export interface Flag {
   status: FlagStatus;
 }
 
+export type ApprovalStatus = "pending" | "approved" | "rejected";
+
 export interface PendingApproval {
   id: number;
   user_id: number;
-  message_ids: string;
+  message_ids: string; // JSON array of message IDs
   created_at: Date;
-  status: string;
+  status: ApprovalStatus;
+  updated_at?: Date | null; // Optional: only exists after migration 014
 }
 
 export interface LobbyRule {
   id: number;
-  rule_text: string;
+  rule_number: number;
+  icon: string;
+  title: string;
+  description: string;
+  is_active: boolean;
   created_at: Date;
+  updated_at: Date;
 }
 
 export type TopicType = "bot_log" | "approval" | "audit" | "flag";
@@ -156,4 +164,20 @@ export interface TopicMessage {
   topic_id: number;
   topic_type: TopicType;
   created_at: Date;
+}
+
+export interface RelayedMessage {
+  id: number;
+  message_id: number;
+  recipient_user_id: number;
+  telegram_message_id: number;
+  created_at: Date;
+}
+
+export interface WelcomeMessage {
+  id: number;
+  message: string;
+  is_active: boolean;
+  created_at: Date;
+  updated_at: Date;
 }

@@ -1,15 +1,8 @@
 import { query, queryOne, queryMany } from "../../db";
+import { LobbyRule } from "../../types/database";
 
-export interface Rule {
-  id: number;
-  rule_number: number;
-  icon: string;
-  title: string;
-  description: string;
-  is_active: boolean;
-  created_at: Date;
-  updated_at: Date;
-}
+// Re-export LobbyRule as Rule for backwards compatibility
+export type Rule = LobbyRule;
 
 /**
  * Get all active rules ordered by rule number

@@ -27,7 +27,7 @@ aliasInputMode.startAutoCleanup();
  * Export function to get the alias input mode cache
  * This allows other modules to set users into alias input mode
  */
-export function getAliasInputMode() {
+export function getAliasInputMode(): LRUCache<number, boolean> {
   return aliasInputMode;
 }
 

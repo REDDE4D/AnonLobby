@@ -5,6 +5,7 @@
  */
 
 import { Telegram } from "telegraf";
+import { Message } from "telegraf/types";
 import {
   formatTextMessage,
   formatMediaCaption,
@@ -27,13 +28,13 @@ import { UserRole } from "../../../../types/database";
 export async function sendTextToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.TextMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.TextMessage> {
   const formattedText = formatTextMessage(
     rankEmoji,
     alias,
@@ -57,13 +58,13 @@ export async function sendTextToRecipient(
 export async function sendPhotoToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.PhotoMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.PhotoMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -93,13 +94,13 @@ export async function sendPhotoToRecipient(
 export async function sendVideoToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.VideoMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.VideoMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -129,13 +130,13 @@ export async function sendVideoToRecipient(
 export async function sendDocumentToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.DocumentMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.DocumentMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -165,13 +166,13 @@ export async function sendDocumentToRecipient(
 export async function sendAudioToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.AudioMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.AudioMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -201,13 +202,13 @@ export async function sendAudioToRecipient(
 export async function sendVoiceToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.VoiceMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.VoiceMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -237,13 +238,13 @@ export async function sendVoiceToRecipient(
 export async function sendAnimationToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.AnimationMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole
-): Promise<any> {
+): Promise<Message.AnimationMessage> {
   const caption = formatMediaCaption(
     rankEmoji,
     alias,
@@ -274,13 +275,13 @@ export async function sendAnimationToRecipient(
 export async function sendStickerToRecipient(
   telegram: Telegram,
   recipientTelegramId: number,
-  msg: any,
+  msg: Message.StickerMessage,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   _role?: UserRole
-): Promise<any> {
+): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
   const aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
   await sendMessageRateLimited(telegram, recipientTelegramId, aliasText, {

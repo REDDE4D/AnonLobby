@@ -34,8 +34,9 @@ socialCommands.command("block", async (ctx) => {
 
   if (args.length === 0) {
     // Try to get alias from reply
-    const replyMsg = (ctx.message as any).reply_to_message;
-    if (replyMsg) {
+    const message = ctx.message;
+    if ("reply_to_message" in message && message.reply_to_message) {
+      const replyMsg = message.reply_to_message;
       const { getOriginalMessageId } = await import(
         "../../middleware/relay/messageMapper"
       );
@@ -117,8 +118,8 @@ socialCommands.command("flag", async (ctx) => {
   }
 
   // Check if user is replying to a message
-  const replyMsg = (ctx.message as any).reply_to_message;
-  if (!replyMsg) {
+  const message = ctx.message;
+  if (!("reply_to_message" in message) || !message.reply_to_message) {
     await ctx.reply(
       "❓ <b>How to Flag Content</b>\n\n" +
         "Reply to a message you want to flag, then use:\n\n" +
@@ -130,6 +131,8 @@ socialCommands.command("flag", async (ctx) => {
     );
     return;
   }
+
+  const replyMsg = message.reply_to_message;
 
   // Get the database message ID from the mapping
   const { getOriginalMessageId } = await import(
@@ -149,7 +152,7 @@ socialCommands.command("flag", async (ctx) => {
   }
 
   // Extract reason from command (everything after "/flag ")
-  const messageText = (ctx.message as any).text || "";
+  const messageText = ctx.message.text;
   const reason = messageText.replace("/flag", "").trim() || undefined;
 
   try {
@@ -186,11 +189,23 @@ socialCommands.command("flag", async (ctx) => {
 });
 
 /**
+ * Flag record from database
+ */
+interface FlagRecord {
+  id: number;
+  message_id: number;
+  flagged_by_user_id: number;
+  reason?: string;
+  status: string;
+  created_at: Date;
+}
+
+/**
  * Send flag notification to admin group
  */
 async function sendFlagNotification(
-  ctx: any,
-  flag: any,
+  ctx: BotContext,
+  flag: FlagRecord,
   messageId: number,
   flaggerAlias: string,
   reason?: string
@@ -253,7 +268,13 @@ async function sendFlagNotification(
       ],
     ]);
 
-    const sendOptions: any = {
+    interface SendOptions {
+      parse_mode: "HTML";
+      reply_markup: typeof keyboard.reply_markup;
+      message_thread_id?: number;
+    }
+
+    const sendOptions: SendOptions = {
       parse_mode: "HTML",
       reply_markup: keyboard.reply_markup,
     };
@@ -282,7 +303,11 @@ async function sendFlagNotification(
 
     // Try to forward the actual message to admin group for easy reference
     try {
-      const forwardOptions: any = {};
+      interface ForwardOptions {
+        message_thread_id?: number;
+      }
+
+      const forwardOptions: ForwardOptions = {};
       if (config.flagTopicId) {
         forwardOptions.message_thread_id = config.flagTopicId;
       }

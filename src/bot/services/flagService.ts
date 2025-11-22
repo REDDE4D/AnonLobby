@@ -1,15 +1,5 @@
 import { queryOne, queryMany } from "../../db";
-
-export type FlagStatus = "open" | "reviewing" | "resolved" | "dismissed";
-
-export interface Flag {
-  id: number;
-  flagged_by_user_id: number;
-  message_id: number;
-  reason: string | null;
-  created_at: Date;
-  status: FlagStatus;
-}
+import { Flag, FlagStatus } from "../../types/database";
 
 /**
  * Create a flag for a message

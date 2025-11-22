@@ -536,13 +536,13 @@ async function processMediaGroupInternal(
       telegram,
       chat: { id: chatId },
       dbUser: user, // Add dbUser property that quotaManager requires
-      reply: async (text: string, extra?: any) => {
+      reply: async (text: string, extra?: Record<string, unknown>) => {
         return await sendMessageRateLimited(telegram, chatId, text, extra);
       },
       deleteMessage: async (messageId: number) => {
         return await telegram.deleteMessage(chatId, messageId);
       },
-    } as any;
+    } as BotContext;
 
     // Update quotas
     const currentInitialCount = user.initial_media_count;
@@ -562,7 +562,7 @@ async function processMediaGroupInternal(
         messages.map((msg) =>
           telegram
             .deleteMessage(chatId, msg.message_id)
-            .catch((e: any) =>
+            .catch((e: unknown) =>
               logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
             )
         )
@@ -597,7 +597,7 @@ async function processMediaGroupInternal(
         messages.map((msg) =>
           telegram
             .deleteMessage(chatId, msg.message_id)
-            .catch((e: any) =>
+            .catch((e: unknown) =>
               logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
             )
         )
@@ -615,7 +615,7 @@ async function processMediaGroupInternal(
       messages.map((msg) =>
         telegram
           .deleteMessage(chatId, msg.message_id)
-          .catch((e: any) =>
+          .catch((e: unknown) =>
             logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
           )
       )

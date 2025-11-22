@@ -9,6 +9,7 @@
  * - Bot hanging/lagging under load
  */
 
+import { Message as TelegramMessage } from "telegraf/types";
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import { logger } from "../../../utils/logger";
@@ -19,7 +20,7 @@ import { sendMessageRateLimited } from "../../services/rateLimit";
  */
 interface QueuedMessage {
   ctx: BotContext;
-  msg: any;
+  msg: TelegramMessage;
   messageType: MessageType;
   timestamp: number;
 }
@@ -90,7 +91,7 @@ function isRapidSending(userId: number): boolean {
  */
 export function queueSenderMessage(
   ctx: BotContext,
-  msg: any,
+  msg: TelegramMessage,
   messageType: MessageType
 ): boolean {
   const userId = ctx.dbUser!.id;
@@ -150,7 +151,7 @@ export async function processSenderQueue(
   userId: number,
   handler: (
     ctx: BotContext,
-    msg: any,
+    msg: TelegramMessage,
     messageType: MessageType
   ) => Promise<void>
 ): Promise<void> {
@@ -248,7 +249,11 @@ export function getSenderQueueStats(userId: number): {
 /**
  * Get all queue stats (for monitoring)
  */
-export function getAllSenderQueueStats() {
+export function getAllSenderQueueStats(): {
+  totalSenders: number;
+  totalQueued: number;
+  processing: number;
+} {
   return {
     totalSenders: senderQueues.size,
     totalQueued: Array.from(senderQueues.values()).reduce(
@@ -264,7 +269,7 @@ export function getAllSenderQueueStats() {
 /**
  * Clear all sender queues and reset state (for emergency recovery)
  */
-export function clearAllSenderQueues() {
+export function clearAllSenderQueues(): void {
   senderQueues.clear();
   logger.info("[SENDER_THROTTLE] All sender queues cleared");
 }

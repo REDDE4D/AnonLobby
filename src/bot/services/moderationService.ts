@@ -1,43 +1,6 @@
 import { query, queryOne, queryMany } from "../../db";
 import { tempBanUser } from "./user";
-
-export interface Warning {
-  id: number;
-  user_id: number;
-  issued_by_user_id: number | null;
-  reason: string;
-  created_at: Date;
-  is_deleted: boolean;
-}
-
-export interface Ban {
-  id: number;
-  user_id: number;
-  issued_by_user_id: number | null;
-  reason: string;
-  created_at: Date;
-  is_deleted: boolean;
-}
-
-export interface Kick {
-  id: number;
-  user_id: number;
-  issued_by_user_id: number | null;
-  reason: string;
-  created_at: Date;
-  is_deleted: boolean;
-}
-
-export interface Mute {
-  id: number;
-  user_id: number;
-  issued_by_user_id: number | null;
-  reason: string;
-  duration_minutes: number;
-  muted_until: Date;
-  created_at: Date;
-  is_active: boolean;
-}
+import { Warning, Ban, Kick, Mute } from "../../types/database";
 
 /**
  * Issue a warning to a user
