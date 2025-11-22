@@ -12,6 +12,23 @@ dotenv.config({ path: '.env.test' });
 // Set NODE_ENV to test
 process.env.NODE_ENV = 'test';
 
+// Set required environment variables for tests if not already set
+if (!process.env.DATABASE_URL) {
+  process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test_db';
+}
+if (!process.env.BOT_TOKEN) {
+  process.env.BOT_TOKEN = 'test_bot_token';
+}
+if (!process.env.ADMIN_GROUP_CHAT_ID) {
+  process.env.ADMIN_GROUP_CHAT_ID = '-100123456789';
+}
+if (!process.env.MOD_GROUP_CHAT_ID) {
+  process.env.MOD_GROUP_CHAT_ID = '-100123456789';
+}
+if (!process.env.LOBBY_NAME) {
+  process.env.LOBBY_NAME = 'Test Lobby';
+}
+
 // Mock console methods to reduce noise in test output (optional)
 global.console = {
   ...console,
