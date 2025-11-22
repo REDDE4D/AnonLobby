@@ -8,6 +8,7 @@
 import { getUserByTelegramId, deleteUser } from "../../services/user";
 import { logger } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
+import { RelayResult } from "./mediaHandler/singleMessageRelay";
 
 /**
  * Remove deactivated users from the database
@@ -70,7 +71,7 @@ export async function removeDeactivatedUsers(
  * @returns Array of Telegram IDs of deactivated users
  */
 export function extractDeactivatedUserIds(
-  relayResults: PromiseSettledResult<any>[]
+  relayResults: PromiseSettledResult<RelayResult>[]
 ): number[] {
   const deactivatedIds: number[] = [];
 
@@ -95,7 +96,7 @@ export function extractDeactivatedUserIds(
  * @returns Number of deactivated users detected
  */
 export function countDeactivatedRelays(
-  relayResults: PromiseSettledResult<any>[]
+  relayResults: PromiseSettledResult<RelayResult>[]
 ): number {
   return relayResults.filter(
     (r) => r.status === "fulfilled" && r.value.isDeactivated

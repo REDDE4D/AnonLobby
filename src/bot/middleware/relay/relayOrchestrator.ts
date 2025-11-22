@@ -38,10 +38,10 @@ export const PARALLEL_BATCHES = 8; // Process 8 batches in parallel (1 per CPU c
  * @param parallelBatches Number of batches to process in parallel (default: 1)
  * @returns Array of settled promise results
  */
-export async function processBatched<T>(
-  items: any[],
+export async function processBatched<T, U = T>(
+  items: U[],
   batchSize: number,
-  processor: (item: any) => Promise<T>,
+  processor: (item: U) => Promise<T>,
   onBatchComplete?: (batchNumber: number, totalBatches: number) => void,
   parallelBatches: number = 1
 ): Promise<PromiseSettledResult<T>[]> {

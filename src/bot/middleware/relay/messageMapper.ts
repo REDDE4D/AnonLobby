@@ -33,7 +33,7 @@ async function storeRelayedMessage(
   retries: number = RELAY_CONFIG.MAX_RETRIES
 ): Promise<boolean> {
   const maxRetries = retries;
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
@@ -125,14 +125,14 @@ async function storeRelayedMessageBatch(
   for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
     const chunk = chunks[chunkIndex];
     const maxRetries = retries;
-    let lastError: any;
+    let lastError: unknown;
     let success = false;
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
         // Build VALUES clause for bulk insert: ($1,$2,$3), ($4,$5,$6), ...
         const valuesClauses: string[] = [];
-        const params: any[] = [];
+        const params: (number | string)[] = [];
 
         for (let i = 0; i < chunk.length; i++) {
           const offset = i * 3;

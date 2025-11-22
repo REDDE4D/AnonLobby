@@ -5,7 +5,7 @@
  */
 
 import { BotContext } from "../../auth";
-import { relaySingleMessageToRecipient } from "./singleMessageRelay";
+import { relaySingleMessageToRecipient, SupportedMessageTypes, RelayResult } from "./singleMessageRelay";
 import { RELAY_CONFIG } from "../types";
 
 /**
@@ -14,14 +14,14 @@ import { RELAY_CONFIG } from "../types";
  */
 export async function relaySenderSingleMessage(
   ctx: BotContext,
-  msg: any,
+  msg: SupportedMessageTypes,
   messageType: string,
   rankEmoji: string,
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: import("../../../../types/database").UserRole
-): Promise<any> {
+): Promise<RelayResult> {
   return relaySingleMessageToRecipient(
     ctx,
     ctx.dbUser!.telegram_id,

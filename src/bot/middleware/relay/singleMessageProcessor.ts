@@ -8,6 +8,7 @@
 import { BotContext } from "../auth";
 import { Message as TelegramMessage } from "telegraf/types";
 import { MessageType } from "../../../types/database";
+import { RelayResult } from "./mediaHandler/singleMessageRelay";
 import {
   storeMessage,
   extractFileData,
@@ -347,7 +348,7 @@ export async function handleSingleMessage(
     await removeDeactivatedUsers(deactivatedUserTelegramIds);
 
     const successfulRelays = relayResults.filter(
-      (r: PromiseSettledResult<any>) =>
+      (r: PromiseSettledResult<RelayResult>) =>
         r.status === "fulfilled" && r.value.success
     ).length;
 
@@ -356,7 +357,7 @@ export async function handleSingleMessage(
 
     // Only count non-deactivated failures as actual failures
     const failedRelays = relayResults.filter(
-      (r: PromiseSettledResult<any>) =>
+      (r: PromiseSettledResult<RelayResult>) =>
         r.status === "rejected" ||
         (r.status === "fulfilled" && !r.value.success && !r.value.isDeactivated)
     ).length;

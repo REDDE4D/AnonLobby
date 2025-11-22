@@ -8,6 +8,7 @@
 import { Middleware } from "telegraf";
 import { BotContext } from "../auth";
 import { getMessageType } from "../../services/mediaService";
+import { SupportedMessageTypes } from "./mediaHandler/singleMessageRelay";
 import {
   checkUserRateLimit,
   sendMessageRateLimited,
@@ -69,7 +70,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     // Official API: 3.5 minutes (uses file_id, faster)
     const timeoutMs = config.messageRelayTimeoutMs;
     await withTimeout(
-      relayMessageWithHandling(ctx, msg),
+      relayMessageWithHandling(ctx, msg as SupportedMessageTypes),
       timeoutMs,
       `Message relay timed out after ${timeoutMs / 1000} seconds for user ${
         ctx.dbUser.id
@@ -131,7 +132,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
  */
 async function relayMessageWithHandling(
   ctx: BotContext,
-  msg: any
+  msg: SupportedMessageTypes
 ): Promise<void> {
   const messageType = getMessageType(ctx);
   if (!messageType) {
@@ -158,7 +159,7 @@ async function relayMessageWithHandling(
   logger.info(
     `[RELAY] Incoming message: user=${userId}, type=${messageType}, ` +
       `hasMediaGroupId=${"media_group_id" in msg}, ` +
-      `mediaGroupId=${(msg as any).media_group_id || "none"}, ` +
+      `mediaGroupId=${"media_group_id" in msg ? msg.media_group_id : "none"}, ` +
       `messageId=${msg.message_id}`
   );
 
@@ -266,7 +267,7 @@ async function relayMessageWithHandling(
   }
 
   // Validate message content (spam detection, length limits, file validation)
-  const validationResult = validateMessage(msg as any);
+  const validationResult = validateMessage(msg);
   if (!validationResult.isValid) {
     logger.warn("Message failed content validation", {
       userId: ctx.dbUser!.id,

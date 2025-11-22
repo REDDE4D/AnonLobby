@@ -13,6 +13,8 @@ import {
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { createApprovalKeyboard } from "../../../utils/telegram";
 import { logger, logError } from "../../../utils/logger";
+import { User } from "../../../types/database";
+import { InlineKeyboardMarkup } from "telegraf/types";
 import { config } from "../../../utils/config";
 
 /**
@@ -20,7 +22,7 @@ import { config } from "../../../utils/config";
  */
 export async function sendApprovalRequest(
   ctx: BotContext,
-  user: any,
+  user: User,
   messageIds: number[]
 ): Promise<void> {
   logger.debug(
@@ -90,7 +92,11 @@ export async function sendApprovalRequest(
         `Created approval keyboard with ${keyboard.reply_markup.inline_keyboard.length} rows`
       );
 
-      const sendOptions: any = {
+      const sendOptions: {
+        parse_mode: "HTML";
+        reply_markup: InlineKeyboardMarkup;
+        message_thread_id?: number;
+      } = {
         parse_mode: "HTML",
         reply_markup: keyboard.reply_markup,
       };
