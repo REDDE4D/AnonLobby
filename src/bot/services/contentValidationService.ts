@@ -32,8 +32,10 @@ const VALIDATION_CONFIG = {
   ],
   // Allowed file types for media (empty means all allowed)
   allowedFileTypes: [] as string[],
-  // Maximum file size in bytes (50MB, Telegram's Bot API limit)
-  maxFileSize: 50 * 1024 * 1024,
+  // Maximum file size in bytes (2GB, Telegram's Bot API limit)
+  maxFileSize: process.env.MAX_FILE_SIZE
+    ? parseInt(process.env.MAX_FILE_SIZE, 10)
+    : 2 * 1024 * 1024 * 1024,
 };
 
 /**
@@ -67,7 +69,8 @@ export function validateTextContent(
     if (maxRepeated > VALIDATION_CONFIG.maxRepeatedChars) {
       return {
         isValid: false,
-        reason: "Message contains excessive repeated characters (possible spam)",
+        reason:
+          "Message contains excessive repeated characters (possible spam)",
         severity: "warning",
       };
     }
@@ -155,7 +158,9 @@ export function validateMediaContent(
   if (fileSize && fileSize > VALIDATION_CONFIG.maxFileSize) {
     return {
       isValid: false,
-      reason: `File size exceeds maximum of ${VALIDATION_CONFIG.maxFileSize / 1024 / 1024}MB`,
+      reason: `File size exceeds maximum of ${
+        VALIDATION_CONFIG.maxFileSize / 1024 / 1024
+      }MB`,
       severity: "warning",
     };
   }
@@ -184,9 +189,7 @@ export function validateMediaContent(
  * @param message - The Telegram message to validate
  * @returns ValidationResult indicating if message is valid
  */
-export function validateMessage(
-  message: TelegramMessage
-): ValidationResult {
+export function validateMessage(message: TelegramMessage): ValidationResult {
   // Validate text content if present
   if ("text" in message && message.text) {
     const textValidation = validateTextContent(message.text, false);

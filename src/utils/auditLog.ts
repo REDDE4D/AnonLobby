@@ -97,18 +97,53 @@ export async function auditModAction(
   const now = new Date();
   const timestamp =
     now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
+
+  // Determine action icon based on action type
+  const actionIcons: Record<string, string> = {
+    warn: "⚠️",
+    warned: "⚠️",
+    warning: "⚠️",
+    kick: "👢",
+    kicked: "👢",
+    ban: "🔨",
+    banned: "🔨",
+    unban: "✅",
+    unbanned: "✅",
+    delete: "🗑️",
+    deleted: "🗑️",
+    mute: "🔇",
+    muted: "🔇",
+    unmute: "🔊",
+    unmuted: "🔊",
+  };
+
+  const actionLower = action.toLowerCase();
+  const actionIcon = Object.keys(actionIcons).find(key => actionLower.includes(key))
+    ? actionIcons[Object.keys(actionIcons).find(key => actionLower.includes(key))!]
+    : "⚖️";
+
   const message =
-    `⚖️ <b>Moderation Action</b>\n` +
-    `${"═".repeat(30)}\n\n` +
-    `<b>👤 Target User:</b>\n` +
-    `├ Alias: <code>${targetAlias}</code>\n` +
-    `${targetUserId ? `└ User ID: <code>${targetUserId}</code>\n` : ""}` +
-    `\n<b>🛡️ Moderator:</b>\n` +
-    `└ <b>${modAlias}</b>\n\n` +
-    `<b>⚠️ Action Taken:</b>\n` +
-    `├ Type: <b>${action.toUpperCase()}</b>\n` +
-    `${reason ? `├ Reason: <i>${reason}</i>\n` : ""}` +
-    `└ Time: ${timestamp}`;
+    `╔═══════════════════════════════╗\n` +
+    `   ${actionIcon} <b>MODERATION ACTION</b> ${actionIcon}\n` +
+    `╚═══════════════════════════════╝\n\n` +
+    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
+    `┃ <b>👤 TARGET USER</b>\n` +
+    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
+    `┃ <b>Alias:</b> <code>${targetAlias}</code>\n` +
+    `${targetUserId ? `┃ <b>User ID:</b> <code>${targetUserId}</code>\n` : ""}` +
+    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n\n` +
+    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
+    `┃ <b>🛡️ MODERATOR</b>\n` +
+    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
+    `┃ <b>${modAlias}</b>\n` +
+    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n\n` +
+    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
+    `┃ <b>📋 ACTION DETAILS</b>\n` +
+    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
+    `┃ <b>Type:</b> ${actionIcon} <b>${action.toUpperCase()}</b>\n` +
+    `${reason ? `┃ <b>Reason:</b> <i>${reason}</i>\n` : ""}` +
+    `┃ <b>Time:</b> ${timestamp}\n` +
+    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛`;
 
   await sendAuditLog(message);
 }

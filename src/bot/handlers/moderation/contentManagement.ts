@@ -12,6 +12,10 @@ import {
   auditModAction,
   logCriticalError,
 } from "../../../utils/auditLog";
+import {
+  createProgressBar,
+  shouldUpdateProgress,
+} from "../../../utils/progressBar";
 import { isMod, isAdmin } from "./shared";
 
 export const contentManagementHandler = new Composer<BotContext>();
@@ -203,6 +207,21 @@ contentManagementHandler.command("delete", async (ctx) => {
     let successfulDeletions = 0;
     let failedDeletions = 0;
 
+    // Send progress update if deleting from many users
+    let statusUpdateMsg = null;
+    if (relayedMessages.length > 10) {
+      statusUpdateMsg = await ctx.reply(
+        `🗑️ <b>Deleting Message...</b>\n\n` +
+          `Removing message from ${relayedMessages.length} users' chats...\n` +
+          `This may take a moment.`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    let lastUpdate = 0;
+    const startTime = Date.now();
+    const totalDeletions = relayedMessages.length;
+
     for (const relayed of relayedMessages) {
       try {
         await ctx.telegram.deleteMessage(
@@ -219,6 +238,44 @@ contentManagementHandler.command("delete", async (ctx) => {
           `Could not delete relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`,
           { error }
         );
+      }
+
+      // Update progress if we have a status message
+      const processed = successfulDeletions + failedDeletions;
+      if (statusUpdateMsg && shouldUpdateProgress(processed, totalDeletions, lastUpdate)) {
+        lastUpdate = processed;
+        try {
+          const progressBar = createProgressBar(
+            processed,
+            totalDeletions,
+            20,
+            true,
+            startTime
+          );
+
+          await ctx.telegram.editMessageText(
+            ctx.chat!.id,
+            statusUpdateMsg.message_id,
+            undefined,
+            `🗑️ <b>Deleting Message...</b>\n\n` +
+              `${progressBar}\n\n` +
+              `📊 <b>Progress:</b>\n` +
+              `  ✓ Deleted: ${successfulDeletions}\n` +
+              `  ✗ Failed: ${failedDeletions}`,
+            { parse_mode: "HTML" }
+          );
+        } catch (error) {
+          // Ignore edit errors
+        }
+      }
+    }
+
+    // Delete the status message if it exists
+    if (statusUpdateMsg) {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, statusUpdateMsg.message_id);
+      } catch (error) {
+        // Ignore delete errors
       }
     }
 

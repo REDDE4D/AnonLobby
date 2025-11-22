@@ -5,6 +5,10 @@ import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { config } from "../../../utils/config";
 import { sendMessageRateLimited } from "../../services/rateLimit";
+import {
+  createProgressBar,
+  shouldUpdateProgress,
+} from "../../../utils/progressBar";
 import { isAdmin } from "./shared";
 
 export const lobbyConfigurationHandler = new Composer<BotContext>();
@@ -61,7 +65,8 @@ lobbyConfigurationHandler.command("announce", async (ctx) => {
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `<i>📌 This message has been pinned for your attention</i>`;
 
-    let lastUpdatePercent = 0;
+    let lastUpdate = 0;
+    const startTime = Date.now();
 
     for (const u of activeUsers) {
       try {
@@ -73,21 +78,28 @@ lobbyConfigurationHandler.command("announce", async (ctx) => {
         );
         sentCount++;
 
-        // Update progress every 10%
-        const currentPercent = Math.floor(
-          (sentCount / activeUsers.length) * 100
-        );
-        if (currentPercent >= lastUpdatePercent + 10) {
-          lastUpdatePercent = currentPercent;
+        // Update progress with visual progress bar
+        if (shouldUpdateProgress(sentCount, activeUsers.length, lastUpdate)) {
+          lastUpdate = sentCount;
           try {
+            const progressBar = createProgressBar(
+              sentCount,
+              activeUsers.length,
+              20,
+              true,
+              startTime
+            );
+
             await ctx.telegram.editMessageText(
               ctx.chat!.id,
               statusMsg.message_id,
               undefined,
               `📢 <b>Sending Announcement...</b>\n\n` +
-                `Progress: ${sentCount}/${activeUsers.length} (${currentPercent}%)\n` +
-                `Pinned: ${pinnedCount}\n` +
-                `Failed: ${failCount}`,
+                `${progressBar}\n\n` +
+                `📊 <b>Statistics:</b>\n` +
+                `  ✓ Sent: ${sentCount}\n` +
+                `  📌 Pinned: ${pinnedCount}\n` +
+                `  ✗ Failed: ${failCount}`,
               { parse_mode: "HTML" }
             );
           } catch (error) {
