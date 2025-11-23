@@ -306,3 +306,62 @@ export async function safeSendMessage(
     throw error;
   }
 }
+
+/**
+ * Create an inline keyboard for "Did You Mean" suggestions
+ * Converts a list of suggestions into clickable buttons that execute the original command
+ *
+ * @param suggestions - Array of suggested aliases
+ * @param command - The command to execute (e.g., "warn", "kick", "promote")
+ * @param additionalArgs - Additional command arguments (e.g., role for promote, reason for warn)
+ * @returns Inline keyboard markup
+ */
+export function createDidYouMeanKeyboard(
+  suggestions: string[],
+  command: string,
+  additionalArgs?: string
+): any {
+  const { Markup } = require("telegraf");
+
+  if (suggestions.length === 0) {
+    return null;
+  }
+
+  // Limit to 5 suggestions to avoid too many buttons
+  const limitedSuggestions = suggestions.slice(0, 5);
+
+  // Create buttons in pairs (2 columns)
+  const buttons: any[][] = [];
+  for (let i = 0; i < limitedSuggestions.length; i += 2) {
+    const row: any[] = [];
+
+    // Add first button in row
+    const alias1 = limitedSuggestions[i];
+    const args1 = additionalArgs ? `:${additionalArgs}` : "";
+    row.push(
+      Markup.button.callback(
+        alias1.length > 20 ? alias1.substring(0, 20) + "..." : alias1,
+        `didyoumean:${command}:${alias1}${args1}`
+      )
+    );
+
+    // Add second button if exists
+    if (i + 1 < limitedSuggestions.length) {
+      const alias2 = limitedSuggestions[i + 1];
+      const args2 = additionalArgs ? `:${additionalArgs}` : "";
+      row.push(
+        Markup.button.callback(
+          alias2.length > 20 ? alias2.substring(0, 20) + "..." : alias2,
+          `didyoumean:${command}:${alias2}${args2}`
+        )
+      );
+    }
+
+    buttons.push(row);
+  }
+
+  // Add cancel button
+  buttons.push([Markup.button.callback("❌ Cancel", "didyoumean:cancel")]);
+
+  return Markup.inlineKeyboard(buttons);
+}

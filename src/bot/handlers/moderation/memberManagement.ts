@@ -461,6 +461,73 @@ memberManagementHandler.command("checkblocked", async (ctx) => {
       // Ignore delete errors
     }
 
+    // Store scan results in cache for deletion callbacks
+    const { storeCheckBlockedResults } = await import(
+      "../callbacks/checkBlockedCallbacks"
+    );
+    const scanId = await storeCheckBlockedResults(
+      user.telegram_id,
+      blockedOrDeleted
+    );
+
+    // Create inline keyboard with delete options
+    const { Markup } = await import("telegraf");
+    const buttons: any[][] = [];
+
+    // Group counts
+    const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
+    const deleted = blockedOrDeleted.filter((u) => u.status === "deleted");
+    const deactivated = blockedOrDeleted.filter(
+      (u) => u.status === "deactivated"
+    );
+    const unreachable = blockedOrDeleted.filter(
+      (u) => u.status === "unreachable"
+    );
+
+    if (blockedOrDeleted.length > 0) {
+      // Individual category buttons
+      if (blocked.length > 0) {
+        buttons.push([
+          Markup.button.callback(
+            `🗑️ Delete Blocked (${blocked.length})`,
+            `delete_blocked:${scanId}:blocked`
+          ),
+        ]);
+      }
+      if (deleted.length > 0) {
+        buttons.push([
+          Markup.button.callback(
+            `🗑️ Delete Deleted (${deleted.length})`,
+            `delete_blocked:${scanId}:deleted`
+          ),
+        ]);
+      }
+      if (deactivated.length > 0) {
+        buttons.push([
+          Markup.button.callback(
+            `🗑️ Delete Deactivated (${deactivated.length})`,
+            `delete_blocked:${scanId}:deactivated`
+          ),
+        ]);
+      }
+      if (unreachable.length > 0) {
+        buttons.push([
+          Markup.button.callback(
+            `🗑️ Delete Unreachable (${unreachable.length})`,
+            `delete_blocked:${scanId}:unreachable`
+          ),
+        ]);
+      }
+
+      // Delete all button
+      buttons.push([
+        Markup.button.callback(
+          `🗑️ Delete All Inaccessible (${blockedOrDeleted.length})`,
+          `delete_blocked:${scanId}:all`
+        ),
+      ]);
+    }
+
     // Split report if it's too long (Telegram has a 4096 character limit)
     if (report.length > 4000) {
       const parts = [];
@@ -477,19 +544,30 @@ memberManagementHandler.command("checkblocked", async (ctx) => {
       }
       if (currentPart) parts.push(currentPart);
 
-      // Send each part
+      // Send each part (only add buttons to last part)
       for (let i = 0; i < parts.length; i++) {
+        const isLastPart = i === parts.length - 1;
         await ctx.reply(
           i === 0
             ? parts[i]
             : `<b>Blocked/Deleted Users (continued ${i + 1}/${
                 parts.length
               })</b>\n\n${parts[i]}`,
-          { parse_mode: "HTML" }
+          {
+            parse_mode: "HTML",
+            ...(isLastPart && buttons.length > 0
+              ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
+              : {}),
+          }
         );
       }
     } else {
-      await ctx.reply(report, { parse_mode: "HTML" });
+      await ctx.reply(report, {
+        parse_mode: "HTML",
+        ...(buttons.length > 0
+          ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
+          : {}),
+      });
     }
 
     // Log the action

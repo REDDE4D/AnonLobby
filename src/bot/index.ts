@@ -39,6 +39,7 @@ import { relayMiddleware } from "./middleware/relay";
 import { commandsHandler } from "./handlers/commands";
 import { moderationHandler } from "./handlers/moderation";
 import { callbacksHandler } from "./handlers/callbacks";
+import { settingsTextHandler } from "./handlers/settingsTextHandler";
 
 // Services
 import {
@@ -72,15 +73,20 @@ function createBot() {
   // Commands (general users) - no role restrictions
   bot.use(commandsHandler.middleware());
 
+  // Moderation commands (with role checks applied within the handler)
+  // IMPORTANT: Must be before requireAliasMiddleware so admins can use commands without alias
+  bot.use(moderationHandler.middleware());
+
   // Callback handlers (accessible to all)
   bot.use(callbacksHandler.middleware());
+
+  // Settings text handler (for admin setting edits via text input)
+  // IMPORTANT: Must be before relay middleware to prevent settings from being relayed
+  bot.use(settingsTextHandler.middleware());
 
   // Relay middleware (for regular messages - requires alias)
   bot.use(requireAliasMiddleware);
   bot.use(relayMiddleware);
-
-  // Moderation commands (with role checks applied within the handler)
-  bot.use(moderationHandler.middleware());
 
   // Error handling
   bot.catch(async (err, ctx) => {
@@ -356,6 +362,13 @@ async function main() {
       }).catch(() => {});
     }
 
+    // Initialize settings manager
+    logger.info("Initializing settings manager...");
+    const { settingsManager } = await import("../utils/settingsManager");
+    await settingsManager.initialize();
+    settingsManager.startAutoRefresh(5 * 60 * 1000); // Refresh every 5 minutes
+    logger.info("✅ Settings manager initialized");
+
     const bot = createBot();
 
     // Set bot instance for audit logging and health checks
@@ -381,6 +394,7 @@ async function main() {
       logger.info("SIGINT received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
+        settingsManager.stopAutoRefresh();
         await stopHealthCheckServer();
         await logBotShutdown("Manual restart or Ctrl+C");
         bot.stop("SIGINT");
@@ -396,6 +410,7 @@ async function main() {
       logger.info("SIGTERM received, shutting down gracefully...");
       try {
         stopPoolMonitoring();
+        settingsManager.stopAutoRefresh();
         await stopHealthCheckServer();
         await logBotShutdown("System shutdown or deployment");
         bot.stop("SIGTERM");
@@ -430,8 +445,8 @@ async function main() {
       }
     }
 
-    // Start bot
-    await bot.launch({
+    // Start bot (don't await - it's a long-running promise)
+    bot.launch({
       dropPendingUpdates: config.skipPendingUpdatesOnRestart,
     });
     logger.info("✅ Bot started successfully!");

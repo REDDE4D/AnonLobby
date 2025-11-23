@@ -1,0 +1,313 @@
+/**
+ * Settings Manager with in-memory cache
+ * Provides fast access to bot settings with automatic refresh capability
+ * Settings are loaded from database and cached for performance
+ */
+
+import {
+  getAllSettings,
+  parseSettingValue,
+} from "../bot/services/settingsService";
+import { logger } from "./logger";
+import { config } from "./config";
+
+class SettingsManager {
+  private cache: Map<string, any> = new Map();
+  private lastRefresh: Date | null = null;
+  private refreshInterval: NodeJS.Timeout | null = null;
+
+  /**
+   * Initialize the settings cache by loading all settings from database
+   */
+  async initialize(): Promise<void> {
+    try {
+      await this.refresh();
+      logger.info("[SettingsManager] Initialized successfully");
+    } catch (error) {
+      logger.error("[SettingsManager] Failed to initialize:", error);
+      // Fall back to env vars if database fails
+      logger.warn(
+        "[SettingsManager] Falling back to environment variable defaults"
+      );
+      this.loadDefaults();
+    }
+  }
+
+  /**
+   * Refresh settings cache from database
+   */
+  async refresh(): Promise<void> {
+    try {
+      const settings = await getAllSettings();
+
+      // Clear existing cache
+      this.cache.clear();
+
+      // Populate cache with parsed values
+      for (const setting of settings) {
+        this.cache.set(setting.key, parseSettingValue(setting));
+      }
+
+      this.lastRefresh = new Date();
+      logger.info(
+        `[SettingsManager] Refreshed ${settings.length} settings from database`
+      );
+    } catch (error) {
+      logger.error("[SettingsManager] Failed to refresh settings:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Start auto-refresh interval
+   * @param intervalMs Refresh interval in milliseconds (default: 5 minutes)
+   */
+  startAutoRefresh(intervalMs: number = 5 * 60 * 1000): void {
+    if (this.refreshInterval) {
+      clearInterval(this.refreshInterval);
+    }
+
+    this.refreshInterval = setInterval(async () => {
+      try {
+        await this.refresh();
+      } catch (error) {
+        logger.error(
+          "[SettingsManager] Auto-refresh failed, using cached values:",
+          error
+        );
+      }
+    }, intervalMs);
+
+    logger.info(
+      `[SettingsManager] Started auto-refresh every ${intervalMs / 1000}s`
+    );
+  }
+
+  /**
+   * Stop auto-refresh interval
+   */
+  stopAutoRefresh(): void {
+    if (this.refreshInterval) {
+      clearInterval(this.refreshInterval);
+      this.refreshInterval = null;
+      logger.info("[SettingsManager] Stopped auto-refresh");
+    }
+  }
+
+  /**
+   * Load default values from environment variables
+   * Used as fallback when database is unavailable
+   */
+  private loadDefaults(): void {
+    // Quotas
+    this.cache.set(
+      "weekly_media_requirement",
+      config.weeklyMediaRequirement || 25
+    );
+    this.cache.set(
+      "initial_media_requirement",
+      config.initialMediaRequirement || 5
+    );
+    this.cache.set(
+      "initial_media_window_minutes",
+      config.initialMediaWindowMinutes || 30
+    );
+
+    // Moderation
+    this.cache.set("auto_ban_warning_threshold", 3);
+    this.cache.set("auto_ban_duration_hours", 24);
+    this.cache.set("mute_durations", [
+      "5m",
+      "2h",
+      "1d",
+      "1w",
+      "permanent",
+    ]);
+
+    // Relay
+    this.cache.set("relay_batch_size", 200);
+    this.cache.set("relay_batch_delay_ms", 0);
+    this.cache.set("parallel_batches", 8);
+    this.cache.set("max_media_group_size", 10);
+
+    // Aliases
+    this.cache.set("alias_min_length", 3);
+    this.cache.set("alias_max_length", 24);
+    this.cache.set("alias_change_cooldown_days", 7);
+    this.cache.set("alias_banned_words", [
+      "admin",
+      "mod",
+      "moderator",
+      "system",
+      "bot",
+      "owner",
+      "staff",
+    ]);
+    this.cache.set("alias_similarity_threshold", 3);
+
+    // Rate limits
+    this.cache.set("user_rate_limit_per_minute", config.userRateLimitPerMinute || 50);
+    this.cache.set("members_list_page_size", 10);
+    this.cache.set("flags_display_limit", 10);
+
+    // System
+    this.cache.set("maintenance_mode", config.maintenanceMode || false);
+    this.cache.set("cache_default_max_size", config.cacheDefaultMaxSize || 50000);
+    this.cache.set("cache_small_max_size", config.cacheSmallMaxSize || 10000);
+
+    logger.info("[SettingsManager] Loaded default values from environment");
+  }
+
+  /**
+   * Get a setting value by key
+   * Returns undefined if not found (caller should provide fallback)
+   */
+  get(key: string): any {
+    return this.cache.get(key);
+  }
+
+  /**
+   * Get a setting value or fallback if not found
+   */
+  getOrDefault<T>(key: string, defaultValue: T): T {
+    const value = this.cache.get(key);
+    return value !== undefined ? value : defaultValue;
+  }
+
+  // ==================== Typed Getters for Common Settings ====================
+  // These provide type-safe access to settings
+
+  // Quota Settings
+  getWeeklyMediaRequirement(): number {
+    return this.getOrDefault("weekly_media_requirement", 25);
+  }
+
+  getInitialMediaRequirement(): number {
+    return this.getOrDefault("initial_media_requirement", 5);
+  }
+
+  getInitialMediaWindowMinutes(): number {
+    return this.getOrDefault("initial_media_window_minutes", 30);
+  }
+
+  // Moderation Settings
+  getAutoBanWarningThreshold(): number {
+    return this.getOrDefault("auto_ban_warning_threshold", 3);
+  }
+
+  getAutoBanDurationHours(): number {
+    return this.getOrDefault("auto_ban_duration_hours", 24);
+  }
+
+  getMuteDurations(): string[] {
+    return this.getOrDefault("mute_durations", [
+      "5m",
+      "2h",
+      "1d",
+      "1w",
+      "permanent",
+    ]);
+  }
+
+  // Relay Settings
+  getRelayBatchSize(): number {
+    return this.getOrDefault("relay_batch_size", 200);
+  }
+
+  getRelayBatchDelayMs(): number {
+    return this.getOrDefault("relay_batch_delay_ms", 0);
+  }
+
+  getParallelBatches(): number {
+    return this.getOrDefault("parallel_batches", 8);
+  }
+
+  getMaxMediaGroupSize(): number {
+    return this.getOrDefault("max_media_group_size", 10);
+  }
+
+  // Alias Settings
+  getAliasMinLength(): number {
+    return this.getOrDefault("alias_min_length", 3);
+  }
+
+  getAliasMaxLength(): number {
+    return this.getOrDefault("alias_max_length", 24);
+  }
+
+  getAliasChangeCooldownDays(): number {
+    return this.getOrDefault("alias_change_cooldown_days", 7);
+  }
+
+  getAliasBannedWords(): string[] {
+    return this.getOrDefault("alias_banned_words", [
+      "admin",
+      "mod",
+      "moderator",
+      "system",
+      "bot",
+      "owner",
+      "staff",
+    ]);
+  }
+
+  getAliasSimilarityThreshold(): number {
+    return this.getOrDefault("alias_similarity_threshold", 3);
+  }
+
+  // Rate Limit Settings
+  getUserRateLimitPerMinute(): number {
+    return this.getOrDefault("user_rate_limit_per_minute", 50);
+  }
+
+  getMembersListPageSize(): number {
+    return this.getOrDefault("members_list_page_size", 10);
+  }
+
+  getFlagsDisplayLimit(): number {
+    return this.getOrDefault("flags_display_limit", 10);
+  }
+
+  // System Settings
+  getMaintenanceMode(): boolean {
+    return this.getOrDefault("maintenance_mode", false);
+  }
+
+  getCacheDefaultMaxSize(): number {
+    return this.getOrDefault("cache_default_max_size", 50000);
+  }
+
+  getCacheSmallMaxSize(): number {
+    return this.getOrDefault("cache_small_max_size", 10000);
+  }
+
+  // ==================== Debug/Admin Methods ====================
+
+  /**
+   * Get all cached settings (for admin display)
+   */
+  getAllCached(): Map<string, any> {
+    return new Map(this.cache);
+  }
+
+  /**
+   * Get cache statistics
+   */
+  getStats(): {
+    cachedSettings: number;
+    lastRefresh: Date | null;
+    isAutoRefreshing: boolean;
+  } {
+    return {
+      cachedSettings: this.cache.size,
+      lastRefresh: this.lastRefresh,
+      isAutoRefreshing: this.refreshInterval !== null,
+    };
+  }
+}
+
+// Export singleton instance
+export const settingsManager = new SettingsManager();
+
+// Export class for testing
+export default settingsManager;

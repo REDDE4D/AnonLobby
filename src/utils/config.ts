@@ -1,5 +1,4 @@
 import dotenv from "dotenv";
-import { logger } from "./logger";
 
 dotenv.config();
 
@@ -47,6 +46,8 @@ interface Config {
   // Message relay timeout (in milliseconds)
   // Self-hosted Bot API needs longer timeout due to media file downloads
   messageRelayTimeoutMs: number;
+  // Maximum file size in bytes (default: 2GB, Telegram's Bot API limit)
+  maxFileSize: number;
 }
 
 /**
@@ -134,6 +135,8 @@ function parseConfig(): Config {
 
   // Warn if using high connection count without PgBouncer
   if (maxConnections > 30 && !isPgBouncer) {
+    // Lazy load logger to avoid circular dependency (logger imports config)
+    const { logger } = require("./logger");
     logger.warn(
       `[CONFIG] WARNING: DB_POOL_MAX_CONNECTIONS is set to ${maxConnections} but PgBouncer not detected in DATABASE_URL. ` +
         `This may exceed PostgreSQL's max_connections limit. Consider using PgBouncer or reducing the pool size.`
@@ -254,6 +257,13 @@ function parseConfig(): Config {
         ? "420000" // 7 minutes for self-hosted
         : "210000", // 3.5 minutes for official API
       "MESSAGE_RELAY_TIMEOUT_MS"
+    ),
+    // Maximum file size in bytes - Telegram's Bot API limit is 2GB (2147483648 bytes)
+    // This applies to all media types: photos, videos, documents, audio, etc.
+    maxFileSize: parseIntWithValidation(
+      process.env.MAX_FILE_SIZE,
+      "2147483648", // 2GB in bytes (2 * 1024 * 1024 * 1024)
+      "MAX_FILE_SIZE"
     ),
   };
 }

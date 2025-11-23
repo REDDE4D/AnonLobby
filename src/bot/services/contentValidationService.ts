@@ -1,5 +1,4 @@
 import { Message as TelegramMessage } from "telegraf/types";
-import { logger } from "../../utils/logger";
 
 /**
  * Content validation result
@@ -32,11 +31,33 @@ const VALIDATION_CONFIG = {
   ],
   // Allowed file types for media (empty means all allowed)
   allowedFileTypes: [] as string[],
-  // Maximum file size in bytes (2GB, Telegram's Bot API limit)
-  maxFileSize: process.env.MAX_FILE_SIZE
-    ? parseInt(process.env.MAX_FILE_SIZE, 10)
-    : 2 * 1024 * 1024 * 1024,
+  // Maximum file size in bytes - loaded lazily to avoid circular dependency
+  // Access via getMaxFileSize() function
+  maxFileSize: undefined as number | undefined,
 };
+
+/**
+ * Get logger instance (lazy loaded to avoid circular dependency)
+ * @returns Logger instance
+ */
+function getLogger() {
+  const { logger } = require("../../utils/logger");
+  return logger;
+}
+
+/**
+ * Get the maximum file size from config (lazy loaded to avoid circular dependency)
+ * @returns Maximum file size in bytes
+ */
+function getMaxFileSize(): number {
+  // Lazy load config to avoid circular dependency
+  // Default to 2GB if not set (Telegram's Bot API limit)
+  if (VALIDATION_CONFIG.maxFileSize === undefined) {
+    const { config } = require("../../utils/config");
+    VALIDATION_CONFIG.maxFileSize = config.maxFileSize;
+  }
+  return VALIDATION_CONFIG.maxFileSize!;
+}
 
 /**
  * Validate text content for spam and inappropriate content
@@ -95,7 +116,7 @@ export function validateTextContent(
   // Check for known spam patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns) {
     if (pattern.test(text)) {
-      logger.warn("Spam pattern detected in message", {
+      getLogger().warn("Spam pattern detected in message", {
         pattern: pattern.toString(),
         textPreview: text.substring(0, 100),
       });
@@ -155,11 +176,12 @@ export function validateMediaContent(
   }
 
   // Check file size
-  if (fileSize && fileSize > VALIDATION_CONFIG.maxFileSize) {
+  const maxFileSize = getMaxFileSize();
+  if (fileSize && fileSize > maxFileSize) {
     return {
       isValid: false,
       reason: `File size exceeds maximum of ${
-        VALIDATION_CONFIG.maxFileSize / 1024 / 1024
+        maxFileSize / 1024 / 1024
       }MB`,
       severity: "warning",
     };
@@ -236,7 +258,7 @@ export function updateValidationConfig(
   config: Partial<typeof VALIDATION_CONFIG>
 ): void {
   Object.assign(VALIDATION_CONFIG, config);
-  logger.info("Content validation configuration updated", { config });
+  getLogger().info("Content validation configuration updated", { config });
 }
 
 /**

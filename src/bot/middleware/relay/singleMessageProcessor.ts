@@ -206,14 +206,18 @@ export async function handleSingleMessage(
     const rankEmoji = getRankEmoji(user.reputation);
 
     // For very large audiences, send immediate acknowledgment
+    let statusMessageId: number | undefined = undefined;
     if (recipients.length > 200) {
       try {
-        await sendMessageRateLimited(
+        const statusMsg = await sendMessageRateLimited(
           ctx.telegram,
           ctx.chat!.id,
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
         );
+        if (statusMsg && 'message_id' in statusMsg) {
+          statusMessageId = statusMsg.message_id;
+        }
       } catch (e) {
         // Ignore if acknowledgment fails
       }
@@ -364,6 +368,15 @@ export async function handleSingleMessage(
     logger.info(
       `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients (${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${user.id}`
     );
+
+    // Delete status message if it was sent
+    if (statusMessageId) {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+      } catch (e) {
+        // Ignore deletion errors
+      }
+    }
 
     // Only notify about significant failures (more than 5% of recipients)
     // Most failures are temporary network/API issues that resolve themselves

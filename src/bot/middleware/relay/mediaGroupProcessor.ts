@@ -620,14 +620,18 @@ async function processMediaGroupInternal(
     const rankEmoji = getRankEmoji(user.reputation);
 
     // For very large audiences, send immediate acknowledgment
+    let statusMessageId: number | undefined = undefined;
     if (recipients.length > 200) {
       try {
-        await sendMessageRateLimited(
+        const statusMsg = await sendMessageRateLimited(
           telegram as any,
           chatId,
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
         );
+        if (statusMsg && 'message_id' in statusMsg) {
+          statusMessageId = statusMsg.message_id;
+        }
       } catch (e) {
         // Ignore if acknowledgment fails
       }
@@ -819,6 +823,15 @@ async function processMediaGroupInternal(
     logger.info(
       `[MEDIA_GROUP] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed, ${deactivatedRelays} deactivated) for media group ${mediaGroupId}`
     );
+
+    // Delete status message if it was sent
+    if (statusMessageId) {
+      try {
+        await (telegram as any).deleteMessage(chatId, statusMessageId);
+      } catch (e) {
+        // Ignore deletion errors
+      }
+    }
 
     // Relay back to sender
     let senderReplyToMessageId: number | undefined = undefined;

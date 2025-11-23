@@ -1,0 +1,205 @@
+import { queryOne, queryMany } from "../../db";
+import { BotSetting, SettingCategory } from "../../types/database";
+import { logger } from "../../utils/logger";
+
+/**
+ * Get a single setting by key
+ */
+export async function getSetting(key: string): Promise<BotSetting | null> {
+  return queryOne<BotSetting>("SELECT * FROM bot_settings WHERE key = $1", [
+    key,
+  ]);
+}
+
+/**
+ * Get all settings in a category
+ */
+export async function getSettingsByCategory(
+  category: SettingCategory
+): Promise<BotSetting[]> {
+  return queryMany<BotSetting>(
+    "SELECT * FROM bot_settings WHERE category = $1 ORDER BY key ASC",
+    [category]
+  );
+}
+
+/**
+ * Get all settings
+ */
+export async function getAllSettings(): Promise<BotSetting[]> {
+  return queryMany<BotSetting>(
+    "SELECT * FROM bot_settings ORDER BY category, key ASC"
+  );
+}
+
+/**
+ * Update a setting value
+ * @param key - Setting key
+ * @param value - New value (will be converted to JSONB)
+ * @param adminTelegramId - Telegram ID of admin making the change
+ * @returns Updated setting
+ */
+export async function updateSetting(
+  key: string,
+  value: any,
+  adminTelegramId: number
+): Promise<BotSetting> {
+  // Get the setting first to validate constraints
+  const setting = await getSetting(key);
+
+  if (!setting) {
+    throw new Error(`Setting '${key}' not found`);
+  }
+
+  // Validate numeric constraints
+  if (setting.type === "number") {
+    const numValue = parseFloat(value);
+
+    if (isNaN(numValue)) {
+      throw new Error(`Value must be a number for setting '${key}'`);
+    }
+
+    if (setting.min_value !== null && numValue < setting.min_value) {
+      throw new Error(
+        `Value must be at least ${setting.min_value} for setting '${key}'`
+      );
+    }
+
+    if (setting.max_value !== null && numValue > setting.max_value) {
+      throw new Error(
+        `Value must be at most ${setting.max_value} for setting '${key}'`
+      );
+    }
+  }
+
+  // Validate boolean type
+  if (setting.type === "boolean") {
+    if (typeof value !== "boolean" && value !== "true" && value !== "false") {
+      throw new Error(`Value must be true or false for setting '${key}'`);
+    }
+  }
+
+  // Convert value to JSONB-compatible format
+  let jsonbValue: string;
+  if (setting.type === "json") {
+    // For JSON type, validate it's valid JSON
+    try {
+      if (typeof value === "string") {
+        JSON.parse(value);
+        jsonbValue = value;
+      } else {
+        jsonbValue = JSON.stringify(value);
+      }
+    } catch (error) {
+      throw new Error(`Invalid JSON value for setting '${key}'`);
+    }
+  } else {
+    // For other types, wrap in quotes for JSONB
+    jsonbValue = JSON.stringify(value);
+  }
+
+  const updated = await queryOne<BotSetting>(
+    `UPDATE bot_settings
+     SET value = $1::jsonb, updated_by = $2
+     WHERE key = $3
+     RETURNING *`,
+    [jsonbValue, adminTelegramId, key]
+  );
+
+  if (!updated) {
+    throw new Error(`Failed to update setting '${key}'`);
+  }
+
+  logger.info(`Setting '${key}' updated to ${jsonbValue} by ${adminTelegramId}`);
+
+  return updated;
+}
+
+/**
+ * Batch update multiple settings (for admin menu mass updates)
+ */
+export async function updateMultipleSettings(
+  updates: Array<{ key: string; value: any }>,
+  adminTelegramId: number
+): Promise<BotSetting[]> {
+  const results: BotSetting[] = [];
+
+  for (const update of updates) {
+    try {
+      const result = await updateSetting(
+        update.key,
+        update.value,
+        adminTelegramId
+      );
+      results.push(result);
+    } catch (error) {
+      logger.error(`Failed to update setting ${update.key}:`, error);
+      throw error; // Re-throw to rollback transaction if in one
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Reset a setting to its default value
+ * This requires the default to be defined in the migration seed data
+ */
+export async function resetSetting(): Promise<BotSetting> {
+  // Get original value from migration (this is a simplified version)
+  // In a real implementation, you might store defaults separately
+  throw new Error("Reset not implemented - manually set to default value");
+}
+
+/**
+ * Get settings grouped by category for admin menu display
+ */
+export async function getSettingsGroupedByCategory(): Promise<
+  Record<SettingCategory, BotSetting[]>
+> {
+  const allSettings = await getAllSettings();
+
+  const grouped: Record<string, BotSetting[]> = {};
+
+  for (const setting of allSettings) {
+    if (!grouped[setting.category]) {
+      grouped[setting.category] = [];
+    }
+    grouped[setting.category].push(setting);
+  }
+
+  return grouped as Record<SettingCategory, BotSetting[]>;
+}
+
+/**
+ * Parse a setting value based on its type
+ * JSONB values come back as objects, need to extract the actual value
+ */
+export function parseSettingValue(setting: BotSetting): any {
+  if (setting.type === "number") {
+    return parseFloat(setting.value);
+  } else if (setting.type === "boolean") {
+    return setting.value === true || setting.value === "true";
+  } else if (setting.type === "json") {
+    // For JSON type, the value is already parsed
+    return setting.value;
+  } else {
+    // String type
+    return String(setting.value);
+  }
+}
+
+/**
+ * Format setting value for display in admin menu
+ */
+export function formatSettingValueForDisplay(setting: BotSetting): string {
+  const value = parseSettingValue(setting);
+
+  if (setting.type === "json") {
+    return JSON.stringify(value, null, 2);
+  } else if (setting.type === "boolean") {
+    return value ? "✅ Enabled" : "❌ Disabled";
+  } else {
+    return String(value);
+  }
+}

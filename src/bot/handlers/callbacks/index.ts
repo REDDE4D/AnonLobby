@@ -10,6 +10,9 @@ import { flagCallbacks } from "./flagCallbacks";
 import { rulesCallbacks } from "./rulesCallbacks";
 import { welcomeCallbacks } from "./welcomeCallbacks";
 import { topicCleanupCallbacks } from "./topicCleanupCallbacks";
+import { adminMenuCallbacks } from "./adminMenuCallbacks";
+import { checkBlockedCallbacks } from "./checkBlockedCallbacks";
+import { didYouMeanCallbacks } from "./didYouMeanCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -23,6 +26,9 @@ import { topicCleanupCallbacks } from "./topicCleanupCallbacks";
  * - Rules callbacks (edit, add, toggle, delete rules)
  * - Welcome callbacks (edit, add welcome messages)
  * - Topic cleanup callbacks (clear various topics in admin group)
+ * - Admin menu callbacks (settings management, system control, warnings view)
+ * - Check blocked callbacks (delete blocked/deleted/deactivated users)
+ * - Did you mean callbacks (interactive command suggestions)
  */
 export const callbacksHandler = new Composer<BotContext>();
 
@@ -35,3 +41,6 @@ callbacksHandler.use(flagCallbacks);
 callbacksHandler.use(rulesCallbacks);
 callbacksHandler.use(welcomeCallbacks);
 callbacksHandler.use(topicCleanupCallbacks);
+callbacksHandler.use(adminMenuCallbacks);
+callbacksHandler.use(checkBlockedCallbacks);
+callbacksHandler.use(didYouMeanCallbacks);

@@ -187,7 +187,7 @@ The bot is deployed on a production server with the following details:
 - **RAM**: 32GB
 - **OS**: Debian 12
 - **Database**: PostgreSQL 18 running locally
-- **Bot API**: Self-hosted Bot API at `https://botapi.redde4d.cloud`
+- **Bot API**: Self-hosted Bot API at localhost:8081 for improved performance
 - **PgBouncer**: Used for connection pooling running on the same server
 
 - **SSH Access**: `ssh redde4d@10.25.25.245`
@@ -201,9 +201,12 @@ The bot is deployed on a production server with the following details:
 - **View bot logs**: `ssh redde4d@10.25.25.245 "pm2 logs NutHouse"`
 - **Restart bot**: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
 - **Deploy changes**:
-  1. Build locally: `npm run build`
-  2. Sync files: `rsync -avz --exclude node_modules --exclude .git dist/ redde4d@10.25.25.245:/home/redde4d/lobbybot/dist/`
-  3. Restart: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
+  1. Clean local dist: `rm -rf dist` (important: prevents old files from being deployed)
+  2. Build locally: `npm run build`
+  3. Sync files with --delete flag: `rsync -avz --delete --exclude node_modules --exclude .git dist/ redde4d@10.25.25.245:/home/redde4d/lobbybot/dist/`
+  4. Restart: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
+
+**Important**: Always clean the local `dist/` folder before building to prevent old/renamed files from being deployed. The `--delete` flag in rsync ensures old files are removed from the server as well. Leftover old files can cause conflicts with new code and prevent commands from working correctly.
 
 ## Development Patterns
 
@@ -236,6 +239,15 @@ Telegram HTML formatting helpers in `src/utils/telegram.ts`:
 - TypeScript strict mode enabled
 - Custom `BotContext` extends Telegraf context with `dbUser` property
 - Database rows typed as `any` (could be improved with proper interfaces)
+
+### Version Management
+
+- **IMPORTANT**: Whenever any fix or update to the code is made, the version number in `package.json` must be bumped accordingly
+- Follow semantic versioning (semver):
+  - Patch version (x.x.1): Bug fixes and minor changes
+  - Minor version (x.1.x): New features that are backwards compatible
+  - Major version (1.x.x): Breaking changes
+- Always update the version before deploying to production
 
 ## Common Tasks
 

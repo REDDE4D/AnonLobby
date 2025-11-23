@@ -127,12 +127,18 @@ export const requireAliasMiddleware: Middleware<BotContext> = async (
   ctx,
   next
 ) => {
-  // Skip for /start command and text messages (for alias input)
+  // Skip for /start command
   if (ctx.message && "text" in ctx.message) {
     const text = ctx.message.text;
     if (text?.startsWith("/start")) {
       return next();
     }
+  }
+
+  // Skip service messages (pinned_message, new_chat_members, etc.)
+  // These are system messages that shouldn't require an alias
+  if (ctx.message && isServiceMessage(ctx.message)) {
+    return next();
   }
 
   if (!ctx.dbUser?.alias) {
@@ -147,6 +153,30 @@ export const requireAliasMiddleware: Middleware<BotContext> = async (
 
   return next();
 };
+
+/**
+ * Check if a message is a service message (system message)
+ * Service messages include: pinned messages, user joins/leaves, etc.
+ */
+function isServiceMessage(message: any): boolean {
+  return !!(
+    message.pinned_message ||
+    message.new_chat_members ||
+    message.left_chat_member ||
+    message.new_chat_title ||
+    message.new_chat_photo ||
+    message.delete_chat_photo ||
+    message.group_chat_created ||
+    message.supergroup_chat_created ||
+    message.channel_chat_created ||
+    message.migrate_to_chat_id ||
+    message.migrate_from_chat_id ||
+    message.forum_topic_created ||
+    message.forum_topic_edited ||
+    message.forum_topic_closed ||
+    message.forum_topic_reopened
+  );
+}
 
 /**
  * Middleware to check if user is a moderator or admin

@@ -187,3 +187,25 @@ export interface WelcomeMessage {
   created_at: Date;
   updated_at: Date;
 }
+
+export type SettingCategory =
+  | "quotas"
+  | "moderation"
+  | "relay"
+  | "aliases"
+  | "rate_limits"
+  | "system";
+
+export type SettingType = "number" | "string" | "boolean" | "json";
+
+export interface BotSetting {
+  key: string;
+  value: any; // JSONB can hold any JSON value
+  category: SettingCategory;
+  type: SettingType;
+  description: string;
+  min_value: number | null;
+  max_value: number | null;
+  updated_at: Date;
+  updated_by: number | null;
+}
