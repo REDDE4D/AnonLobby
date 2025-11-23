@@ -132,7 +132,9 @@ for (const category of categoryHandlers) {
     }
 
     // Add back button
-    buttons.push([Markup.button.callback("⬅️ Back to Menu", "admin_menu:back")]);
+    buttons.push([
+      Markup.button.callback("⬅️ Back to Menu", "admin_menu:back"),
+    ]);
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -315,7 +317,9 @@ adminMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
     logger.error("Failed to update setting", { key, value, error });
     await safeAnswerCallback(
       ctx,
-      `❌ Failed to update: ${error instanceof Error ? error.message : "Unknown error"}`,
+      `❌ Failed to update: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
       true
     );
   }
@@ -354,11 +358,11 @@ adminMenuCallbacks.action("admin_menu:control", async (ctx) => {
     `<b>Settings Cache:</b>\n` +
     `• Cached settings: ${stats.cachedSettings}\n` +
     `• Last refresh: ${
-      stats.lastRefresh
-        ? new Date(stats.lastRefresh).toLocaleString()
-        : "Never"
+      stats.lastRefresh ? new Date(stats.lastRefresh).toLocaleString() : "Never"
     }\n` +
-    `• Auto-refresh: ${stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"}\n\n` +
+    `• Auto-refresh: ${
+      stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"
+    }\n\n` +
     `<b>Available Actions:</b>\n` +
     `• <b>Reload Config</b> - Refresh settings cache without downtime\n` +
     `• <b>Full Restart</b> - Restart bot process via PM2 (brief downtime)\n` +
@@ -373,10 +377,7 @@ adminMenuCallbacks.action("admin_menu:control", async (ctx) => {
         Markup.button.callback("⚡ Full Restart", "control:restart"),
       ],
       [
-        Markup.button.callback(
-          "🛠️ Toggle Maintenance",
-          "control:maintenance"
-        ),
+        Markup.button.callback("🛠️ Toggle Maintenance", "control:maintenance"),
         Markup.button.callback("📊 Queue Stats", "control:queuestats"),
       ],
       [Markup.button.callback("⬅️ Back to Menu", "admin_menu:back")],
@@ -417,7 +418,9 @@ adminMenuCallbacks.action("control:reload", async (ctx) => {
         `<b>Settings Cache:</b>\n` +
         `• Cached settings: ${stats.cachedSettings}\n` +
         `• Last refresh: ${new Date(stats.lastRefresh!).toLocaleString()}\n` +
-        `• Auto-refresh: ${stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"}`,
+        `• Auto-refresh: ${
+          stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"
+        }`,
       {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
@@ -429,7 +432,9 @@ adminMenuCallbacks.action("control:reload", async (ctx) => {
     logger.error("Failed to reload config", { error });
     await safeAnswerCallback(
       ctx,
-      `❌ Reload failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      `❌ Reload failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
       true
     );
   }
@@ -509,7 +514,9 @@ adminMenuCallbacks.action("control:restart:confirm", async (ctx) => {
     logger.error("Failed to restart bot", { error });
     await safeAnswerCallback(
       ctx,
-      `❌ Restart failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      `❌ Restart failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
       true
     );
   }
@@ -551,14 +558,20 @@ adminMenuCallbacks.action("control:maintenance", async (ctx) => {
 
     await safeAnswerCallback(
       ctx,
-      `${newValue ? "🛠️" : "✅"} Maintenance mode ${newValue ? "enabled" : "disabled"}`,
+      `${newValue ? "🛠️" : "✅"} Maintenance mode ${
+        newValue ? "enabled" : "disabled"
+      }`,
       false
     );
 
     // Refresh control panel
     await ctx.editMessageText(
       `🛠️ <b>Maintenance Mode ${newValue ? "Enabled" : "Disabled"}</b>\n\n` +
-        `Status: ${newValue ? "⚠️ Active - Media processing blocked" : "✅ Normal operation"}\n\n` +
+        `Status: ${
+          newValue
+            ? "⚠️ Active - Media processing blocked"
+            : "✅ Normal operation"
+        }\n\n` +
         `Use /admin to return to the menu.`,
       { parse_mode: "HTML" }
     );
@@ -583,10 +596,9 @@ adminMenuCallbacks.action("control:queuestats", async (ctx) => {
     return;
   }
 
-  const {
-    getAggregatedQueueStats,
-    getHealthEmoji,
-  } = await import("../../middleware/relay/queueStatsAggregator");
+  const { getAggregatedQueueStats, getHealthEmoji } = await import(
+    "../../middleware/relay/queueStatsAggregator"
+  );
 
   try {
     const stats = getAggregatedQueueStats();
@@ -611,7 +623,9 @@ adminMenuCallbacks.action("control:queuestats", async (ctx) => {
       `• Processing: ${stats.telegramApiQueue.details.processingUsers}\n` +
       `• Status: ${getHealthEmoji(stats.telegramApiQueue.health)} ${
         stats.telegramApiQueue.utilizationPercent !== undefined
-          ? `(${Math.round(stats.telegramApiQueue.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.telegramApiQueue.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>👤 Sender Throttle Queue</b>\n` +
@@ -620,7 +634,9 @@ adminMenuCallbacks.action("control:queuestats", async (ctx) => {
       `• Processing: ${stats.senderThrottleQueue.details.processing}\n` +
       `• Status: ${getHealthEmoji(stats.senderThrottleQueue.health)} ${
         stats.senderThrottleQueue.utilizationPercent !== undefined
-          ? `(${Math.round(stats.senderThrottleQueue.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.senderThrottleQueue.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>📸 Media Group Buffer</b>\n` +
@@ -628,7 +644,9 @@ adminMenuCallbacks.action("control:queuestats", async (ctx) => {
       `• Processing: ${stats.mediaGroupBuffer.details.processing} groups\n` +
       `• Status: ${getHealthEmoji(stats.mediaGroupBuffer.health)} ${
         stats.mediaGroupBuffer.utilizationPercent !== undefined
-          ? `(${Math.round(stats.mediaGroupBuffer.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.mediaGroupBuffer.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>⚡ Active Relay Operations</b>\n` +
@@ -666,10 +684,9 @@ adminMenuCallbacks.action("control:queuestats:refresh", async (ctx) => {
     return;
   }
 
-  const {
-    getAggregatedQueueStats,
-    getHealthEmoji,
-  } = await import("../../middleware/relay/queueStatsAggregator");
+  const { getAggregatedQueueStats, getHealthEmoji } = await import(
+    "../../middleware/relay/queueStatsAggregator"
+  );
 
   try {
     const stats = getAggregatedQueueStats();
@@ -694,7 +711,9 @@ adminMenuCallbacks.action("control:queuestats:refresh", async (ctx) => {
       `• Processing: ${stats.telegramApiQueue.details.processingUsers}\n` +
       `• Status: ${getHealthEmoji(stats.telegramApiQueue.health)} ${
         stats.telegramApiQueue.utilizationPercent !== undefined
-          ? `(${Math.round(stats.telegramApiQueue.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.telegramApiQueue.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>👤 Sender Throttle Queue</b>\n` +
@@ -703,7 +722,9 @@ adminMenuCallbacks.action("control:queuestats:refresh", async (ctx) => {
       `• Processing: ${stats.senderThrottleQueue.details.processing}\n` +
       `• Status: ${getHealthEmoji(stats.senderThrottleQueue.health)} ${
         stats.senderThrottleQueue.utilizationPercent !== undefined
-          ? `(${Math.round(stats.senderThrottleQueue.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.senderThrottleQueue.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>📸 Media Group Buffer</b>\n` +
@@ -711,7 +732,9 @@ adminMenuCallbacks.action("control:queuestats:refresh", async (ctx) => {
       `• Processing: ${stats.mediaGroupBuffer.details.processing} groups\n` +
       `• Status: ${getHealthEmoji(stats.mediaGroupBuffer.health)} ${
         stats.mediaGroupBuffer.utilizationPercent !== undefined
-          ? `(${Math.round(stats.mediaGroupBuffer.utilizationPercent * 100)}% capacity)`
+          ? `(${Math.round(
+              stats.mediaGroupBuffer.utilizationPercent * 100
+            )}% capacity)`
           : "Healthy"
       }\n\n` +
       `<b>⚡ Active Relay Operations</b>\n` +
@@ -798,14 +821,18 @@ adminMenuCallbacks.action(/^admin_menu:warnings(?::(\d+))?$/, async (ctx) => {
     return;
   }
 
-  let message = `📋 <b>Warning Management</b> (Page ${page + 1}/${totalPages})\n\n`;
+  let message = `📋 <b>Warning Management</b> (Page ${
+    page + 1
+  }/${totalPages})\n\n`;
 
   const buttons: any[][] = [];
 
   for (const warning of warnings) {
     const lastWarningDate = new Date(warning.last_warning_date);
     message += `<b>${warning.alias}</b> - ${warning.warning_count} warning(s)\n`;
-    message += `Last: ${lastWarningDate.toLocaleDateString()} - ${warning.last_warning_reason}\n\n`;
+    message += `Last: ${lastWarningDate.toLocaleDateString()} - ${
+      warning.last_warning_reason
+    }\n\n`;
 
     buttons.push([
       Markup.button.callback(
@@ -840,6 +867,152 @@ adminMenuCallbacks.action(/^admin_menu:warnings(?::(\d+))?$/, async (ctx) => {
   });
 
   await safeAnswerCallback(ctx);
+});
+
+/**
+ * Handle remove all incomplete users callback
+ */
+adminMenuCallbacks.action("remove_all_incomplete", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { query } = await import("../../../db");
+
+    // Count incomplete users first
+    const countResult = await query(
+      `SELECT COUNT(*) as count FROM users
+       WHERE alias IS NULL
+       AND joined_at IS NULL`
+    );
+
+    const count = parseInt(countResult.rows[0]?.count || "0");
+
+    if (count === 0) {
+      await safeAnswerCallback(ctx, "✅ No incomplete users to remove");
+      await ctx.editMessageText("✅ No incomplete users found.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // Show confirmation dialog
+    await ctx.editMessageText(
+      `⚠️ <b>Confirm Deletion</b>\n\n` +
+        `You are about to delete <b>${count}</b> incomplete user${
+          count > 1 ? "s" : ""
+        } from the database.\n\n` +
+        `These are users who contacted /start but never set an alias.\n\n` +
+        `⚠️ <b>This action cannot be undone!</b>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback(
+              "✅ Yes, Delete All",
+              "remove_all_incomplete_confirm"
+            ),
+            Markup.button.callback("❌ Cancel", "remove_incomplete_cancel"),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Error in remove_all_incomplete", { error });
+    await safeAnswerCallback(ctx, "❌ Error processing request");
+  }
+});
+
+/**
+ * Confirm removal of all incomplete users
+ */
+adminMenuCallbacks.action("remove_all_incomplete_confirm", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { query } = await import("../../../db");
+
+    // Show progress message
+    await ctx.editMessageText(
+      `🗑️ <b>Deleting incomplete users...</b>\n\n` + `Please wait...`,
+      { parse_mode: "HTML" }
+    );
+
+    // Delete all incomplete users
+    const result = await query(
+      `DELETE FROM users
+       WHERE alias IS NULL
+       AND joined_at IS NULL`
+    );
+
+    const deletedCount = result.rowCount || 0;
+
+    // Audit log the action
+    await auditAdminAction(
+      user.alias!,
+      "Deleted Incomplete Users",
+      `Removed ${deletedCount} user(s) who never started approval flow`
+    );
+
+    // Show success message
+    await ctx.editMessageText(
+      `✅ <b>Deletion Complete</b>\n\n` +
+        `Successfully deleted <b>${deletedCount}</b> incomplete user${
+          deletedCount !== 1 ? "s" : ""
+        } from the database.\n\n` +
+        `These users had contacted /start but never set an alias.`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(ctx, `✅ Deleted ${deletedCount} user(s)`, false);
+
+    logger.info(`Admin ${user.alias} deleted ${deletedCount} incomplete users`);
+  } catch (error) {
+    logger.error("Failed to delete incomplete users", { error });
+
+    await ctx.editMessageText(
+      `❌ <b>Deletion Failed</b>\n\n` +
+        `An error occurred while deleting users. Check the logs for details.\n\n` +
+        `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
+      { parse_mode: "HTML" }
+    );
+
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Cancel removal of incomplete users
+ */
+adminMenuCallbacks.action("remove_incomplete_cancel", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  await ctx.editMessageText(
+    `❌ <b>Deletion Cancelled</b>\n\n` + `No users were deleted.`,
+    { parse_mode: "HTML" }
+  );
+
+  await safeAnswerCallback(ctx, "Cancelled");
 });
 
 /**

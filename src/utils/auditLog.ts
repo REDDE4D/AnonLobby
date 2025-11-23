@@ -25,14 +25,16 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
     const now = new Date();
     const timestamp =
       now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
-    let auditMessage = `🔍 <b>Audit Log</b>\n`;
-    auditMessage += `📅 ${timestamp}\n\n`;
-    auditMessage += message;
+
+    let auditMessage =
+      `🔍 <b>AUDIT LOG</b>\n` +
+      `⏰ ${timestamp}\n\n` +
+      message;
 
     if (context && Object.keys(context).length > 0) {
-      auditMessage += `\n\n<b>Details:</b>\n`;
+      auditMessage += `\n\n<b>📋 Details</b>`;
       for (const [key, value] of Object.entries(context)) {
-        auditMessage += `• ${key}: <code>${value}</code>\n`;
+        auditMessage += `\n• ${key}: <code>${value}</code>`;
       }
     }
 
@@ -76,10 +78,10 @@ export async function auditUserAction(
   details?: string
 ) {
   const message =
-    `👤 <b>User Action</b>\n` +
-    `User: <b>${alias}</b> (ID: ${userId})\n` +
-    `Action: ${action}` +
-    (details ? `\nDetails: ${details}` : "");
+    `👤 <b>USER ACTION</b>\n\n` +
+    `<b>User:</b> ${alias} <code>(ID: ${userId})</code>\n` +
+    `<b>Action:</b> ${action}` +
+    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
 
   await sendAuditLog(message);
 }
@@ -123,27 +125,13 @@ export async function auditModAction(
     : "⚖️";
 
   const message =
-    `╔═══════════════════════════════╗\n` +
-    `   ${actionIcon} <b>MODERATION ACTION</b> ${actionIcon}\n` +
-    `╚═══════════════════════════════╝\n\n` +
-    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
-    `┃ <b>👤 TARGET USER</b>\n` +
-    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
-    `┃ <b>Alias:</b> <code>${targetAlias}</code>\n` +
-    `${targetUserId ? `┃ <b>User ID:</b> <code>${targetUserId}</code>\n` : ""}` +
-    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n\n` +
-    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
-    `┃ <b>🛡️ MODERATOR</b>\n` +
-    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
-    `┃ <b>${modAlias}</b>\n` +
-    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛\n\n` +
-    `┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓\n` +
-    `┃ <b>📋 ACTION DETAILS</b>\n` +
-    `┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫\n` +
-    `┃ <b>Type:</b> ${actionIcon} <b>${action.toUpperCase()}</b>\n` +
-    `${reason ? `┃ <b>Reason:</b> <i>${reason}</i>\n` : ""}` +
-    `┃ <b>Time:</b> ${timestamp}\n` +
-    `┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛`;
+    `${actionIcon} <b>MODERATION ACTION</b>\n\n` +
+    `<b>👤 Target:</b> <code>${targetAlias}</code>` +
+    `${targetUserId ? ` <code>(ID: ${targetUserId})</code>` : ""}\n` +
+    `<b>🛡️ Moderator:</b> ${modAlias}\n` +
+    `<b>⚖️ Action:</b> ${actionIcon} ${action.toUpperCase()}` +
+    `${reason ? `\n<b>📝 Reason:</b> <i>${reason}</i>` : ""}\n` +
+    `<b>⏰ Time:</b> ${timestamp}`;
 
   await sendAuditLog(message);
 }
@@ -157,10 +145,10 @@ export async function auditAdminAction(
   details?: string
 ) {
   const message =
-    `🔧 <b>Admin Action</b>\n` +
-    `Admin: <b>${adminAlias}</b>\n` +
-    `Action: ${action}` +
-    (details ? `\nDetails: ${details}` : "");
+    `🔧 <b>ADMIN ACTION</b>\n\n` +
+    `<b>Admin:</b> ${adminAlias}\n` +
+    `<b>Action:</b> ${action}` +
+    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
 
   await sendAuditLog(message);
 }
@@ -170,9 +158,9 @@ export async function auditAdminAction(
  */
 export async function auditSystemEvent(event: string, details?: string) {
   const message =
-    `⚙️ <b>System Event</b>\n` +
-    `Event: ${event}` +
-    (details ? `\nDetails: ${details}` : "");
+    `⚙️ <b>SYSTEM EVENT</b>\n\n` +
+    `<b>Event:</b> ${event}` +
+    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
 
   await sendAuditLog(message);
 }
@@ -194,19 +182,14 @@ export async function auditApprovalAction(
     now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
 
   let message =
-    `${icon} <b>User ${actionText}</b>\n` +
-    `${"═".repeat(30)}\n\n` +
-    `<b>👤 User Details:</b>\n` +
-    `├ Alias: <code>${userAlias || "Not set"}</code>\n` +
-    `├ User ID: <code>${userId}</code>\n` +
-    `└ Telegram ID: <code>${userTelegramId || "Unknown"}</code>\n\n` +
-    `<b>⚖️ Action Details:</b>\n` +
-    `├ Decision: <b>${actionText}</b>\n` +
-    `├ Admin: <b>${adminAlias}</b>\n` +
-    `└ Time: ${timestamp}\n\n`;
+    `${icon} <b>USER ${actionText}</b>\n\n` +
+    `<b>User:</b> ${userAlias || "Not set"} <code>(ID: ${userId})</code>\n` +
+    `<b>Telegram ID:</b> <code>${userTelegramId || "Unknown"}</code>\n` +
+    `<b>Admin:</b> ${adminAlias}\n` +
+    `<b>Time:</b> ${timestamp}\n\n`;
 
   if (action === "approved") {
-    message += `<i>✓ User can now participate in the lobby</i>`;
+    message += `<i>✓ User can now participate in lobby</i>`;
   } else {
     message += `<i>✗ User remains blocked from lobby</i>`;
   }
@@ -238,14 +221,16 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
     const now = new Date();
     const timestamp =
       now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
-    let logMessage = `🤖 <b>Bot Operational Log</b>\n`;
-    logMessage += `📅 ${timestamp}\n\n`;
-    logMessage += message;
+
+    let logMessage =
+      `🤖 <b>BOT LOG</b>\n` +
+      `⏰ ${timestamp}\n\n` +
+      message;
 
     if (context && Object.keys(context).length > 0) {
-      logMessage += `\n\n<b>Details:</b>\n`;
+      logMessage += `\n\n<b>📋 Details</b>`;
       for (const [key, value] of Object.entries(context)) {
-        logMessage += `• ${key}: <code>${value}</code>\n`;
+        logMessage += `\n• ${key}: <code>${value}</code>`;
       }
     }
 
@@ -282,10 +267,11 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
  */
 export async function logBotStartup(version?: string) {
   const message =
-    `🚀 <b>Bot Started Successfully</b>\n` +
-    `Status: ✅ Online and Ready\n` +
-    (version ? `Version: ${version}\n` : "") +
-    `Environment: ${config.nodeEnv}`;
+    `🚀 <b>BOT STARTED</b>\n\n` +
+    `<b>Status:</b> ✅ Online and Ready\n` +
+    (version ? `<b>Version:</b> <code>${version}</code>\n` : "") +
+    `<b>Environment:</b> <code>${config.nodeEnv}</code>\n` +
+    `<b>Lobby:</b> ${config.lobbyName}`;
 
   await sendBotLog(message);
 }
@@ -295,8 +281,8 @@ export async function logBotStartup(version?: string) {
  */
 export async function logBotShutdown(reason?: string) {
   const message =
-    `🔄 <b>Bot Restarting</b>\n` +
-    (reason ? `Reason: ${reason}` : "Reason: Normal shutdown");
+    `🔄 <b>BOT RESTARTING</b>\n\n` +
+    `<b>Reason:</b> <i>${reason || "Normal shutdown"}</i>`;
 
   await sendBotLog(message);
 }
@@ -322,9 +308,10 @@ export async function logScheduledJob(
   };
 
   const message =
-    `${icons[status]} <b>Scheduled Job: ${jobName}</b>\n` +
-    `Status: ${statusText[status]}` +
-    (details ? `\n${details}` : "");
+    `⏱️ <b>SCHEDULED JOB</b>\n\n` +
+    `<b>Job:</b> ${jobName}\n` +
+    `<b>Status:</b> ${icons[status]} ${statusText[status]}` +
+    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
 
   await sendBotLog(message);
 }
@@ -337,9 +324,10 @@ export async function logQuotaEnforcement(
   details?: string
 ) {
   const message =
-    `⏰ <b>Quota Enforcement Completed</b>\n` +
-    `Inactive users removed: ${deletedCount}` +
-    (details ? `\n${details}` : "");
+    `⏰ <b>QUOTA ENFORCEMENT</b>\n\n` +
+    `<b>Status:</b> ✅ Completed\n` +
+    `<b>Users Removed:</b> ${deletedCount}` +
+    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
 
   await sendBotLog(message);
 }
@@ -348,7 +336,9 @@ export async function logQuotaEnforcement(
  * Log critical errors to bot log topic
  */
 export async function logCriticalError(errorMessage: string, context?: Record<string, unknown>) {
-  const message = `🚨 <b>Critical Error</b>\n\n` + errorMessage;
+  const message =
+    `🚨 <b>CRITICAL ERROR</b>\n\n` +
+    `<i>${errorMessage}</i>`;
 
   await sendBotLog(message, context);
 }

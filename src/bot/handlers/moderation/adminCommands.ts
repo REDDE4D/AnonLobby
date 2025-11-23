@@ -12,6 +12,8 @@ import { logger } from "../../../utils/logger";
 import { auditAdminAction, logCriticalError } from "../../../utils/auditLog";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { isMod, isAdmin } from "./shared";
+import { getAllPendingApprovals } from "../../services/approvalService";
+import { getUserById } from "../../services/user";
 
 export const adminCommandsHandler = new Composer<BotContext>();
 
@@ -63,7 +65,10 @@ adminCommandsHandler.command("promote", async (ctx) => {
         newRole
       );
 
-      await ctx.reply(message, { parse_mode: "HTML", reply_markup: keyboard.reply_markup });
+      await ctx.reply(message, {
+        parse_mode: "HTML",
+        reply_markup: keyboard.reply_markup,
+      });
     } else {
       await ctx.reply(message, { parse_mode: "HTML" });
     }
@@ -276,3 +281,165 @@ adminCommandsHandler.command("admin", async (ctx) => {
 
   logger.info(`Admin menu opened by ${ctx.dbUser!.alias}`);
 });
+
+/**
+ * /pendingapprovals command - list all pending approval requests with remove options (admin only)
+ */
+adminCommandsHandler.command("pendingapprovals", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const pendingApprovals = await getAllPendingApprovals();
+
+    if (pendingApprovals.length === 0) {
+      await ctx.reply("✅ No pending approval requests found.");
+      return;
+    }
+
+    const { Markup } = await import("telegraf");
+
+    // Build message with approval list
+    let message = `📋 <b>Pending Approval Requests</b>\n\n`;
+    message += `Found ${pendingApprovals.length} pending approval${
+      pendingApprovals.length > 1 ? "s" : ""
+    }:\n\n`;
+
+    // Create buttons for each approval
+    const buttons = [];
+
+    for (const approval of pendingApprovals) {
+      const approvalUser = await getUserById(approval.user_id);
+      const userAlias = approvalUser?.alias || `User #${approval.user_id}`;
+      const messageIds = JSON.parse(approval.message_ids);
+      const timeAgo = getTimeAgo(approval.created_at);
+
+      message += `• ${escapeHtml(userAlias)} - ${
+        messageIds.length
+      } media (${timeAgo})\n`;
+
+      // Add remove button for this approval
+      buttons.push([
+        Markup.button.callback(
+          `🗑️ Remove ${userAlias}`,
+          `remove_approval:${approval.id}`
+        ),
+      ]);
+    }
+
+    // Add "Remove All" button at the bottom
+    buttons.push([
+      Markup.button.callback("🗑️ Remove All", "remove_all_approvals"),
+    ]);
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+
+    logger.info(`Pending approvals list viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing pending approvals", { error });
+    await ctx.reply("❌ An error occurred while fetching pending approvals.");
+  }
+});
+
+/**
+ * /incompleteusers command - list all users who contacted the bot but never started approval flow (admin only)
+ */
+adminCommandsHandler.command("incompleteusers", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { queryMany } = await import("../../../db");
+
+    // Get all users with null alias AND null joined_at
+    // These are users who contacted the bot but never started the approval flow
+    const incompleteUsers = await queryMany<any>(
+      `SELECT id, telegram_id, created_at, last_active_at, first_name, last_name, username
+       FROM users
+       WHERE alias IS NULL
+       AND joined_at IS NULL
+       ORDER BY created_at DESC`
+    );
+
+    if (incompleteUsers.length === 0) {
+      await ctx.reply("✅ No incomplete users found.");
+      return;
+    }
+
+    // Build message with user list
+    let message = `👥 <b>Incomplete Users</b>\n\n`;
+    message += `Found ${incompleteUsers.length} user${
+      incompleteUsers.length > 1 ? "s" : ""
+    } who contacted the bot but never started the approval flow:\n\n`;
+
+    // Show first 20 users (to avoid message length limits)
+    const displayLimit = 20;
+    const usersToDisplay = incompleteUsers.slice(0, displayLimit);
+
+    for (const incompleteUser of usersToDisplay) {
+      const timeAgo = getTimeAgo(incompleteUser.created_at);
+      const name =
+        incompleteUser.first_name ||
+        incompleteUser.username ||
+        `User #${incompleteUser.telegram_id}`;
+      const lastActive = getTimeAgo(incompleteUser.last_active_at);
+
+      message += `• ${escapeHtml(name)} (ID: ${incompleteUser.telegram_id})\n`;
+      message += `  Created: ${timeAgo} | Last active: ${lastActive}\n\n`;
+    }
+
+    if (incompleteUsers.length > displayLimit) {
+      message += `\n<i>...and ${
+        incompleteUsers.length - displayLimit
+      } more</i>\n`;
+    }
+
+    message += `\n<b>Note:</b> These users contacted /start but never set an alias.`;
+
+    const { Markup } = await import("telegraf");
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            "🗑️ Remove All Incomplete Users",
+            "remove_all_incomplete"
+          ),
+        ],
+      ]).reply_markup,
+    });
+
+    logger.info(`Incomplete users list viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing incomplete users", { error });
+    await ctx.reply("❌ An error occurred while fetching incomplete users.");
+  }
+});
+
+/**
+ * Helper function to format time ago
+ */
+function getTimeAgo(date: Date): string {
+  const now = new Date();
+  const diffMs = now.getTime() - new Date(date).getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffMins < 1) return "just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
+}

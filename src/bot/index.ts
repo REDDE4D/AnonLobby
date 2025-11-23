@@ -185,14 +185,31 @@ function setupQuotaEnforcement() {
         }
       }
 
-      const totalDeleted = weeklyFailures.length + initialFailures.length;
+      // Remove incomplete users (null alias AND null joined_at)
+      const { query } = await import("../db");
+      const incompleteResult = await query(
+        `DELETE FROM users
+         WHERE alias IS NULL
+         AND joined_at IS NULL
+         RETURNING id, telegram_id`
+      );
+      const incompleteDeleted = incompleteResult.rowCount || 0;
+
+      if (incompleteDeleted > 0) {
+        logger.info(
+          `Deleted ${incompleteDeleted} incomplete users who never started approval flow`
+        );
+      }
+
+      const totalDeleted =
+        weeklyFailures.length + initialFailures.length + incompleteDeleted;
       logger.info(
-        `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}`
+        `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}, Incomplete users: ${incompleteDeleted}`
       );
       await logScheduledJob(
         "Daily Quota Enforcement",
         "completed",
-        `Deleted ${totalDeleted} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial)`
+        `Deleted ${totalDeleted} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial, ${incompleteDeleted} incomplete)`
       );
       await logQuotaEnforcement(totalDeleted);
     } catch (error) {
@@ -368,6 +385,12 @@ async function main() {
     await settingsManager.initialize();
     settingsManager.startAutoRefresh(5 * 60 * 1000); // Refresh every 5 minutes
     logger.info("✅ Settings manager initialized");
+
+    // Apply log level from settings
+    const logLevel = settingsManager.getLogLevel();
+    const { setLogLevel } = await import("../utils/logger");
+    setLogLevel(logLevel);
+    logger.info(`Log level set to: ${logLevel}`);
 
     const bot = createBot();
 

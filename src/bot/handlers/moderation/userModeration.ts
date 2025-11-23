@@ -125,27 +125,26 @@ userModerationHandler.command("warn", async (ctx) => {
     await sendMessageRateLimited(
       ctx.telegram,
       targetUser.telegram_id,
-      `⚠️ <b>Warning Issued</b>\n\n` +
-        `Reason: ${reason}\n\n` +
-        `Warnings: ${warningCount.length}/3\n\n` +
+      `⚠️ <b>WARNING ISSUED</b>\n\n` +
+        `<b>Reason:</b> <i>${reason}</i>\n` +
+        `<b>Total Warnings:</b> ${warningCount.length}/3\n` +
         (result.autoBanned
-          ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
+          ? `\n🚫 <b>AUTO-BAN TRIGGERED</b>\n` +
+            `You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n`
           : ``) +
-        `Please review the rules with /rules`,
+        `\n<i>📖 Please review the rules with /rules</i>`,
       { parse_mode: "HTML" }
     );
 
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `⚠️ <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(targetAlias)}\n` +
-        `Action: Warning issued\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Warnings: ${warningCount.length}/3` +
-        (result.autoBanned
-          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-          : ``)
+      `⚖️ <b>MODERATION ACTION</b>\n\n` +
+        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
+        `<b>Action:</b> ⚠️ Warning Issued\n` +
+        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
+        `<b>Warnings:</b> ${warningCount.length}/3` +
+        (result.autoBanned ? `\n\n🚫 <b>Auto-banned for 24 hours</b>` : ``)
     );
 
     await ctx.reply(
@@ -261,19 +260,19 @@ userModerationHandler.command("kick", async (ctx) => {
     await sendMessageRateLimited(
       ctx.telegram,
       targetUser.telegram_id,
-      `👢 <b>You Have Been Kicked</b>\n\n` +
-        `Reason: ${reason}\n\n` +
-        `You can rejoin by sending /start`,
+      `👢 <b>YOU HAVE BEEN KICKED</b>\n\n` +
+        `<b>Reason:</b> <i>${reason}</i>\n\n` +
+        `<i>↩️ You can rejoin by sending /start</i>`,
       { parse_mode: "HTML" }
     );
 
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `👢 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(targetAlias)}\n` +
-        `Action: Kicked\n` +
-        `Reason: ${escapeHtml(reason)}`
+      `⚖️ <b>MODERATION ACTION</b>\n\n` +
+        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
+        `<b>Action:</b> 👢 Kicked\n` +
+        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
@@ -385,19 +384,20 @@ userModerationHandler.command("ban", async (ctx) => {
     await sendMessageRateLimited(
       ctx.telegram,
       targetUser.telegram_id,
-      `🚫 <b>You Have Been Banned</b>\n\n` +
-        `Reason: ${reason}\n\n` +
-        `You can no longer access ${config.lobbyName}.`,
+      `🚫 <b>YOU HAVE BEEN BANNED</b>\n\n` +
+        `<b>Reason:</b> <i>${reason}</i>\n` +
+        `<b>Lobby:</b> ${config.lobbyName}\n\n` +
+        `<i>⛔ You can no longer access this lobby</i>`,
       { parse_mode: "HTML" }
     );
 
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `🚫 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(targetAlias)}\n` +
-        `Action: Banned\n` +
-        `Reason: ${escapeHtml(reason)}`
+      `⚖️ <b>MODERATION ACTION</b>\n\n` +
+        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
+        `<b>Action:</b> 🚫 Banned\n` +
+        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);

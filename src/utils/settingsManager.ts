@@ -116,13 +116,7 @@ class SettingsManager {
     // Moderation
     this.cache.set("auto_ban_warning_threshold", 3);
     this.cache.set("auto_ban_duration_hours", 24);
-    this.cache.set("mute_durations", [
-      "5m",
-      "2h",
-      "1d",
-      "1w",
-      "permanent",
-    ]);
+    this.cache.set("mute_durations", ["5m", "2h", "1d", "1w", "permanent"]);
 
     // Relay
     this.cache.set("relay_batch_size", 200);
@@ -146,14 +140,24 @@ class SettingsManager {
     this.cache.set("alias_similarity_threshold", 3);
 
     // Rate limits
-    this.cache.set("user_rate_limit_per_minute", config.userRateLimitPerMinute || 50);
+    this.cache.set(
+      "user_rate_limit_per_minute",
+      config.userRateLimitPerMinute || 50
+    );
     this.cache.set("members_list_page_size", 10);
     this.cache.set("flags_display_limit", 10);
 
     // System
     this.cache.set("maintenance_mode", config.maintenanceMode || false);
-    this.cache.set("cache_default_max_size", config.cacheDefaultMaxSize || 50000);
+    this.cache.set(
+      "cache_default_max_size",
+      config.cacheDefaultMaxSize || 50000
+    );
     this.cache.set("cache_small_max_size", config.cacheSmallMaxSize || 10000);
+    this.cache.set(
+      "log_level",
+      config.nodeEnv === "development" ? "debug" : "info"
+    );
 
     logger.info("[SettingsManager] Loaded default values from environment");
   }
@@ -279,6 +283,13 @@ class SettingsManager {
 
   getCacheSmallMaxSize(): number {
     return this.getOrDefault("cache_small_max_size", 10000);
+  }
+
+  getLogLevel(): string {
+    return this.getOrDefault(
+      "log_level",
+      config.nodeEnv === "development" ? "debug" : "info"
+    );
   }
 
   // ==================== Debug/Admin Methods ====================

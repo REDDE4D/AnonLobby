@@ -44,6 +44,17 @@ export async function sendApprovalRequest(
 
     // Create pending approval
     const approval = await createPendingApproval(user.id, messageIds);
+
+    // If approval is null, it means a duplicate was prevented by the database constraint
+    // This happens during race conditions when multiple messages trigger approval simultaneously
+    if (!approval) {
+      logger.warn(
+        `Database prevented duplicate approval for user ${user.id} (unique constraint). ` +
+          `Another concurrent process already created the approval.`
+      );
+      return;
+    }
+
     logger.info(
       `✅ Created pending approval ${approval.id} for user ${user.id} (alias: ${user.alias}) with ${messageIds.length} media items`
     );
@@ -53,9 +64,10 @@ export async function sendApprovalRequest(
       await sendMessageRateLimited(
         ctx.telegram,
         ctx.chat!.id,
-        `📤 <b>Submitted for Approval</b>\n\n` +
-          `Your initial media has been sent to the admins for review.\n` +
-          `You'll be notified once they approve or reject your submission.`,
+        `📤 <b>SUBMITTED FOR APPROVAL</b>\n\n` +
+          `✅ Your initial media has been sent to the admins for review.\n\n` +
+          `You'll be notified once they approve or reject your submission.\n\n` +
+          `<i>⏳ Please wait for admin review</i>`,
         { parse_mode: "HTML" }
       );
       logger.debug(`Notified user ${user.id} about pending approval`);
@@ -76,12 +88,13 @@ export async function sendApprovalRequest(
       );
 
       const notificationMessage =
-        `🔔 <b>New User Approval Request</b>\n\n` +
-        `👤 User: ${user.alias || "Not set"}\n` +
-        `🆔 User ID: ${user.id}\n` +
-        `📱 Telegram ID: ${user.telegram_id}\n\n` +
-        `User has completed their initial ${config.initialMediaRequirement} media submissions.\n` +
-        `Click "View Media" to see their submissions, then approve or reject.`;
+        `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n` +
+        `<b>User:</b> ${user.alias || "Not set"}\n` +
+        `<b>User ID:</b> <code>${user.id}</code>\n` +
+        `<b>Telegram ID:</b> <code>${user.telegram_id}</code>\n\n` +
+        `<b>Status:</b> ✅ Requirements Met (${config.initialMediaRequirement}/${config.initialMediaRequirement} media)\n` +
+        `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
+        `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>`;
 
       logger.debug(
         `Notification message length: ${notificationMessage.length} chars`

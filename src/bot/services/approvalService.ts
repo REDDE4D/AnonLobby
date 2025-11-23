@@ -6,27 +6,43 @@ export type { ApprovalStatus };
 
 /**
  * Create a pending approval request
+ *
+ * If a pending approval already exists for this user (due to race condition),
+ * returns null instead of throwing an error. The unique constraint on the
+ * database ensures atomicity.
  */
 export async function createPendingApproval(
   userId: number,
   messageIds: number[]
-): Promise<PendingApproval> {
-  const approval = await queryOne<PendingApproval>(
-    `INSERT INTO pending_approvals (user_id, message_ids)
-     VALUES ($1, $2)
-     RETURNING *`,
-    [userId, JSON.stringify(messageIds)]
-  );
-
-  if (!approval) {
-    throw new Error(
-      `Failed to create pending approval for user_id=${userId}, ` +
-        `message_count=${messageIds.length}. ` +
-        `Database returned null. Check constraints.`
+): Promise<PendingApproval | null> {
+  try {
+    const approval = await queryOne<PendingApproval>(
+      `INSERT INTO pending_approvals (user_id, message_ids)
+       VALUES ($1, $2)
+       RETURNING *`,
+      [userId, JSON.stringify(messageIds)]
     );
-  }
 
-  return approval;
+    if (!approval) {
+      throw new Error(
+        `Failed to create pending approval for user_id=${userId}, ` +
+          `message_count=${messageIds.length}. ` +
+          `Database returned null. Check constraints.`
+      );
+    }
+
+    return approval;
+  } catch (error: any) {
+    // Check if error is a unique constraint violation (duplicate pending approval)
+    // PostgreSQL error code 23505 = unique_violation
+    if (error.code === "23505" && error.constraint?.includes("pending")) {
+      // This is expected during race conditions - another concurrent process
+      // already created the approval. Return null to indicate "already exists"
+      return null;
+    }
+    // Re-throw any other errors
+    throw error;
+  }
 }
 
 /**
@@ -98,4 +114,15 @@ export async function hasBeenRejected(userId: number): Promise<boolean> {
   );
 
   return parseInt(result?.count || "0") > 0;
+}
+
+/**
+ * Get all pending approvals
+ */
+export async function getAllPendingApprovals(): Promise<PendingApproval[]> {
+  return queryMany<PendingApproval>(
+    `SELECT * FROM pending_approvals 
+     WHERE status = 'pending'
+     ORDER BY created_at ASC`
+  );
 }

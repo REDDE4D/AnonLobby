@@ -1,5 +1,9 @@
 import { Composer } from "telegraf";
-import { InputMediaPhoto, InputMediaVideo, InputMediaDocument } from "telegraf/types";
+import {
+  InputMediaPhoto,
+  InputMediaVideo,
+  InputMediaDocument,
+} from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import { auditApprovalAction } from "../../../utils/auditLog";
 import { escapeHtml } from "../../../utils/telegram";
@@ -202,10 +206,10 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
         }
 
         // Relay user's initial media to the lobby
-        const { getMessagesByIds } = await import("../../services/mediaService");
-        const { getRecipientsForRelay } = await import(
-          "../../services/user"
+        const { getMessagesByIds } = await import(
+          "../../services/mediaService"
         );
+        const { getRecipientsForRelay } = await import("../../services/user");
         const { getRankEmoji } = await import("../../services/rankService");
         const { formatMediaCaption } = await import("../../../utils/telegram");
 
@@ -240,7 +244,11 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
               if (batch.length === 0) continue;
 
               try {
-                const mediaGroup: (InputMediaPhoto | InputMediaVideo | InputMediaDocument)[] = [];
+                const mediaGroup: (
+                  | InputMediaPhoto
+                  | InputMediaVideo
+                  | InputMediaDocument
+                )[] = [];
                 for (let j = 0; j < batch.length; j++) {
                   const message = batch[j];
                   if (!message.file_data) continue;
@@ -540,3 +548,177 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     await safeAnswerCallback(ctx, "❌ Error rejecting user");
   }
 });
+
+/**
+ * Handle remove single approval callback
+ * Format: remove_approval:approvalId
+ */
+approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+  const user = ctx.dbUser!;
+
+  // Authorization check: only admins can remove approvals
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+    logger.warn("Unauthorized removal attempt", {
+      userId: user.id,
+      role: user.role,
+      approvalId,
+    });
+    return;
+  }
+
+  try {
+    const { deletePendingApproval, getPendingApproval } = await import(
+      "../../services/approvalService"
+    );
+    const { getUserById } = await import("../../services/user");
+
+    // Get approval before deleting
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
+      return;
+    }
+
+    const approvalUser = await getUserById(approval.user_id);
+    const userAlias = approvalUser?.alias || `User #${approval.user_id}`;
+
+    // Delete the approval
+    const deleted = await deletePendingApproval(approvalId);
+    if (deleted) {
+      await safeAnswerCallback(ctx, `✅ Removed approval for ${userAlias}`);
+      logger.info(`Approval ${approvalId} removed by ${user.alias}`);
+
+      // Update the message to remove the deleted approval from the list
+      await ctx.answerCbQuery();
+
+      // Refresh the list
+      const { getAllPendingApprovals } = await import(
+        "../../services/approvalService"
+      );
+      const { Markup } = await import("telegraf");
+      const { escapeHtml } = await import("../../../utils/telegram");
+
+      const pendingApprovals = await getAllPendingApprovals();
+
+      if (pendingApprovals.length === 0) {
+        await ctx.editMessageText("✅ No pending approval requests found.");
+        return;
+      }
+
+      let message = `📋 <b>Pending Approval Requests</b>\n\n`;
+      message += `Found ${pendingApprovals.length} pending approval${
+        pendingApprovals.length > 1 ? "s" : ""
+      }:\n\n`;
+
+      const buttons = [];
+
+      for (const approval of pendingApprovals) {
+        const aUser = await getUserById(approval.user_id);
+        const aUserAlias = aUser?.alias || `User #${approval.user_id}`;
+        const messageIds = JSON.parse(approval.message_ids);
+        const timeAgo = getTimeAgo(approval.created_at);
+
+        message += `• ${escapeHtml(aUserAlias)} - ${
+          messageIds.length
+        } media (${timeAgo})\n`;
+
+        buttons.push([
+          Markup.button.callback(
+            `🗑️ Remove ${aUserAlias}`,
+            `remove_approval:${approval.id}`
+          ),
+        ]);
+      }
+
+      buttons.push([
+        Markup.button.callback("🗑️ Remove All", "remove_all_approvals"),
+      ]);
+
+      await ctx.editMessageText(message, {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      });
+    } else {
+      await safeAnswerCallback(ctx, "❌ Failed to remove approval");
+    }
+  } catch (error) {
+    logger.error("Error removing approval", { error, approvalId });
+    await safeAnswerCallback(ctx, "❌ Error removing approval");
+  }
+});
+
+/**
+ * Handle remove all approvals callback
+ */
+approvalCallbacks.action("remove_all_approvals", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Authorization check: only admins can remove all approvals
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+    logger.warn("Unauthorized remove all attempt", {
+      userId: user.id,
+      role: user.role,
+    });
+    return;
+  }
+
+  try {
+    const { getAllPendingApprovals, deletePendingApproval } = await import(
+      "../../services/approvalService"
+    );
+
+    const pendingApprovals = await getAllPendingApprovals();
+
+    if (pendingApprovals.length === 0) {
+      await safeAnswerCallback(ctx, "✅ No pending approvals to remove");
+      await ctx.editMessageText("✅ No pending approval requests found.");
+      return;
+    }
+
+    let deletedCount = 0;
+    for (const approval of pendingApprovals) {
+      const deleted = await deletePendingApproval(approval.id);
+      if (deleted) {
+        deletedCount++;
+      }
+    }
+
+    await safeAnswerCallback(
+      ctx,
+      `✅ Removed ${deletedCount} approval${deletedCount > 1 ? "s" : ""}`
+    );
+    logger.info(
+      `All ${deletedCount} pending approvals removed by ${user.alias}`
+    );
+
+    await ctx.editMessageText(
+      `✅ <b>All Pending Approvals Removed</b>\n\n` +
+        `${deletedCount} approval request${
+          deletedCount > 1 ? "s" : ""
+        } removed by @${ctx.from?.username || ctx.from?.id}`,
+      { parse_mode: "HTML" }
+    );
+  } catch (error) {
+    logger.error("Error removing all approvals", { error });
+    await safeAnswerCallback(ctx, "❌ Error removing approvals");
+  }
+});
+
+/**
+ * Helper function to format time ago
+ */
+function getTimeAgo(date: Date): string {
+  const now = new Date();
+  const diffMs = now.getTime() - new Date(date).getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffMins < 1) return "just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
+}

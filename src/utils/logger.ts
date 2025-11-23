@@ -101,7 +101,10 @@ export function logModAction(
  * Log error with context
  * Enhanced to handle custom BotError instances
  */
-export function logError(error: Error, context?: Record<string, unknown>): void {
+export function logError(
+  error: Error,
+  context?: Record<string, unknown>
+): void {
   // Check if this is a custom BotError
   if (isBotError(error)) {
     const botError = error as Error & {
@@ -159,7 +162,10 @@ function severityToLogLevel(severity: string): "error" | "warn" | "info" {
  * Log error and return user-friendly message
  * Useful for error handling in command handlers
  */
-export function logErrorAndGetMessage(error: unknown, context?: Record<string, unknown>): string {
+export function logErrorAndGetMessage(
+  error: unknown,
+  context?: Record<string, unknown>
+): string {
   if (error instanceof Error) {
     logError(error, context);
   } else {
@@ -167,4 +173,22 @@ export function logErrorAndGetMessage(error: unknown, context?: Record<string, u
   }
 
   return getUserMessage(error);
+}
+
+/**
+ * Set logger level at runtime
+ * Valid levels: 'error', 'warn', 'info', 'debug'
+ */
+export function setLogLevel(level: string): void {
+  const validLevels = ["error", "warn", "info", "debug"];
+
+  if (!validLevels.includes(level)) {
+    logger.warn(
+      `Invalid log level: ${level}. Valid levels: ${validLevels.join(", ")}`
+    );
+    return;
+  }
+
+  logger.level = level;
+  logger.info(`Log level changed to: ${level}`);
 }

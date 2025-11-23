@@ -228,21 +228,24 @@ async function sendFlagNotification(
       return;
     }
 
+    const timestamp = new Date(message.created_at).toISOString().replace("T", " ").substring(0, 19) + " UTC";
+    const contentPreview = message.caption || message.type === "text"
+      ? (message.caption || "").substring(0, 200)
+      : null;
+
     const notificationText =
-      `🚩 <b>Content Flagged</b>\n\n` +
-      `👤 Flagged by: ${escapeHtml(flaggerAlias)}\n` +
-      `📝 Reason: ${escapeHtml(reason || "No reason provided")}\n\n` +
-      `<b>Flagged Message:</b>\n` +
-      `📤 From: ${escapeHtml(sender.alias || "Unknown")}\n` +
-      `📊 Type: ${message.type}\n` +
-      `📅 Sent: ${new Date(message.created_at).toLocaleString()}\n` +
-      `🆔 Message ID: ${message.id}\n\n` +
-      (message.caption || message.type === "text"
-        ? `Content: ${escapeHtml((message.caption || "").substring(0, 200))}${
-            (message.caption?.length || 0) > 200 ? "..." : ""
-          }\n\n`
+      `🚩 <b>CONTENT FLAGGED</b>\n\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flaggerAlias)}\n` +
+      `<b>Reason:</b> <i>${escapeHtml(reason || "No reason provided")}</i>\n\n` +
+      `<b>📄 Message Details</b>\n` +
+      `<b>Author:</b> ${escapeHtml(sender.alias || "Unknown")} <code>(ID: ${sender.id})</code>\n` +
+      `<b>Type:</b> ${message.type}\n` +
+      `<b>Sent:</b> ${timestamp}\n` +
+      (contentPreview
+        ? `\n<b>Preview:</b>\n<i>${escapeHtml(contentPreview)}${(message.caption?.length || 0) > 200 ? "..." : ""}</i>\n`
         : "") +
-      `Flag ID: #${flag.id}`;
+      `\n<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
+      `<i>👁️ View content • ⚖️ Take action below</i>`;
 
     const { Markup } = await import("telegraf");
     const keyboard = Markup.inlineKeyboard([

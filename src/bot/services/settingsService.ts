@@ -79,6 +79,16 @@ export async function updateSetting(
     }
   }
 
+  // Validate log_level setting
+  if (key === "log_level") {
+    const validLevels = ["error", "warn", "info", "debug"];
+    if (!validLevels.includes(value)) {
+      throw new Error(
+        `Invalid log level '${value}'. Valid levels: ${validLevels.join(", ")}`
+      );
+    }
+  }
+
   // Convert value to JSONB-compatible format
   let jsonbValue: string;
   if (setting.type === "json") {
@@ -110,7 +120,15 @@ export async function updateSetting(
     throw new Error(`Failed to update setting '${key}'`);
   }
 
-  logger.info(`Setting '${key}' updated to ${jsonbValue} by ${adminTelegramId}`);
+  logger.info(
+    `Setting '${key}' updated to ${jsonbValue} by ${adminTelegramId}`
+  );
+
+  // Apply log level changes immediately
+  if (key === "log_level") {
+    const { setLogLevel } = await import("../../utils/logger");
+    setLogLevel(value);
+  }
 
   return updated;
 }
