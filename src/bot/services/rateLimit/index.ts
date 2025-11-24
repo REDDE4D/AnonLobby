@@ -34,4 +34,6 @@ export {
   resetUserRateLimit,
   getUserRateLimitStats,
   checkCommandRateLimit,
+  getAllAutoBlockedUsers,
+  unblockUser,
 } from "./userRateLimit";

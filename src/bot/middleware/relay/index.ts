@@ -20,7 +20,10 @@ import { withTimeout, TimeoutError } from "../../../utils/time";
 // Import modular components
 import { processingMessages } from "./relayOrchestrator";
 import { containsLinks, canPostLinks } from "./linkFilter";
-import { handleMediaGroupItem, clearMediaGroupState } from "./mediaGroupProcessor";
+import {
+  handleMediaGroupItem,
+  clearMediaGroupState,
+} from "./mediaGroupProcessor";
 import { handleSingleMessage } from "./singleMessageProcessor";
 import { isForwardedFromBot } from "./duplicateDetector";
 import { checkForDuplicateMedia } from "./duplicateDetector";
@@ -306,12 +309,21 @@ async function relayMessageWithHandling(
   // Check user-level rate limiting (anti-spam) for single messages
   const rateLimitCheck = checkUserRateLimit(ctx.dbUser!.id);
   if (!rateLimitCheck.allowed) {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
-      `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
-      { parse_mode: "HTML" }
-    );
+    let message = `⚠️ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`;
+
+    // Add block expiry information if auto-blocked
+    if (rateLimitCheck.autoBlocked && rateLimitCheck.blockExpiresAt) {
+      const timeRemaining =
+        rateLimitCheck.blockExpiresAt.getTime() - Date.now();
+      const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+      message += `\n\n<i>Your messages will automatically be unblocked in ${minutesRemaining} minute${
+        minutesRemaining !== 1 ? "s" : ""
+      }.</i>`;
+    }
+
+    await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, {
+      parse_mode: "HTML",
+    });
     return;
   }
 

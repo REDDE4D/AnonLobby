@@ -1135,3 +1135,181 @@ adminMenuCallbacks.action(/^clear_warnings:(\d+)$/, async (ctx) => {
     );
   }
 });
+
+/**
+ * Unblock a user from rate limit auto-block
+ */
+adminMenuCallbacks.action(/^ratelimit:unblock:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
+    return;
+  }
+
+  const userId = parseInt(ctx.match[1]);
+
+  try {
+    const { unblockUser, getUserRateLimitStats } = await import(
+      "../../services/rateLimit"
+    );
+    const { getUserById } = await import("../../services/user");
+    const { auditAdminAction } = await import("../../../utils/auditLog");
+
+    const targetUser = await getUserById(userId);
+    const userDisplay = targetUser
+      ? targetUser.alias || `User ID ${userId}`
+      : `User ID ${userId}`;
+
+    const stats = getUserRateLimitStats(userId);
+    if (!stats || !stats.autoBlocked) {
+      await safeAnswerCallback(ctx, "❌ User is not currently auto-blocked");
+      return;
+    }
+
+    const success = unblockUser(userId);
+
+    if (success) {
+      await auditAdminAction(
+        user.alias!,
+        `Rate Limit Unblock: ${userDisplay}`,
+        `Manually removed auto-block (had ${stats.violations} violations)`
+      );
+
+      await safeAnswerCallback(ctx, `✅ Unblocked ${userDisplay}`);
+
+      // Notify the unblocked user
+      if (targetUser) {
+        const { sendMessageRateLimited } = await import(
+          "../../services/rateLimit"
+        );
+        try {
+          await sendMessageRateLimited(
+            ctx.telegram,
+            targetUser.telegram_id,
+            `✅ <b>Rate Limit Block Removed</b>\n\n` +
+              `Your rate limit auto-block has been manually removed by a moderator.\n\n` +
+              `You can now send messages again. Please avoid spamming to prevent future blocks.`,
+            { parse_mode: "HTML" }
+          );
+        } catch (e) {
+          // User might have blocked the bot
+        }
+      }
+
+      // Refresh the list by simulating a refresh callback
+      await refreshRateLimitList(ctx);
+    } else {
+      await safeAnswerCallback(ctx, "❌ Failed to unblock user");
+    }
+  } catch (error) {
+    logger.error("Failed to unblock user from rate limit", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Error: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Refresh the rate limit blocked users list
+ */
+adminMenuCallbacks.action("ratelimit:refresh", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin" && user.role !== "mod") {
+    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
+    return;
+  }
+
+  await safeAnswerCallback(ctx, "🔄 Refreshing...");
+  await refreshRateLimitList(ctx);
+});
+
+/**
+ * Helper function to refresh the rate limit list
+ */
+async function refreshRateLimitList(ctx: BotContext): Promise<void> {
+  try {
+    const { getAllAutoBlockedUsers } = await import("../../services/rateLimit");
+    const { getUserById } = await import("../../services/user");
+    const { escapeHtml } = await import("../../../utils/telegram");
+
+    const blockedUsers = getAllAutoBlockedUsers();
+
+    if (blockedUsers.length === 0) {
+      await ctx.editMessageText(
+        "✅ <b>No Auto-Blocked Users</b>\n\n" +
+          "There are currently no users blocked by the rate limiting system.",
+        {
+          parse_mode: "HTML",
+          reply_markup: undefined,
+        }
+      );
+      return;
+    }
+
+    let message =
+      `🚫 <b>Rate Limit Auto-Blocked Users</b>\n` +
+      `<i>Users temporarily blocked for spam violations</i>\n\n` +
+      `<b>Total Blocked:</b> ${blockedUsers.length}\n\n`;
+
+    // Display up to 10 blocked users
+    const displayLimit = 10;
+    const usersToDisplay = blockedUsers.slice(0, displayLimit);
+
+    for (const blockedUser of usersToDisplay) {
+      const dbUser = await getUserById(blockedUser.userId);
+      const userDisplay = dbUser
+        ? `${escapeHtml(dbUser.alias || "Unknown")} (ID: ${blockedUser.userId})`
+        : `User ID: ${blockedUser.userId}`;
+
+      const remainingMinutes = Math.ceil(blockedUser.remainingMs / (60 * 1000));
+      const expiresTime = blockedUser.expiresAt.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      message +=
+        `👤 ${userDisplay}\n` +
+        `⚠️ Violations: ${blockedUser.violations}/3\n` +
+        `⏰ Expires: ${expiresTime} (${remainingMinutes} min)\n\n`;
+    }
+
+    if (blockedUsers.length > displayLimit) {
+      message += `<i>...and ${blockedUsers.length - displayLimit} more</i>\n\n`;
+    }
+
+    message += `<i>💡 Use the buttons below to unblock users or refresh the list</i>`;
+
+    // Create inline keyboard with buttons for each user
+    const buttons = [];
+
+    for (const blockedUser of usersToDisplay) {
+      const dbUser = await getUserById(blockedUser.userId);
+      const label = dbUser?.alias
+        ? `Unblock ${dbUser.alias}`
+        : `Unblock ID:${blockedUser.userId}`;
+
+      buttons.push([
+        Markup.button.callback(
+          `🔓 ${label}`,
+          `ratelimit:unblock:${blockedUser.userId}`
+        ),
+      ]);
+    }
+
+    // Add refresh button
+    buttons.push([Markup.button.callback("🔄 Refresh", "ratelimit:refresh")]);
+
+    await ctx.editMessageText(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+  } catch (error) {
+    logger.error("Failed to refresh rate limit list", { error });
+  }
+}

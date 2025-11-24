@@ -13,10 +13,7 @@ import {
   extractFileData,
   getMessageById,
 } from "../../services/mediaService";
-import {
-  getUserById,
-  getRecipientsForRelay,
-} from "../../services/user";
+import { getUserById, getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import {
   checkUserRateLimit,
@@ -249,9 +246,12 @@ export async function handleMediaGroupItem(
                 "❌ Failed to process your media group. Please try sending again.",
                 { parse_mode: "HTML" }
               ).catch((notifyError) =>
-                logger.error("Failed to notify user about media group failure", {
-                  notifyError,
-                })
+                logger.error(
+                  "Failed to notify user about media group failure",
+                  {
+                    notifyError,
+                  }
+                )
               );
             }
 
@@ -374,7 +374,9 @@ export async function handleMediaGroupItem(
         { parse_mode: "HTML" }
       );
       logger.warn(
-        `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${buffer!.messages.length}/${maxSize}), rejecting item`
+        `[MEDIA_GROUP] Group ${mediaGroupId} exceeded size limit (${
+          buffer!.messages.length
+        }/${maxSize}), rejecting item`
       );
       return;
     }
@@ -382,12 +384,21 @@ export async function handleMediaGroupItem(
     // Check rate limit for EACH media item being buffered
     const rateLimitCheck = checkUserRateLimit(user.id);
     if (!rateLimitCheck.allowed) {
-      await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
-        `⚠ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`,
-        { parse_mode: "HTML" }
-      );
+      let message = `⚠️ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`;
+
+      // Add block expiry information if auto-blocked
+      if (rateLimitCheck.autoBlocked && rateLimitCheck.blockExpiresAt) {
+        const timeRemaining =
+          rateLimitCheck.blockExpiresAt.getTime() - Date.now();
+        const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+        message += `\n\n<i>Your messages will automatically be unblocked in ${minutesRemaining} minute${
+          minutesRemaining !== 1 ? "s" : ""
+        }.</i>`;
+      }
+
+      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, {
+        parse_mode: "HTML",
+      });
       logger.warn(
         `[MEDIA_GROUP] Rate limit exceeded for user ${user.id} while buffering media group item`
       );
@@ -399,7 +410,9 @@ export async function handleMediaGroupItem(
     buffer!.dbMessageIds.push(dbMessage.id);
 
     logger.info(
-      `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${buffer!.messages.length} items)`
+      `[MEDIA_GROUP] Buffered message ${msg.message_id} for ${mediaGroupId} (${
+        buffer!.messages.length
+      } items)`
     );
 
     // Send immediate confirmation with count for each item in group (direct, not rate limited)
@@ -411,10 +424,7 @@ export async function handleMediaGroupItem(
       // Delete confirmation after 5 seconds
       setTimeout(async () => {
         try {
-          await ctx.telegram.deleteMessage(
-            ctx.chat!.id,
-            confirmMsg.message_id
-          );
+          await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
         } catch (e) {
           // Ignore deletion errors
         }
@@ -537,7 +547,12 @@ async function processMediaGroupInternal(
       chat: { id: chatId },
       dbUser: user, // Add dbUser property that quotaManager requires
       reply: async (text: string, extra?: Record<string, unknown>) => {
-        return await sendMessageRateLimited(telegram as any, chatId, text, extra);
+        return await sendMessageRateLimited(
+          telegram as any,
+          chatId,
+          text,
+          extra
+        );
       },
       deleteMessage: async (messageId: number) => {
         return await (telegram as any).deleteMessage(chatId, messageId);
@@ -560,9 +575,11 @@ async function processMediaGroupInternal(
       // Delete all messages in parallel (5-10x faster)
       await Promise.allSettled(
         messages.map((msg) =>
-          (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
-            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-          )
+          (telegram as any)
+            .deleteMessage(chatId, msg.message_id)
+            .catch((e: unknown) =>
+              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+            )
         )
       );
 
@@ -593,9 +610,11 @@ async function processMediaGroupInternal(
       // Delete all messages in parallel (5-10x faster)
       await Promise.allSettled(
         messages.map((msg) =>
-          (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
-            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-          )
+          (telegram as any)
+            .deleteMessage(chatId, msg.message_id)
+            .catch((e: unknown) =>
+              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+            )
         )
       );
 
@@ -609,9 +628,11 @@ async function processMediaGroupInternal(
     // Delete all messages in parallel (5-10x faster)
     await Promise.allSettled(
       messages.map((msg) =>
-        (telegram as any).deleteMessage(chatId, msg.message_id).catch((e: unknown) =>
-          logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-        )
+        (telegram as any)
+          .deleteMessage(chatId, msg.message_id)
+          .catch((e: unknown) =>
+            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
+          )
       )
     );
 
@@ -629,7 +650,7 @@ async function processMediaGroupInternal(
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
         );
-        if (statusMsg && 'message_id' in statusMsg) {
+        if (statusMsg && "message_id" in statusMsg) {
           statusMessageId = statusMsg.message_id;
         }
       } catch (e) {
@@ -680,7 +701,7 @@ async function processMediaGroupInternal(
           if (missingCount > 0) {
             logger.warn(
               `[MEDIA_GROUP] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
-              `they may not have received the original message (user ${userId} replying to message ${originalReplyDbMessageId}, media group ${mediaGroupId})`
+                `they may not have received the original message (user ${userId} replying to message ${originalReplyDbMessageId}, media group ${mediaGroupId})`
             );
           } else {
             logger.debug(

@@ -443,3 +443,99 @@ function getTimeAgo(date: Date): string {
   if (diffHours < 24) return `${diffHours}h ago`;
   return `${diffDays}d ago`;
 }
+
+/**
+ * /ratelimits command - view and manage auto-blocked users (admin/mod only)
+ */
+adminCommandsHandler.command("ratelimits", async (ctx) => {
+  if (!isMod(ctx) && !isAdmin(ctx)) {
+    await ctx.reply(
+      "❌ This command is only available to moderators and admins."
+    );
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getAllAutoBlockedUsers } = await import("../../services/rateLimit");
+    const { getUserById } = await import("../../services/user");
+    const { Markup } = await import("telegraf");
+
+    const blockedUsers = getAllAutoBlockedUsers();
+
+    if (blockedUsers.length === 0) {
+      await ctx.reply(
+        "✅ <b>No Auto-Blocked Users</b>\n\n" +
+          "There are currently no users blocked by the rate limiting system.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    let message =
+      `🚫 <b>Rate Limit Auto-Blocked Users</b>\n` +
+      `<i>Users temporarily blocked for spam violations</i>\n\n` +
+      `<b>Total Blocked:</b> ${blockedUsers.length}\n\n`;
+
+    // Display up to 10 blocked users
+    const displayLimit = 10;
+    const usersToDisplay = blockedUsers.slice(0, displayLimit);
+
+    for (const blockedUser of usersToDisplay) {
+      const dbUser = await getUserById(blockedUser.userId);
+      const userDisplay = dbUser
+        ? `${escapeHtml(dbUser.alias || "Unknown")} (ID: ${blockedUser.userId})`
+        : `User ID: ${blockedUser.userId}`;
+
+      const remainingMinutes = Math.ceil(blockedUser.remainingMs / (60 * 1000));
+      const expiresTime = blockedUser.expiresAt.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      message +=
+        `👤 ${userDisplay}\n` +
+        `⚠️ Violations: ${blockedUser.violations}/3\n` +
+        `⏰ Expires: ${expiresTime} (${remainingMinutes} min)\n\n`;
+    }
+
+    if (blockedUsers.length > displayLimit) {
+      message += `<i>...and ${blockedUsers.length - displayLimit} more</i>\n\n`;
+    }
+
+    message += `<i>💡 Use the buttons below to unblock users or refresh the list</i>`;
+
+    // Create inline keyboard with buttons for each user
+    const buttons = [];
+
+    for (const blockedUser of usersToDisplay) {
+      const dbUser = await getUserById(blockedUser.userId);
+      const label = dbUser?.alias
+        ? `Unblock ${dbUser.alias}`
+        : `Unblock ID:${blockedUser.userId}`;
+
+      buttons.push([
+        Markup.button.callback(
+          `🔓 ${label}`,
+          `ratelimit:unblock:${blockedUser.userId}`
+        ),
+      ]);
+    }
+
+    // Add refresh button
+    buttons.push([Markup.button.callback("🔄 Refresh", "ratelimit:refresh")]);
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+
+    logger.info(`Rate limit blocked users viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing rate limit blocked users", { error });
+    await ctx.reply("❌ An error occurred while fetching blocked users.");
+  }
+});

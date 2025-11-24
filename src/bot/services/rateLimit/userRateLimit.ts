@@ -1,6 +1,7 @@
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { config } from "../../../utils/config";
+import { auditSystemEvent } from "../../../utils/auditLog";
 
 /**
  * User-Level Rate Limiting (Anti-Spam)
@@ -15,6 +16,9 @@ interface UserRateLimitData {
   messageCount: number;
   windowStart: number;
   violations: number;
+  autoBlocked?: boolean; // Track if user is auto-blocked
+  autoBlockedAt?: number; // When the auto-block started
+  lastNotificationSent?: number; // Track when we last sent a notification
 }
 
 // Track user message rates
@@ -53,6 +57,8 @@ export function checkUserRateLimit(userId: number): {
   allowed: boolean;
   reason?: string;
   retryAfterMs?: number;
+  autoBlocked?: boolean;
+  blockExpiresAt?: Date;
 } {
   const now = Date.now();
   const userData = userRateLimits.get(userId);
@@ -65,6 +71,40 @@ export function checkUserRateLimit(userId: number): {
       violations: 0,
     });
     return { allowed: true };
+  }
+
+  // Check if user is auto-blocked
+  if (userData.autoBlocked && userData.autoBlockedAt) {
+    const blockDurationMs = 60 * 60 * 1000; // 1 hour block
+    const blockElapsed = now - userData.autoBlockedAt;
+
+    if (blockElapsed < blockDurationMs) {
+      // Still blocked
+      const blockExpiresAt = new Date(userData.autoBlockedAt + blockDurationMs);
+      const remainingMs = blockDurationMs - blockElapsed;
+      const remainingMinutes = Math.ceil(remainingMs / (60 * 1000));
+
+      return {
+        allowed: false,
+        reason: `You are temporarily blocked for spam (${
+          userData.violations
+        } violations). Block expires in ${remainingMinutes} minute${
+          remainingMinutes !== 1 ? "s" : ""
+        }.`,
+        retryAfterMs: remainingMs,
+        autoBlocked: true,
+        blockExpiresAt,
+      };
+    } else {
+      // Block has expired, reset
+      logger.info(`Rate limit auto-block expired for user ${userId}`);
+      userRateLimits.set(userId, {
+        messageCount: 1,
+        windowStart: now,
+        violations: 0,
+      });
+      return { allowed: true };
+    }
   }
 
   // Check if we're still in the same window
@@ -87,13 +127,8 @@ export function checkUserRateLimit(userId: number): {
   if (newCount > maxMessages) {
     // Rate limit exceeded
     const newViolations = userData.violations + 1;
-
-    userRateLimits.set(userId, {
-      ...userData,
-      violations: newViolations,
-    });
-
     const retryAfterMs = USER_RATE_LIMIT_WINDOW_MS - windowElapsed;
+    const retryAfterSeconds = Math.ceil(retryAfterMs / 1000);
 
     logger.warn(
       `User ${userId} rate limited (${newCount}/${maxMessages} messages, violation #${newViolations})`,
@@ -105,18 +140,106 @@ export function checkUserRateLimit(userId: number): {
     );
 
     if (newViolations >= USER_MAX_VIOLATIONS) {
+      // Auto-block user for 1 hour
+      const blockDurationMs = 60 * 60 * 1000; // 1 hour
+      const blockExpiresAt = new Date(now + blockDurationMs);
+      const blockExpiresFormatted = blockExpiresAt.toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short",
+      });
+
+      userRateLimits.set(userId, {
+        ...userData,
+        violations: newViolations,
+        autoBlocked: true,
+        autoBlockedAt: now,
+      });
+
+      // Send audit log notification (only once when blocked)
+      if (
+        !userData.lastNotificationSent ||
+        now - userData.lastNotificationSent > 60000
+      ) {
+        auditSystemEvent(
+          `🚫 User Auto-Blocked for Rate Limiting`,
+          `User ID: ${userId}\n` +
+            `Violations: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
+            `Messages in window: ${newCount}/${maxMessages}\n` +
+            `Block Duration: 1 hour\n` +
+            `Block Expires: ${blockExpiresFormatted}`
+        ).catch((err) =>
+          logger.error("Failed to send audit log for auto-block", { err })
+        );
+
+        // Update last notification time
+        userRateLimits.set(userId, {
+          ...userData,
+          violations: newViolations,
+          autoBlocked: true,
+          autoBlockedAt: now,
+          lastNotificationSent: now,
+        });
+      }
+
       return {
         allowed: false,
-        reason: `Too many messages. You have been temporarily blocked for spam. Please contact an admin.`,
+        reason:
+          `⛔ You have been automatically blocked for 1 hour due to ${newViolations} spam violations.\n\n` +
+          `📅 Block expires: ${blockExpiresFormatted}\n\n` +
+          `Please wait before sending more messages. Repeated violations may result in a permanent ban.`,
         retryAfterMs,
+        autoBlocked: true,
+        blockExpiresAt,
       };
+    }
+
+    // Warning for approaching the limit
+    userRateLimits.set(userId, {
+      ...userData,
+      violations: newViolations,
+    });
+
+    // Send audit log for violations (but not every single one)
+    if (newViolations === 1 || newViolations === 2) {
+      if (
+        !userData.lastNotificationSent ||
+        now - userData.lastNotificationSent > 60000
+      ) {
+        auditSystemEvent(
+          `⚠️ User Rate Limit Violation`,
+          `User ID: ${userId}\n` +
+            `Violation: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
+            `Messages in window: ${newCount}/${maxMessages}\n` +
+            `Action: Warning sent (${
+              USER_MAX_VIOLATIONS - newViolations
+            } warnings remaining before auto-block)`
+        ).catch((err) =>
+          logger.error("Failed to send audit log for rate limit", { err })
+        );
+
+        userRateLimits.set(userId, {
+          ...userData,
+          violations: newViolations,
+          lastNotificationSent: now,
+        });
+      }
     }
 
     return {
       allowed: false,
-      reason: `You are sending messages too quickly. Please wait ${Math.ceil(
-        retryAfterMs / 1000
-      )} seconds before sending another message.`,
+      reason:
+        `⚠️ Slow down! You're sending messages too quickly (${newCount}/${maxMessages} in 1 minute).\n\n` +
+        `⏱️ Wait ${retryAfterSeconds} second${
+          retryAfterSeconds !== 1 ? "s" : ""
+        } before sending another message.\n\n` +
+        `⛔ Warning ${newViolations}/${USER_MAX_VIOLATIONS} - ${
+          USER_MAX_VIOLATIONS - newViolations
+        } more violation${
+          USER_MAX_VIOLATIONS - newViolations !== 1 ? "s" : ""
+        } will result in a 1-hour block.`,
       retryAfterMs,
     };
   }
@@ -145,6 +268,77 @@ export function getUserRateLimitStats(
   userId: number
 ): UserRateLimitData | null {
   return userRateLimits.get(userId) || null;
+}
+
+/**
+ * Get all auto-blocked users with their remaining block time
+ * Returns array of {userId, blockedAt, expiresAt, remainingMs}
+ */
+export function getAllAutoBlockedUsers(): Array<{
+  userId: number;
+  blockedAt: Date;
+  expiresAt: Date;
+  remainingMs: number;
+  violations: number;
+}> {
+  const now = Date.now();
+  const blockDurationMs = 60 * 60 * 1000; // 1 hour
+  const blockedUsers: Array<{
+    userId: number;
+    blockedAt: Date;
+    expiresAt: Date;
+    remainingMs: number;
+    violations: number;
+  }> = [];
+
+  // Iterate through all cached users
+  const allEntries = userRateLimits.entries();
+
+  for (const [userId, userData] of allEntries) {
+    if (userData.autoBlocked && userData.autoBlockedAt) {
+      const blockElapsed = now - userData.autoBlockedAt;
+
+      // Only include if block is still active
+      if (blockElapsed < blockDurationMs) {
+        const remainingMs = blockDurationMs - blockElapsed;
+        blockedUsers.push({
+          userId,
+          blockedAt: new Date(userData.autoBlockedAt),
+          expiresAt: new Date(userData.autoBlockedAt + blockDurationMs),
+          remainingMs,
+          violations: userData.violations,
+        });
+      }
+    }
+  }
+
+  // Sort by remaining time (expiring soonest first)
+  return blockedUsers.sort((a, b) => a.remainingMs - b.remainingMs);
+}
+
+/**
+ * Manually unblock a user (admin function)
+ * Removes the auto-block and resets violations
+ */
+export function unblockUser(userId: number): boolean {
+  const userData = userRateLimits.get(userId);
+
+  if (!userData || !userData.autoBlocked) {
+    return false; // User not blocked
+  }
+
+  // Reset to clean state
+  userRateLimits.set(userId, {
+    messageCount: 0,
+    windowStart: Date.now(),
+    violations: 0,
+    autoBlocked: false,
+  });
+
+  logger.info(
+    `Admin manually unblocked user ${userId} from rate limit auto-block`
+  );
+  return true;
 }
 
 /**

@@ -17,10 +17,7 @@ import {
 } from "../../services/moderationService";
 import { escapeHtml } from "../../../utils/telegram";
 import { logModAction, logger } from "../../../utils/logger";
-import {
-  auditModAction,
-  logCriticalError,
-} from "../../../utils/auditLog";
+import { auditModAction, logCriticalError } from "../../../utils/auditLog";
 import { config } from "../../../utils/config";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import {
@@ -139,12 +136,25 @@ userModerationHandler.command("warn", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `⚖️ <b>MODERATION ACTION</b>\n\n` +
-        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
-        `<b>Action:</b> ⚠️ Warning Issued\n` +
-        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
-        `<b>Warnings:</b> ${warningCount.length}/3` +
-        (result.autoBanned ? `\n\n🚫 <b>Auto-banned for 24 hours</b>` : ``)
+      `╔════════════════════════════════════╗\n` +
+        `║                                    ║\n` +
+        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
+        `║                                    ║\n` +
+        `╠════════════════════════════════════╣\n` +
+        `║                                    ║\n` +
+        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
+        `║  ⚠️  <b>Action:</b> Warning Issued      ║\n` +
+        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
+          .substring(0, 20)
+          .padEnd(20)} ║\n` +
+        `║  📊 <b>Warnings:</b> ${String(warningCount.length).padEnd(
+          23
+        )}/3 ║\n` +
+        (result.autoBanned
+          ? `║                                    ║\n║  🚫 <b>Auto-banned for 24 hours</b>   ║\n`
+          : ``) +
+        `║                                    ║\n` +
+        `╚════════════════════════════════════╝`
     );
 
     await ctx.reply(
@@ -269,10 +279,19 @@ userModerationHandler.command("kick", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `⚖️ <b>MODERATION ACTION</b>\n\n` +
-        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
-        `<b>Action:</b> 👢 Kicked\n` +
-        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>`
+      `╔════════════════════════════════════╗\n` +
+        `║                                    ║\n` +
+        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
+        `║                                    ║\n` +
+        `╠════════════════════════════════════╣\n` +
+        `║                                    ║\n` +
+        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
+        `║  👢 <b>Action:</b> Kicked               ║\n` +
+        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
+          .substring(0, 20)
+          .padEnd(20)} ║\n` +
+        `║                                    ║\n` +
+        `╚════════════════════════════════════╝`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
@@ -394,10 +413,19 @@ userModerationHandler.command("ban", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `⚖️ <b>MODERATION ACTION</b>\n\n` +
-        `<b>User:</b> ${escapeHtml(targetAlias)}\n` +
-        `<b>Action:</b> 🚫 Banned\n` +
-        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>`
+      `╔════════════════════════════════════╗\n` +
+        `║                                    ║\n` +
+        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
+        `║                                    ║\n` +
+        `╠════════════════════════════════════╣\n` +
+        `║                                    ║\n` +
+        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
+        `║  🚫 <b>Action:</b> Banned               ║\n` +
+        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
+          .substring(0, 20)
+          .padEnd(20)} ║\n` +
+        `║                                    ║\n` +
+        `╚════════════════════════════════════╝`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);
@@ -722,11 +750,20 @@ userModerationHandler.command("mute", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `🔇 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(targetAlias)}\n` +
-        `Action: Muted\n` +
-        `Duration: ${durationDisplay}\n` +
-        `Reason: ${escapeHtml(reason)}`
+      `╔════════════════════════════════════╗\n` +
+        `║                                    ║\n` +
+        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
+        `║                                    ║\n` +
+        `╠════════════════════════════════════╣\n` +
+        `║                                    ║\n` +
+        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
+        `║  🔇 <b>Action:</b> Muted                ║\n` +
+        `║  ⏱️  <b>Duration:</b> ${durationDisplay.padEnd(18)} ║\n` +
+        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
+          .substring(0, 20)
+          .padEnd(20)} ║\n` +
+        `║                                    ║\n` +
+        `╚════════════════════════════════════╝`
     );
 
     await ctx.reply(
@@ -818,10 +855,17 @@ userModerationHandler.command("unmute", async (ctx) => {
       // Send notification to lobby
       await sendLobbyNotification(
         ctx.telegram,
-        `🔊 <b>Moderation Action</b>\n\n` +
-          `User: ${escapeHtml(targetAlias)}\n` +
-          `Action: Unmuted\n` +
-          `User can now send messages again`
+        `╔════════════════════════════════════╗\n` +
+          `║                                    ║\n` +
+          `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
+          `║                                    ║\n` +
+          `╠════════════════════════════════════╣\n` +
+          `║                                    ║\n` +
+          `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
+          `║  🔊 <b>Action:</b> Unmuted              ║\n` +
+          `║  ✅ Can send messages again        ║\n` +
+          `║                                    ║\n` +
+          `╚════════════════════════════════════╝`
       );
 
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);
