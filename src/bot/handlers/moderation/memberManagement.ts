@@ -15,10 +15,7 @@ import {
   escapeHtml,
 } from "../../../utils/telegram";
 import { logger } from "../../../utils/logger";
-import {
-  auditAdminAction,
-  logCriticalError,
-} from "../../../utils/auditLog";
+import { auditAdminAction, logCriticalError } from "../../../utils/auditLog";
 import {
   createProgressBar,
   shouldUpdateProgress,
@@ -51,7 +48,9 @@ async function getMemberCounts(): Promise<{
 /**
  * Helper function to get members by tab type
  */
-async function getMembersByTab(tab: "active" | "inactive" | "banned"): Promise<Array<{ alias: string }>> {
+async function getMembersByTab(
+  tab: "active" | "inactive" | "banned"
+): Promise<Array<{ id: number; alias: string }>> {
   let members;
   switch (tab) {
     case "active":
@@ -67,14 +66,16 @@ async function getMembersByTab(tab: "active" | "inactive" | "banned"): Promise<A
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ alias: u.alias! }))
+    .map((u) => ({ id: u.id, alias: u.alias! }))
     .sort((a, b) => a.alias.localeCompare(b.alias)); // Sort alphabetically
 }
 
 /**
  * Helper function to create tab buttons for members list
  */
-async function createTabButtons(currentTab: "active" | "inactive" | "banned"): Promise<ReturnType<typeof import("telegraf").Markup.button.callback>[]> {
+async function createTabButtons(
+  currentTab: "active" | "inactive" | "banned"
+): Promise<ReturnType<typeof import("telegraf").Markup.button.callback>[]> {
   const { Markup } = await import("telegraf");
   const counts = await getMemberCounts();
 
@@ -335,9 +336,19 @@ memberManagementHandler.command("checkblocked", async (ctx) => {
         let status: "blocked" | "deleted" | "deactivated" | "unreachable" =
           "blocked";
 
-        const errorMsg = (error instanceof Error ? error.message : String(error)).toLowerCase();
-        const errorDescription =
-          (error && typeof error === "object" && "response" in error && error.response && typeof error.response === "object" && "description" in error.response ? String(error.response.description) : "").toLowerCase();
+        const errorMsg = (
+          error instanceof Error ? error.message : String(error)
+        ).toLowerCase();
+        const errorDescription = (
+          error &&
+          typeof error === "object" &&
+          "response" in error &&
+          error.response &&
+          typeof error.response === "object" &&
+          "description" in error.response
+            ? String(error.response.description)
+            : ""
+        ).toLowerCase();
 
         if (
           errorMsg.includes("user is deactivated") ||

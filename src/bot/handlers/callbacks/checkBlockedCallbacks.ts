@@ -40,10 +40,7 @@ interface CheckBlockedResult {
   status: "blocked" | "deleted" | "deactivated" | "unreachable";
 }
 
-const checkBlockedCache = new LRUCache<
-  string,
-  CheckBlockedResult[]
->({
+const checkBlockedCache = new LRUCache<string, CheckBlockedResult[]>({
   maxSize: 100,
   ttlMs: 30 * 60 * 1000, // 30 minutes
 });
@@ -71,95 +68,99 @@ export async function storeCheckBlockedResults(
 /**
  * Get check blocked results from cache
  */
-function getCheckBlockedResults(scanId: string): CheckBlockedResult[] | undefined {
+function getCheckBlockedResults(
+  scanId: string
+): CheckBlockedResult[] | undefined {
   return checkBlockedCache.get(scanId);
 }
 
 /**
  * Handle delete blocked users callback
  */
-checkBlockedCallbacks.action(
-  /^delete_blocked:([^:]+):(.+)$/,
-  async (ctx) => {
-    const user = ctx.dbUser!;
+checkBlockedCallbacks.action(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
 
-    if (user.role !== "admin") {
-      await safeAnswerCallback(ctx, "❌ Admin only");
-      return;
-    }
-
-    const scanId = ctx.match[1];
-    const category = ctx.match[2] as
-      | "blocked"
-      | "deleted"
-      | "deactivated"
-      | "unreachable"
-      | "all";
-
-    const results = getCheckBlockedResults(scanId);
-
-    if (!results) {
-      await safeAnswerCallback(
-        ctx,
-        "❌ Scan results expired. Please run /checkblocked again.",
-        true
-      );
-      return;
-    }
-
-    // Filter results based on category
-    let usersToDelete: CheckBlockedResult[];
-    let categoryName: string;
-
-    if (category === "all") {
-      usersToDelete = results;
-      categoryName = "All Inaccessible";
-    } else {
-      usersToDelete = results.filter((u) => u.status === category);
-      categoryName =
-        category.charAt(0).toUpperCase() + category.slice(1);
-    }
-
-    if (usersToDelete.length === 0) {
-      await safeAnswerCallback(ctx, "❌ No users in this category", true);
-      return;
-    }
-
-    // Show confirmation dialog
-    let confirmMessage = `⚠️ <b>Confirm Deletion</b>\n\n`;
-    confirmMessage += `You are about to delete <b>${usersToDelete.length}</b> ${categoryName.toLowerCase()} user(s) from the database.\n\n`;
-    confirmMessage += `<b>Users to be deleted:</b>\n`;
-
-    // Show first 10 users
-    const displayLimit = 10;
-    for (let i = 0; i < Math.min(usersToDelete.length, displayLimit); i++) {
-      const u = usersToDelete[i];
-      const aliasStr = u.alias ? `${escapeHtml(u.alias)} - ` : "";
-      confirmMessage += `• ${aliasStr}${escapeHtml(u.name)} (ID: ${u.telegramId})\n`;
-    }
-
-    if (usersToDelete.length > displayLimit) {
-      confirmMessage += `<i>...and ${usersToDelete.length - displayLimit} more</i>\n`;
-    }
-
-    confirmMessage += `\n⚠️ <b>This action cannot be undone!</b>`;
-
-    await ctx.editMessageText(confirmMessage, {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Delete",
-            `delete_blocked_confirm:${scanId}:${category}`
-          ),
-          Markup.button.callback("❌ Cancel", "delete_blocked_cancel"),
-        ],
-      ]).reply_markup,
-    });
-
-    await safeAnswerCallback(ctx);
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
   }
-);
+
+  const scanId = ctx.match[1];
+  const category = ctx.match[2] as
+    | "blocked"
+    | "deleted"
+    | "deactivated"
+    | "unreachable"
+    | "all";
+
+  const results = getCheckBlockedResults(scanId);
+
+  if (!results) {
+    await safeAnswerCallback(
+      ctx,
+      "❌ Scan results expired. Please run /checkblocked again.",
+      true
+    );
+    return;
+  }
+
+  // Filter results based on category
+  let usersToDelete: CheckBlockedResult[];
+  let categoryName: string;
+
+  if (category === "all") {
+    usersToDelete = results;
+    categoryName = "All Inaccessible";
+  } else {
+    usersToDelete = results.filter((u) => u.status === category);
+    categoryName = category.charAt(0).toUpperCase() + category.slice(1);
+  }
+
+  if (usersToDelete.length === 0) {
+    await safeAnswerCallback(ctx, "❌ No users in this category", true);
+    return;
+  }
+
+  // Show confirmation dialog
+  let confirmMessage = `⚠️ <b>Confirm Deletion</b>\n\n`;
+  confirmMessage += `You are about to delete <b>${
+    usersToDelete.length
+  }</b> ${categoryName.toLowerCase()} user(s) from the database.\n\n`;
+  confirmMessage += `<b>Users to be deleted:</b>\n`;
+
+  // Show first 10 users
+  const displayLimit = 10;
+  for (let i = 0; i < Math.min(usersToDelete.length, displayLimit); i++) {
+    const u = usersToDelete[i];
+    const aliasStr = u.alias ? `${escapeHtml(u.alias)} - ` : "";
+    confirmMessage += `• ${aliasStr}${escapeHtml(u.name)} (ID: ${
+      u.telegramId
+    })\n`;
+  }
+
+  if (usersToDelete.length > displayLimit) {
+    confirmMessage += `<i>...and ${
+      usersToDelete.length - displayLimit
+    } more</i>\n`;
+  }
+
+  confirmMessage += `\n⚠️ <b>This action cannot be undone!</b>`;
+
+  await ctx.editMessageText(confirmMessage, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard([
+      [
+        Markup.button.callback(
+          "✅ Yes, Delete",
+          `delete_blocked_confirm:${scanId}:${category}`
+        ),
+        Markup.button.callback("❌ Cancel", "delete_blocked_cancel"),
+      ],
+    ]).reply_markup,
+  });
+
+  await safeAnswerCallback(ctx);
+});
 
 /**
  * Confirm deletion
@@ -202,8 +203,7 @@ checkBlockedCallbacks.action(
       categoryName = "All Inaccessible";
     } else {
       usersToDelete = results.filter((u) => u.status === category);
-      categoryName =
-        category.charAt(0).toUpperCase() + category.slice(1);
+      categoryName = category.charAt(0).toUpperCase() + category.slice(1);
     }
 
     if (usersToDelete.length === 0) {
@@ -228,7 +228,7 @@ checkBlockedCallbacks.action(
 
       for (let i = 0; i < telegramIds.length; i += batchSize) {
         const batch = telegramIds.slice(i, i + batchSize);
-        const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(',');
+        const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(",");
 
         const result = await query(
           `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
@@ -253,7 +253,9 @@ checkBlockedCallbacks.action(
       successMessage += `Successfully deleted <b>${deletedCount}</b> ${categoryName.toLowerCase()} user(s) from the database.\n\n`;
 
       if (deletedCount < usersToDelete.length) {
-        successMessage += `⚠️ Note: ${usersToDelete.length - deletedCount} user(s) were already removed or could not be deleted.\n\n`;
+        successMessage += `⚠️ Note: ${
+          usersToDelete.length - deletedCount
+        } user(s) were already removed or could not be deleted.\n\n`;
       }
 
       successMessage += `<b>Deleted users:</b>\n`;
@@ -267,10 +269,20 @@ checkBlockedCallbacks.action(
       }
 
       if (usersToDelete.length > displayLimit) {
-        successMessage += `<i>...and ${usersToDelete.length - displayLimit} more</i>`;
+        successMessage += `<i>...and ${
+          usersToDelete.length - displayLimit
+        } more</i>`;
       }
 
-      await ctx.editMessageText(successMessage, { parse_mode: "HTML" });
+      await ctx.editMessageText(successMessage, {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("⬅️ Back", "admin_action:users"),
+            Markup.button.callback("❌ Close", "admin_action:close"),
+          ],
+        ]).reply_markup,
+      });
 
       await safeAnswerCallback(
         ctx,
@@ -278,7 +290,9 @@ checkBlockedCallbacks.action(
         false
       );
 
-      logger.info(`Admin ${user.alias} deleted ${deletedCount} ${category} users`);
+      logger.info(
+        `Admin ${user.alias} deleted ${deletedCount} ${category} users`
+      );
     } catch (error) {
       logger.error("Failed to delete blocked users", {
         error,
@@ -289,13 +303,25 @@ checkBlockedCallbacks.action(
       await ctx.editMessageText(
         `❌ <b>Deletion Failed</b>\n\n` +
           `An error occurred while deleting users. Check the logs for details.\n\n` +
-          `Error: ${error instanceof Error ? escapeHtml(error.message) : "Unknown error"}`,
-        { parse_mode: "HTML" }
+          `Error: ${
+            error instanceof Error ? escapeHtml(error.message) : "Unknown error"
+          }`,
+        {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback("⬅️ Back", "admin_action:users"),
+              Markup.button.callback("❌ Close", "admin_action:close"),
+            ],
+          ]).reply_markup,
+        }
       );
 
       await safeAnswerCallback(
         ctx,
-        `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+        `❌ Failed: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }`,
         true
       );
     }
@@ -314,9 +340,16 @@ checkBlockedCallbacks.action("delete_blocked_cancel", async (ctx) => {
   }
 
   await ctx.editMessageText(
-    `❌ <b>Deletion Cancelled</b>\n\n` +
-      `No users were deleted.`,
-    { parse_mode: "HTML" }
+    `❌ <b>Deletion Cancelled</b>\n\n` + `No users were deleted.`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("⬅️ Back", "admin_action:users"),
+          Markup.button.callback("❌ Close", "admin_action:close"),
+        ],
+      ]).reply_markup,
+    }
   );
 
   await safeAnswerCallback(ctx, "Cancelled");

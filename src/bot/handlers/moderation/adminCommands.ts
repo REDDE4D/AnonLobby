@@ -234,9 +234,9 @@ adminCommandsHandler.command("unwhitelist", async (ctx) => {
 });
 
 /**
- * /admin command - comprehensive admin menu dashboard (admin only)
+ * /settings command - comprehensive admin settings dashboard (admin only)
  */
-adminCommandsHandler.command("admin", async (ctx) => {
+adminCommandsHandler.command("settings", async (ctx) => {
   if (!isAdmin(ctx)) {
     await ctx.reply("❌ This command is only available to admins.");
     return;
@@ -245,7 +245,7 @@ adminCommandsHandler.command("admin", async (ctx) => {
   const { Markup } = await import("telegraf");
 
   await ctx.reply(
-    "🎛️ <b>Admin Control Panel</b>\n\n" +
+    "⚙️ <b>Settings Control Panel</b>\n\n" +
       "Select a category to manage bot settings and operations:\n\n" +
       "⚙️ <b>Quota Settings</b> - Media requirements and time windows\n" +
       "🛡️ <b>Moderation</b> - Auto-ban thresholds and mute durations\n" +
@@ -259,27 +259,83 @@ adminCommandsHandler.command("admin", async (ctx) => {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
-          Markup.button.callback("⚙️ Quota Settings", "admin_menu:quotas"),
-          Markup.button.callback("🛡️ Moderation", "admin_menu:moderation"),
+          Markup.button.callback("⚙️ Quota Settings", "settings_menu:quotas"),
+          Markup.button.callback("🛡️ Moderation", "settings_menu:moderation"),
         ],
         [
-          Markup.button.callback("📨 Relay Settings", "admin_menu:relay"),
-          Markup.button.callback("👤 Alias Settings", "admin_menu:aliases"),
+          Markup.button.callback("📨 Relay Settings", "settings_menu:relay"),
+          Markup.button.callback("👤 Alias Settings", "settings_menu:aliases"),
         ],
         [
-          Markup.button.callback("⚡ Rate Limits", "admin_menu:rate_limits"),
-          Markup.button.callback("🔧 System", "admin_menu:system"),
+          Markup.button.callback("⚡ Rate Limits", "settings_menu:rate_limits"),
+          Markup.button.callback("🔧 System", "settings_menu:system"),
         ],
         [
-          Markup.button.callback("📋 View Warnings", "admin_menu:warnings"),
-          Markup.button.callback("🔄 System Control", "admin_menu:control"),
+          Markup.button.callback("📋 View Warnings", "settings_menu:warnings"),
+          Markup.button.callback("🔄 System Control", "settings_menu:control"),
         ],
-        [Markup.button.callback("❌ Close Menu", "admin_menu:close")],
+        [Markup.button.callback("❌ Close Menu", "settings_menu:close")],
       ]).reply_markup,
     }
   );
 
-  logger.info(`Admin menu opened by ${ctx.dbUser!.alias}`);
+  logger.info(`Settings menu opened by ${ctx.dbUser!.alias}`);
+});
+
+/**
+ * /admin command - comprehensive admin actions menu (admin only)
+ */
+adminCommandsHandler.command("admin", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const { Markup } = await import("telegraf");
+
+  await ctx.reply(
+    "🔧 <b>Admin Command Panel</b>\n\n" +
+      "Quick access to admin commands and actions:\n\n" +
+      "👥 <b>User Management</b>\n" +
+      "• Promote users to mod/admin\n" +
+      "• Whitelist/unwhitelist users\n" +
+      "• View all members\n" +
+      "• Check blocked users\n\n" +
+      "📋 <b>Pending Items</b>\n" +
+      "• View pending approvals\n" +
+      "• View incomplete users\n" +
+      "• View flagged content\n\n" +
+      "🚫 <b>Rate Limits</b>\n" +
+      "• View auto-blocked users\n" +
+      "• Manage rate limit violations\n\n" +
+      "📢 <b>Lobby Management</b>\n" +
+      "• Send announcements\n" +
+      "• Edit rules & welcome message\n\n" +
+      "🧹 <b>Topic Cleanup</b>\n" +
+      "• Clear bot log, approvals, audit, flags\n" +
+      "• View queue statistics\n" +
+      "• Clear message queues",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("👥 User Management", "admin_action:users"),
+          Markup.button.callback("📋 Pending Items", "admin_action:pending"),
+        ],
+        [
+          Markup.button.callback("🚫 Rate Limits", "admin_action:ratelimits"),
+          Markup.button.callback("📢 Lobby Config", "admin_action:lobby"),
+        ],
+        [
+          Markup.button.callback("🧹 Topic Cleanup", "admin_action:cleanup"),
+          Markup.button.callback("📊 Queue Stats", "admin_action:queuestats"),
+        ],
+        [Markup.button.callback("❌ Close Menu", "admin_action:close")],
+      ]).reply_markup,
+    }
+  );
+
+  logger.info(`Admin command panel opened by ${ctx.dbUser!.alias}`);
 });
 
 /**

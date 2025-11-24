@@ -130,7 +130,7 @@ export function createUserInfoKeyboard(
  * Shows 1 user per row for cleaner display
  */
 export function createMemberListKeyboard(
-  members: Array<{ alias: string }>,
+  members: Array<{ id: number; alias: string }>,
   page: number,
   totalPages: number,
   currentTab: "active" | "inactive" | "banned" = "active"
@@ -145,7 +145,7 @@ export function createMemberListKeyboard(
     buttons.push([
       Markup.button.callback(
         `👤 ${members[i].alias}`,
-        `userinfo_from_list:${members[i].alias}:${page}:${currentTab}`
+        `userinfo_from_list:${members[i].id}:${page}:${currentTab}`
       ),
     ]);
   }
@@ -176,7 +176,10 @@ export function createMemberListKeyboard(
  * @param userId - User ID (not alias) to use in callback data for security
  * @param isBlocked - Whether the user is blocked
  */
-export function createBlockKeyboard(userId: number, isBlocked: boolean): ReturnType<typeof Markup.inlineKeyboard> {
+export function createBlockKeyboard(
+  userId: number,
+  isBlocked: boolean
+): ReturnType<typeof Markup.inlineKeyboard> {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback(
@@ -228,7 +231,10 @@ export function truncateText(text: string, maxLength: number = 100): string {
 /**
  * Create approval keyboard for admin group
  */
-export function createApprovalKeyboard(userId: number, approvalId: string): ReturnType<typeof Markup.inlineKeyboard> {
+export function createApprovalKeyboard(
+  userId: number,
+  approvalId: string
+): ReturnType<typeof Markup.inlineKeyboard> {
   return Markup.inlineKeyboard([
     [
       Markup.button.callback("✅ Approve", `approve:${approvalId}`),
@@ -248,7 +254,11 @@ export function createApprovalKeyboard(userId: number, approvalId: string): Retu
  */
 export function isBlockedByUserError(error: unknown): boolean {
   if (!error) return false;
-  const err = error as { message?: string; description?: string; response?: { error_code?: number } };
+  const err = error as {
+    message?: string;
+    description?: string;
+    response?: { error_code?: number };
+  };
   const errorMessage = err.message || err.description || String(error);
   return (
     errorMessage.includes("bot was blocked by the user") ||
@@ -264,7 +274,11 @@ export function isBlockedByUserError(error: unknown): boolean {
  */
 export function isUserDeactivatedError(error: unknown): boolean {
   if (!error) return false;
-  const err = error as { message?: string; description?: string; response?: { error_code?: number } };
+  const err = error as {
+    message?: string;
+    description?: string;
+    response?: { error_code?: number };
+  };
   const errorMessage = err.message || err.description || String(error);
   const errorCode = err.response?.error_code;
 
@@ -285,7 +299,14 @@ export function isUserDeactivatedError(error: unknown): boolean {
  * Returns true if message was sent successfully, false if user blocked the bot
  */
 export async function safeSendMessage(
-  ctx: { reply: (message: string, options?: Record<string, unknown>) => Promise<unknown>; from?: { id?: number; username?: string }; chat?: { id?: number } },
+  ctx: {
+    reply: (
+      message: string,
+      options?: Record<string, unknown>
+    ) => Promise<unknown>;
+    from?: { id?: number; username?: string };
+    chat?: { id?: number };
+  },
   message: string,
   options?: Record<string, unknown>
 ): Promise<boolean> {

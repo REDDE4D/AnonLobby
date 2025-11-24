@@ -41,7 +41,7 @@ settingsTextHandler.on("text", async (ctx, next) => {
     const setting = await getSetting(session.key);
 
     if (!setting) {
-      await ctx.reply("❌ Setting not found. Please try again with /admin");
+      await ctx.reply("❌ Setting not found. Please try again with /settings");
       clearSettingEditSession(user.telegram_id);
       return;
     }
@@ -74,7 +74,9 @@ settingsTextHandler.on("text", async (ctx, next) => {
     } else if (setting.type === "number") {
       parsedValue = parseFloat(inputValue);
       if (isNaN(parsedValue)) {
-        await ctx.reply("❌ Invalid number. Please enter a valid numeric value.");
+        await ctx.reply(
+          "❌ Invalid number. Please enter a valid numeric value."
+        );
         return;
       }
     } else if (setting.type === "json") {
@@ -116,7 +118,7 @@ settingsTextHandler.on("text", async (ctx, next) => {
     await ctx.reply(
       `✅ <b>Setting Updated Successfully</b>\n\n` +
         `<b>${label}:</b> ${parsedValue}\n\n` +
-        `Use /admin to return to the admin menu.`,
+        `Use /settings to return to the settings menu.`,
       { parse_mode: "HTML" }
     );
 
@@ -131,8 +133,10 @@ settingsTextHandler.on("text", async (ctx, next) => {
 
     await ctx.reply(
       `❌ <b>Failed to update setting</b>\n\n` +
-        `Error: ${error instanceof Error ? error.message : "Unknown error"}\n\n` +
-        `Please try again with /admin`,
+        `Error: ${
+          error instanceof Error ? error.message : "Unknown error"
+        }\n\n` +
+        `Please try again with /settings`,
       { parse_mode: "HTML" }
     );
 

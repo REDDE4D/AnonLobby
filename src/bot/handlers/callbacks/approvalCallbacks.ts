@@ -603,7 +603,16 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
       const pendingApprovals = await getAllPendingApprovals();
 
       if (pendingApprovals.length === 0) {
-        await ctx.editMessageText("✅ No pending approval requests found.");
+        const { Markup } = await import("telegraf");
+        await ctx.editMessageText("✅ No pending approval requests found.", {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback("⬅️ Back", "admin_action:pending"),
+              Markup.button.callback("❌ Close", "admin_action:close"),
+            ],
+          ]).reply_markup,
+        });
         return;
       }
 
@@ -634,6 +643,11 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
 
       buttons.push([
         Markup.button.callback("🗑️ Remove All", "remove_all_approvals"),
+      ]);
+
+      buttons.push([
+        Markup.button.callback("⭅️ Back", "admin_action:pending"),
+        Markup.button.callback("❌ Close", "admin_action:close"),
       ]);
 
       await ctx.editMessageText(message, {
@@ -674,7 +688,16 @@ approvalCallbacks.action("remove_all_approvals", async (ctx) => {
 
     if (pendingApprovals.length === 0) {
       await safeAnswerCallback(ctx, "✅ No pending approvals to remove");
-      await ctx.editMessageText("✅ No pending approval requests found.");
+      const { Markup } = await import("telegraf");
+      await ctx.editMessageText("✅ No pending approval requests found.", {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("⬅️ Back", "admin_action:pending"),
+            Markup.button.callback("❌ Close", "admin_action:close"),
+          ],
+        ]).reply_markup,
+      });
       return;
     }
 
@@ -694,12 +717,21 @@ approvalCallbacks.action("remove_all_approvals", async (ctx) => {
       `All ${deletedCount} pending approvals removed by ${user.alias}`
     );
 
+    const { Markup } = await import("telegraf");
     await ctx.editMessageText(
       `✅ <b>All Pending Approvals Removed</b>\n\n` +
         `${deletedCount} approval request${
           deletedCount > 1 ? "s" : ""
         } removed by @${ctx.from?.username || ctx.from?.id}`,
-      { parse_mode: "HTML" }
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("⬅️ Back", "admin_action:pending"),
+            Markup.button.callback("❌ Close", "admin_action:close"),
+          ],
+        ]).reply_markup,
+      }
     );
   } catch (error) {
     logger.error("Error removing all approvals", { error });

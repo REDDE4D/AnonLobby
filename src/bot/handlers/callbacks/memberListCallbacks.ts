@@ -1,5 +1,10 @@
 import { Composer, Markup } from "telegraf";
-import { Message, InputMediaPhoto, InputMediaVideo, InputMediaDocument } from "telegraf/types";
+import {
+  Message,
+  InputMediaPhoto,
+  InputMediaVideo,
+  InputMediaDocument,
+} from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
@@ -12,9 +17,7 @@ import {
   getBannedMembers,
 } from "../../services/user";
 import { getUserInfoForMod } from "../../services/statsService";
-import {
-  getPendingApproval,
-} from "../../services/approvalService";
+import { getPendingApproval } from "../../services/approvalService";
 import {
   createUserInfoKeyboard,
   createMemberListKeyboard,
@@ -151,7 +154,7 @@ async function getMembersByTabForCallbacks(
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ alias: u.alias! }))
+    .map((u) => ({ id: u.id, alias: u.alias! }))
     .sort((a, b) => a.alias.localeCompare(b.alias));
 }
 
@@ -190,35 +193,43 @@ memberListCallbacks.action(/^userinfo:(.+)$/, async (ctx) => {
 /**
  * Handle user info callback from member list (with back button)
  */
-memberListCallbacks.action(/^userinfo_from_list:(.+):(\d+):(.+)$/, async (ctx) => {
-  const alias = ctx.match[1];
-  const page = parseInt(ctx.match[2]);
-  const currentTab = ctx.match[3] as "active" | "inactive" | "banned";
+memberListCallbacks.action(
+  /^userinfo_from_list:(\d+):(\d+):(.+)$/,
+  async (ctx) => {
+    const userId = parseInt(ctx.match[1]);
+    const page = parseInt(ctx.match[2]);
+    const currentTab = ctx.match[3] as "active" | "inactive" | "banned";
 
-  const targetUser = await getUserByAlias(alias);
-  if (!targetUser) {
-    await safeAnswerCallback(ctx, "User not found");
-    return;
-  }
+    const targetUser = await getUserById(userId);
+    if (!targetUser) {
+      await safeAnswerCallback(ctx, "User not found");
+      return;
+    }
 
-  const userInfo = await getUserInfoForMod(targetUser.id);
-  if (!userInfo) {
-    await safeAnswerCallback(ctx, "Error retrieving user info");
-    return;
-  }
+    const userInfo = await getUserInfoForMod(targetUser.id);
+    if (!userInfo) {
+      await safeAnswerCallback(ctx, "Error retrieving user info");
+      return;
+    }
 
-  try {
-    await ctx.editMessageText(userInfo, {
-      parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(targetUser.id, false, true, page, currentTab)
-        .reply_markup,
-    });
-    await safeAnswerCallback(ctx);
-  } catch (error) {
-    logger.error("Error in userinfo_from_list callback", { error });
-    await safeAnswerCallback(ctx, "Error displaying user info");
+    try {
+      await ctx.editMessageText(userInfo, {
+        parse_mode: "HTML",
+        reply_markup: createUserInfoKeyboard(
+          targetUser.id,
+          false,
+          true,
+          page,
+          currentTab
+        ).reply_markup,
+      });
+      await safeAnswerCallback(ctx);
+    } catch (error) {
+      logger.error("Error in userinfo_from_list callback", { error });
+      await safeAnswerCallback(ctx, "Error displaying user info");
+    }
   }
-});
+);
 
 /**
  * Handle back to members callback
@@ -660,7 +671,11 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
       try {
         // Build media group
-        const mediaGroup: (InputMediaPhoto | InputMediaVideo | InputMediaDocument)[] = [];
+        const mediaGroup: (
+          | InputMediaPhoto
+          | InputMediaVideo
+          | InputMediaDocument
+        )[] = [];
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
 
@@ -755,7 +770,9 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
       try {
         const caption = message.caption || undefined;
-        const mediaOptions: { caption?: string; message_thread_id?: number } = { caption };
+        const mediaOptions: { caption?: string; message_thread_id?: number } = {
+          caption,
+        };
         if (threadId) {
           mediaOptions.message_thread_id = threadId;
         }
@@ -849,7 +866,7 @@ memberListCallbacks.on("text", async (ctx, next) => {
         .filter(
           (u) => u.alias !== null && u.alias.toLowerCase().includes(searchQuery)
         )
-        .map((u) => ({ alias: u.alias! }));
+        .map((u) => ({ id: u.id, alias: u.alias! }));
 
       if (users.length === 0) {
         await ctx.reply(
