@@ -5,31 +5,9 @@ import { LRUCache } from "../../../utils/lruCache";
 import { query } from "../../../db";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { escapeHtml } from "../../../utils/telegram";
+import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 
 export const checkBlockedCallbacks = new Composer<BotContext>();
-
-/**
- * Safely answer a callback query, handling timeout errors gracefully
- */
-async function safeAnswerCallback(
-  ctx: BotContext,
-  text?: string,
-  showAlert = false
-): Promise<void> {
-  try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    if (
-      errorMessage.includes("query is too old") ||
-      errorMessage.includes("query ID is invalid")
-    ) {
-      logger.debug("Callback query expired, skipping answer");
-      return;
-    }
-    throw error;
-  }
-}
 
 // Storage for check blocked results
 interface CheckBlockedResult {
@@ -146,7 +124,7 @@ checkBlockedCallbacks.action(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
 
   confirmMessage += `\n⚠️ <b>This action cannot be undone!</b>`;
 
-  await ctx.editMessageText(confirmMessage, {
+  await safeEditMessageText(ctx, confirmMessage, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -213,7 +191,8 @@ checkBlockedCallbacks.action(
 
     try {
       // Show progress message
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `🗑️ <b>Deleting ${usersToDelete.length} user(s)...</b>\n\n` +
           `Please wait...`,
         { parse_mode: "HTML" }
@@ -274,7 +253,7 @@ checkBlockedCallbacks.action(
         } more</i>`;
       }
 
-      await ctx.editMessageText(successMessage, {
+      await safeEditMessageText(ctx, successMessage, {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
           [
@@ -300,7 +279,8 @@ checkBlockedCallbacks.action(
         count: usersToDelete.length,
       });
 
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `❌ <b>Deletion Failed</b>\n\n` +
           `An error occurred while deleting users. Check the logs for details.\n\n` +
           `Error: ${
@@ -339,7 +319,8 @@ checkBlockedCallbacks.action("delete_blocked_cancel", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `❌ <b>Deletion Cancelled</b>\n\n` + `No users were deleted.`,
     {
       parse_mode: "HTML",

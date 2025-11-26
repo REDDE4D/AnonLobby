@@ -22,6 +22,7 @@ import {
 import { logger, logError } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { withTimeout, TimeoutError } from "../../../utils/time";
 import {
   getOriginalMessageId,
@@ -593,9 +594,12 @@ async function processMediaGroupInternal(
         await sendMessageRateLimited(
           telegram as any,
           chatId,
-          `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
+          `📸 Media ${
+            quotaResult.newCount
+          }/${settingsManager.getInitialMediaRequirement()} collected.\n` +
             `Send ${
-              config.initialMediaRequirement - quotaResult.newCount
+              settingsManager.getInitialMediaRequirement() -
+              quotaResult.newCount
             } more to complete initial requirement.`,
           { parse_mode: "HTML" }
         );

@@ -1,6 +1,7 @@
 import { query, queryOne, queryMany } from "../../../db";
 import { addMinutes } from "../../../utils/time";
 import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { User } from "../../../types/database";
 
 /**
@@ -60,7 +61,7 @@ export async function createUser(
   const now = new Date();
   const initialWindowExpires = addMinutes(
     now,
-    config.initialMediaWindowMinutes
+    settingsManager.getInitialMediaWindowMinutes()
   );
 
   // Check if this user should be the initial admin

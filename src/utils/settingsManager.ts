@@ -100,18 +100,9 @@ class SettingsManager {
    */
   private loadDefaults(): void {
     // Quotas
-    this.cache.set(
-      "weekly_media_requirement",
-      config.weeklyMediaRequirement || 25
-    );
-    this.cache.set(
-      "initial_media_requirement",
-      config.initialMediaRequirement || 5
-    );
-    this.cache.set(
-      "initial_media_window_minutes",
-      config.initialMediaWindowMinutes || 30
-    );
+    this.cache.set("weekly_media_requirement", 25);
+    this.cache.set("initial_media_requirement", 5);
+    this.cache.set("initial_media_window_minutes", 30);
 
     // Moderation
     this.cache.set("auto_ban_warning_threshold", 3);
@@ -140,10 +131,7 @@ class SettingsManager {
     this.cache.set("alias_similarity_threshold", 3);
 
     // Rate limits
-    this.cache.set(
-      "user_rate_limit_per_minute",
-      config.userRateLimitPerMinute || 50
-    );
+    this.cache.set("user_rate_limit_per_minute", 50);
     this.cache.set("members_list_page_size", 10);
     this.cache.set("flags_display_limit", 10);
 
@@ -159,7 +147,7 @@ class SettingsManager {
       config.nodeEnv === "development" ? "debug" : "info"
     );
 
-    logger.info("[SettingsManager] Loaded default values from environment");
+    logger.info("[SettingsManager] Loaded default values");
   }
 
   /**

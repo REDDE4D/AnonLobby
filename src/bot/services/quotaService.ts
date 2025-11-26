@@ -1,6 +1,6 @@
 import { query, queryOne } from "../../db";
 import { User } from "./user";
-import { config } from "../../utils/config";
+import { settingsManager } from "../../utils/settingsManager";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
 
 /**
@@ -55,7 +55,9 @@ export async function incrementWeeklyMediaCount(
  * Check if user has met initial onboarding quota
  */
 export function hasMetInitialQuota(user: User): boolean {
-  return user.initial_media_count >= config.initialMediaRequirement;
+  return (
+    user.initial_media_count >= settingsManager.getInitialMediaRequirement()
+  );
 }
 
 /**
@@ -108,7 +110,7 @@ export async function resetWeeklyQuota(userId: number): Promise<void> {
  * Check if user has met weekly quota
  */
 export function hasMetWeeklyQuota(user: User): boolean {
-  return user.weekly_media_count >= config.weeklyMediaRequirement;
+  return user.weekly_media_count >= settingsManager.getWeeklyMediaRequirement();
 }
 
 /**
@@ -135,7 +137,7 @@ export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
      AND alias IS NOT NULL
      AND weekly_period_start < $1
      AND weekly_media_count < $2`,
-    [weekAgo, config.weeklyMediaRequirement]
+    [weekAgo, settingsManager.getWeeklyMediaRequirement()]
   );
 
   return users.rows;
@@ -165,7 +167,7 @@ export async function getUsersFailingInitialQuota(): Promise<User[]> {
      AND alias IS NOT NULL
      AND joined_at IS NOT NULL
      AND is_banned = FALSE`,
-    [now, config.initialMediaRequirement]
+    [now, settingsManager.getInitialMediaRequirement()]
   );
 
   return users.rows;
@@ -175,12 +177,16 @@ export async function getUsersFailingInitialQuota(): Promise<User[]> {
  * Calculate quota progress message
  */
 export function getQuotaProgress(user: User): string {
-  const weeklyProgress = `${user.weekly_media_count}/${config.weeklyMediaRequirement}`;
+  const weeklyProgress = `${
+    user.weekly_media_count
+  }/${settingsManager.getWeeklyMediaRequirement()}`;
 
   if (!user.initial_window_expires_at || hasMetInitialQuota(user)) {
     return `Weekly: ${weeklyProgress}`;
   }
 
-  const initialProgress = `${user.initial_media_count}/${config.initialMediaRequirement}`;
+  const initialProgress = `${
+    user.initial_media_count
+  }/${settingsManager.getInitialMediaRequirement()}`;
   return `Initial: ${initialProgress}, Weekly: ${weeklyProgress}`;
 }

@@ -3,7 +3,7 @@ import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
-import { safeAnswerCallback } from "./shared/helpers";
+import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 import { DELETION_BATCH_DELAY_MS } from "./shared/constants";
 
 export const topicCleanupCallbacks = new Composer<BotContext>();
@@ -19,14 +19,15 @@ topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText("🔄 Clearing bot log topic...", {
+  await safeEditMessageText(ctx, "🔄 Clearing bot log topic...", {
     parse_mode: "HTML",
   });
 
   try {
     const deletedCount = await clearTopicMessages(ctx, config.botLogTopicId!);
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Bot Log Cleared</b>\n\n` +
         `Successfully deleted ${deletedCount} message(s) from the bot log topic.`,
       { parse_mode: "HTML" }
@@ -38,7 +39,8 @@ topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
     });
   } catch (error) {
     logger.error("Error clearing bot log topic", { error, userId: user.id });
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ An error occurred while clearing the bot log topic.\n" +
         "Some messages may have been deleted.",
       { parse_mode: "HTML" }
@@ -58,14 +60,15 @@ topicCleanupCallbacks.action("confirm_clear_approvals", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText("🔄 Clearing approvals topic...", {
+  await safeEditMessageText(ctx, "🔄 Clearing approvals topic...", {
     parse_mode: "HTML",
   });
 
   try {
     const deletedCount = await clearTopicMessages(ctx, config.approvalTopicId!);
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Approvals Topic Cleared</b>\n\n` +
         `Successfully deleted ${deletedCount} message(s) from the approvals topic.`,
       { parse_mode: "HTML" }
@@ -77,7 +80,8 @@ topicCleanupCallbacks.action("confirm_clear_approvals", async (ctx) => {
     });
   } catch (error) {
     logger.error("Error clearing approvals topic", { error, userId: user.id });
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ An error occurred while clearing the approvals topic.\n" +
         "Some messages may have been deleted.",
       { parse_mode: "HTML" }
@@ -97,14 +101,15 @@ topicCleanupCallbacks.action("confirm_clear_audit", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText("🔄 Clearing audit log topic...", {
+  await safeEditMessageText(ctx, "🔄 Clearing audit log topic...", {
     parse_mode: "HTML",
   });
 
   try {
     const deletedCount = await clearTopicMessages(ctx, config.auditLogTopicId!);
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Audit Log Cleared</b>\n\n` +
         `Successfully deleted ${deletedCount} message(s) from the audit log topic.`,
       { parse_mode: "HTML" }
@@ -116,7 +121,8 @@ topicCleanupCallbacks.action("confirm_clear_audit", async (ctx) => {
     });
   } catch (error) {
     logger.error("Error clearing audit log topic", { error, userId: user.id });
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ An error occurred while clearing the audit log topic.\n" +
         "Some messages may have been deleted.",
       { parse_mode: "HTML" }
@@ -136,14 +142,15 @@ topicCleanupCallbacks.action("confirm_clear_flag", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText("🔄 Clearing flag topic...", {
+  await safeEditMessageText(ctx, "🔄 Clearing flag topic...", {
     parse_mode: "HTML",
   });
 
   try {
     const deletedCount = await clearTopicMessages(ctx, config.flagTopicId!);
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Flag Topic Cleared</b>\n\n` +
         `Successfully deleted ${deletedCount} message(s) from the flag topic.`,
       { parse_mode: "HTML" }
@@ -155,7 +162,8 @@ topicCleanupCallbacks.action("confirm_clear_flag", async (ctx) => {
     });
   } catch (error) {
     logger.error("Error clearing flag topic", { error, userId: user.id });
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ An error occurred while clearing the flag topic.\n" +
         "Some messages may have been deleted.",
       { parse_mode: "HTML" }

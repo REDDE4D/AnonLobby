@@ -9,6 +9,11 @@ import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
 import {
+  safeAnswerCallback,
+  safeEditMessageText,
+  memberSearchSessions,
+} from "./shared/helpers";
+import {
   getUserByAlias,
   getUserById,
   getAllUsers,
@@ -37,46 +42,10 @@ const approvalMediaMessages = new LRUCache<number, number[]>({
   ttlMs: 24 * 60 * 60 * 1000, // 24 hours
 });
 
-// Session storage for member search
-// Using LRU cache with 15-minute TTL for search sessions
-const memberSearchSessions = new LRUCache<number, boolean>({
-  maxSize: 1000,
-  ttlMs: 15 * 60 * 1000, // 15 minutes
-});
-
 // Start automatic cleanup for all caches
 approvalMediaMessages.startAutoCleanup();
-memberSearchSessions.startAutoCleanup();
 
-/**
- * Safely answer a callback query, handling timeout errors gracefully
- * Telegram callback queries expire after a certain time, and attempting to answer
- * an expired query will throw a "query is too old" error
- */
-async function safeAnswerCallback(
-  ctx: BotContext,
-  text?: string,
-  showAlert = false
-): Promise<void> {
-  try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
-  } catch (error) {
-    // Check if this is a "query is too old" error
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    if (
-      errorMessage.includes("query is too old") ||
-      errorMessage.includes("query ID is invalid")
-    ) {
-      logger.debug("Callback query expired, skipping answer", {
-        text,
-        userId: ctx.from?.id,
-      });
-      return; // Silently ignore expired queries
-    }
-    // Re-throw other errors
-    throw error;
-  }
-}
+export const memberListCallbacks = new Composer<BotContext>();
 
 /**
  * Helper function to get letter range groups for callbacks
@@ -158,8 +127,6 @@ async function getMembersByTabForCallbacks(
     .sort((a, b) => a.alias.localeCompare(b.alias));
 }
 
-export const memberListCallbacks = new Composer<BotContext>();
-
 /**
  * Handle user info callback
  */
@@ -179,7 +146,7 @@ memberListCallbacks.action(/^userinfo:(.+)$/, async (ctx) => {
   }
 
   try {
-    await ctx.editMessageText(userInfo, {
+    await safeEditMessageText(ctx, userInfo, {
       parse_mode: "HTML",
       reply_markup: createUserInfoKeyboard(targetUser.id).reply_markup,
     });
@@ -213,7 +180,7 @@ memberListCallbacks.action(
     }
 
     try {
-      await ctx.editMessageText(userInfo, {
+      await safeEditMessageText(ctx, userInfo, {
         parse_mode: "HTML",
         reply_markup: createUserInfoKeyboard(
           targetUser.id,
@@ -297,7 +264,8 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
       [Markup.button.callback("🔍 Search Members", "search_members")],
     ];
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
@@ -533,7 +501,8 @@ memberListCallbacks.action(
         [Markup.button.callback("🔍 Search Members", "search_members")],
       ];
 
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +

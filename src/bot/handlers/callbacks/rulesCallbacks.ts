@@ -1,53 +1,13 @@
 import { Composer, Markup } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
-import { LRUCache } from "../../../utils/lruCache";
+import {
+  safeAnswerCallback,
+  safeEditMessageText,
+  ruleEditSessions,
+} from "./shared/helpers";
 
 export const rulesCallbacks = new Composer<BotContext>();
-
-/**
- * Safely answer a callback query, handling timeout errors gracefully
- * Telegram callback queries expire after a certain time, and attempting to answer
- * an expired query will throw a "query is too old" error
- */
-async function safeAnswerCallback(
-  ctx: BotContext,
-  text?: string,
-  showAlert = false
-): Promise<void> {
-  try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
-  } catch (error) {
-    // Check if this is a "query is too old" error
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    if (
-      errorMessage.includes("query is too old") ||
-      errorMessage.includes("query ID is invalid")
-    ) {
-      logger.debug("Callback query expired, skipping answer", {
-        text,
-        userId: ctx.from?.id,
-      });
-      return; // Silently ignore expired queries
-    }
-    // Re-throw other errors
-    throw error;
-  }
-}
-
-// Session storage for rule editing (icon selection + text input)
-// Using LRU cache with 15-minute TTL to prevent memory leaks
-interface RuleEditSession {
-  icon: string;
-  ruleId?: number; // undefined for new rules
-}
-const ruleEditSessions = new LRUCache<number, RuleEditSession>({
-  maxSize: 1000,
-  ttlMs: 15 * 60 * 1000, // 15 minutes
-});
-
-// Start automatic cleanup for the session cache
-ruleEditSessions.startAutoCleanup();
 
 /**
  * Handle edit rule callback
@@ -77,7 +37,7 @@ rulesCallbacks.action(/^edit_rule:(\d+)$/, async (ctx) => {
     `Status: ${rule.is_active ? "✅ Active" : "❌ Inactive"}\n\n` +
     `What would you like to do?`;
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -109,7 +69,8 @@ rulesCallbacks.action("add_rule", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Add New Rule</b>\n\n` + `First, choose an icon for the rule:`,
     {
       parse_mode: "HTML",
@@ -126,7 +87,8 @@ rulesCallbacks.action("add_rule", async (ctx) => {
 rulesCallbacks.action(/^rule_icon:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Choose New Icon</b>\n\nSelect an icon for the rule:`,
     {
       parse_mode: "HTML",
@@ -166,7 +128,8 @@ rulesCallbacks.action(/^rule_text:(\d+)$/, async (ctx) => {
     });
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Edit Rule Text</b>\n\n` +
       `Current:\n${rule.icon} <b>${rule.title}</b>\n${rule.description}\n\n` +
       `Send the new title and description in the format:\n\n` +
@@ -196,7 +159,8 @@ rulesCallbacks.action(/^icon:(.+):(\d+)$/, async (ctx) => {
 
   await safeAnswerCallback(ctx, `Icon selected: ${icon}`);
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Icon Selected: ${icon}</b>\n\n` +
       `Now send the rule title and description in the format:\n\n` +
       `<code>Title | Description</code>\n\n` +
@@ -232,7 +196,7 @@ rulesCallbacks.action(/^rule_toggle:(\d+)$/, async (ctx) => {
       `Status: ${rule.is_active ? "✅ Active" : "❌ Inactive"}\n\n` +
       `What would you like to do?`;
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
@@ -266,7 +230,8 @@ rulesCallbacks.action(/^rule_toggle:(\d+)$/, async (ctx) => {
 rulesCallbacks.action(/^rule_delete:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>⚠️ Confirm Delete</b>\n\n` +
       `Are you sure you want to delete this rule?\n` +
       `This action cannot be undone.`,
@@ -340,7 +305,7 @@ async function handleBackToRules(ctx: BotContext): Promise<void> {
 
   buttons.push([Markup.button.callback("➕ Add New Rule", "add_rule")]);
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
@@ -349,7 +314,9 @@ async function handleBackToRules(ctx: BotContext): Promise<void> {
 /**
  * Helper to create icon selector keyboard
  */
-async function createIconSelector(ruleId?: number): Promise<ReturnType<typeof Markup.inlineKeyboard>["reply_markup"]> {
+async function createIconSelector(
+  ruleId?: number
+): Promise<ReturnType<typeof Markup.inlineKeyboard>["reply_markup"]> {
   const icons = [
     "🤝",
     "🚫",

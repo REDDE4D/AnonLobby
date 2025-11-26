@@ -1,7 +1,11 @@
 import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
-import { safeAnswerCallback, welcomeEditSessions } from "./shared/helpers";
+import {
+  safeAnswerCallback,
+  safeEditMessageText,
+  welcomeEditSessions,
+} from "./shared/helpers";
 
 export const welcomeCallbacks = new Composer<BotContext>();
 
@@ -27,7 +31,8 @@ welcomeCallbacks.action(/^edit_welcome:(\d+)$/, async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Edit Welcome Message</b>\n\n` +
       `<b>Current message:</b>\n${welcomeMessage.message}\n\n` +
       `Send me the new welcome message text:`,
@@ -51,7 +56,8 @@ welcomeCallbacks.action("add_welcome", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `<b>Add Welcome Message</b>\n\n` + `Send me the welcome message text:`,
     { parse_mode: "HTML" }
   );

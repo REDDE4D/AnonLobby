@@ -18,12 +18,9 @@ import {
   isAwaitingApproval,
 } from "../../services/quotaService";
 import { hasBeenRejected } from "../../services/approvalService";
-import {
-  updateLastMediaAt,
-  updateLastActive,
-} from "../../services/user";
+import { updateLastMediaAt, updateLastActive } from "../../services/user";
 import { logger } from "../../../utils/logger";
-import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 
 export interface QuotaUpdateResult {
   shouldContinue: boolean;
@@ -59,11 +56,11 @@ export async function updateUserQuota(
 
       // Check if user just completed their initial requirement
       if (
-        newCount >= config.initialMediaRequirement &&
-        currentInitialCount < config.initialMediaRequirement
+        newCount >= settingsManager.getInitialMediaRequirement() &&
+        currentInitialCount < settingsManager.getInitialMediaRequirement()
       ) {
         logger.info(
-          `User ${userId} completed initial requirement (${newCount}/${config.initialMediaRequirement})`
+          `User ${userId} completed initial requirement (${newCount}/${settingsManager.getInitialMediaRequirement()})`
         );
 
         // Get ALL initial media message IDs from the user's recent submissions
@@ -79,9 +76,9 @@ export async function updateUserQuota(
           allInitialMediaIds: allMessageIds,
           newCount,
         };
-      } else if (newCount < config.initialMediaRequirement) {
+      } else if (newCount < settingsManager.getInitialMediaRequirement()) {
         logger.debug(
-          `User ${userId} still collecting initial media: ${newCount}/${config.initialMediaRequirement}`
+          `User ${userId} still collecting initial media: ${newCount}/${settingsManager.getInitialMediaRequirement()}`
         );
 
         return {

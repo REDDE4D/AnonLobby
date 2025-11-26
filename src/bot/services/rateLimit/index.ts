@@ -26,6 +26,7 @@ export {
   sendAnimationRateLimited,
   sendStickerRateLimited,
   sendMediaGroupRateLimited,
+  editMessageTextRateLimited,
 } from "./rateLimitedSenders";
 
 // Re-export user rate limiting functions

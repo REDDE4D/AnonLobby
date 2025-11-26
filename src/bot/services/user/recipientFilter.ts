@@ -2,6 +2,7 @@ import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
 import { LRUCache } from "../../../utils/lruCache";
 import { logger } from "../../../utils/logger";
+import { settingsManager } from "../../../utils/settingsManager";
 
 /**
  * Cache for recipient lists with 60-second TTL
@@ -46,8 +47,6 @@ export async function getRecipientsForRelay(
     return cached;
   }
 
-  const { config } = await import("../../../utils/config");
-
   // Fetch from database with performance monitoring
   const startTime = Date.now();
 
@@ -69,7 +68,7 @@ export async function getRecipientsForRelay(
          WHERE pa.user_id = u.id AND pa.status IN ('pending', 'rejected')
        )
      ORDER BY u.last_active_at DESC`,
-    [senderUserId, config.initialMediaRequirement]
+    [senderUserId, settingsManager.getInitialMediaRequirement()]
   );
 
   const queryTime = Date.now() - startTime;

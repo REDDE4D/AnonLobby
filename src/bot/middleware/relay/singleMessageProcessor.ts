@@ -13,15 +13,12 @@ import {
   extractFileData,
   getMessageById,
 } from "../../services/mediaService";
-import {
-  getUserById,
-  getRecipientsForRelay,
-} from "../../services/user";
+import { getUserById, getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
-import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import {
   getOriginalMessageId,
   getRelayedMessageId,
@@ -163,9 +160,12 @@ export async function handleSingleMessage(
         await sendMessageRateLimited(
           ctx.telegram,
           ctx.chat!.id,
-          `📸 Media ${quotaResult.newCount}/${config.initialMediaRequirement} collected.\n` +
+          `📸 Media ${
+            quotaResult.newCount
+          }/${settingsManager.getInitialMediaRequirement()} collected.\n` +
             `Send ${
-              config.initialMediaRequirement - quotaResult.newCount
+              settingsManager.getInitialMediaRequirement() -
+              quotaResult.newCount
             } more to complete initial requirement.`,
           { parse_mode: "HTML" }
         );
@@ -182,8 +182,10 @@ export async function handleSingleMessage(
         ctx.telegram,
         ctx.chat!.id,
         `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
-          `You need to send ${config.initialMediaRequirement} media items (photos, videos, etc.) before you can send text messages.\n` +
-          `Current progress: ${user.initial_media_count}/${config.initialMediaRequirement}`,
+          `You need to send ${settingsManager.getInitialMediaRequirement()} media items (photos, videos, etc.) before you can send text messages.\n` +
+          `Current progress: ${
+            user.initial_media_count
+          }/${settingsManager.getInitialMediaRequirement()}`,
         { parse_mode: "HTML" }
       );
       return;
@@ -215,7 +217,7 @@ export async function handleSingleMessage(
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
         );
-        if (statusMsg && 'message_id' in statusMsg) {
+        if (statusMsg && "message_id" in statusMsg) {
           statusMessageId = statusMsg.message_id;
         }
       } catch (e) {
@@ -235,7 +237,7 @@ export async function handleSingleMessage(
       if (missingCount > 0) {
         logger.warn(
           `[RELAY] ${missingCount}/${recipients.length} recipients missing reply message ID - ` +
-          `they may not have received the original message (user ${user.id} replying to message ${replyToMessageId})`
+            `they may not have received the original message (user ${user.id} replying to message ${replyToMessageId})`
         );
       } else {
         logger.debug(

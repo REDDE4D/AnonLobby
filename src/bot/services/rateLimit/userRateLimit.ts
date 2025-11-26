@@ -1,6 +1,6 @@
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
-import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { auditSystemEvent } from "../../../utils/auditLog";
 
 /**
@@ -19,6 +19,7 @@ interface UserRateLimitData {
   autoBlocked?: boolean; // Track if user is auto-blocked
   autoBlockedAt?: number; // When the auto-block started
   lastNotificationSent?: number; // Track when we last sent a notification
+  warningShownThisWindow?: boolean; // Track if warning was already shown in current window
 }
 
 // Track user message rates
@@ -45,7 +46,8 @@ commandRateLimits.startAutoCleanup();
 const USER_RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute window
 // Use configurable rate limit (default 50 messages per minute)
 // This allows bulk media forwarding without triggering spam warnings
-const getUserMaxMessagesPerWindow = () => config.userRateLimitPerMinute;
+const getUserMaxMessagesPerWindow = () =>
+  settingsManager.getUserRateLimitPerMinute();
 const USER_MAX_VIOLATIONS = 3; // Ban after 3 violations
 
 /**
@@ -111,11 +113,12 @@ export function checkUserRateLimit(userId: number): {
   const windowElapsed = now - userData.windowStart;
 
   if (windowElapsed >= USER_RATE_LIMIT_WINDOW_MS) {
-    // New window - reset count
+    // New window - reset count and warning flag
     userRateLimits.set(userId, {
       messageCount: 1,
       windowStart: now,
       violations: userData.violations,
+      warningShownThisWindow: false,
     });
     return { allowed: true };
   }
@@ -126,7 +129,11 @@ export function checkUserRateLimit(userId: number): {
 
   if (newCount > maxMessages) {
     // Rate limit exceeded
-    const newViolations = userData.violations + 1;
+    // Only increment violations if we haven't shown a warning in this window yet
+    const shouldIncrementViolation = !userData.warningShownThisWindow;
+    const newViolations = shouldIncrementViolation
+      ? userData.violations + 1
+      : userData.violations;
     const retryAfterMs = USER_RATE_LIMIT_WINDOW_MS - windowElapsed;
     const retryAfterSeconds = Math.ceil(retryAfterMs / 1000);
 
@@ -136,6 +143,7 @@ export function checkUserRateLimit(userId: number): {
         userId,
         messageCount: newCount,
         violations: newViolations,
+        warningShownThisWindow: userData.warningShownThisWindow,
       }
     );
 
@@ -156,13 +164,11 @@ export function checkUserRateLimit(userId: number): {
         violations: newViolations,
         autoBlocked: true,
         autoBlockedAt: now,
+        warningShownThisWindow: true,
       });
 
       // Send audit log notification (only once when blocked)
-      if (
-        !userData.lastNotificationSent ||
-        now - userData.lastNotificationSent > 60000
-      ) {
+      if (shouldIncrementViolation) {
         auditSystemEvent(
           `🚫 User Auto-Blocked for Rate Limiting`,
           `User ID: ${userId}\n` +
@@ -173,15 +179,6 @@ export function checkUserRateLimit(userId: number): {
         ).catch((err) =>
           logger.error("Failed to send audit log for auto-block", { err })
         );
-
-        // Update last notification time
-        userRateLimits.set(userId, {
-          ...userData,
-          violations: newViolations,
-          autoBlocked: true,
-          autoBlockedAt: now,
-          lastNotificationSent: now,
-        });
       }
 
       return {
@@ -189,6 +186,7 @@ export function checkUserRateLimit(userId: number): {
         reason:
           `⛔ You have been automatically blocked for 1 hour due to ${newViolations} spam violations.\n\n` +
           `📅 Block expires: ${blockExpiresFormatted}\n\n` +
+          `Contact @talktolucas_bot for more information.\n\n` +
           `Please wait before sending more messages. Repeated violations may result in a permanent ban.`,
         retryAfterMs,
         autoBlocked: true,
@@ -197,35 +195,29 @@ export function checkUserRateLimit(userId: number): {
     }
 
     // Warning for approaching the limit
+    // Mark that we've shown a warning this window
     userRateLimits.set(userId, {
       ...userData,
       violations: newViolations,
+      warningShownThisWindow: true,
     });
 
-    // Send audit log for violations (but not every single one)
-    if (newViolations === 1 || newViolations === 2) {
-      if (
-        !userData.lastNotificationSent ||
-        now - userData.lastNotificationSent > 60000
-      ) {
-        auditSystemEvent(
-          `⚠️ User Rate Limit Violation`,
-          `User ID: ${userId}\n` +
-            `Violation: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
-            `Messages in window: ${newCount}/${maxMessages}\n` +
-            `Action: Warning sent (${
-              USER_MAX_VIOLATIONS - newViolations
-            } warnings remaining before auto-block)`
-        ).catch((err) =>
-          logger.error("Failed to send audit log for rate limit", { err })
-        );
-
-        userRateLimits.set(userId, {
-          ...userData,
-          violations: newViolations,
-          lastNotificationSent: now,
-        });
-      }
+    // Send audit log for violations (only if this is a new violation)
+    if (
+      shouldIncrementViolation &&
+      (newViolations === 1 || newViolations === 2)
+    ) {
+      auditSystemEvent(
+        `⚠️ User Rate Limit Violation`,
+        `User ID: ${userId}\n` +
+          `Violation: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
+          `Messages in window: ${newCount}/${maxMessages}\n` +
+          `Action: Warning sent (${
+            USER_MAX_VIOLATIONS - newViolations
+          } warnings remaining before auto-block)`
+      ).catch((err) =>
+        logger.error("Failed to send audit log for rate limit", { err })
+      );
     }
 
     return {

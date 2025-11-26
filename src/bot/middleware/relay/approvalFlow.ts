@@ -16,6 +16,7 @@ import { logger, logError } from "../../../utils/logger";
 import { User } from "../../../types/database";
 import { InlineKeyboardMarkup } from "telegraf/types";
 import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 
 /**
  * Send approval request to admin group
@@ -92,7 +93,7 @@ export async function sendApprovalRequest(
         `<b>User:</b> ${user.alias || "Not set"}\n` +
         `<b>User ID:</b> <code>${user.id}</code>\n` +
         `<b>Telegram ID:</b> <code>${user.telegram_id}</code>\n\n` +
-        `<b>Status:</b> ✅ Requirements Met (${config.initialMediaRequirement}/${config.initialMediaRequirement} media)\n` +
+        `<b>Status:</b> ✅ Requirements Met (${settingsManager.getInitialMediaRequirement()}/${settingsManager.getInitialMediaRequirement()} media)\n` +
         `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
         `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>`;
 

@@ -1,13 +1,12 @@
 import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
+import { settingsManager } from "../../../utils/settingsManager";
 
 /**
  * Get active members for member list (users who can receive messages)
  * These are users who are fully onboarded, not banned, not awaiting approval, and have met quotas
  */
 export async function getActiveMembersForList(): Promise<User[]> {
-  const { config } = await import("../../../utils/config");
-
   return queryMany<User>(
     `SELECT u.* FROM users u
      LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
@@ -18,7 +17,7 @@ export async function getActiveMembersForList(): Promise<User[]> {
        AND pa_rejected.id IS NULL
        AND (u.initial_media_count >= $1 OR u.is_whitelisted = TRUE)
      ORDER BY u.alias ASC`,
-    [config.initialMediaRequirement]
+    [settingsManager.getInitialMediaRequirement()]
   );
 }
 
@@ -27,8 +26,6 @@ export async function getActiveMembersForList(): Promise<User[]> {
  * Includes users with pending/rejected approval or who haven't met initial quota (excluding banned)
  */
 export async function getInactiveMembersForList(): Promise<User[]> {
-  const { config } = await import("../../../utils/config");
-
   return queryMany<User>(
     `SELECT DISTINCT u.* FROM users u
      LEFT JOIN pending_approvals pa_pending ON (pa_pending.user_id = u.id AND pa_pending.status = 'pending')
@@ -41,7 +38,7 @@ export async function getInactiveMembersForList(): Promise<User[]> {
          OR (u.initial_media_count < $1 AND u.is_whitelisted = FALSE)
        )
      ORDER BY u.alias ASC`,
-    [config.initialMediaRequirement]
+    [settingsManager.getInitialMediaRequirement()]
   );
 }
 

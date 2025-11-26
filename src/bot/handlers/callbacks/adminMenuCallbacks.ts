@@ -16,6 +16,7 @@ import {
   shouldUpdateProgress,
 } from "../../../utils/progressBar";
 import { config } from "../../../utils/config";
+import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 
 export const adminMenuCallbacks = new Composer<BotContext>();
 
@@ -33,29 +34,6 @@ function getTimeAgo(date: Date): string {
   if (diffMins < 60) return `${diffMins}m ago`;
   if (diffHours < 24) return `${diffHours}h ago`;
   return `${diffDays}d ago`;
-}
-
-/**
- * Safely answer a callback query, handling timeout errors gracefully
- */
-async function safeAnswerCallback(
-  ctx: BotContext,
-  text?: string,
-  showAlert = false
-): Promise<void> {
-  try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    if (
-      errorMessage.includes("query is too old") ||
-      errorMessage.includes("query ID is invalid")
-    ) {
-      logger.debug("Callback query expired, skipping answer");
-      return;
-    }
-    throw error;
-  }
 }
 
 // Session storage for setting editing
@@ -159,7 +137,7 @@ for (const category of categoryHandlers) {
       Markup.button.callback("❌ Close", "settings_menu:close"),
     ]);
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
     });
@@ -199,7 +177,8 @@ adminMenuCallbacks.action("settings_menu:back", async (ctx) => {
     [Markup.button.callback("❌ Close Menu", "settings_menu:close")],
   ]);
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚙️ <b>Settings Control Panel</b>\n\n" +
       "Select a category to manage bot settings and operations:\n\n" +
       "⚙️ <b>Quota Settings</b> - Media requirements and time windows\n" +
@@ -284,7 +263,7 @@ adminMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
     Markup.button.callback("🔒 Close", "settings_menu:close"),
   ]);
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
@@ -335,7 +314,8 @@ adminMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
     const setting = await getSetting(key);
 
     // Show success message with back/close buttons
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Setting Updated</b>\n\n` +
         `<b>${key}:</b> ${parsedValue}\n\n` +
         `Setting has been saved successfully.`,
@@ -410,7 +390,7 @@ adminMenuCallbacks.action("settings_menu:control", async (ctx) => {
     `• <b>Toggle Maintenance</b> - Enable/disable maintenance mode\n` +
     `• <b>View Queue Stats</b> - Show message queue statistics`;
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -456,7 +436,8 @@ adminMenuCallbacks.action("control:reload", async (ctx) => {
     // Refresh the control panel view
     const stats = settingsManager.getStats();
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `🔄 <b>Config Reloaded Successfully</b>\n\n` +
         `<b>Settings Cache:</b>\n` +
         `• Cached settings: ${stats.cachedSettings}\n` +
@@ -497,7 +478,8 @@ adminMenuCallbacks.action("control:restart", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `⚡ <b>Full Restart</b>\n\n` +
       `⚠️ This will restart the bot process via PM2.\n` +
       `There will be a brief downtime (5-10 seconds).\n\n` +
@@ -529,7 +511,8 @@ adminMenuCallbacks.action("control:restart:confirm", async (ctx) => {
   }
 
   try {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `⚡ <b>Restarting bot...</b>\n\n` +
         `Executing: <code>pm2 restart NutHouse</code>\n\n` +
         `The bot will be back online in a few seconds.`,
@@ -620,7 +603,8 @@ adminMenuCallbacks.action("control:maintenance", async (ctx) => {
     );
 
     // Refresh control panel
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `🛠️ <b>Maintenance Mode ${newValue ? "Enabled" : "Disabled"}</b>\n\n` +
         `Status: ${
           newValue
@@ -716,7 +700,7 @@ adminMenuCallbacks.action("control:queuestats", async (ctx) => {
       `<b>Overall Status:</b> ${healthEmoji} ${healthText}\n` +
       `<i>Last updated: ${timestamp}</i>`;
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [Markup.button.callback("🔄 Refresh", "control:queuestats:refresh")],
@@ -807,7 +791,7 @@ adminMenuCallbacks.action("control:queuestats:refresh", async (ctx) => {
       `<b>Overall Status:</b> ${healthEmoji} ${healthText}\n` +
       `<i>Last updated: ${timestamp}</i>`;
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [Markup.button.callback("🔄 Refresh", "control:queuestats:refresh")],
@@ -876,7 +860,8 @@ adminMenuCallbacks.action(
     const totalPages = Math.ceil(totalUsers / pageSize);
 
     if (warnings.length === 0) {
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `📋 <b>Warning Management</b>\n\n` +
           `No users with active warnings found.\n\n` +
           `<i>All clear!</i>`,
@@ -940,7 +925,7 @@ adminMenuCallbacks.action(
       Markup.button.callback("❌ Close", "settings_menu:close"),
     ]);
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
     });
@@ -974,14 +959,15 @@ adminMenuCallbacks.action("remove_all_incomplete", async (ctx) => {
 
     if (count === 0) {
       await safeAnswerCallback(ctx, "✅ No incomplete users to remove");
-      await ctx.editMessageText("✅ No incomplete users found.", {
+      await safeEditMessageText(ctx, "✅ No incomplete users found.", {
         parse_mode: "HTML",
       });
       return;
     }
 
     // Show confirmation dialog
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `⚠️ <b>Confirm Deletion</b>\n\n` +
         `You are about to delete <b>${count}</b> incomplete user${
           count > 1 ? "s" : ""
@@ -1024,7 +1010,8 @@ adminMenuCallbacks.action("remove_all_incomplete_confirm", async (ctx) => {
     const { query } = await import("../../../db");
 
     // Show progress message
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `🗑️ <b>Deleting incomplete users...</b>\n\n` + `Please wait...`,
       { parse_mode: "HTML" }
     );
@@ -1046,7 +1033,8 @@ adminMenuCallbacks.action("remove_all_incomplete_confirm", async (ctx) => {
     );
 
     // Show success message
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Deletion Complete</b>\n\n` +
         `Successfully deleted <b>${deletedCount}</b> incomplete user${
           deletedCount !== 1 ? "s" : ""
@@ -1069,7 +1057,8 @@ adminMenuCallbacks.action("remove_all_incomplete_confirm", async (ctx) => {
   } catch (error) {
     logger.error("Failed to delete incomplete users", { error });
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `❌ <b>Deletion Failed</b>\n\n` +
         `An error occurred while deleting users. Check the logs for details.\n\n` +
         `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -1103,7 +1092,8 @@ adminMenuCallbacks.action("remove_incomplete_cancel", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `❌ <b>Deletion Cancelled</b>\n\n` + `No users were deleted.`,
     {
       parse_mode: "HTML",
@@ -1166,7 +1156,7 @@ adminMenuCallbacks.action(/^view_warnings:(\d+)$/, async (ctx) => {
     }
   }
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -1223,7 +1213,8 @@ adminMenuCallbacks.action(/^clear_warnings:(\d+)$/, async (ctx) => {
 
     await safeAnswerCallback(ctx, "✅ All warnings cleared", false);
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Warnings Cleared</b>\n\n` +
         `All warnings for <b>${targetUser.alias}</b> have been removed.`,
       {
@@ -1349,7 +1340,8 @@ async function refreshRateLimitList(ctx: BotContext): Promise<void> {
     const blockedUsers = getAllAutoBlockedUsers();
 
     if (blockedUsers.length === 0) {
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         "✅ <b>No Auto-Blocked Users</b>\n\n" +
           "There are currently no users blocked by the rate limiting system.",
         {
@@ -1415,7 +1407,7 @@ async function refreshRateLimitList(ctx: BotContext): Promise<void> {
     // Add refresh button
     buttons.push([Markup.button.callback("🔄 Refresh", "ratelimit:refresh")]);
 
-    await ctx.editMessageText(message, {
+    await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
     });
@@ -1461,7 +1453,8 @@ adminMenuCallbacks.action("admin_action:users", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "👥 <b>User Management</b>\n\n" +
       "Select an action:\n\n" +
       "• <b>Promote User</b> - Change user role to mod/admin\n" +
@@ -1506,7 +1499,8 @@ adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📋 <b>Pending Items</b>\n\n" +
       "Select an action:\n\n" +
       "• <b>Pending Approvals</b> - View users awaiting media approval\n" +
@@ -1550,7 +1544,8 @@ adminMenuCallbacks.action("admin_action:lobby", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📢 <b>Lobby Configuration</b>\n\n" +
       "Select an action:\n\n" +
       "• <b>Send Announcement</b> - Broadcast message to active users\n" +
@@ -1591,7 +1586,8 @@ adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "🧹 <b>Topic Cleanup</b>\n\n" +
       "Select a topic to clear:\n\n" +
       "• <b>Bot Log</b> - Clear bot log topic\n" +
@@ -1633,7 +1629,8 @@ adminMenuCallbacks.action("admin_action:back", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "🔧 <b>Admin Command Panel</b>\n\n" +
       "Quick access to admin commands and actions:\n\n" +
       "👥 <b>User Management</b>\n" +
@@ -1692,7 +1689,8 @@ adminMenuCallbacks.action("admin_action:promote", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "👑 <b>Promote User</b>\n\n" +
       "To promote a user, use the command:\n" +
       "<code>/promote &lt;alias&gt; &lt;role&gt;</code>\n\n" +
@@ -1725,7 +1723,8 @@ adminMenuCallbacks.action("admin_action:whitelist", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "✅ <b>Whitelist User</b>\n\n" +
       "To whitelist a user, use the command:\n" +
       "<code>/whitelist &lt;alias&gt;</code>\n\n" +
@@ -1755,7 +1754,8 @@ adminMenuCallbacks.action("admin_action:unwhitelist", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "❌ <b>Unwhitelist User</b>\n\n" +
       "To remove a user from whitelist, use the command:\n" +
       "<code>/unwhitelist &lt;alias&gt;</code>\n\n" +
@@ -1790,16 +1790,17 @@ adminMenuCallbacks.action("admin_action:members", async (ctx) => {
   const { queryOne } = await import("../../../db");
 
   const activeCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND status = 'active'"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND is_banned = false"
   );
   const inactiveCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND status = 'inactive'"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL"
   );
   const bannedCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND status = 'banned'"
+    "SELECT COUNT(*) as count FROM users WHERE is_banned = true"
   );
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `👥 <b>Member Management</b>\n\n` +
       `<b>Member Statistics:</b>\n` +
       `• Active members: ${activeCount?.count || 0}\n` +
@@ -1830,7 +1831,8 @@ adminMenuCallbacks.action("admin_action:checkblocked", async (ctx) => {
   await safeAnswerCallback(ctx, "Starting check...");
 
   // Update message to show progress
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "🔍 <b>Checking for Blocked/Deleted Users...</b>\n\nLoading users...",
     { parse_mode: "HTML" }
   );
@@ -1867,7 +1869,8 @@ adminMenuCallbacks.action("admin_action:checkblocked", async (ctx) => {
           startTime
         );
 
-        await ctx.editMessageText(
+        await safeEditMessageText(
+          ctx,
           `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
             `${progressBar}\n` +
             `Found: ${blockedOrDeleted.length} inaccessible`,
@@ -1928,7 +1931,8 @@ adminMenuCallbacks.action("admin_action:checkblocked", async (ctx) => {
   }
 
   if (blockedOrDeleted.length === 0) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>Check Complete</b>\n\n` +
         `No blocked, deleted, or deactivated users found.\n` +
         `All ${users.length} users are reachable.`,
@@ -2046,7 +2050,7 @@ adminMenuCallbacks.action("admin_action:checkblocked", async (ctx) => {
     Markup.button.callback("❌ Close", "admin_action:close"),
   ]);
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
@@ -2064,7 +2068,8 @@ adminMenuCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
   await safeAnswerCallback(ctx, "Loading...");
 
   // Update message to show loading
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📋 <b>Loading Pending Approvals...</b>\n\nFetching data...",
     { parse_mode: "HTML" }
   );
@@ -2076,15 +2081,19 @@ adminMenuCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
   const pendingApprovals = await getAllPendingApprovals();
 
   if (pendingApprovals.length === 0) {
-    await ctx.editMessageText("✅ <b>No pending approval requests found.</b>", {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:pending"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
-    });
+    await safeEditMessageText(
+      ctx,
+      "✅ <b>No pending approval requests found.</b>",
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("⬅️ Back", "admin_action:pending"),
+            Markup.button.callback("❌ Close", "admin_action:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
     return;
   }
 
@@ -2116,7 +2125,8 @@ adminMenuCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
           startTime
         );
 
-        await ctx.editMessageText(
+        await safeEditMessageText(
+          ctx,
           `📋 <b>Loading Pending Approvals...</b>\n\n${progressBar}`,
           { parse_mode: "HTML" }
         );
@@ -2150,7 +2160,7 @@ adminMenuCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
     Markup.button.callback("❌ Close", "admin_action:close"),
   ]);
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
@@ -2168,7 +2178,8 @@ adminMenuCallbacks.action("admin_action:incompleteusers", async (ctx) => {
   await safeAnswerCallback(ctx, "Loading incomplete users...");
 
   // Update message to show loading
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "👥 <b>Loading Incomplete Users...</b>\n\nFetching data...",
     { parse_mode: "HTML" }
   );
@@ -2183,7 +2194,7 @@ adminMenuCallbacks.action("admin_action:incompleteusers", async (ctx) => {
   );
 
   if (incompleteUsers.length === 0) {
-    await ctx.editMessageText("✅ <b>No incomplete users found.</b>", {
+    await safeEditMessageText(ctx, "✅ <b>No incomplete users found.</b>", {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
@@ -2223,7 +2234,7 @@ adminMenuCallbacks.action("admin_action:incompleteusers", async (ctx) => {
 
   message += `\n<b>Note:</b> These users contacted /start but never set an alias.`;
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -2252,9 +2263,13 @@ adminMenuCallbacks.action("admin_action:flags", async (ctx) => {
   await safeAnswerCallback(ctx, "Loading flags...");
 
   // Update message to show loading
-  await ctx.editMessageText("🚩 <b>Loading Flags...</b>\n\nFetching data...", {
-    parse_mode: "HTML",
-  });
+  await safeEditMessageText(
+    ctx,
+    "🚩 <b>Loading Flags...</b>\n\nFetching data...",
+    {
+      parse_mode: "HTML",
+    }
+  );
 
   const { queryMany } = await import("../../../db");
   const flags = await queryMany<any>(
@@ -2272,7 +2287,7 @@ adminMenuCallbacks.action("admin_action:flags", async (ctx) => {
   );
 
   if (flags.length === 0) {
-    await ctx.editMessageText("✅ <b>No open flags found.</b>", {
+    await safeEditMessageText(ctx, "✅ <b>No open flags found.</b>", {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
@@ -2313,7 +2328,7 @@ adminMenuCallbacks.action("admin_action:flags", async (ctx) => {
 
   message += `Use /flags to see the full interactive list with moderation actions.`;
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [
@@ -2336,7 +2351,8 @@ adminMenuCallbacks.action("admin_action:ratelimits", async (ctx) => {
   await safeAnswerCallback(ctx, "Loading rate limits...");
 
   // Update message to show loading
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "🚫 <b>Loading Rate Limits...</b>\n\nFetching data...",
     { parse_mode: "HTML" }
   );
@@ -2346,7 +2362,8 @@ adminMenuCallbacks.action("admin_action:ratelimits", async (ctx) => {
   const blockedUsers = getAllAutoBlockedUsers();
 
   if (blockedUsers.length === 0) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "✅ <b>No Auto-Blocked Users</b>\n\n" +
         "There are currently no users blocked by the rate limiting system.",
       {
@@ -2415,7 +2432,7 @@ adminMenuCallbacks.action("admin_action:ratelimits", async (ctx) => {
     Markup.button.callback("❌ Close", "admin_action:close"),
   ]);
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
@@ -2433,7 +2450,8 @@ adminMenuCallbacks.action("admin_action:queuestats", async (ctx) => {
   await safeAnswerCallback(ctx, "Loading queue stats...");
 
   // Update message to show loading
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📊 <b>Loading Queue Stats...</b>\n\nFetching data...",
     { parse_mode: "HTML" }
   );
@@ -2489,7 +2507,7 @@ adminMenuCallbacks.action("admin_action:queuestats", async (ctx) => {
     `<b>Overall Status:</b> ${healthEmoji} ${healthText}\n` +
     `<i>Last updated: ${timestamp}</i>`;
 
-  await ctx.editMessageText(message, {
+  await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: Markup.inlineKeyboard([
       [Markup.button.callback("🔄 Refresh", "admin_action:queuestats")],
@@ -2510,7 +2528,8 @@ adminMenuCallbacks.action("admin_action:announce", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📢 <b>Send Announcement</b>\n\n" +
       "To send an announcement to all active users, use the command:\n" +
       "<code>/announce &lt;message&gt;</code>\n\n" +
@@ -2540,7 +2559,8 @@ adminMenuCallbacks.action("admin_action:editrules", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "📜 <b>Edit Rules</b>\n\n" +
       "To manage lobby rules, use the command:\n" +
       "<code>/editrules</code>\n\n" +
@@ -2572,7 +2592,8 @@ adminMenuCallbacks.action("admin_action:editwelcome", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "👋 <b>Edit Welcome Message</b>\n\n" +
       "To manage the welcome message shown to new users, use the command:\n" +
       "<code>/editwelcome</code>\n\n" +
@@ -2601,7 +2622,8 @@ adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
   }
 
   if (!config.botLogTopicId) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ <b>Bot Log Topic Not Configured</b>\n\n" +
         "The bot log topic is not configured in the environment.",
       {
@@ -2618,7 +2640,8 @@ adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚠️ <b>Clear Bot Log Topic</b>\n\n" +
       "This will delete all messages in the bot log topic.\n\n" +
       "Are you sure you want to continue?",
@@ -2652,7 +2675,8 @@ adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
   }
 
   if (!config.approvalTopicId) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ <b>Approval Topic Not Configured</b>\n\n" +
         "The approval topic is not configured in the environment.",
       {
@@ -2669,7 +2693,8 @@ adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚠️ <b>Clear Approval Topic</b>\n\n" +
       "This will delete all messages in the approval topic.\n\n" +
       "Are you sure you want to continue?",
@@ -2703,7 +2728,8 @@ adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
   }
 
   if (!config.auditLogTopicId) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ <b>Audit Log Topic Not Configured</b>\n\n" +
         "The audit log topic is not configured in the environment.",
       {
@@ -2720,7 +2746,8 @@ adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚠️ <b>Clear Audit Log Topic</b>\n\n" +
       "This will delete all messages in the audit log topic.\n\n" +
       "Are you sure you want to continue?",
@@ -2754,7 +2781,8 @@ adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
   }
 
   if (!config.flagTopicId) {
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ <b>Flag Topic Not Configured</b>\n\n" +
         "The flag topic is not configured in the environment.",
       {
@@ -2771,7 +2799,8 @@ adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚠️ <b>Clear Flag Topic</b>\n\n" +
       "This will delete all messages in the flag topic.\n\n" +
       "Are you sure you want to continue?",
@@ -2799,7 +2828,8 @@ adminMenuCallbacks.action("admin_action:clearqueues", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     "⚠️ <b>Clear Message Queues</b>\n\n" +
       "This will clear all message processing queues:\n" +
       "• Telegram API queue\n" +
@@ -2838,7 +2868,7 @@ adminMenuCallbacks.action("confirm_clear_queues", async (ctx) => {
     return;
   }
 
-  await ctx.editMessageText("🔄 Clearing all queues...", {
+  await safeEditMessageText(ctx, "🔄 Clearing all queues...", {
     parse_mode: "HTML",
   });
 
@@ -2865,7 +2895,7 @@ adminMenuCallbacks.action("confirm_clear_queues", async (ctx) => {
       "✅ Media group buffers cleared\n\n" +
       "The bot is now in a clean state and ready to process new messages.";
 
-    await ctx.editMessageText(successMessage, { parse_mode: "HTML" });
+    await safeEditMessageText(ctx, successMessage, { parse_mode: "HTML" });
 
     // Log to audit
     await auditAdminAction(
@@ -2878,7 +2908,8 @@ adminMenuCallbacks.action("confirm_clear_queues", async (ctx) => {
     logger.info(`Admin ${user.id} (${user.alias}) cleared all queues`);
   } catch (error) {
     logger.error("Error clearing queues", { error, userId: user.id });
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       "❌ Failed to clear queues. Check logs for details.",
       { parse_mode: "HTML" }
     );

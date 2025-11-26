@@ -120,8 +120,34 @@ export async function sendMediaGroupRateLimited(
   chatId: number,
   media: MediaGroup,
   extra?: Record<string, unknown>
-): Promise<Array<Message.PhotoMessage | Message.VideoMessage | Message.DocumentMessage | Message.AudioMessage>> {
+): Promise<
+  Array<
+    | Message.PhotoMessage
+    | Message.VideoMessage
+    | Message.DocumentMessage
+    | Message.AudioMessage
+  >
+> {
   return queueMessage(chatId, () =>
     telegram.sendMediaGroup(chatId, media, extra)
+  );
+}
+
+/**
+ * Wrapper for editMessageText with rate limiting
+ */
+export async function editMessageTextRateLimited(
+  telegram: Telegram,
+  chatId: number | undefined,
+  messageId: number | undefined,
+  inlineMessageId: string | undefined,
+  text: string,
+  extra?: Record<string, unknown>
+): Promise<true | (Message.TextMessage & Message.CommonMessage)> {
+  // For inline message edits, use the inlineMessageId as the rate limit key
+  // For regular message edits, use the chatId
+  const rateLimitKey = chatId ?? 0;
+  return queueMessage(rateLimitKey, () =>
+    telegram.editMessageText(chatId, messageId, inlineMessageId, text, extra)
   );
 }

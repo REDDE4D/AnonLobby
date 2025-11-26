@@ -1,6 +1,9 @@
 import { BotContext } from "../../../middleware/auth";
 import { getAllUsers } from "../../../services/user";
-import { sendMessageRateLimited } from "../../../services/rateLimit";
+import {
+  sendMessageRateLimited,
+  editMessageTextRateLimited,
+} from "../../../services/rateLimit";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
 import {
@@ -82,6 +85,48 @@ export async function safeAnswerCallback(
     }
     // Re-throw other errors
     throw error;
+  }
+}
+
+/**
+ * Safely edit a message with rate limiting
+ * Wrapper around editMessageTextRateLimited for callback contexts
+ * This prevents 429 "Too Many Requests" errors during high admin activity
+ */
+export async function safeEditMessageText(
+  ctx: BotContext,
+  text: string,
+  extra?: Record<string, unknown>
+): Promise<void> {
+  const chatId = ctx.chat?.id;
+  const messageId = ctx.callbackQuery?.message?.message_id;
+
+  if (!chatId || !messageId) {
+    logger.warn("Cannot edit message: missing chat ID or message ID", {
+      userId: ctx.from?.id,
+      hasChatId: !!chatId,
+      hasMessageId: !!messageId,
+    });
+    return;
+  }
+
+  try {
+    await editMessageTextRateLimited(
+      ctx.telegram,
+      chatId,
+      messageId,
+      undefined,
+      text,
+      extra
+    );
+  } catch (error) {
+    logger.error("Failed to edit message text", {
+      error,
+      userId: ctx.from?.id,
+      chatId,
+      messageId,
+    });
+    // Don't throw - this is a non-critical operation
   }
 }
 

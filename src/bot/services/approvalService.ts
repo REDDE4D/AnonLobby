@@ -35,10 +35,22 @@ export async function createPendingApproval(
   } catch (error: any) {
     // Check if error is a unique constraint violation (duplicate pending approval)
     // PostgreSQL error code 23505 = unique_violation
-    if (error.code === "23505" && error.constraint?.includes("pending")) {
-      // This is expected during race conditions - another concurrent process
-      // already created the approval. Return null to indicate "already exists"
-      return null;
+    if (error.code === "23505") {
+      // Check if it's specifically the unique pending approval constraint
+      if (
+        error.constraint?.includes("pending") ||
+        error.constraint?.includes("idx_pending_approvals_unique_user_pending")
+      ) {
+        // This is expected during race conditions - another concurrent process
+        // already created the approval. Return null to indicate "already exists"
+        // Log at debug level to avoid polluting error logs
+        const { logger } = await import("../../utils/logger");
+        logger.debug(
+          `Duplicate pending approval prevented by database constraint for user_id=${userId}`,
+          { constraint: error.constraint }
+        );
+        return null;
+      }
     }
     // Re-throw any other errors
     throw error;

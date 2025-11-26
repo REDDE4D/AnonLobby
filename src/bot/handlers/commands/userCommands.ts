@@ -4,6 +4,7 @@ import { canChangeAlias } from "../../services/user";
 import { getUserStats, formatStats } from "../../services/statsService";
 import { getRankEmoji } from "../../services/rankService";
 import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
 import { getAliasInputMode } from "./aliasHandler";
@@ -153,8 +154,8 @@ userCommands.command("start", async (ctx) => {
       `This is an anonymous lobby where you chat with others using an alias.\n\n` +
       `<b>Getting Started:</b>\n` +
       `1️⃣ Choose an alias (display name)\n` +
-      `2️⃣ Send ${config.initialMediaRequirement} media items within ${config.initialMediaWindowMinutes} minutes\n` +
-      `3️⃣ Send ${config.weeklyMediaRequirement} media items per week to stay active\n\n` +
+      `2️⃣ Send ${settingsManager.getInitialMediaRequirement()} media items within ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
+      `3️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n` +
       `<b>Please choose your alias:</b>\n` +
       `• 3-24 characters\n` +
       `• Can include emoji and spaces\n` +
@@ -190,8 +191,8 @@ userCommands.command("help", async (ctx) => {
     `  /leave - Leave the lobby permanently\n` +
     `  /version - Show bot version\n\n` +
     `<b>📊 Quotas</b>\n` +
-    `  • Initial: ${config.initialMediaRequirement} media in ${config.initialMediaWindowMinutes} minutes\n` +
-    `  • Weekly: ${config.weeklyMediaRequirement} media per week\n\n` +
+    `  • Initial: ${settingsManager.getInitialMediaRequirement()} media in ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
+    `  • Weekly: ${settingsManager.getWeeklyMediaRequirement()} media per week\n\n` +
     `<b>🏆 Ranks (20 Levels)</b>\n` +
     `  🔰 Newcomer (0-9) → 📗 Beginner (10-24) → 📘 Novice (25-49)\n` +
     `  🥉 Bronze (50-149) → 🥈 Silver (150-399) → 🥇 Gold (400-799)\n` +

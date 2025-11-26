@@ -2,10 +2,15 @@ import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { logger, logModAction } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
-import { getUserById, getUserByAlias, findSimilarAliases } from "../../services/user";
+import {
+  getUserById,
+  getUserByAlias,
+  findSimilarAliases,
+} from "../../services/user";
 import { issueWarning, issueBan } from "../../services/moderationService";
 import {
   safeAnswerCallback,
+  safeEditMessageText,
   hasModerationPermission,
   flagWarningSessionsMap,
 } from "./shared/helpers";
@@ -196,7 +201,7 @@ flagCallbacks.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
     const originalText =
       callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
 
-    await ctx.editMessageText(originalText + "\n\n✅ <b>Dismissed</b>", {
+    await safeEditMessageText(ctx, originalText + "\n\n✅ <b>Dismissed</b>", {
       parse_mode: "HTML",
     });
     await safeAnswerCallback(ctx, "✅ Flag dismissed");
@@ -265,7 +270,8 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
     const originalText =
       callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
 
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       originalText + `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
       { parse_mode: "HTML" }
     );
@@ -397,9 +403,13 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
     const originalText =
       callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
 
-    await ctx.editMessageText(originalText + `\n\n🚫 <b>${alias} has been banned</b>`, {
-      parse_mode: "HTML",
-    });
+    await safeEditMessageText(
+      ctx,
+      originalText + `\n\n🚫 <b>${alias} has been banned</b>`,
+      {
+        parse_mode: "HTML",
+      }
+    );
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
     logger.info(`Flag ${flagId} resolved - ${alias} banned`);

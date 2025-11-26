@@ -2,7 +2,7 @@ import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 import { logger } from "../../../utils/logger";
-import { safeAnswerCallback } from "./shared/helpers";
+import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 
 export const userCallbacks = new Composer<BotContext>();
 
@@ -26,7 +26,8 @@ userCallbacks.action("confirm_leave", async (ctx) => {
 
     if (!deleted) {
       await safeAnswerCallback(ctx, "❌ Failed to leave", true);
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `❌ <b>Error</b>\n\n` +
           `An error occurred while trying to leave. Please try again or contact an admin.`,
         { parse_mode: "HTML" }
@@ -37,7 +38,8 @@ userCallbacks.action("confirm_leave", async (ctx) => {
     await safeAnswerCallback(ctx, "You have left the lobby");
 
     // Edit the original message to confirm
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `👋 <b>Goodbye!</b>\n\n` +
         `You have successfully left ${config.lobbyName}.\n\n` +
         `All your data has been permanently deleted:\n` +
@@ -56,7 +58,8 @@ userCallbacks.action("confirm_leave", async (ctx) => {
       userId: user.id,
     });
     await safeAnswerCallback(ctx, "❌ An error occurred", true);
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `❌ <b>Error</b>\n\n` +
         `An unexpected error occurred. Please try again later.`,
       { parse_mode: "HTML" }
@@ -70,7 +73,8 @@ userCallbacks.action("confirm_leave", async (ctx) => {
 userCallbacks.action("cancel_leave", async (ctx) => {
   await safeAnswerCallback(ctx, "Leave cancelled");
 
-  await ctx.editMessageText(
+  await safeEditMessageText(
+    ctx,
     `✅ <b>Cancelled</b>\n\n` + `You're still a member of ${config.lobbyName}!`,
     { parse_mode: "HTML" }
   );
@@ -140,6 +144,6 @@ userCallbacks.action("admin_help", async (ctx) => {
     `  • Use search in /members to find users\n` +
     `  • All actions are logged automatically`;
 
-  await ctx.editMessageText(adminHelpText, { parse_mode: "HTML" });
+  await safeEditMessageText(ctx, adminHelpText, { parse_mode: "HTML" });
   await safeAnswerCallback(ctx);
 });

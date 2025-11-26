@@ -1,12 +1,8 @@
 import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
-import {
-  setUserAlias,
-  validateAlias,
-  isAliasTaken,
-} from "../../services/user";
+import { setUserAlias, validateAlias, isAliasTaken } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
-import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { escapeHtml } from "../../../utils/telegram";
@@ -91,7 +87,7 @@ aliasHandler.on("text", async (ctx, next) => {
         `✅ <b>Alias Set!</b>\n\n` +
           `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
           `<b>Next Steps:</b>\n` +
-          `📸 Send ${config.initialMediaRequirement} media items within the next ${config.initialMediaWindowMinutes} minutes to fully join the lobby.\n\n` +
+          `📸 Send ${settingsManager.getInitialMediaRequirement()} media items within the next ${settingsManager.getInitialMediaWindowMinutes()} minutes to fully join the lobby.\n\n` +
           `Media can be:\n` +
           `• Photos 🖼️\n` +
           `• Videos 🎥\n` +
@@ -99,7 +95,7 @@ aliasHandler.on("text", async (ctx, next) => {
           `• Audio 🎵\n` +
           `• Voice messages 🎤\n` +
           `• Animations 🎞️\n\n` +
-          `After that, you'll need to send ${config.weeklyMediaRequirement} media per week to stay active.\n\n` +
+          `After that, you'll need to send ${settingsManager.getWeeklyMediaRequirement()} media per week to stay active.\n\n` +
           `Type /help for more information!`,
         { parse_mode: "HTML" }
       );

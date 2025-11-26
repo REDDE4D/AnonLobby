@@ -15,6 +15,7 @@ import {
 import { getUserById } from "../../services/user";
 import {
   safeAnswerCallback,
+  safeEditMessageText,
   hasAdminPermission,
   approvalMediaMessages,
 } from "./shared/helpers";
@@ -136,7 +137,8 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
         `Editing approval message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
       );
 
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `✅ <b>Approved</b>\n\n` +
           `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
           `🆔 User ID: ${user.id}\n` +
@@ -510,7 +512,8 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
         `Editing rejection message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
       );
 
-      await ctx.editMessageText(
+      await safeEditMessageText(
+        ctx,
         `❌ <b>Rejected</b>\n\n` +
           `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
           `🆔 User ID: ${user.id}\n` +
@@ -604,15 +607,19 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
 
       if (pendingApprovals.length === 0) {
         const { Markup } = await import("telegraf");
-        await ctx.editMessageText("✅ No pending approval requests found.", {
-          parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:pending"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
-        });
+        await safeEditMessageText(
+          ctx,
+          "✅ No pending approval requests found.",
+          {
+            parse_mode: "HTML",
+            reply_markup: Markup.inlineKeyboard([
+              [
+                Markup.button.callback("⬅️ Back", "admin_action:pending"),
+                Markup.button.callback("❌ Close", "admin_action:close"),
+              ],
+            ]).reply_markup,
+          }
+        );
         return;
       }
 
@@ -650,7 +657,7 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
         Markup.button.callback("❌ Close", "admin_action:close"),
       ]);
 
-      await ctx.editMessageText(message, {
+      await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
       });
@@ -689,7 +696,7 @@ approvalCallbacks.action("remove_all_approvals", async (ctx) => {
     if (pendingApprovals.length === 0) {
       await safeAnswerCallback(ctx, "✅ No pending approvals to remove");
       const { Markup } = await import("telegraf");
-      await ctx.editMessageText("✅ No pending approval requests found.", {
+      await safeEditMessageText(ctx, "✅ No pending approval requests found.", {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
           [
@@ -718,7 +725,8 @@ approvalCallbacks.action("remove_all_approvals", async (ctx) => {
     );
 
     const { Markup } = await import("telegraf");
-    await ctx.editMessageText(
+    await safeEditMessageText(
+      ctx,
       `✅ <b>All Pending Approvals Removed</b>\n\n` +
         `${deletedCount} approval request${
           deletedCount > 1 ? "s" : ""

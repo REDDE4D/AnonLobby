@@ -1,6 +1,7 @@
 import { Telegraf } from "telegraf";
 import cron from "node-cron";
 import { config } from "../utils/config";
+import { settingsManager } from "../utils/settingsManager";
 import { logger } from "../utils/logger";
 import { isBlockedByUserError } from "../utils/telegram";
 import { delay } from "../utils/time";
@@ -332,9 +333,15 @@ async function main() {
   logger.info(`Lobby name: ${config.lobbyName}`);
   logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
   logger.info(`Mod Group Chat ID: ${config.modGroupChatId}`);
-  logger.info(`Initial Media Requirement: ${config.initialMediaRequirement}`);
-  logger.info(`Weekly Media Requirement: ${config.weeklyMediaRequirement}`);
-  logger.info(`Initial Window Minutes: ${config.initialMediaWindowMinutes}`);
+  logger.info(
+    `Initial Media Requirement: ${settingsManager.getInitialMediaRequirement()}`
+  );
+  logger.info(
+    `Weekly Media Requirement: ${settingsManager.getWeeklyMediaRequirement()}`
+  );
+  logger.info(
+    `Initial Window Minutes: ${settingsManager.getInitialMediaWindowMinutes()}`
+  );
 
   // Log topic IDs if configured (for forum groups)
   if (config.approvalTopicId) {
