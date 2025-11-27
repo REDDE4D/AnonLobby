@@ -16,6 +16,7 @@ import { validateMessage } from "../../services/contentValidationService";
 import { logger, logError } from "../../../utils/logger";
 import { config } from "../../../utils/config";
 import { withTimeout, TimeoutError } from "../../../utils/time";
+import { settingsManager } from "../../../utils/settingsManager";
 
 // Import modular components
 import { processingMessages } from "./relayOrchestrator";
@@ -257,11 +258,12 @@ async function relayMessageWithHandling(
     messageType
   );
   if (isDuplicate) {
+    const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
     await sendMessageRateLimited(
       ctx.telegram,
       ctx.chat!.id,
       "⚠️ <b>Duplicate Media Detected</b>\n\n" +
-        "You already sent this exact media within the last 30 minutes.\n" +
+        `You already sent this exact media within the last ${windowMinutes} minute${windowMinutes !== 1 ? 's' : ''}.\n` +
         "Please wait before sending it again.",
       { parse_mode: "HTML" }
     );

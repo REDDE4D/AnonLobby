@@ -114,6 +114,8 @@ class SettingsManager {
     this.cache.set("relay_batch_delay_ms", 0);
     this.cache.set("parallel_batches", 8);
     this.cache.set("max_media_group_size", 10);
+    this.cache.set("duplicate_detection_enabled", true);
+    this.cache.set("duplicate_detection_window_minutes", 30);
 
     // Aliases
     this.cache.set("alias_min_length", 3);
@@ -216,6 +218,14 @@ class SettingsManager {
 
   getMaxMediaGroupSize(): number {
     return this.getOrDefault("max_media_group_size", 10);
+  }
+
+  getDuplicateDetectionEnabled(): boolean {
+    return this.getOrDefault("duplicate_detection_enabled", true);
+  }
+
+  getDuplicateDetectionWindowMinutes(): number {
+    return this.getOrDefault("duplicate_detection_window_minutes", 30);
   }
 
   // Alias Settings

@@ -16,6 +16,7 @@ import {
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
+import { settingsManager } from "../../../utils/settingsManager";
 
 /**
  * Store for tracking album count per user (resets after 5 minutes)
@@ -120,16 +121,22 @@ export async function checkForDuplicateMedia(
   msg: TelegramMessage,
   messageType: MessageType
 ): Promise<boolean> {
+  // Check if duplicate detection is enabled
+  if (!settingsManager.getDuplicateDetectionEnabled()) {
+    return false; // Detection disabled, allow all media
+  }
+
   if (!isMediaType(messageType)) {
     return false; // Not media, can't be duplicate
   }
 
   const fileData = extractFileData(msg);
   if (fileData && fileData.file_unique_id) {
+    const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
     const duplicate = await checkDuplicateFile(
       userId,
       fileData.file_unique_id,
-      RELAY_CONFIG.DUPLICATE_CHECK_WINDOW_MINUTES
+      windowMinutes
     );
     return duplicate !== null;
   }

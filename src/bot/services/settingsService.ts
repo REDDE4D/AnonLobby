@@ -1,6 +1,7 @@
 import { queryOne, queryMany } from "../../db";
 import { BotSetting, SettingCategory } from "../../types/database";
 import { logger } from "../../utils/logger";
+import { auditSystemEvent } from "../../utils/auditLog";
 
 /**
  * Get a single setting by key
@@ -128,6 +129,22 @@ export async function updateSetting(
   if (key === "log_level") {
     const { setLogLevel } = await import("../../utils/logger");
     setLogLevel(value);
+  }
+
+  // Log audit event for duplicate detection toggle
+  if (key === "duplicate_detection_enabled") {
+    const isEnabled = parseSettingValue(updated) === true;
+    if (!isEnabled) {
+      await auditSystemEvent(
+        "Duplicate Media Detection Disabled",
+        `Admin has disabled duplicate media detection. Users can now send the same media multiple times.`
+      );
+    } else {
+      await auditSystemEvent(
+        "Duplicate Media Detection Enabled",
+        `Admin has enabled duplicate media detection.`
+      );
+    }
   }
 
   return updated;
