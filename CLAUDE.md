@@ -22,11 +22,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Scaling (Production)
 
-- See `SCALING.md` for detailed scaling guide for 1000+ users
-- `docker-compose.pgbouncer.yml` - PgBouncer connection pooling setup
-- Migration 011 adds performance indexes for high-scale operations
+For production deployment with 1000+ users:
+- PgBouncer connection pooling (see `docker-compose.pgbouncer.yml`)
+- Migration 011+ adds performance indexes for high-scale operations
 - Message relay uses batching (50 users per batch) to prevent rate limiting
 - LRU caching with automatic cleanup to prevent memory leaks
+- Self-hosted Bot API on localhost:8081 for improved performance
 
 ## Architecture Overview
 
@@ -179,34 +180,28 @@ Environment variables (see .env.example):
 
 Configuration is parsed and validated in `src/utils/config.ts` - missing required vars throw errors on startup.
 
+## Documentation Structure
+
+This repository contains comprehensive documentation:
+
+- **README.md** - User-facing project overview and setup
+- **QUICKSTART.md** - Quick start guide for developers
+- **CLAUDE.md** - This file: Guide for Claude Code
+- **PRODUCTION.md** - Production deployment credentials (gitignored)
+- **docs/architecture/** - Detailed architecture documentation
+- **docs/reports/** - Project completion reports and reviews
+
 ## Production Deployment
 
-The bot is deployed on a production server with the following details:
+Production deployment details including server specifications, SSH access, and deployment procedures are documented in `PRODUCTION.md`.
 
-- **CPU**: 8-core/16-thread AMD Ryzen 7 5800U
-- **RAM**: 32GB
-- **OS**: Debian 12
-- **Database**: PostgreSQL 18 running locally
-- **Bot API**: Self-hosted Bot API at localhost:8081 for improved performance
-- **PgBouncer**: Used for connection pooling running on the same server
+**Note**: `PRODUCTION.md` contains sensitive credentials and is gitignored. See `.env.example` for configuration template.
 
-- **SSH Access**: `ssh redde4d@10.25.25.245`
-- **Bot Directory**: `/home/redde4d/lobbybot`
-- **Process Manager**: PM2 (bot runs as a PM2 service)
-- **Services**: Bot application, PostgreSQL database, PgBouncer connection pooler
-- **SUDO Password**: Seppel1995
+### Deployment Best Practices
 
-### Common Production Tasks
-
-- **View bot logs**: `ssh redde4d@10.25.25.245 "pm2 logs NutHouse"`
-- **Restart bot**: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
-- **Deploy changes**:
-  1. Clean local dist: `rm -rf dist` (important: prevents old files from being deployed)
-  2. Build locally: `npm run build`
-  3. Sync files with --delete flag: `rsync -avz --delete --exclude node_modules --exclude .git dist/ redde4d@10.25.25.245:/home/redde4d/lobbybot/dist/`
-  4. Restart: `ssh redde4d@10.25.25.245 "cd /home/redde4d/lobbybot && pm2 restart NutHouse"`
-
-**Important**: Always clean the local `dist/` folder before building to prevent old/renamed files from being deployed. The `--delete` flag in rsync ensures old files are removed from the server as well. Leftover old files can cause conflicts with new code and prevent commands from working correctly.
+- Always clean the local `dist/` folder before building to prevent old/renamed files from being deployed
+- Use the `--delete` flag with rsync to ensure old files are removed from the server
+- Leftover old files can cause conflicts with new code and prevent commands from working correctly
 
 ## Development Patterns
 

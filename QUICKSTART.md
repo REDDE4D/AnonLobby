@@ -15,7 +15,7 @@ psql --version
 ### Clone and Install
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/yourusername/AnonLobby.git
 cd AnonLobby
 npm install
 ```
@@ -121,6 +121,8 @@ Then test:
 ```
 
 ## 5. Production Deployment
+
+**Note**: If you have access to the production server, see `PRODUCTION.md` for specific deployment procedures and credentials.
 
 ### Build for Production
 

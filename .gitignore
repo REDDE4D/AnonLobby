@@ -12,6 +12,9 @@ logs/
 .env.local
 .env.*.local
 
+# Production secrets
+PRODUCTION.md
+
 # IDE
 .vscode/
 .idea/

@@ -38,6 +38,7 @@ A production-ready Telegram bot that creates an anonymous media-driven lobby whe
 - **Language**: TypeScript
 - **Logging**: Winston
 - **Scheduling**: node-cron
+- **Process Manager**: PM2 (production)
 
 ## Prerequisites
 
@@ -51,7 +52,7 @@ A production-ready Telegram bot that creates an anonymous media-driven lobby whe
 ### 1. Clone and Install Dependencies
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/yourusername/AnonLobby.git
 cd AnonLobby
 npm install
 ```
@@ -167,6 +168,17 @@ Users progress through ranks based on reputation (earned by sending media):
 - 🏆 **Platinum** (500-999 points)
 - 👑 **Diamond** (1000+ points)
 
+## Documentation
+
+- **README.md** - This file: Project overview, features, and setup guide
+- **QUICKSTART.md** - Step-by-step quick start for developers
+- **CLAUDE.md** - Comprehensive guide for Claude Code when working with this codebase
+- **docs/** - Additional documentation:
+  - `docs/architecture/` - Architecture and implementation details
+  - `docs/reports/` - Project reports and code reviews
+
+For production deployment, see QUICKSTART.md section 5.
+
 ### For Moderators
 
 All moderation commands work in the bot's private chat.
@@ -206,7 +218,7 @@ AnonLobby/
 │   │   │   └── callbacks.ts     # Inline keyboard callbacks
 │   │   ├── middleware/
 │   │   │   ├── auth.ts          # Authentication and role checks
-│   │   │   └── relay.ts         # Message relay logic
+│   │   │   └── relay/           # Message relay logic
 │   │   ├── services/
 │   │   │   ├── userService.ts   # User management
 │   │   │   ├── mediaService.ts  # Media handling
@@ -215,7 +227,9 @@ AnonLobby/
 │   │   │   ├── quotaService.ts  # Quota enforcement
 │   │   │   ├── moderationService.ts  # Moderation actions
 │   │   │   ├── blockService.ts  # User blocking
-│   │   │   └── flagService.ts   # Content flagging
+│   │   │   ├── flagService.ts   # Content flagging
+│   │   │   ├── approvalService.ts # User approval workflow
+│   │   │   └── rulesService.ts  # Lobby rules management
 │   │   └── index.ts             # Bot initialization
 │   ├── db/
 │   │   └── index.ts             # Database connection and helpers
@@ -226,9 +240,12 @@ AnonLobby/
 │       └── telegram.ts          # Telegram formatting helpers
 ├── db/
 │   └── migrations/
-│       └── 001_init.sql         # Database schema
+│       └── 001-015_*.sql        # Database migrations (numbered)
 ├── scripts/
 │   └── migrate.js               # Migration runner
+├── docs/                         # Documentation
+│   ├── architecture/            # Architecture details
+│   └── reports/                 # Project reports
 ├── package.json
 ├── tsconfig.json
 ├── .env.example
