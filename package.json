@@ -1,6 +1,6 @@
 {
   "name": "anonlobby",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Anonymous Telegram Lobby Bot with media quotas and moderation",
   "main": "dist/bot/index.js",
   "scripts": {

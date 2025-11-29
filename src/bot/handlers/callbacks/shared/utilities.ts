@@ -1,0 +1,160 @@
+/**
+ * Shared utility functions for callback handlers
+ * Extracted from multiple callback files to reduce duplication
+ */
+
+import { Markup } from "telegraf";
+
+/**
+ * Format time difference as human-readable string
+ * Used in approval callbacks, admin menu, and other places
+ */
+export function getTimeAgo(date: Date): string {
+  const now = new Date();
+  const diffMs = now.getTime() - new Date(date).getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffMins < 1) return "just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
+}
+
+/**
+ * Format queue stats message
+ * Extracted from adminMenuCallbacks to reduce duplication
+ */
+export function formatQueueStatsMessage(stats: {
+  timestamp: Date;
+  overallHealth: string;
+  telegramApiQueue: {
+    health: string;
+    details: {
+      queueLength: number;
+      activeUsers: number;
+      processingUsers: number;
+    };
+    utilizationPercent?: number;
+  };
+  senderThrottleQueue: {
+    health: string;
+    details: {
+      totalQueued: number;
+      totalSenders: number;
+      processing: number;
+    };
+    utilizationPercent?: number;
+  };
+  mediaGroupBuffer: {
+    health: string;
+    details: {
+      buffering: number;
+      processing: number;
+    };
+    utilizationPercent?: number;
+  };
+  relayProcessing: {
+    details: {
+      activeRelays: number;
+    };
+  };
+}): string {
+  // Helper to get health emoji
+  const getHealthEmoji = (health: string): string => {
+    switch (health) {
+      case "healthy":
+        return "✅";
+      case "warning":
+        return "⚠️";
+      case "critical":
+        return "🚨";
+      default:
+        return "❓";
+    }
+  };
+
+  const healthEmoji = getHealthEmoji(stats.overallHealth);
+  const healthText = stats.overallHealth.toUpperCase();
+
+  const timestamp = stats.timestamp.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+
+  return (
+    `📊 <b>Message Queue Statistics</b>\n\n` +
+    `<b>🔄 Telegram API Queue</b>\n` +
+    `• Messages queued: ${stats.telegramApiQueue.details.queueLength}\n` +
+    `• Active users: ${stats.telegramApiQueue.details.activeUsers}\n` +
+    `• Processing: ${stats.telegramApiQueue.details.processingUsers}\n` +
+    `• Status: ${getHealthEmoji(stats.telegramApiQueue.health)} ${
+      stats.telegramApiQueue.utilizationPercent !== undefined
+        ? `(${Math.round(stats.telegramApiQueue.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>👤 Sender Throttle Queue</b>\n` +
+    `• Messages queued: ${stats.senderThrottleQueue.details.totalQueued}\n` +
+    `• Senders queued: ${stats.senderThrottleQueue.details.totalSenders}\n` +
+    `• Processing: ${stats.senderThrottleQueue.details.processing}\n` +
+    `• Status: ${getHealthEmoji(stats.senderThrottleQueue.health)} ${
+      stats.senderThrottleQueue.utilizationPercent !== undefined
+        ? `(${Math.round(stats.senderThrottleQueue.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>📸 Media Group Buffer</b>\n` +
+    `• Buffering: ${stats.mediaGroupBuffer.details.buffering} groups\n` +
+    `• Processing: ${stats.mediaGroupBuffer.details.processing} groups\n` +
+    `• Status: ${getHealthEmoji(stats.mediaGroupBuffer.health)} ${
+      stats.mediaGroupBuffer.utilizationPercent !== undefined
+        ? `(${Math.round(stats.mediaGroupBuffer.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>⚡ Active Relay Operations</b>\n` +
+    `• Messages being relayed: ${stats.relayProcessing.details.activeRelays}\n\n` +
+    `<b>Overall Status:</b> ${healthEmoji} ${healthText}\n` +
+    `<i>Last updated: ${timestamp}</i>`
+  );
+}
+
+/**
+ * Create common back/close button markup
+ * Reduces repetitive Markup.inlineKeyboard definitions
+ */
+export function createBackCloseButtons(
+  backAction: string,
+  closeAction: string = "admin_action:close"
+): Array<Array<{ text: string; callback_data: string }>> {
+  return [
+    [
+      Markup.button.callback("⬅️ Back", backAction),
+      Markup.button.callback("❌ Close", closeAction),
+    ],
+  ];
+}
+
+/**
+ * Create pagination buttons for lists
+ */
+export function createPaginationButtons(
+  page: number,
+  totalPages: number,
+  actionPrefix: string
+): Array<{ text: string; callback_data: string }> {
+  const buttons: Array<{ text: string; callback_data: string }> = [];
+
+  if (page > 0) {
+    buttons.push(
+      Markup.button.callback("⬅️ Previous", `${actionPrefix}:${page - 1}`)
+    );
+  }
+  if (page < totalPages - 1) {
+    buttons.push(
+      Markup.button.callback("Next ➡️", `${actionPrefix}:${page + 1}`)
+    );
+  }
+
+  return buttons;
+}
