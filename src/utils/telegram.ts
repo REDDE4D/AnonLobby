@@ -386,3 +386,104 @@ export function createDidYouMeanKeyboard(
 
   return Markup.inlineKeyboard(buttons);
 }
+
+/**
+ * Delete a message with retry logic and exponential backoff
+ * Telegram API can fail due to network issues or race conditions
+ *
+ * @param telegram - Telegram API instance
+ * @param chatId - Chat ID where the message is located
+ * @param messageId - Message ID to delete
+ * @param maxRetries - Maximum number of retry attempts (default: 3)
+ * @param baseDelayMs - Base delay for exponential backoff (default: 100ms)
+ * @returns Object with success status and error details if failed
+ */
+export async function deleteMessageWithRetry(
+  telegram: any,
+  chatId: number,
+  messageId: number,
+  maxRetries: number = 3,
+  baseDelayMs: number = 100
+): Promise<{ success: boolean; error?: string; isPermanent?: boolean }> {
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      await telegram.deleteMessage(chatId, messageId);
+
+      // Log successful retry if it wasn't the first attempt
+      if (attempt > 0) {
+        const { logger } = await import("./logger");
+        logger.debug("Message deleted successfully after retry", {
+          chatId,
+          messageId,
+          attempt: attempt + 1,
+        });
+      }
+
+      return { success: true };
+    } catch (error) {
+      lastError = error;
+      const err = error as {
+        message?: string;
+        description?: string;
+        response?: { error_code?: number };
+      };
+      const errorMessage = err.message || err.description || String(error);
+      const errorCode = err.response?.error_code;
+
+      // Check for permanent failures that shouldn't be retried
+      const isPermanentFailure =
+        errorMessage.includes("message to delete not found") ||
+        errorMessage.includes("message can't be deleted") ||
+        errorMessage.includes("MESSAGE_DELETE_FORBIDDEN") ||
+        errorMessage.includes("message is too old") ||
+        (errorCode === 400 &&
+          (errorMessage.includes("message to delete not found") ||
+            errorMessage.includes("message can't be deleted")));
+
+      if (isPermanentFailure) {
+        const { logger } = await import("./logger");
+        logger.debug("Message deletion failed with permanent error", {
+          chatId,
+          messageId,
+          errorMessage,
+          errorCode,
+        });
+        return {
+          success: false,
+          error: errorMessage,
+          isPermanent: true,
+        };
+      }
+
+      // If this wasn't the last attempt, wait and retry
+      if (attempt < maxRetries - 1) {
+        const backoffMs = Math.pow(2, attempt) * baseDelayMs;
+        const { logger } = await import("./logger");
+        logger.debug("Message deletion failed, retrying", {
+          chatId,
+          messageId,
+          attempt: attempt + 1,
+          maxRetries,
+          backoffMs,
+          errorMessage,
+        });
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  // All retries failed
+  const err = lastError as {
+    message?: string;
+    description?: string;
+  };
+  const errorMessage = err?.message || err?.description || String(lastError);
+
+  return {
+    success: false,
+    error: errorMessage,
+    isPermanent: false,
+  };
+}

@@ -41,6 +41,7 @@ import { commandsHandler } from "./handlers/commands";
 import { moderationHandler } from "./handlers/moderation";
 import { callbacksHandler } from "./handlers/callbacks";
 import { settingsTextHandler } from "./handlers/settingsTextHandler";
+import { moderationTextHandler } from "./handlers/moderationTextHandler";
 
 // Services
 import {
@@ -66,26 +67,46 @@ function createBot() {
     },
   });
 
-  // Global middleware
+  // ============================================================================
+  // MIDDLEWARE CHAIN ORDER - CRITICAL FOR COMMAND PRIORITIZATION
+  // ============================================================================
+  // The order below ensures commands and callbacks are ALWAYS processed before
+  // message relaying. This keeps the bot responsive to admin commands even during
+  // high message volume or relay processing delays.
+  //
+  // Key principle: Commands/callbacks are terminal (don't call next()), so they
+  // prevent reaching the relay middleware. Relay is intentionally placed LAST.
+  // ============================================================================
+
+  // Global middleware (authentication & access control)
   bot.use(privateOnlyMiddleware);
   bot.use(authMiddleware);
   bot.use(checkBannedMiddleware);
 
   // Commands (general users) - no role restrictions
+  // PRIORITY: These run BEFORE relay, ensuring instant command response
   bot.use(commandsHandler.middleware());
 
   // Moderation commands (with role checks applied within the handler)
+  // PRIORITY: Admin/mod commands processed BEFORE relay for instant response
   // IMPORTANT: Must be before requireAliasMiddleware so admins can use commands without alias
   bot.use(moderationHandler.middleware());
 
-  // Callback handlers (accessible to all)
+  // Callback handlers (button presses)
+  // PRIORITY: All button callbacks processed BEFORE relay for instant feedback
   bot.use(callbacksHandler.middleware());
 
   // Settings text handler (for admin setting edits via text input)
-  // IMPORTANT: Must be before relay middleware to prevent settings from being relayed
+  // PRIORITY: Admin settings processed BEFORE relay to prevent accidental message relay
   bot.use(settingsTextHandler.middleware());
 
+  // Moderation text handler (for moderation action reasons via text input)
+  // PRIORITY: Mod actions processed BEFORE relay to prevent accidental message relay
+  bot.use(moderationTextHandler.middleware());
+
   // Relay middleware (for regular messages - requires alias)
+  // LAST IN CHAIN: Only reached if no command/callback/special handler matched
+  // This ensures message relaying never blocks command processing
   bot.use(requireAliasMiddleware);
   bot.use(relayMiddleware);
 

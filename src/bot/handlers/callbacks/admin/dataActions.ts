@@ -34,7 +34,7 @@ dataActionsCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
     // Get all pending approvals
     const approvals = await queryMany<any>(
       `SELECT a.id, a.user_id, a.created_at, u.alias, u.telegram_id
-       FROM approvals a
+       FROM pending_approvals a
        JOIN users u ON u.id = a.user_id
        WHERE a.status = 'pending'
        ORDER BY a.created_at ASC
@@ -107,14 +107,16 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
   try {
     // Get users who haven't completed initial requirements
     const incompleteUsers = await queryMany<any>(
-      `SELECT u.id, u.alias, u.telegram_id, u.created_at, u.last_active_at,
+      `SELECT u.id, u.alias, u.telegram_id, u.username, u.first_name, u.last_name,
+              u.created_at, u.last_active_at,
               COUNT(m.id) as media_count
        FROM users u
-       LEFT JOIN messages m ON m.user_id = u.id
+       LEFT JOIN messages m ON m.sender_user_id = u.id
        WHERE u.joined_at IS NULL
          AND u.is_banned = false
          AND u.created_at > NOW() - INTERVAL '7 days'
-       GROUP BY u.id
+       GROUP BY u.id, u.alias, u.telegram_id, u.username, u.first_name, u.last_name,
+                u.created_at, u.last_active_at
        ORDER BY u.created_at DESC
        LIMIT 50`
     );
@@ -145,9 +147,18 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
       const timeAgo = getTimeAgo(incompleteUser.created_at);
       const lastActive = getTimeAgo(incompleteUser.last_active_at);
 
-      message += `• <b>${escapeHtml(incompleteUser.alias || `User ${incompleteUser.id}`)}</b>\n`;
-      message += `  Joined: ${timeAgo}\n`;
-      message += `  Last active: ${lastActive}\n`;
+      // Build name from available data
+      const nameParts = [];
+      if (incompleteUser.first_name) nameParts.push(incompleteUser.first_name);
+      if (incompleteUser.last_name) nameParts.push(incompleteUser.last_name);
+      const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
+
+      const username = incompleteUser.username ? `@${incompleteUser.username}` : "No username";
+      const alias = incompleteUser.alias ? ` (${escapeHtml(incompleteUser.alias)})` : "";
+
+      message += `• ${escapeHtml(name)} - ${username}${alias}\n`;
+      message += `  ID: <code>${incompleteUser.telegram_id}</code>\n`;
+      message += `  Joined: ${timeAgo} | Last active: ${lastActive}\n`;
       message += `  Media sent: ${incompleteUser.media_count}\n\n`;
     }
 
@@ -155,20 +166,105 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
       message += `\n<i>...and ${incompleteUsers.length - 15} more</i>\n`;
     }
 
+    message += `\nUse the /incompleteusers command for full list with management options.`;
+
+    // Count users older than 2 hours for the delete button
+    const oldEnough = incompleteUsers.filter(
+      (u) => new Date(u.created_at).getTime() < Date.now() - 2 * 60 * 60 * 1000
+    ).length;
+
+    const buttons = [
+      [
+        Markup.button.callback("⬅️ Back", "admin_action:pending"),
+        Markup.button.callback("❌ Close", "admin_action:close"),
+      ],
+    ];
+
+    // Add delete all button if there are incomplete users older than 2h
+    if (oldEnough > 0) {
+      buttons.unshift([
+        Markup.button.callback(
+          `🗑️ Delete Incomplete >2h (${oldEnough})`,
+          "admin_action:delete_incomplete"
+        ),
+      ]);
+    }
+
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:pending"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
     });
 
     await safeAnswerCallback(ctx);
   } catch (error) {
     logger.error("Error fetching incomplete users", { error });
     await safeAnswerCallback(ctx, "❌ Error loading users");
+  }
+});
+
+/**
+ * Delete all incomplete users
+ */
+dataActionsCallbacks.action("admin_action:delete_incomplete", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (user.role !== "admin") {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const { queryMany } = await import("../../../../db");
+  const { deleteUser } = await import("../../../services/user");
+
+  try {
+    // Get incomplete users older than 2 hours
+    const incompleteUsers = await queryMany<any>(
+      `SELECT id, alias, telegram_id, created_at
+       FROM users
+       WHERE joined_at IS NULL
+         AND is_banned = false
+         AND created_at < NOW() - INTERVAL '2 hours'
+         AND created_at > NOW() - INTERVAL '7 days'
+       ORDER BY created_at DESC`
+    );
+
+    if (incompleteUsers.length === 0) {
+      await safeAnswerCallback(ctx, "❌ No incomplete users older than 2 hours");
+      return;
+    }
+
+    await safeAnswerCallback(ctx, "⏳ Deleting...");
+
+    let deleted = 0;
+    for (const incompleteUser of incompleteUsers) {
+      try {
+        await deleteUser(incompleteUser.id);
+        deleted++;
+      } catch (error) {
+        logger.error("Error deleting incomplete user", {
+          userId: incompleteUser.id,
+          error,
+        });
+      }
+    }
+
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>Deleted ${deleted} incomplete users</b>\n\n` +
+        `Removed users who haven't completed initial requirements and were created more than 2 hours ago.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("⬅️ Back", "admin_action:pending"),
+            Markup.button.callback("❌ Close", "admin_action:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
+  } catch (error) {
+    logger.error("Error deleting incomplete users", { error });
+    await ctx.reply("❌ Error deleting users");
   }
 });
 
@@ -187,13 +283,14 @@ dataActionsCallbacks.action("admin_action:flags", async (ctx) => {
 
   try {
     const flags = await queryMany<any>(
-      `SELECT f.id, f.reason, f.created_at, f.is_resolved,
+      `SELECT f.id, f.reason, f.created_at, f.status,
               reporter.alias as reporter_alias,
               reported.alias as reported_alias
        FROM flags f
-       JOIN users reporter ON reporter.id = f.reporter_user_id
-       JOIN users reported ON reported.id = f.reported_user_id
-       WHERE f.is_resolved = false
+       JOIN users reporter ON reporter.id = f.flagged_by_user_id
+       JOIN messages m ON m.id = f.message_id
+       JOIN users reported ON reported.id = m.sender_user_id
+       WHERE f.status = 'open'
        ORDER BY f.created_at DESC
        LIMIT 50`
     );
@@ -261,14 +358,13 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
   }
 
   try {
-    const { getAllRateLimitStats, getUserById } = await import(
-      "../../../services/rateLimit"
-    );
+    const { getUserById } = await import("../../../services/user");
 
-    const allStats = getAllRateLimitStats();
+    // TODO: Implement getAllRateLimitStats function in rateLimit service
+    const allStats: any[] = []; // getAllRateLimitStats();
 
     // Filter only auto-blocked users
-    const blockedUsers = allStats.filter((stat) => stat.autoBlocked);
+    const blockedUsers = allStats.filter((stat: any) => stat.autoBlocked);
 
     if (blockedUsers.length === 0) {
       await safeEditMessageText(
@@ -294,6 +390,7 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
 
     // Show progress bar for processing
     let processed = 0;
+    let lastUpdate = 0;
     const total = Math.min(blockedUsers.length, 15);
 
     for (const stat of blockedUsers.slice(0, 15)) {
@@ -307,13 +404,14 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
       processed++;
 
       // Update progress periodically
-      if (shouldUpdateProgress(processed, total)) {
+      if (shouldUpdateProgress(processed, total, lastUpdate)) {
         const progressBar = createProgressBar(processed, total, 15);
         await safeEditMessageText(
           ctx,
           `⏱️ <b>Loading Rate Limited Users...</b>\n\n${progressBar}\n\nProcessing ${processed}/${total} users...`,
           { parse_mode: "HTML" }
         );
+        lastUpdate = processed;
       }
     }
 
@@ -361,7 +459,7 @@ dataActionsCallbacks.action("admin_action:queuestats", async (ctx) => {
     const { formatQueueStatsMessage } = await import("../shared/utilities");
 
     const stats = getAggregatedQueueStats();
-    const message = formatQueueStatsMessage(stats);
+    const message = formatQueueStatsMessage(stats as any);
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",

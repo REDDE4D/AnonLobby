@@ -11,7 +11,7 @@ import { getUserById } from "../../services/user";
 import {
   safeAnswerCallback,
   safeEditMessageText,
-  hasAdminPermission,
+  hasModerationPermission,
   approvalMediaMessages,
 } from "./shared/helpers";
 import { getTimeAgo } from "./shared/utilities";
@@ -24,8 +24,7 @@ export const approvalCallbacks = new Composer<BotContext>();
 
 async function cleanupApprovalMedia(
   ctx: BotContext,
-  approvalId: number,
-  chatId: number
+  approvalId: number
 ): Promise<void> {
   const messageIds = approvalMediaMessages.get(approvalId);
   if (!messageIds || messageIds.length === 0) {
@@ -37,24 +36,48 @@ async function cleanupApprovalMedia(
     `Cleaning up ${messageIds.length} media messages for approval ${approvalId}`
   );
 
-  // Delete all media messages
+  // Get admin group chat ID from config
+  const { config } = await import("../../../utils/config");
+  const chatId = parseInt(config.adminGroupChatId);
+
+  // Track successfully deleted messages for database cleanup
+  const successfullyDeleted: number[] = [];
+
+  // Delete all media messages from the admin group
   for (const messageId of messageIds) {
     try {
       await ctx.telegram.deleteMessage(chatId, messageId);
+      successfullyDeleted.push(messageId);
+      logger.debug(`Deleted media message ${messageId} from approval ${approvalId}`);
     } catch (error) {
       // Ignore errors (message might already be deleted or too old)
       logger.debug(
-        `Could not delete message ${messageId}: ${
+        `Could not delete message ${messageId} from chat ${chatId}: ${
           error instanceof Error ? error.message : error
         }`
       );
     }
   }
 
+  // Remove from topic_messages table if using approval topic
+  if (config.approvalTopicId && successfullyDeleted.length > 0) {
+    try {
+      const { deleteTopicMessages } = await import("../../../db/index");
+      await deleteTopicMessages(chatId, config.approvalTopicId, successfullyDeleted);
+      logger.debug(`Deleted ${successfullyDeleted.length} messages from topic_messages table`);
+    } catch (error) {
+      logger.error("Failed to delete topic messages from database", {
+        error,
+        approvalId,
+        count: successfullyDeleted.length,
+      });
+    }
+  }
+
   // Remove from tracking
   approvalMediaMessages.delete(approvalId);
   logger.info(
-    `Cleaned up ${messageIds.length} media messages for approval ${approvalId}`
+    `Cleaned up ${messageIds.length} media messages for approval ${approvalId} (${successfullyDeleted.length} successfully deleted)`
   );
 }
 
@@ -66,9 +89,9 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
-  // Authorization check: only admins can approve users
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+  // Authorization check: mods and admins can approve users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
     logger.warn("Unauthorized approval attempt", {
       userId: user.id,
       role: user.role,
@@ -166,9 +189,7 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
     );
 
     // Cleanup media messages
-    if (ctx.chat?.id) {
-      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
-    }
+    await cleanupApprovalMedia(ctx, approvalId);
 
     // Notify user and relay media ASYNCHRONOUSLY (don't block the callback response)
     // This allows the next approval to be processed immediately
@@ -222,16 +243,16 @@ approvalCallbacks.action(/^approve:(\d+)$/, async (ctx) => {
 });
 
 /**
- * Handle reject user callback
+ * Handle reject user callback - prompts for reason
  * Format: reject:approvalId
  */
 approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
-  // Authorization check: only admins can reject users
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+  // Authorization check: mods and admins can reject users
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
     logger.warn("Unauthorized rejection attempt", {
       userId: user.id,
       role: user.role,
@@ -260,8 +281,8 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     }
 
     // Get user
-    const user = await getUserById(approval.user_id);
-    if (!user) {
+    const targetUser = await getUserById(approval.user_id);
+    if (!targetUser) {
       logger.warn(
         `User ${approval.user_id} not found for approval ${approvalId}`
       );
@@ -269,7 +290,79 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
       return;
     }
 
-    logger.info(`Processing rejection for user ${user.id} (${user.alias})`);
+    const alias = targetUser.alias || "Unknown";
+
+    // Prompt for reason with inline keyboard
+    const { Markup } = await import("telegraf");
+    await safeAnswerCallback(ctx);
+    await ctx.reply(
+      `❌ <b>Reject User: ${escapeHtml(alias)}</b>\n\n` +
+        `Please provide a reason for this rejection, or choose an option:`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("No Reason", `reject_confirm:${approvalId}:none`),
+            Markup.button.callback("❌ Cancel", `reject_cancel:${approvalId}`),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    // Store pending action in a temporary map for text input handling
+    const { storePendingRejectionAction } = await import("./shared/utilities");
+    storePendingRejectionAction(user.telegram_id, {
+      approvalId,
+      userAlias: alias,
+      userId: targetUser.id,
+    });
+    return;
+  } catch (error) {
+    logger.error("Error in reject callback", {
+      error: error instanceof Error ? error.message : error,
+      stack: error instanceof Error ? error.stack : undefined,
+      approvalId,
+    });
+    await safeAnswerCallback(ctx, "❌ Error rejecting user");
+  }
+});
+
+/**
+ * Handle reject confirmation with reason
+ * Format: reject_confirm:approvalId:reason
+ */
+approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
+  const reasonParam = ctx.match[2];
+  const reason = reasonParam === "none" ? "No reason provided" : reasonParam;
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized");
+    return;
+  }
+
+  try {
+    // Get approval record
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
+      return;
+    }
+
+    if (approval.status !== "pending") {
+      await safeAnswerCallback(ctx, `Already ${approval.status}`);
+      return;
+    }
+
+    // Get user
+    const targetUser = await getUserById(approval.user_id);
+    if (!targetUser) {
+      await safeAnswerCallback(ctx, "❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing rejection for user ${targetUser.id} (${targetUser.alias}) with reason: ${reason}`);
 
     // Update approval status with optimistic locking (race condition protection)
     const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
@@ -288,25 +381,26 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
       ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`;
     await auditApprovalAction(
       adminAlias,
-      user.id,
+      targetUser.id,
       "rejected",
-      user.alias || undefined,
-      user.telegram_id
+      targetUser.alias || undefined,
+      targetUser.telegram_id
     );
 
     // Notify user before deletion
     try {
       await ctx.telegram.sendMessage(
-        user.telegram_id,
+        targetUser.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
+          `Reason: ${reason}\n\n` +
           `Your initial media submissions were rejected.\n` +
           `You can rejoin and try again by sending /start.`,
         { parse_mode: "HTML" }
       );
-      logger.debug(`Notified user ${user.id} of rejection`);
+      logger.debug(`Notified user ${targetUser.id} of rejection`);
     } catch (e) {
       logger.error("Failed to notify rejected user", {
-        userId: user.id,
+        userId: targetUser.id,
         error: e instanceof Error ? e.message : e,
       });
     }
@@ -314,11 +408,11 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     // Delete user from database
     const { deleteUser } = await import("../../services/user");
     try {
-      await deleteUser(user.id);
-      logger.info(`Deleted rejected user ${user.alias} (ID: ${user.id})`);
+      await deleteUser(targetUser.id);
+      logger.info(`Deleted rejected user ${targetUser.alias} (ID: ${targetUser.id})`);
     } catch (e) {
       logger.error("Failed to delete rejected user", {
-        userId: user.id,
+        userId: targetUser.id,
         error: e instanceof Error ? e.message : e,
       });
     }
@@ -332,9 +426,10 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
       await safeEditMessageText(
         ctx,
         `❌ <b>Rejected</b>\n\n` +
-          `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
-          `🆔 User ID: ${user.id}\n` +
-          `📱 Telegram ID: ${user.telegram_id}\n\n` +
+          `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+          `🆔 User ID: ${targetUser.id}\n` +
+          `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+          `📝 Reason: ${escapeHtml(reason)}\n\n` +
           `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
         { parse_mode: "HTML" }
       );
@@ -349,24 +444,43 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     }
 
     // Cleanup media messages
-    if (ctx.chat?.id) {
-      await cleanupApprovalMedia(ctx, approvalId, ctx.chat.id);
-    }
+    await cleanupApprovalMedia(ctx, approvalId);
 
     await safeAnswerCallback(ctx, "❌ User rejected");
     logger.info(
-      `❌ User ${user.id} (${user.alias}) rejected by ${
+      `❌ User ${targetUser.id} (${targetUser.alias}) rejected by ${
         ctx.from?.username || ctx.from?.id
-      }`
+      } with reason: ${reason}`
     );
+
+    // Clear pending action
+    const { clearPendingRejectionAction } = await import("./shared/utilities");
+    clearPendingRejectionAction(user.telegram_id);
   } catch (error) {
-    logger.error("Error in reject callback", {
+    logger.error("Error in reject confirmation callback", {
       error: error instanceof Error ? error.message : error,
       stack: error instanceof Error ? error.stack : undefined,
       approvalId,
     });
     await safeAnswerCallback(ctx, "❌ Error rejecting user");
   }
+});
+
+/**
+ * Handle reject cancellation
+ */
+approvalCallbacks.action(/^reject_cancel:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  await safeAnswerCallback(ctx, "❌ Rejection cancelled");
+
+  await safeEditMessageText(ctx, `❌ <b>Rejection Cancelled</b>\n\nNo action taken.`, {
+    parse_mode: "HTML",
+  });
+
+  // Clear pending action
+  const { clearPendingRejectionAction } = await import("./shared/utilities");
+  clearPendingRejectionAction(user.telegram_id);
 });
 
 /**
@@ -377,9 +491,9 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
-  // Authorization check: only admins can remove approvals
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+  // Authorization check: mods and admins can remove approvals
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
     logger.warn("Unauthorized removal attempt", {
       userId: user.id,
       role: user.role,
@@ -494,9 +608,9 @@ approvalCallbacks.action(/^remove_approval:(\d+)$/, async (ctx) => {
 approvalCallbacks.action("remove_all_approvals", async (ctx) => {
   const user = ctx.dbUser!;
 
-  // Authorization check: only admins can remove all approvals
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+  // Authorization check: mods and admins can remove all approvals
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
     logger.warn("Unauthorized remove all attempt", {
       userId: user.id,
       role: user.role,
@@ -571,9 +685,9 @@ approvalCallbacks.action("remove_all_approvals", async (ctx) => {
 approvalCallbacks.action("approve_all_approvals", async (ctx) => {
   const user = ctx.dbUser!;
 
-  // Authorization check: only admins can approve all approvals
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "⛔ Unauthorized: admin access required");
+  // Authorization check: mods and admins can approve all approvals
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized: moderator access required");
     logger.warn("Unauthorized approve all attempt", {
       userId: user.id,
       role: user.role,

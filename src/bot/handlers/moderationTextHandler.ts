@@ -1,0 +1,413 @@
+import { Composer } from "telegraf";
+import { BotContext } from "../middleware/auth";
+import { logger, logModAction } from "../../utils/logger";
+import { escapeHtml } from "../../utils/telegram";
+import { sendMessageRateLimited } from "../services/rateLimit";
+import {
+  getPendingModerationAction,
+  clearPendingModerationAction,
+  getPendingRejectionAction,
+  clearPendingRejectionAction,
+} from "./callbacks/shared/utilities";
+import {
+  issueWarning,
+  issueKick,
+  issueBan,
+  getUserWarnings,
+} from "../services/moderationService";
+import { getUserById, banUser } from "../services/user";
+import { config } from "../../utils/config";
+import { sendLobbyNotification } from "./moderation/shared";
+
+export const moderationTextHandler = new Composer<BotContext>();
+
+/**
+ * Handle text input for pending moderation actions and rejections
+ */
+moderationTextHandler.on("text", async (ctx, next) => {
+  const user = ctx.dbUser!;
+
+  // Check if this user has a pending moderation action
+  const pendingAction = getPendingModerationAction(user.telegram_id);
+  const pendingRejection = getPendingRejectionAction(user.telegram_id);
+
+  if (!pendingAction && !pendingRejection) {
+    // No pending action, pass to next middleware
+    return next();
+  }
+
+  // Handle pending rejection
+  if (pendingRejection) {
+    await handlePendingRejection(ctx, user, pendingRejection);
+    return;
+  }
+
+  // Handle pending moderation action
+  if (pendingAction) {
+    // User provided a reason for the moderation action
+    const reason = ctx.message.text.trim();
+
+    if (reason.length === 0) {
+      await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'No Reason'.");
+      return;
+    }
+
+    if (reason.length > 500) {
+      await ctx.reply("❌ Reason is too long. Please keep it under 500 characters.");
+      return;
+    }
+
+    // Get target user
+    const targetUser = await getUserById(pendingAction.targetUserId);
+    if (!targetUser) {
+      await ctx.reply("❌ Target user not found.");
+      clearPendingModerationAction(user.telegram_id);
+      return;
+    }
+
+    const alias = targetUser.alias || "Unknown";
+
+    try {
+      // Process the action based on type
+      switch (pendingAction.action) {
+        case "warn":
+          await processWarning(ctx, user, targetUser, alias, reason);
+          break;
+        case "kick":
+          await processKick(ctx, user, targetUser, alias, reason);
+          break;
+        case "ban":
+          await processBan(ctx, user, targetUser, alias, reason);
+          break;
+      }
+
+      // Clear the pending action
+      clearPendingModerationAction(user.telegram_id);
+    } catch (error) {
+      logger.error("Error processing moderation action from text input", {
+        error,
+        action: pendingAction.action,
+        targetUserId: pendingAction.targetUserId,
+        moderatorId: user.id,
+      });
+
+      await ctx.reply("❌ An error occurred while processing the action.");
+      clearPendingModerationAction(user.telegram_id);
+    }
+  }
+});
+
+/**
+ * Process a warning with custom reason
+ */
+async function processWarning(
+  ctx: BotContext,
+  moderator: any,
+  targetUser: any,
+  alias: string,
+  reason: string
+): Promise<void> {
+  const result = await issueWarning(targetUser.id, moderator.id, reason);
+  const warningCount = await getUserWarnings(targetUser.id);
+
+  // Notify target
+  try {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `⚠️ <b>Warning Issued</b>\n\n` +
+        `Reason: ${escapeHtml(reason)}\n\n` +
+        `Warnings: ${warningCount.length}/3\n\n` +
+        (result.autoBanned
+          ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
+          : ``) +
+        `Please review the rules with /rules`,
+      { parse_mode: "HTML" }
+    );
+  } catch (e) {
+    // User may have blocked bot
+  }
+
+  // Send notification to lobby
+  await sendLobbyNotification(
+    ctx.telegram,
+    `⚠️ <b>Moderation Action</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Action: Warning issued\n` +
+      `Reason: ${escapeHtml(reason)}\n` +
+      `Warnings: ${warningCount.length}/3` +
+      (result.autoBanned
+        ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
+        : ``)
+  );
+
+  await ctx.reply(
+    `✅ <b>Warning Issued</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Reason: ${escapeHtml(reason)}\n` +
+      `Warnings: ${warningCount.length}/3` +
+      (result.autoBanned
+        ? `\n\n🚫 User was auto-banned for 24 hours for accumulating 3 warnings.`
+        : ``),
+    { parse_mode: "HTML" }
+  );
+
+  logModAction(moderator.telegram_id, targetUser.telegram_id, "warn", reason);
+}
+
+/**
+ * Process a kick with custom reason
+ */
+async function processKick(
+  ctx: BotContext,
+  moderator: any,
+  targetUser: any,
+  alias: string,
+  reason: string
+): Promise<void> {
+  await issueKick(targetUser.id, moderator.id, reason);
+
+  // Notify target
+  try {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `👢 <b>You Have Been Kicked</b>\n\n` +
+        `Reason: ${escapeHtml(reason)}\n\n` +
+        `You can rejoin by sending /start`,
+      { parse_mode: "HTML" }
+    );
+  } catch (e) {
+    // Ignore
+  }
+
+  // Send notification to lobby
+  await sendLobbyNotification(
+    ctx.telegram,
+    `👢 <b>Moderation Action</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Action: Kicked\n` +
+      `Reason: ${escapeHtml(reason)}`
+  );
+
+  await ctx.reply(
+    `✅ <b>User Kicked</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Reason: ${escapeHtml(reason)}`,
+    { parse_mode: "HTML" }
+  );
+
+  logModAction(moderator.telegram_id, targetUser.telegram_id, "kick", reason);
+}
+
+/**
+ * Process a ban with custom reason
+ */
+async function processBan(
+  ctx: BotContext,
+  moderator: any,
+  targetUser: any,
+  alias: string,
+  reason: string
+): Promise<void> {
+  await issueBan(targetUser.id, moderator.id, reason);
+  await banUser(targetUser.id, reason);
+
+  // Notify target
+  try {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      targetUser.telegram_id,
+      `🚫 <b>You Have Been Banned</b>\n\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Lobby: ${config.lobbyName}\n\n` +
+        `You can no longer access this lobby`,
+      { parse_mode: "HTML" }
+    );
+  } catch (e) {
+    // Ignore
+  }
+
+  // Send notification to lobby
+  await sendLobbyNotification(
+    ctx.telegram,
+    `🚫 <b>Moderation Action</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Action: Banned\n` +
+      `Reason: ${escapeHtml(reason)}`
+  );
+
+  await ctx.reply(
+    `✅ <b>User Banned</b>\n\n` +
+      `User: ${escapeHtml(alias)}\n` +
+      `Reason: ${escapeHtml(reason)}`,
+    { parse_mode: "HTML" }
+  );
+
+  logModAction(moderator.telegram_id, targetUser.telegram_id, "ban", reason);
+}
+
+/**
+ * Handle pending rejection with custom reason
+ */
+async function handlePendingRejection(
+  ctx: BotContext,
+  moderator: any,
+  pendingRejection: {
+    approvalId: number;
+    userAlias: string;
+    userId: number;
+  }
+): Promise<void> {
+  // User provided a reason for the rejection
+  const messageText = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+  const reason = messageText.trim();
+
+  if (reason.length === 0) {
+    await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'No Reason'.");
+    return;
+  }
+
+  if (reason.length > 500) {
+    await ctx.reply("❌ Reason is too long. Please keep it under 500 characters.");
+    return;
+  }
+
+  try {
+    const { updateApprovalStatus, getPendingApproval } = await import(
+      "../services/approvalService"
+    );
+    const { deleteUser } = await import("../services/user");
+    const { auditApprovalAction } = await import("../../utils/auditLog");
+
+    // Get approval record
+    const approval = await getPendingApproval(pendingRejection.approvalId);
+    if (!approval) {
+      await ctx.reply("❌ Approval request not found.");
+      clearPendingRejectionAction(moderator.telegram_id);
+      return;
+    }
+
+    if (approval.status !== "pending") {
+      await ctx.reply(`❌ Approval already ${approval.status}.`);
+      clearPendingRejectionAction(moderator.telegram_id);
+      return;
+    }
+
+    // Get user
+    const targetUser = await getUserById(pendingRejection.userId);
+    if (!targetUser) {
+      await ctx.reply("❌ User not found.");
+      clearPendingRejectionAction(moderator.telegram_id);
+      return;
+    }
+
+    logger.info(
+      `Processing rejection for user ${targetUser.id} (${targetUser.alias}) with reason: ${reason}`
+    );
+
+    // Update approval status with optimistic locking (race condition protection)
+    const updatedApproval = await updateApprovalStatus(
+      pendingRejection.approvalId,
+      "rejected"
+    );
+    if (!updatedApproval) {
+      await ctx.reply("⚠️ Approval was already processed by another admin.");
+      clearPendingRejectionAction(moderator.telegram_id);
+      return;
+    }
+
+    // Log audit
+    const adminAlias =
+      moderator.alias || ctx.from?.username || `User ${ctx.from?.id}`;
+    await auditApprovalAction(
+      adminAlias,
+      targetUser.id,
+      "rejected",
+      targetUser.alias || undefined,
+      targetUser.telegram_id
+    );
+
+    // Notify user before deletion
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `❌ <b>Application Rejected</b>\n\n` +
+          `Reason: ${escapeHtml(reason)}\n\n` +
+          `Your initial media submissions were rejected.\n` +
+          `You can rejoin and try again by sending /start.`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${targetUser.id} of rejection`);
+    } catch (e) {
+      logger.error("Failed to notify rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Delete user from database
+    try {
+      await deleteUser(targetUser.id);
+      logger.info(
+        `Deleted rejected user ${targetUser.alias} (ID: ${targetUser.id})`
+      );
+    } catch (e) {
+      logger.error("Failed to delete rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Cleanup media messages
+    const { approvalMediaMessages } = await import(
+      "./callbacks/shared/helpers"
+    );
+    const messageIds = approvalMediaMessages.get(pendingRejection.approvalId);
+    if (messageIds && messageIds.length > 0) {
+      const chatId = parseInt(config.adminGroupChatId);
+      for (const messageId of messageIds) {
+        try {
+          await ctx.telegram.deleteMessage(chatId, messageId);
+          logger.debug(
+            `Deleted media message ${messageId} from approval ${pendingRejection.approvalId}`
+          );
+        } catch (error) {
+          logger.debug(
+            `Could not delete message ${messageId} from chat ${chatId}: ${
+              error instanceof Error ? error.message : error
+            }`
+          );
+        }
+      }
+      approvalMediaMessages.delete(pendingRejection.approvalId);
+    }
+
+    await ctx.reply(
+      `✅ <b>User Rejected</b>\n\n` +
+        `User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+        `Reason: ${escapeHtml(reason)}\n\n` +
+        `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+      { parse_mode: "HTML" }
+    );
+
+    logger.info(
+      `❌ User ${targetUser.id} (${targetUser.alias}) rejected by ${
+        ctx.from?.username || ctx.from?.id
+      } with reason: ${reason}`
+    );
+
+    // Clear pending action
+    clearPendingRejectionAction(moderator.telegram_id);
+  } catch (error) {
+    logger.error("Error processing rejection from text input", {
+      error,
+      approvalId: pendingRejection.approvalId,
+      moderatorId: moderator.id,
+    });
+
+    await ctx.reply("❌ An error occurred while processing the rejection.");
+    clearPendingRejectionAction(moderator.telegram_id);
+  }
+}

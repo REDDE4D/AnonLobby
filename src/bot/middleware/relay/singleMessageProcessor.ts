@@ -109,13 +109,24 @@ export async function handleSingleMessage(
 
     // Delete original message immediately after storing to prevent duplicates
     // We have all the data we need (file_id, caption, etc.) stored in the database
-    try {
-      await ctx.deleteMessage(msg.message_id);
+    const { deleteMessageWithRetry } = await import("../../../utils/telegram");
+    const deleteResult = await deleteMessageWithRetry(
+      ctx.telegram,
+      ctx.chat!.id,
+      msg.message_id
+    );
+
+    if (deleteResult.success) {
       logger.debug(
         `Deleted original message ${msg.message_id} from user ${user.id} (early delete)`
       );
-    } catch (e) {
-      logger.warn(`Could not delete message ${msg.message_id} early: ${e}`);
+    } else {
+      logger.warn(
+        `Could not delete message ${msg.message_id} early: ${
+          deleteResult.isPermanent ? "permanent error" : "temporary error"
+        }`,
+        { error: deleteResult.error }
+      );
     }
 
     // Send immediate confirmation so user knows message was received

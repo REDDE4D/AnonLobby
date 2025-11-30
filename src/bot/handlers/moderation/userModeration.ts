@@ -45,21 +45,26 @@ userModerationHandler.command("warn", async (ctx) => {
   const parts = ctx.message.text.split(" ");
 
   // Check if this is a reply to a message
-  const aliasFromReply = await getAliasFromReply(ctx);
+  const replyResult = await getAliasFromReply(ctx);
   let targetAlias: string | null = null;
   let reason: string;
 
-  if (aliasFromReply) {
+  if (replyResult.alias) {
     // Reply-based: all parts after command are the reason
-    targetAlias = aliasFromReply;
+    targetAlias = replyResult.alias;
     reason = parts.slice(1).join(" ") || "No reason provided";
+  } else if (replyResult.errorMessage) {
+    // Reply failed with specific error - show it to user
+    await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+    return;
   } else {
     // Traditional command usage
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Warn User</b>\n\n" +
           "Usage: `/warn <alias> [reason]` or reply to a message with `/warn [reason]`\n\n" +
-          "Issues a warning to a user."
+          "Issues a warning to a user.",
+        { parse_mode: "HTML" }
       );
       return;
     }
@@ -136,25 +141,16 @@ userModerationHandler.command("warn", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `╔════════════════════════════════════╗\n` +
-        `║                                    ║\n` +
-        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
-        `║                                    ║\n` +
-        `╠════════════════════════════════════╣\n` +
-        `║                                    ║\n` +
-        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
-        `║  ⚠️  <b>Action:</b> Warning Issued      ║\n` +
-        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
-          .substring(0, 20)
-          .padEnd(20)} ║\n` +
-        `║  📊 <b>Warnings:</b> ${String(warningCount.length).padEnd(
-          23
-        )}/3 ║\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
+        `⚠️ <b>Action:</b> <i>Warning Issued</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `📊 <b>Warnings:</b> ${warningCount.length}/3` +
         (result.autoBanned
-          ? `║                                    ║\n║  🚫 <b>Auto-banned for 24 hours</b>   ║\n`
-          : ``) +
-        `║                                    ║\n` +
-        `╚════════════════════════════════════╝`
+          ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
+          : ``)
     );
 
     await ctx.reply(
@@ -194,21 +190,26 @@ userModerationHandler.command("kick", async (ctx) => {
   const parts = ctx.message.text.split(" ");
 
   // Check if this is a reply to a message
-  const aliasFromReply = await getAliasFromReply(ctx);
+  const replyResult = await getAliasFromReply(ctx);
   let targetAlias: string | null = null;
   let reason: string;
 
-  if (aliasFromReply) {
+  if (replyResult.alias) {
     // Reply-based: all parts after command are the reason
-    targetAlias = aliasFromReply;
+    targetAlias = replyResult.alias;
     reason = parts.slice(1).join(" ") || "No reason provided";
+  } else if (replyResult.errorMessage) {
+    // Reply failed with specific error - show it to user
+    await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+    return;
   } else {
     // Traditional command usage
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Kick User</b>\n\n" +
           "Usage: `/kick <alias> [reason]` or reply to a message with `/kick [reason]`\n\n" +
-          "Kicks a user from the lobby (they can rejoin)."
+          "Kicks a user from the lobby (they can rejoin).",
+        { parse_mode: "HTML" }
       );
       return;
     }
@@ -279,19 +280,12 @@ userModerationHandler.command("kick", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `╔════════════════════════════════════╗\n` +
-        `║                                    ║\n` +
-        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
-        `║                                    ║\n` +
-        `╠════════════════════════════════════╣\n` +
-        `║                                    ║\n` +
-        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
-        `║  👢 <b>Action:</b> Kicked               ║\n` +
-        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
-          .substring(0, 20)
-          .padEnd(20)} ║\n` +
-        `║                                    ║\n` +
-        `╚════════════════════════════════════╝`
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
+        `👢 <b>Action:</b> <i>Kicked</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
@@ -326,21 +320,26 @@ userModerationHandler.command("ban", async (ctx) => {
   const parts = ctx.message.text.split(" ");
 
   // Check if this is a reply to a message
-  const aliasFromReply = await getAliasFromReply(ctx);
+  const replyResult = await getAliasFromReply(ctx);
   let targetAlias: string | null = null;
   let reason: string;
 
-  if (aliasFromReply) {
+  if (replyResult.alias) {
     // Reply-based: all parts after command are the reason
-    targetAlias = aliasFromReply;
+    targetAlias = replyResult.alias;
     reason = parts.slice(1).join(" ") || "No reason provided";
+  } else if (replyResult.errorMessage) {
+    // Reply failed with specific error - show it to user
+    await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+    return;
   } else {
     // Traditional command usage
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Ban User</b>\n\n" +
           "Usage: `/ban <alias> [reason]` or reply to a message with `/ban [reason]`\n\n" +
-          "Permanently bans a user from the lobby."
+          "Permanently bans a user from the lobby.",
+        { parse_mode: "HTML" }
       );
       return;
     }
@@ -413,19 +412,12 @@ userModerationHandler.command("ban", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `╔════════════════════════════════════╗\n` +
-        `║                                    ║\n` +
-        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
-        `║                                    ║\n` +
-        `╠════════════════════════════════════╣\n` +
-        `║                                    ║\n` +
-        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
-        `║  🚫 <b>Action:</b> Banned               ║\n` +
-        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
-          .substring(0, 20)
-          .padEnd(20)} ║\n` +
-        `║                                    ║\n` +
-        `╚════════════════════════════════════╝`
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
+        `🚫 <b>Action:</b> <i>Banned</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);
@@ -524,12 +516,12 @@ userModerationHandler.command("mute", async (ctx) => {
   const parts = ctx.message.text.split(" ");
 
   // Check if this is a reply to a message
-  const aliasFromReply = await getAliasFromReply(ctx);
+  const replyResult = await getAliasFromReply(ctx);
   let targetAlias: string | null = null;
   let durationMinutes: number;
   let reason: string;
 
-  if (aliasFromReply) {
+  if (replyResult.alias) {
     // Reply-based: first arg is duration, rest is reason
     if (parts.length < 2) {
       await ctx.reply(
@@ -546,7 +538,7 @@ userModerationHandler.command("mute", async (ctx) => {
       return;
     }
 
-    targetAlias = aliasFromReply;
+    targetAlias = replyResult.alias;
     const durationStr = parts[1];
     const durationMatch = durationStr.match(/^(\d+)([mhdw])$/);
 
@@ -577,6 +569,10 @@ userModerationHandler.command("mute", async (ctx) => {
     }
 
     reason = parts.slice(2).join(" ") || "No reason provided";
+  } else if (replyResult.errorMessage) {
+    // Reply failed with specific error - show it to user
+    await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+    return;
   } else {
     // Traditional command usage
     if (parts.length < 3) {
@@ -750,20 +746,13 @@ userModerationHandler.command("mute", async (ctx) => {
     // Send notification to lobby
     await sendLobbyNotification(
       ctx.telegram,
-      `╔════════════════════════════════════╗\n` +
-        `║                                    ║\n` +
-        `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
-        `║                                    ║\n` +
-        `╠════════════════════════════════════╣\n` +
-        `║                                    ║\n` +
-        `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
-        `║  🔇 <b>Action:</b> Muted                ║\n` +
-        `║  ⏱️  <b>Duration:</b> ${durationDisplay.padEnd(18)} ║\n` +
-        `║  📝 <b>Reason:</b> ${escapeHtml(reason)
-          .substring(0, 20)
-          .padEnd(20)} ║\n` +
-        `║                                    ║\n` +
-        `╚════════════════════════════════════╝`
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
+        `🔇 <b>Action:</b> <i>Muted</i>\n` +
+        `⏱️ <b>Duration:</b> ${durationDisplay}\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
     );
 
     await ctx.reply(
@@ -855,17 +844,12 @@ userModerationHandler.command("unmute", async (ctx) => {
       // Send notification to lobby
       await sendLobbyNotification(
         ctx.telegram,
-        `╔════════════════════════════════════╗\n` +
-          `║                                    ║\n` +
-          `║   ⚖️  <b>MODERATION ACTION</b>  ⚖️   ║\n` +
-          `║                                    ║\n` +
-          `╠════════════════════════════════════╣\n` +
-          `║                                    ║\n` +
-          `║  👤 <b>User:</b> ${escapeHtml(targetAlias).padEnd(24)} ║\n` +
-          `║  🔊 <b>Action:</b> Unmuted              ║\n` +
-          `║  ✅ Can send messages again        ║\n` +
-          `║                                    ║\n` +
-          `╚════════════════════════════════════╝`
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `⚖️ <b>MODERATION ACTION</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
+          `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
+          `✅ <b>Status:</b> Can send messages again`
       );
 
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);

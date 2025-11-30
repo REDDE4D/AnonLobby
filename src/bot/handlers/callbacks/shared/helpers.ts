@@ -31,6 +31,19 @@ export function hasAdminPermission(user: User): boolean {
 }
 
 /**
+ * Check if user is the bot owner (initial admin from config)
+ * Returns true if user is the owner, false otherwise
+ */
+export function isOwnerPermission(user: User): boolean {
+  const { config } = require("../../../../utils/config");
+  return (
+    user.role === "admin" &&
+    config.initialAdminTelegramId &&
+    user.telegram_id === parseInt(config.initialAdminTelegramId)
+  );
+}
+
+/**
  * Send a moderation notification to all lobby members
  */
 export async function sendLobbyNotification(
@@ -166,9 +179,54 @@ export const welcomeEditSessions = new LRUCache<number, WelcomeEditSession>({
   ttlMs: 15 * 60 * 1000, // 15 minutes
 });
 
+// Storage for flag preview message IDs (for cleanup after action)
+// Key: flagId -> array of message IDs sent to admin group showing previews
+// Using LRU cache with 24-hour TTL
+export const flagPreviewMessages = new LRUCache<number, number[]>({
+  maxSize: 5000,
+  ttlMs: 24 * 60 * 60 * 1000, // 24 hours
+});
+
 // Start automatic cleanup for all session caches
 ruleEditSessions.startAutoCleanup();
 flagWarningSessionsMap.startAutoCleanup();
 approvalMediaMessages.startAutoCleanup();
 memberSearchSessions.startAutoCleanup();
 welcomeEditSessions.startAutoCleanup();
+flagPreviewMessages.startAutoCleanup();
+
+/**
+ * Delete flag preview messages after moderation action
+ */
+export async function deleteFlagPreviewMessage(
+  telegram: Telegram,
+  chatId: number,
+  flagId: number
+): Promise<void> {
+  const messageIds = flagPreviewMessages.get(flagId);
+  if (messageIds && messageIds.length > 0) {
+    logger.debug(
+      `Cleaning up ${messageIds.length} preview message(s) for flag ${flagId}`
+    );
+
+    for (const messageId of messageIds) {
+      try {
+        await telegram.deleteMessage(chatId, messageId);
+        logger.debug(
+          `Deleted flag preview message ${messageId} for flag ${flagId}`
+        );
+      } catch (error) {
+        logger.debug(
+          `Could not delete flag preview message ${messageId} for flag ${flagId}: ${
+            error instanceof Error ? error.message : error
+          }`
+        );
+      }
+    }
+
+    flagPreviewMessages.delete(flagId);
+    logger.info(
+      `Cleaned up ${messageIds.length} preview message(s) for flag ${flagId}`
+    );
+  }
+}

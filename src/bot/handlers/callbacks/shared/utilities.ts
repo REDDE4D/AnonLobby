@@ -158,3 +158,97 @@ export function createPaginationButtons(
 
   return buttons;
 }
+
+/**
+ * Pending moderation action storage for text input handling
+ * Maps telegram_id -> pending action details
+ */
+const pendingModerationActions = new Map<
+  number,
+  {
+    action: "warn" | "kick" | "ban";
+    targetUserId: number;
+    targetAlias: string;
+  }
+>();
+
+/**
+ * Store a pending moderation action waiting for text input
+ */
+export function storePendingModerationAction(
+  telegramId: number,
+  actionData: {
+    action: "warn" | "kick" | "ban";
+    targetUserId: number;
+    targetAlias: string;
+  }
+): void {
+  pendingModerationActions.set(telegramId, actionData);
+}
+
+/**
+ * Retrieve a pending moderation action
+ */
+export function getPendingModerationAction(telegramId: number):
+  | {
+      action: "warn" | "kick" | "ban";
+      targetUserId: number;
+      targetAlias: string;
+    }
+  | undefined {
+  return pendingModerationActions.get(telegramId);
+}
+
+/**
+ * Clear a pending moderation action
+ */
+export function clearPendingModerationAction(telegramId: number): void {
+  pendingModerationActions.delete(telegramId);
+}
+
+/**
+ * Pending rejection action storage for text input handling
+ * Maps telegram_id -> pending rejection details
+ */
+const pendingRejectionActions = new Map<
+  number,
+  {
+    approvalId: number;
+    userAlias: string;
+    userId: number;
+  }
+>();
+
+/**
+ * Store a pending rejection action waiting for text input
+ */
+export function storePendingRejectionAction(
+  telegramId: number,
+  actionData: {
+    approvalId: number;
+    userAlias: string;
+    userId: number;
+  }
+): void {
+  pendingRejectionActions.set(telegramId, actionData);
+}
+
+/**
+ * Retrieve a pending rejection action
+ */
+export function getPendingRejectionAction(telegramId: number):
+  | {
+      approvalId: number;
+      userAlias: string;
+      userId: number;
+    }
+  | undefined {
+  return pendingRejectionActions.get(telegramId);
+}
+
+/**
+ * Clear a pending rejection action
+ */
+export function clearPendingRejectionAction(telegramId: number): void {
+  pendingRejectionActions.delete(telegramId);
+}

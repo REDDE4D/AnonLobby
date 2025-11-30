@@ -8,6 +8,7 @@ export interface RuleEditSession {
 export interface FlagWarningSession {
   alias: string;
   flagId: number;
+  previewMessageId?: number;
 }
 
 export interface WelcomeEditSession {

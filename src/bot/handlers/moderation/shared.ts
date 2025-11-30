@@ -118,6 +118,18 @@ export function isAdmin(ctx: BotContext): boolean {
 }
 
 /**
+ * Check if user is owner (the initial admin configured in env)
+ */
+export function isOwner(ctx: BotContext): boolean {
+  const { config } = require("../../../utils/config");
+  return (
+    ctx.dbUser?.role === "admin" &&
+    config.initialAdminTelegramId &&
+    ctx.dbUser?.telegram_id === parseInt(config.initialAdminTelegramId)
+  );
+}
+
+/**
  * Helper function to extract alias and remaining args from command
  * Tries to match the longest possible alias from the database
  */
@@ -146,13 +158,16 @@ export async function extractAliasAndArgs(parts: string[]): Promise<{
 /**
  * Helper function to extract alias from a replied message
  * Allows admins/mods to use commands by replying to relayed messages
+ * Returns both the alias and an optional error message for user feedback
  */
-export async function getAliasFromReply(ctx: BotContext): Promise<string | null> {
+export async function getAliasFromReply(
+  ctx: BotContext
+): Promise<{ alias: string | null; errorMessage?: string }> {
   const user = ctx.dbUser!;
   const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
 
   if (!replyMsg) {
-    return null;
+    return { alias: null };
   }
 
   // Get the database message ID from the mapping
@@ -172,7 +187,17 @@ export async function getAliasFromReply(ctx: BotContext): Promise<string | null>
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
     });
-    return null;
+    return {
+      alias: null,
+      errorMessage:
+        "❌ Cannot identify the user from this message.\n\n" +
+        "This may happen if:\n" +
+        "• The message is too old (mappings expire after some time)\n" +
+        "• The message was not sent through the lobby\n" +
+        "• The bot was restarted and lost cached mappings\n\n" +
+        "Please use the command with the user's alias instead:\n" +
+        "<code>/command &lt;alias&gt; [reason]</code>",
+    };
   }
 
   // Get the original message and sender
@@ -180,19 +205,31 @@ export async function getAliasFromReply(ctx: BotContext): Promise<string | null>
   const originalMessage = await getMessageById(dbMessageId);
 
   if (!originalMessage) {
-    logger.debug("Could not find original message", {
+    logger.warn("Could not find original message in database", {
       dbMessageId,
     });
-    return null;
+    return {
+      alias: null,
+      errorMessage:
+        "❌ This message is no longer in the database.\n\n" +
+        "It may have been deleted or the database was cleaned.\n\n" +
+        "Please use the command with the user's alias instead.",
+    };
   }
 
   const sender = await getUserById(originalMessage.sender_user_id);
 
   if (!sender?.alias) {
-    logger.debug("Could not find sender or sender has no alias", {
+    logger.warn("Could not find sender or sender has no alias", {
       senderUserId: originalMessage.sender_user_id,
     });
-    return null;
+    return {
+      alias: null,
+      errorMessage:
+        "❌ Cannot identify the user who sent this message.\n\n" +
+        "The user may have been deleted or has no alias set.\n\n" +
+        "Please use the command with the user's alias instead.",
+    };
   }
 
   logger.debug("Successfully extracted alias from reply", {
@@ -201,5 +238,5 @@ export async function getAliasFromReply(ctx: BotContext): Promise<string | null>
     senderUserId: sender.id,
   });
 
-  return sender.alias;
+  return { alias: sender.alias };
 }

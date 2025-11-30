@@ -795,8 +795,28 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       }
     }
 
-    // Store message IDs for cleanup after decision
-    approvalMediaMessages.set(approvalId, sentMessageIds);
+    // Store message IDs for cleanup after decision (append to existing if viewed multiple times)
+    const existingMessages = approvalMediaMessages.get(approvalId) || [];
+    approvalMediaMessages.set(approvalId, [...existingMessages, ...sentMessageIds]);
+
+    // Also save to topic_messages table if using approval topic
+    const { config } = await import("../../../utils/config");
+    if (config.approvalTopicId && threadId) {
+      const { saveTopicMessage } = await import("../../../db/index");
+      for (const messageId of sentMessageIds) {
+        try {
+          await saveTopicMessage(
+            messageId,
+            parseInt(config.adminGroupChatId),
+            config.approvalTopicId,
+            "approval"
+          );
+        } catch (error) {
+          logger.error(`Failed to save topic message ${messageId}`, { error });
+        }
+      }
+      logger.debug(`Saved ${sentMessageIds.length} preview messages to topic_messages table`);
+    }
 
     logger.info(
       `Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`

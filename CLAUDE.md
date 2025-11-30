@@ -57,16 +57,20 @@ New users must complete an **initial onboarding requirement** (default: 5 media 
 
 ### Middleware Chain (src/bot/index.ts)
 
-The Telegraf middleware executes in this order:
+The Telegraf middleware executes in this order. **CRITICAL**: The order is carefully designed to prioritize commands and callbacks over message relaying, ensuring the bot stays responsive to admin commands even during high message volume.
 
 1. `privateOnlyMiddleware` - Ensures bot only works in private chats
 2. `authMiddleware` - Loads or creates user from database into `ctx.dbUser`
 3. `checkBannedMiddleware` - Blocks banned users
-4. `commandsHandler` - Handles user commands (/start, /help, /stats, etc.)
-5. `callbacksHandler` - Processes inline keyboard button clicks
-6. `requireAliasMiddleware` - Ensures user has set an alias before relaying
-7. `relayMiddleware` - Core message relay logic for non-command messages
-8. `moderationHandler` - Handles mod/admin commands (role checks inside)
+4. `commandsHandler` - **PRIORITY**: User commands (/start, /help, /stats, etc.) processed BEFORE relay
+5. `moderationHandler` - **PRIORITY**: Mod/admin commands processed BEFORE relay (role checks inside)
+6. `callbacksHandler` - **PRIORITY**: Inline keyboard button clicks processed BEFORE relay
+7. `settingsTextHandler` - **PRIORITY**: Admin setting text input processed BEFORE relay
+8. `moderationTextHandler` - **PRIORITY**: Moderation text input processed BEFORE relay
+9. `requireAliasMiddleware` - Ensures user has set an alias before relaying
+10. `relayMiddleware` - **LAST**: Core message relay logic (only reached if no earlier handler matched)
+
+**Key Design Principle**: Commands and callbacks are terminal handlers (they don't call `next()`), so they prevent execution from reaching the relay middleware. This ensures that admin commands receive instant responses and are never blocked by relay processing, even when relaying to hundreds of users.
 
 ### Database Layer (src/db/index.ts)
 

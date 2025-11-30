@@ -2,6 +2,7 @@ import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { logger, logModAction } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
+import { config } from "../../../utils/config";
 import {
   getUserById,
   getUserByAlias,
@@ -13,6 +14,8 @@ import {
   safeEditMessageText,
   hasModerationPermission,
   flagWarningSessionsMap,
+  flagPreviewMessages,
+  deleteFlagPreviewMessage,
 } from "./shared/helpers";
 
 export const flagCallbacks = new Composer<BotContext>();
@@ -116,43 +119,52 @@ flagCallbacks.action(/^view_flag:(\d+)$/, async (ctx) => {
 
       // Send the appropriate media type
       try {
+        let sentMessage;
         switch (message.type) {
           case "photo":
-            await ctx.telegram.sendPhoto(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.telegram.sendPhoto(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "video":
-            await ctx.telegram.sendVideo(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.telegram.sendVideo(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "document":
-            await ctx.telegram.sendDocument(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.telegram.sendDocument(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "audio":
-            await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "voice":
-            await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "animation":
-            await ctx.telegram.sendAnimation(
+            sentMessage = await ctx.telegram.sendAnimation(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "video_note":
-            await ctx.telegram.sendVideoNote(
+            sentMessage = await ctx.telegram.sendVideoNote(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           default:
-            await ctx.telegram.sendMessage(
+            sentMessage = await ctx.telegram.sendMessage(
               ctx.chat!.id,
               header + `\n\n<i>Unsupported media type: ${message.type}</i>`,
               sendOptions
             );
         }
+
+        // Store the preview message ID for later cleanup
+        if (sentMessage) {
+          const existingMessages = flagPreviewMessages.get(flagId) || [];
+          existingMessages.push(sentMessage.message_id);
+          flagPreviewMessages.set(flagId, existingMessages);
+        }
+
         await safeAnswerCallback(ctx, "✅ Content displayed");
       } catch (error) {
         logger.error("Failed to send media file", {
@@ -196,6 +208,10 @@ flagCallbacks.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
   try {
     const { updateFlagStatus } = await import("../../services/flagService");
     await updateFlagStatus(flagId, "dismissed");
+
+    // Delete preview message if it exists
+    const chatId = parseInt(config.adminGroupChatId);
+    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
 
     const callbackMessage = ctx.callbackQuery?.message;
     const originalText =
@@ -252,6 +268,10 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
     // Update flag status
     const { updateFlagStatus } = await import("../../services/flagService");
     await updateFlagStatus(flagId, "resolved");
+
+    // Delete preview message if it exists
+    const chatId = parseInt(config.adminGroupChatId);
+    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
 
     // Notify target
     try {
@@ -325,13 +345,20 @@ flagCallbacks.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
 
   await safeAnswerCallback(ctx, "✏️ Send warning reason as your next message");
 
-  // Send instruction message
+  // Send instruction message with cancel button
   interface SendOptions {
     parse_mode: "HTML";
     message_thread_id?: number;
+    reply_markup?: any;
   }
 
-  const sendOptions: SendOptions = { parse_mode: "HTML" };
+  const { Markup } = await import("telegraf");
+  const sendOptions: SendOptions = {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard([
+      [Markup.button.callback("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)]
+    ]).reply_markup
+  };
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_thread_id" in callbackMessage) {
     sendOptions.message_thread_id = callbackMessage.message_thread_id;
@@ -340,10 +367,38 @@ flagCallbacks.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   await ctx.telegram.sendMessage(
     ctx.chat!.id,
     `⚠️ <b>Custom Warning for ${escapeHtml(alias)}</b>\n\n` +
-      `Please send the warning reason as your next message.\n\n` +
-      `Type /cancel to cancel.`,
+      `Please send the warning reason as your next message.`,
     sendOptions
   );
+});
+
+/**
+ * Handle cancel custom warning from flag callback
+ */
+flagCallbacks.action(/^warn_custom_cancel_flag:(\d+)$/, async (ctx) => {
+  const moderatorId = parseInt(ctx.match[1], 10);
+  const currentUserId = ctx.from?.id;
+
+  // Verify the user canceling is the one who initiated the warning
+  if (currentUserId !== moderatorId) {
+    await safeAnswerCallback(ctx, "❌ This is not your session");
+    return;
+  }
+
+  // Clear the session
+  if (flagWarningSessionsMap.has(moderatorId)) {
+    flagWarningSessionsMap.delete(moderatorId);
+    await safeAnswerCallback(ctx, "✅ Custom warning cancelled");
+
+    // Edit the message to show it was cancelled
+    await safeEditMessageText(
+      ctx,
+      "❌ <b>Custom Warning Cancelled</b>\n\nNo action taken.",
+      { parse_mode: "HTML" }
+    );
+  } else {
+    await safeAnswerCallback(ctx, "⚠️ No active warning session found");
+  }
 });
 
 /**
@@ -388,6 +443,10 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
     const { updateFlagStatus } = await import("../../services/flagService");
     await updateFlagStatus(flagId, "resolved");
 
+    // Delete preview message if it exists
+    const chatId = parseInt(config.adminGroupChatId);
+    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+
     // Notify target
     try {
       await ctx.telegram.sendMessage(
@@ -431,13 +490,6 @@ flagCallbacks.on("text", async (ctx, next) => {
     const session = flagWarningSessionsMap.get(userId)!;
     const text = ctx.message.text;
 
-    // Check for cancel command
-    if (text === "/cancel") {
-      flagWarningSessionsMap.delete(userId);
-      await ctx.reply("❌ Custom warning cancelled.");
-      return;
-    }
-
     // Process the warning
     const targetUser = await getUserByAlias(session.alias);
     if (!targetUser) {
@@ -462,6 +514,10 @@ flagCallbacks.on("text", async (ctx, next) => {
       // Update flag status
       const { updateFlagStatus } = await import("../../services/flagService");
       await updateFlagStatus(session.flagId, "resolved");
+
+      // Delete preview message if it exists
+      const chatId = parseInt(config.adminGroupChatId);
+      await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
 
       // Notify target
       try {

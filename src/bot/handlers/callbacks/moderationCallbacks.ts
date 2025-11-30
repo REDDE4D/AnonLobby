@@ -25,7 +25,7 @@ import {
 export const moderationCallbacks = new Composer<BotContext>();
 
 /**
- * Handle warn callback
+ * Handle warn callback - prompts for reason
  */
 moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
@@ -55,8 +55,53 @@ moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  // Prompt for reason (simplified - just use default)
-  const reason = "Warning issued via moderation panel";
+  // Prompt for reason with inline keyboard
+  const { Markup } = await import("telegraf");
+  await ctx.answerCbQuery();
+  await ctx.reply(
+    `⚠️ <b>Warn User: ${escapeHtml(alias)}</b>\n\n` +
+      `Please provide a reason for this warning, or choose an option:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("No Reason", `warn_confirm:${userId}:none`),
+          Markup.button.callback("❌ Cancel", `warn_cancel:${userId}`),
+        ],
+      ]).reply_markup,
+    }
+  );
+
+  // Store pending action in a temporary map for text input handling
+  const { storePendingModerationAction } = await import("./shared/utilities");
+  storePendingModerationAction(user.telegram_id, {
+    action: "warn",
+    targetUserId: userId,
+    targetAlias: alias,
+  });
+  return;
+});
+
+/**
+ * Handle warn confirmation with no reason
+ */
+moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
+  if (!targetUser) {
+    await safeAnswerCallback(ctx, "User not found");
+    return;
+  }
+
+  const alias = targetUser.alias || "Unknown";
+  const reason = "No reason provided";
 
   try {
     const result = await issueWarning(targetUser.id, user.id, reason);
@@ -99,7 +144,26 @@ moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
       `✅ Warning issued to ${alias}` +
         (result.autoBanned ? `. User was auto-banned for 24h for 3 warnings.` : ``)
     );
+
+    // Edit the message to show completion
+    const { safeEditMessageText } = await import("./shared/helpers");
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>Warning Issued</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Warnings: ${warningCount.length}/3` +
+        (result.autoBanned
+          ? `\n\n🚫 User was auto-banned for 24 hours for accumulating 3 warnings.`
+          : ``),
+      { parse_mode: "HTML" }
+    );
+
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+
+    // Clear pending action
+    const { clearPendingModerationAction } = await import("./shared/utilities");
+    clearPendingModerationAction(user.telegram_id);
   } catch (error) {
     logger.error("Error in warn callback", { error });
     await logCriticalError(`Failed to issue warning via callback to ${alias}`, {
@@ -113,7 +177,25 @@ moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
 });
 
 /**
- * Handle kick callback
+ * Handle warn cancellation
+ */
+moderationCallbacks.action(/^warn_cancel:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  await safeAnswerCallback(ctx, "❌ Warning cancelled");
+
+  const { safeEditMessageText } = await import("./shared/helpers");
+  await safeEditMessageText(ctx, `❌ <b>Warning Cancelled</b>\n\nNo action taken.`, {
+    parse_mode: "HTML",
+  });
+
+  // Clear pending action
+  const { clearPendingModerationAction } = await import("./shared/utilities");
+  clearPendingModerationAction(user.telegram_id);
+});
+
+/**
+ * Handle kick callback - prompts for reason
  */
 moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
@@ -143,7 +225,53 @@ moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  const reason = "Kicked via moderation panel";
+  // Prompt for reason with inline keyboard
+  const { Markup } = await import("telegraf");
+  await ctx.answerCbQuery();
+  await ctx.reply(
+    `👢 <b>Kick User: ${escapeHtml(alias)}</b>\n\n` +
+      `Please provide a reason for this kick, or choose an option:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("No Reason", `kick_confirm:${userId}:none`),
+          Markup.button.callback("❌ Cancel", `kick_cancel:${userId}`),
+        ],
+      ]).reply_markup,
+    }
+  );
+
+  // Store pending action in a temporary map for text input handling
+  const { storePendingModerationAction } = await import("./shared/utilities");
+  storePendingModerationAction(user.telegram_id, {
+    action: "kick",
+    targetUserId: userId,
+    targetAlias: alias,
+  });
+  return;
+});
+
+/**
+ * Handle kick confirmation with no reason
+ */
+moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
+  if (!targetUser) {
+    await safeAnswerCallback(ctx, "User not found");
+    return;
+  }
+
+  const alias = targetUser.alias || "Unknown";
+  const reason = "No reason provided";
 
   try {
     await issueKick(targetUser.id, user.id, reason);
@@ -172,7 +300,22 @@ moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
     );
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been kicked`);
+
+    // Edit the message to show completion
+    const { safeEditMessageText } = await import("./shared/helpers");
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>User Kicked</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Reason: ${escapeHtml(reason)}`,
+      { parse_mode: "HTML" }
+    );
+
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
+
+    // Clear pending action
+    const { clearPendingModerationAction } = await import("./shared/utilities");
+    clearPendingModerationAction(user.telegram_id);
   } catch (error) {
     logger.error("Error in kick callback", { error });
     await logCriticalError(`Failed to kick user via callback: ${alias}`, {
@@ -186,7 +329,25 @@ moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
 });
 
 /**
- * Handle ban callback
+ * Handle kick cancellation
+ */
+moderationCallbacks.action(/^kick_cancel:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  await safeAnswerCallback(ctx, "❌ Kick cancelled");
+
+  const { safeEditMessageText } = await import("./shared/helpers");
+  await safeEditMessageText(ctx, `❌ <b>Kick Cancelled</b>\n\nNo action taken.`, {
+    parse_mode: "HTML",
+  });
+
+  // Clear pending action
+  const { clearPendingModerationAction } = await import("./shared/utilities");
+  clearPendingModerationAction(user.telegram_id);
+});
+
+/**
+ * Handle ban callback - prompts for reason
  */
 moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
@@ -216,7 +377,53 @@ moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  const reason = "Banned via moderation panel";
+  // Prompt for reason with inline keyboard
+  const { Markup } = await import("telegraf");
+  await ctx.answerCbQuery();
+  await ctx.reply(
+    `🚫 <b>Ban User: ${escapeHtml(alias)}</b>\n\n` +
+      `Please provide a reason for this ban, or choose an option:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("No Reason", `ban_confirm:${userId}:none`),
+          Markup.button.callback("❌ Cancel", `ban_cancel:${userId}`),
+        ],
+      ]).reply_markup,
+    }
+  );
+
+  // Store pending action in a temporary map for text input handling
+  const { storePendingModerationAction } = await import("./shared/utilities");
+  storePendingModerationAction(user.telegram_id, {
+    action: "ban",
+    targetUserId: userId,
+    targetAlias: alias,
+  });
+  return;
+});
+
+/**
+ * Handle ban confirmation with no reason
+ */
+moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
+  const userId = parseInt(ctx.match[1], 10);
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized");
+    return;
+  }
+
+  const targetUser = await getUserById(userId);
+  if (!targetUser) {
+    await safeAnswerCallback(ctx, "User not found");
+    return;
+  }
+
+  const alias = targetUser.alias || "Unknown";
+  const reason = "No reason provided";
 
   try {
     await issueBan(targetUser.id, user.id, reason);
@@ -243,7 +450,22 @@ moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
     );
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
+
+    // Edit the message to show completion
+    const { safeEditMessageText } = await import("./shared/helpers");
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>User Banned</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Reason: ${escapeHtml(reason)}`,
+      { parse_mode: "HTML" }
+    );
+
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+
+    // Clear pending action
+    const { clearPendingModerationAction } = await import("./shared/utilities");
+    clearPendingModerationAction(user.telegram_id);
   } catch (error) {
     logger.error("Error in ban callback", { error });
     await logCriticalError(`Failed to ban user via callback: ${alias}`, {
@@ -254,6 +476,24 @@ moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
     }).catch(() => {});
     await safeAnswerCallback(ctx, "❌ Error issuing ban");
   }
+});
+
+/**
+ * Handle ban cancellation
+ */
+moderationCallbacks.action(/^ban_cancel:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  await safeAnswerCallback(ctx, "❌ Ban cancelled");
+
+  const { safeEditMessageText } = await import("./shared/helpers");
+  await safeEditMessageText(ctx, `❌ <b>Ban Cancelled</b>\n\nNo action taken.`, {
+    parse_mode: "HTML",
+  });
+
+  // Clear pending action
+  const { clearPendingModerationAction } = await import("./shared/utilities");
+  clearPendingModerationAction(user.telegram_id);
 });
 
 /**

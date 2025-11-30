@@ -11,7 +11,7 @@ import { escapeHtml } from "../../../utils/telegram";
 import { logger } from "../../../utils/logger";
 import { auditAdminAction, logCriticalError } from "../../../utils/auditLog";
 import { sendMessageRateLimited } from "../../services/rateLimit";
-import { isMod, isAdmin } from "./shared";
+import { isMod, isAdmin, extractAliasAndArgs } from "./shared";
 import { getAllPendingApprovals } from "../../services/approvalService";
 import { getUserById } from "../../services/user";
 
@@ -34,17 +34,46 @@ adminCommandsHandler.command("promote", async (ctx) => {
     await ctx.reply(
       "❓ <b>Promote User</b>\n\n" +
         "Usage: `/promote <alias> <role>`\n\n" +
-        "Roles: user, mod, admin"
+        "Roles: user, mod, admin",
+      { parse_mode: "HTML" }
     );
     return;
   }
 
-  // Last word is the role, everything else is the alias
-  const newRole = parts[parts.length - 1] as UserRole;
-  const targetAlias = parts.slice(1, -1).join(" ");
+  // Use extractAliasAndArgs to properly handle multi-word aliases
+  const {
+    alias: targetAlias,
+    remainingArgs,
+    searchedAlias,
+  } = await extractAliasAndArgs(parts.slice(1));
 
-  if (!["user", "mod", "admin"].includes(newRole)) {
-    await ctx.reply("❌ Invalid role. Must be: user, mod, or admin");
+  if (!targetAlias) {
+    const suggestions = searchedAlias
+      ? await findSimilarAliases(searchedAlias)
+      : [];
+    let message = `❌ User not found. Make sure the alias is correct.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    return;
+  }
+
+  // The first remaining arg should be the role
+  const newRole = remainingArgs[0] as UserRole;
+
+  if (!newRole || !["user", "mod", "admin"].includes(newRole)) {
+    await ctx.reply(
+      "❌ Invalid or missing role.\n\n" +
+        "Usage: `/promote <alias> <role>`\n\n" +
+        "Roles: user, mod, admin",
+      { parse_mode: "HTML" }
+    );
     return;
   }
 
@@ -237,8 +266,9 @@ adminCommandsHandler.command("unwhitelist", async (ctx) => {
  * /settings command - comprehensive admin settings dashboard (admin only)
  */
 adminCommandsHandler.command("settings", async (ctx) => {
-  if (!isAdmin(ctx)) {
-    await ctx.reply("❌ This command is only available to admins.");
+  const { isOwner } = await import("./shared");
+  if (!isOwner(ctx)) {
+    await ctx.reply("❌ This command is only available to the bot owner.");
     return;
   }
 

@@ -123,7 +123,13 @@ contentManagementHandler.command("delete", async (ctx) => {
 
   if (!dbMessageId) {
     await ctx.reply(
-      "❌ Cannot delete this message (too old or not from lobby)."
+      "❌ <b>Cannot Delete This Message</b>\n\n" +
+        "This may happen if:\n" +
+        "• The message is too old (mappings expire after some time)\n" +
+        "• The message was not sent through the lobby\n" +
+        "• The bot was restarted and lost cached mappings\n\n" +
+        "Only recent lobby messages can be deleted.",
+      { parse_mode: "HTML" }
     );
     return;
   }
@@ -185,22 +191,28 @@ contentManagementHandler.command("delete", async (ctx) => {
     const sender = await getUserById(message.sender_user_id);
     senderAlias = sender?.alias || "Unknown";
 
-    // Try to delete from sender's chat (best effort)
+    // Try to delete from sender's chat with retry logic
     // Note: Messages older than 48h cannot be deleted by Telegram API
-    try {
-      await ctx.telegram.deleteMessage(
-        sender!.telegram_id,
-        message.original_message_id
-      );
+    const { deleteMessageWithRetry } = await import("../../../utils/telegram");
+    const senderDeleteResult = await deleteMessageWithRetry(
+      ctx.telegram,
+      sender!.telegram_id,
+      message.original_message_id
+    );
+
+    if (senderDeleteResult.success) {
       logger.info(
         `Deleted message ${message.original_message_id} from sender ${
           sender!.telegram_id
         }`
       );
-    } catch (error) {
+    } else {
+      const reason = senderDeleteResult.isPermanent
+        ? "message too old or already deleted"
+        : "temporary error";
       logger.warn(
-        `Could not delete message ${message.original_message_id} from sender`,
-        { error }
+        `Could not delete message ${message.original_message_id} from sender: ${reason}`,
+        { error: senderDeleteResult.error }
       );
     }
 
@@ -224,20 +236,25 @@ contentManagementHandler.command("delete", async (ctx) => {
     const totalDeletions = relayedMessages.length;
 
     for (const relayed of relayedMessages) {
-      try {
-        await ctx.telegram.deleteMessage(
-          relayed.telegram_id,
-          relayed.telegram_message_id
-        );
+      const deleteResult = await deleteMessageWithRetry(
+        ctx.telegram,
+        relayed.telegram_id,
+        relayed.telegram_message_id
+      );
+
+      if (deleteResult.success) {
         successfulDeletions++;
         logger.info(
           `Deleted relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`
         );
-      } catch (error) {
+      } else {
         failedDeletions++;
+        const reason = deleteResult.isPermanent
+          ? "permanent error (too old or not found)"
+          : "temporary error after retries";
         logger.warn(
-          `Could not delete relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`,
-          { error }
+          `Could not delete relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}: ${reason}`,
+          { error: deleteResult.error }
         );
       }
 

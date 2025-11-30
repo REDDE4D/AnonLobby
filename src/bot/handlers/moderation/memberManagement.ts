@@ -145,7 +145,13 @@ memberManagementHandler.command("user", async (ctx) => {
   // Check if this is a reply to a message
   let targetAlias: string | null = null;
   if (args.length === 0) {
-    targetAlias = await getAliasFromReply(ctx);
+    const replyResult = await getAliasFromReply(ctx);
+    if (replyResult.alias) {
+      targetAlias = replyResult.alias;
+    } else if (replyResult.errorMessage) {
+      await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+      return;
+    }
   } else {
     targetAlias = args.join(" ");
   }
@@ -154,7 +160,8 @@ memberManagementHandler.command("user", async (ctx) => {
     await ctx.reply(
       "❓ <b>User Info</b>\n\n" +
         "Usage: `/user <alias>` or reply to a message with `/user`\n\n" +
-        "Shows detailed information about a user with moderation actions."
+        "Shows detailed information about a user with moderation actions.",
+      { parse_mode: "HTML" }
     );
     return;
   }

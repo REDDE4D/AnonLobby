@@ -38,17 +38,40 @@ import {
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
  *
- * CRITICAL: Wrapped with 150-second timeout to prevent exceeding Telegraf's 180s handler timeout.
- * This prevents "Promise timed out after 180000 milliseconds" errors when relaying to many users.
+ * CRITICAL: This middleware is positioned LAST in the chain to ensure commands and callbacks
+ * are ALWAYS prioritized over message relaying. This keeps the bot responsive to admin commands
+ * even during high message volume.
+ *
+ * Middleware chain order (src/bot/index.ts):
+ * 1. privateOnlyMiddleware
+ * 2. authMiddleware
+ * 3. checkBannedMiddleware
+ * 4. commandsHandler          <- Commands processed here (terminal, don't call next())
+ * 5. moderationHandler        <- Moderation commands processed here (terminal)
+ * 6. callbacksHandler         <- Button callbacks processed here (terminal)
+ * 7. settingsTextHandler      <- Settings text input processed here
+ * 8. moderationTextHandler    <- Moderation text input processed here
+ * 9. requireAliasMiddleware
+ * 10. relayMiddleware         <- Only reached if no earlier handler matched
+ *
+ * CRITICAL: Wrapped with configurable timeout to prevent exceeding Telegraf's handler timeout.
+ * This prevents "Promise timed out" errors when relaying to many users.
  */
 export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
-  if (!ctx.dbUser || !ctx.dbUser.alias || !ctx.message) {
+  // Skip if not authenticated or no alias set
+  if (!ctx.dbUser || !ctx.dbUser.alias) {
+    return next();
+  }
+
+  // PRIORITY #1: Skip all non-message updates (ensures callbacks/commands stay responsive)
+  // This includes: callback_query, inline_query, chosen_inline_result, edited_message, etc.
+  if (!ctx.message) {
     return next();
   }
 
   const msg = ctx.message;
 
-  // Don't relay commands
+  // PRIORITY #2: Skip commands (redundant safety check - commands are already handled upstream)
   if ("text" in msg && msg.text && msg.text.startsWith("/")) {
     return next();
   }

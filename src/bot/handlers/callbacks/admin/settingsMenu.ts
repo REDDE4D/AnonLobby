@@ -17,7 +17,7 @@ import {
 import { settingsManager } from "../../../../utils/settingsManager";
 import { SettingCategory } from "../../../../types/database";
 import { auditAdminAction } from "../../../../utils/auditLog";
-import { safeAnswerCallback, safeEditMessageText } from "../shared/helpers";
+import { safeAnswerCallback, safeEditMessageText, isOwnerPermission } from "../shared/helpers";
 
 export const settingsMenuCallbacks = new Composer<BotContext>();
 
@@ -54,8 +54,8 @@ export function clearSettingEditSession(telegramId: number): void {
 settingsMenuCallbacks.action("settings_menu:close", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!isOwnerPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Owner only");
     return;
   }
 
@@ -84,8 +84,8 @@ for (const category of categoryHandlers) {
   settingsMenuCallbacks.action(`settings_menu:${category}`, async (ctx) => {
     const user = ctx.dbUser!;
 
-    if (user.role !== "admin") {
-      await safeAnswerCallback(ctx, "❌ Admin only");
+    if (!isOwnerPermission(user)) {
+      await safeAnswerCallback(ctx, "❌ Owner only");
       return;
     }
 
@@ -150,7 +150,7 @@ for (const category of categoryHandlers) {
 settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
+  if (!isOwnerPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
@@ -202,8 +202,8 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
 settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!isOwnerPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Owner only");
     return;
   }
 
@@ -273,8 +273,8 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
 settingsMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!isOwnerPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Owner only");
     return;
   }
 
@@ -468,8 +468,8 @@ settingsMenuCallbacks.action(
 settingsMenuCallbacks.action(/^view_warnings:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!isOwnerPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Owner only");
     return;
   }
 
@@ -534,8 +534,8 @@ settingsMenuCallbacks.action(/^view_warnings:(\d+)$/, async (ctx) => {
 settingsMenuCallbacks.action(/^clear_warnings:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!isOwnerPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Owner only");
     return;
   }
 
