@@ -47,30 +47,28 @@ export async function relayInitialMediaToLobby(
     `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${alias}`
   );
 
-  // Group messages that can be sent as media groups
-  const mediaGroupTypes = ["photo", "video", "document"];
-  const groupableMessages = messages.filter((m) =>
-    mediaGroupTypes.includes(m.type)
+  // Group messages by type - Telegram only allows:
+  // - Photos + Videos together
+  // - Documents only with other documents (not mixed with photos/videos)
+  const photoVideoMessages = messages.filter((m) =>
+    ["photo", "video"].includes(m.type)
   );
+  const documentMessages = messages.filter((m) => m.type === "document");
   const otherMessages = messages.filter(
-    (m) => !mediaGroupTypes.includes(m.type)
+    (m) => !["photo", "video", "document"].includes(m.type)
   );
 
-  // Relay groupable media in batches of 10 to all recipients (including sender)
+  // Relay to all recipients (including sender)
   const allRecipients = [...recipients, sender];
 
   for (const recipient of allRecipients) {
-    // Send groupable media in batches
-    for (let i = 0; i < groupableMessages.length; i += 10) {
-      const batch = groupableMessages.slice(i, i + 10);
+    // Send photo/video media groups in batches of 10
+    for (let i = 0; i < photoVideoMessages.length; i += 10) {
+      const batch = photoVideoMessages.slice(i, i + 10);
       if (batch.length === 0) continue;
 
       try {
-        const mediaGroup: (
-          | InputMediaPhoto
-          | InputMediaVideo
-          | InputMediaDocument
-        )[] = [];
+        const mediaGroup: (InputMediaPhoto | InputMediaVideo)[] = [];
 
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
@@ -110,13 +108,6 @@ export async function relayInitialMediaToLobby(
               caption,
               parse_mode: "HTML" as const,
             });
-          } else if (message.type === "document") {
-            mediaGroup.push({
-              type: "document" as const,
-              media: fileId,
-              caption,
-              parse_mode: "HTML" as const,
-            });
           }
         }
 
@@ -125,7 +116,58 @@ export async function relayInitialMediaToLobby(
         }
       } catch (error) {
         logger.error(
-          `Failed to relay media group to ${recipient.telegram_id}`,
+          `Failed to relay photo/video group to ${recipient.telegram_id}`,
+          { error }
+        );
+      }
+    }
+
+    // Send document media groups separately in batches of 10
+    for (let i = 0; i < documentMessages.length; i += 10) {
+      const batch = documentMessages.slice(i, i + 10);
+      if (batch.length === 0) continue;
+
+      try {
+        const mediaGroup: InputMediaDocument[] = [];
+
+        for (let j = 0; j < batch.length; j++) {
+          const message = batch[j];
+          if (!message.file_data) continue;
+
+          const fileData =
+            typeof message.file_data === "string"
+              ? JSON.parse(message.file_data)
+              : message.file_data;
+
+          const fileId = fileData.file_id;
+          if (!fileId) continue;
+
+          // Add caption to first item only
+          const caption =
+            j === 0
+              ? formatMediaCaption(
+                  rankEmoji,
+                  alias,
+                  batch[j].caption || undefined,
+                  undefined,
+                  sender.role
+                )
+              : undefined;
+
+          mediaGroup.push({
+            type: "document" as const,
+            media: fileId,
+            caption,
+            parse_mode: "HTML" as const,
+          });
+        }
+
+        if (mediaGroup.length > 0) {
+          await telegram.sendMediaGroup(recipient.telegram_id, mediaGroup as any);
+        }
+      } catch (error) {
+        logger.error(
+          `Failed to relay document group to ${recipient.telegram_id}`,
           { error }
         );
       }

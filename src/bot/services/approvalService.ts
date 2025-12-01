@@ -58,6 +58,20 @@ export async function createPendingApproval(
 }
 
 /**
+ * Update the notification message ID for an approval
+ * This is called after sending the approval notification to track the message for cleanup
+ */
+export async function updateApprovalNotificationMessageId(
+  approvalId: number,
+  messageId: number
+): Promise<void> {
+  await query(
+    "UPDATE pending_approvals SET notification_message_id = $1 WHERE id = $2",
+    [messageId, approvalId]
+  );
+}
+
+/**
  * Get pending approval by ID
  */
 export async function getPendingApproval(

@@ -67,10 +67,25 @@ export async function isAliasTaken(
 }
 
 /**
+ * Count the actual number of visible characters in a string (grapheme clusters)
+ * This properly handles emojis, which may consist of multiple UTF-16 code units
+ * but should count as a single character for length validation.
+ *
+ * Uses the Intl.Segmenter API to count grapheme clusters, which matches
+ * how PostgreSQL's LENGTH() function counts characters.
+ */
+function getCharacterCount(str: string): number {
+  // Use Intl.Segmenter for proper grapheme cluster counting
+  // This matches PostgreSQL's LENGTH() behavior
+  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(str)).length;
+}
+
+/**
  * Validate alias format and security requirements
  *
  * Checks for:
- * - Length: 3-24 characters
+ * - Length: 3-24 characters (counting actual visible characters, not UTF-16 code units)
  * - No HTML special characters (XSS prevention)
  * - No colons (used as callback data separator)
  * - No newlines/tabs (security and UX)
@@ -83,11 +98,19 @@ export function validateAlias(alias: string): {
   valid: boolean;
   error?: string;
 } {
-  if (!alias || alias.length < 3) {
+  if (!alias) {
     return { valid: false, error: "Alias must be at least 3 characters long" };
   }
 
-  if (alias.length > 24) {
+  // Count actual visible characters (grapheme clusters) instead of UTF-16 code units
+  // This ensures "N🙃" is correctly counted as 2 characters, matching PostgreSQL's behavior
+  const charCount = getCharacterCount(alias);
+
+  if (charCount < 3) {
+    return { valid: false, error: "Alias must be at least 3 characters long" };
+  }
+
+  if (charCount > 24) {
     return { valid: false, error: "Alias must be at most 24 characters long" };
   }
 

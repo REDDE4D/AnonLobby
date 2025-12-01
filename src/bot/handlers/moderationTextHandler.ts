@@ -129,13 +129,18 @@ async function processWarning(
   }
 
   // Send notification to lobby
+  const { getRankEmoji } = await import("../services/rankService");
+  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
   await sendLobbyNotification(
     ctx.telegram,
     `⚠️ <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Warning issued\n` +
       `Reason: ${escapeHtml(reason)}\n` +
-      `Warnings: ${warningCount.length}/3` +
+      `Warnings: ${warningCount.length}/3\n` +
+      `Moderator: ${escapeHtml(moderatorDisplayName)}` +
       (result.autoBanned
         ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
         : ``)
@@ -182,12 +187,17 @@ async function processKick(
   }
 
   // Send notification to lobby
+  const { getRankEmoji } = await import("../services/rankService");
+  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
   await sendLobbyNotification(
     ctx.telegram,
     `👢 <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Kicked\n` +
-      `Reason: ${escapeHtml(reason)}`
+      `Reason: ${escapeHtml(reason)}\n` +
+      `Moderator: ${escapeHtml(moderatorDisplayName)}`
   );
 
   await ctx.reply(
@@ -229,12 +239,17 @@ async function processBan(
   }
 
   // Send notification to lobby
+  const { getRankEmoji } = await import("../services/rankService");
+  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
   await sendLobbyNotification(
     ctx.telegram,
     `🚫 <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Banned\n` +
-      `Reason: ${escapeHtml(reason)}`
+      `Reason: ${escapeHtml(reason)}\n` +
+      `Moderator: ${escapeHtml(moderatorDisplayName)}`
   );
 
   await ctx.reply(
@@ -360,28 +375,72 @@ async function handlePendingRejection(
       });
     }
 
-    // Cleanup media messages
-    const { approvalMediaMessages } = await import(
-      "./callbacks/shared/helpers"
+    // Cleanup approval preview media (NOT the notification - that stays as audit trail)
+    // Only deletes the header + media group shown when clicking "View Media"
+    const { approvalMediaMessages } = await import("./callbacks/shared/helpers");
+    const previewMessageIds = approvalMediaMessages.get(pendingRejection.approvalId);
+
+    logger.info(
+      `[CLEANUP DEBUG] Starting cleanup for approval ${pendingRejection.approvalId} (custom reason reject). ` +
+      `Cache lookup result: ${previewMessageIds ? `${previewMessageIds.length} messages found` : 'NO MESSAGES FOUND IN CACHE'}`
     );
-    const messageIds = approvalMediaMessages.get(pendingRejection.approvalId);
-    if (messageIds && messageIds.length > 0) {
+
+    if (previewMessageIds && previewMessageIds.length > 0) {
       const chatId = parseInt(config.adminGroupChatId);
-      for (const messageId of messageIds) {
+      const successfullyDeleted: number[] = [];
+      let totalFailed = 0;
+
+      logger.info(
+        `[CLEANUP] Attempting to delete ${previewMessageIds.length} preview media messages for approval ${pendingRejection.approvalId}. ` +
+        `Message IDs: [${previewMessageIds.join(', ')}]`
+      );
+
+      for (const messageId of previewMessageIds) {
         try {
           await ctx.telegram.deleteMessage(chatId, messageId);
-          logger.debug(
-            `Deleted media message ${messageId} from approval ${pendingRejection.approvalId}`
-          );
+          successfullyDeleted.push(messageId);
+          logger.info(`[CLEANUP] ✅ Deleted preview message ${messageId} for rejection`);
         } catch (error) {
-          logger.debug(
-            `Could not delete message ${messageId} from chat ${chatId}: ${
-              error instanceof Error ? error.message : error
-            }`
+          totalFailed++;
+          logger.warn(
+            `[CLEANUP] ❌ Failed to delete preview message ${messageId}`,
+            {
+              error: error instanceof Error ? error.message : String(error),
+              errorCode: (error as any)?.response?.error_code,
+              messageId,
+              chatId,
+              approvalId: pendingRejection.approvalId,
+            }
           );
         }
       }
+
       approvalMediaMessages.delete(pendingRejection.approvalId);
+      logger.info(
+        `[CLEANUP] Removed approval ${pendingRejection.approvalId} from cache. ` +
+        `Deletion results: ${successfullyDeleted.length} succeeded, ${totalFailed} failed`
+      );
+
+      // Remove from topic_messages table if using approval topic
+      if (config.approvalTopicId && successfullyDeleted.length > 0) {
+        try {
+          const { deleteTopicMessages } = await import("../../db/index");
+          await deleteTopicMessages(chatId, config.approvalTopicId, successfullyDeleted);
+          logger.info(`[CLEANUP] ✅ Deleted ${successfullyDeleted.length} messages from topic_messages table`);
+        } catch (error) {
+          logger.error("[CLEANUP] ❌ Failed to delete topic messages from database", {
+            error,
+            approvalId: pendingRejection.approvalId,
+          });
+        }
+      }
+
+      logger.info(`[CLEANUP] ✅ Cleaned up ${successfullyDeleted.length} preview messages for rejected approval ${pendingRejection.approvalId}`);
+    } else {
+      logger.warn(
+        `[CLEANUP] ⚠️ No preview messages found in cache for approval ${pendingRejection.approvalId}. ` +
+        `This could mean: (1) "View Media" was never clicked, (2) cache entry was evicted, or (3) already cleaned up`
+      );
     }
 
     await ctx.reply(

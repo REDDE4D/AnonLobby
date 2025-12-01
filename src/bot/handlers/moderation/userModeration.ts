@@ -139,6 +139,10 @@ userModerationHandler.command("warn", async (ctx) => {
     );
 
     // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
     await sendLobbyNotification(
       ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -147,7 +151,8 @@ userModerationHandler.command("warn", async (ctx) => {
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `⚠️ <b>Action:</b> <i>Warning Issued</i>\n` +
         `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `📊 <b>Warnings:</b> ${warningCount.length}/3` +
+        `📊 <b>Warnings:</b> ${warningCount.length}/3\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}` +
         (result.autoBanned
           ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
           : ``)
@@ -278,6 +283,10 @@ userModerationHandler.command("kick", async (ctx) => {
     );
 
     // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
     await sendLobbyNotification(
       ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -285,7 +294,8 @@ userModerationHandler.command("kick", async (ctx) => {
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `👢 <b>Action:</b> <i>Kicked</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
@@ -410,6 +420,10 @@ userModerationHandler.command("ban", async (ctx) => {
     );
 
     // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
     await sendLobbyNotification(
       ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -417,7 +431,8 @@ userModerationHandler.command("ban", async (ctx) => {
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `🚫 <b>Action:</b> <i>Banned</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);
@@ -744,6 +759,10 @@ userModerationHandler.command("mute", async (ctx) => {
     );
 
     // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
     await sendLobbyNotification(
       ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -752,7 +771,8 @@ userModerationHandler.command("mute", async (ctx) => {
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `🔇 <b>Action:</b> <i>Muted</i>\n` +
         `⏱️ <b>Duration:</b> ${durationDisplay}\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}`
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
     );
 
     await ctx.reply(
@@ -842,6 +862,10 @@ userModerationHandler.command("unmute", async (ctx) => {
       );
 
       // Send notification to lobby
+      const { getRankEmoji } = await import("../../services/rankService");
+      const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+      const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
       await sendLobbyNotification(
         ctx.telegram,
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -849,7 +873,8 @@ userModerationHandler.command("unmute", async (ctx) => {
           `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
           `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
-          `✅ <b>Status:</b> Can send messages again`
+          `✅ <b>Status:</b> Can send messages again\n` +
+          `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
       );
 
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);

@@ -148,6 +148,7 @@ export interface PendingApproval {
   created_at: Date;
   status: ApprovalStatus;
   updated_at?: Date | null; // Optional: only exists after migration 014
+  notification_message_id?: number | null; // Optional: only exists after migration 025
 }
 
 export interface LobbyRule {

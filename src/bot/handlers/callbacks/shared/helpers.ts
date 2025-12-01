@@ -158,9 +158,17 @@ export const flagWarningSessionsMap = new LRUCache<number, FlagWarningSession>({
 });
 
 // Storage for approval media message IDs (for cleanup after decision)
-// Key: approvalId -> array of message IDs sent to admin group
+// Key: approvalId -> array of message IDs sent to admin group (preview media)
 // Using LRU cache with 24-hour TTL
 export const approvalMediaMessages = new LRUCache<number, number[]>({
+  maxSize: 5000,
+  ttlMs: 24 * 60 * 60 * 1000, // 24 hours
+});
+
+// Storage for approval notification message IDs (the message with approve/reject buttons)
+// Key: approvalId -> message ID of the approval notification
+// Using LRU cache with 24-hour TTL
+export const approvalNotificationMessages = new LRUCache<number, number>({
   maxSize: 5000,
   ttlMs: 24 * 60 * 60 * 1000, // 24 hours
 });
@@ -191,6 +199,7 @@ export const flagPreviewMessages = new LRUCache<number, number[]>({
 ruleEditSessions.startAutoCleanup();
 flagWarningSessionsMap.startAutoCleanup();
 approvalMediaMessages.startAutoCleanup();
+approvalNotificationMessages.startAutoCleanup();
 memberSearchSessions.startAutoCleanup();
 welcomeEditSessions.startAutoCleanup();
 flagPreviewMessages.startAutoCleanup();

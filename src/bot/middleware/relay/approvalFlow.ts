@@ -128,7 +128,15 @@ export async function sendApprovalRequest(
         sendOptions
       );
 
-      // Track the approval message for cleanup
+      // NOTE: We intentionally do NOT track the notification message for deletion
+      // The approval notification (with buttons) serves as an audit trail and should remain
+      // Only the preview media (from "View Media" button) will be cleaned up after approval/rejection
+
+      logger.debug(
+        `Approval notification sent with message ID ${result.message_id} for approval ${approval.id}`
+      );
+
+      // Track the approval message in topic_messages table for topic cleanup commands
       if (config.approvalTopicId) {
         const { saveTopicMessage } = await import("../../../db/index");
         await saveTopicMessage(

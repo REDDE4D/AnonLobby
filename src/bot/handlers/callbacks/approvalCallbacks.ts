@@ -26,47 +26,78 @@ async function cleanupApprovalMedia(
   ctx: BotContext,
   approvalId: number
 ): Promise<void> {
-  const messageIds = approvalMediaMessages.get(approvalId);
-  if (!messageIds || messageIds.length === 0) {
-    logger.debug(`No media messages to cleanup for approval ${approvalId}`);
-    return;
-  }
-
-  logger.debug(
-    `Cleaning up ${messageIds.length} media messages for approval ${approvalId}`
-  );
-
   // Get admin group chat ID from config
   const { config } = await import("../../../utils/config");
   const chatId = parseInt(config.adminGroupChatId);
 
   // Track successfully deleted messages for database cleanup
   const successfullyDeleted: number[] = [];
+  let totalDeleted = 0;
+  let totalFailed = 0;
 
-  // Delete all media messages from the admin group
-  for (const messageId of messageIds) {
-    try {
-      await ctx.telegram.deleteMessage(chatId, messageId);
-      successfullyDeleted.push(messageId);
-      logger.debug(`Deleted media message ${messageId} from approval ${approvalId}`);
-    } catch (error) {
-      // Ignore errors (message might already be deleted or too old)
-      logger.debug(
-        `Could not delete message ${messageId} from chat ${chatId}: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
+  // NOTE: We do NOT delete the approval notification message (with approve/reject buttons)
+  // This is kept in the topic as an audit trail of the approval/rejection decision
+
+  // Delete ONLY the preview media messages (header + media group shown when clicking "View Media")
+  const previewMessageIds = approvalMediaMessages.get(approvalId);
+
+  logger.info(
+    `[CLEANUP DEBUG] Starting cleanup for approval ${approvalId}. ` +
+    `Cache lookup result: ${previewMessageIds ? `${previewMessageIds.length} messages found` : 'NO MESSAGES FOUND IN CACHE'}`
+  );
+
+  if (previewMessageIds && previewMessageIds.length > 0) {
+    logger.info(
+      `[CLEANUP] Attempting to delete ${previewMessageIds.length} preview media messages for approval ${approvalId}. ` +
+      `Message IDs: [${previewMessageIds.join(', ')}]`
+    );
+
+    for (const messageId of previewMessageIds) {
+      try {
+        logger.debug(`[CLEANUP] Deleting message ${messageId} from chat ${chatId}...`);
+        await ctx.telegram.deleteMessage(chatId, messageId);
+        successfullyDeleted.push(messageId);
+        totalDeleted++;
+        logger.info(`[CLEANUP] ✅ Successfully deleted preview media message ${messageId} from approval ${approvalId}`);
+      } catch (error) {
+        totalFailed++;
+        // Log at WARNING level instead of debug to surface deletion issues
+        logger.warn(
+          `[CLEANUP] ❌ Failed to delete preview message ${messageId} from chat ${chatId}`,
+          {
+            error: error instanceof Error ? error.message : String(error),
+            errorCode: (error as any)?.response?.error_code,
+            messageId,
+            chatId,
+            approvalId,
+          }
+        );
+      }
     }
+
+    // Remove from cache after attempting deletion
+    approvalMediaMessages.delete(approvalId);
+    logger.info(
+      `[CLEANUP] Removed approval ${approvalId} from approvalMediaMessages cache. ` +
+      `Deletion results: ${totalDeleted} succeeded, ${totalFailed} failed`
+    );
+  } else {
+    logger.warn(
+      `[CLEANUP] ⚠️ No preview messages found in cache for approval ${approvalId}. ` +
+      `This could mean: (1) "View Media" was never clicked, (2) cache entry was evicted, or (3) already cleaned up. ` +
+      `Cache size: ${approvalMediaMessages.size}/${approvalMediaMessages['maxSize']}`
+    );
   }
 
   // Remove from topic_messages table if using approval topic
   if (config.approvalTopicId && successfullyDeleted.length > 0) {
     try {
+      logger.debug(`[CLEANUP] Deleting ${successfullyDeleted.length} messages from topic_messages table...`);
       const { deleteTopicMessages } = await import("../../../db/index");
       await deleteTopicMessages(chatId, config.approvalTopicId, successfullyDeleted);
-      logger.debug(`Deleted ${successfullyDeleted.length} messages from topic_messages table`);
+      logger.info(`[CLEANUP] ✅ Deleted ${successfullyDeleted.length} messages from topic_messages database table`);
     } catch (error) {
-      logger.error("Failed to delete topic messages from database", {
+      logger.error("[CLEANUP] ❌ Failed to delete topic messages from database", {
         error,
         approvalId,
         count: successfullyDeleted.length,
@@ -74,11 +105,17 @@ async function cleanupApprovalMedia(
     }
   }
 
-  // Remove from tracking
-  approvalMediaMessages.delete(approvalId);
-  logger.info(
-    `Cleaned up ${messageIds.length} media messages for approval ${approvalId} (${successfullyDeleted.length} successfully deleted)`
-  );
+  if (totalDeleted > 0) {
+    logger.info(
+      `[CLEANUP] ✅ Cleanup complete for approval ${approvalId}: ${totalDeleted} messages deleted, ${totalFailed} failed`
+    );
+  } else if (previewMessageIds && previewMessageIds.length > 0) {
+    logger.error(
+      `[CLEANUP] ❌ CRITICAL: Cleanup for approval ${approvalId} found ${previewMessageIds.length} messages but failed to delete ANY of them!`
+    );
+  } else {
+    logger.info(`[CLEANUP] No messages to cleanup for approval ${approvalId} (cache was empty)`);
+  }
 }
 
 /**

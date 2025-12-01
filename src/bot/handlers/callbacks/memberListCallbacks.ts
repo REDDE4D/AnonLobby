@@ -797,12 +797,21 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     // Store message IDs for cleanup after decision (append to existing if viewed multiple times)
     const existingMessages = approvalMediaMessages.get(approvalId) || [];
-    approvalMediaMessages.set(approvalId, [...existingMessages, ...sentMessageIds]);
+    const allMessageIds = [...existingMessages, ...sentMessageIds];
+    approvalMediaMessages.set(approvalId, allMessageIds);
+
+    logger.info(
+      `[VIEW MEDIA] Stored ${sentMessageIds.length} message IDs in cache for approval ${approvalId}. ` +
+      `Total cached: ${allMessageIds.length} (${existingMessages.length} existing + ${sentMessageIds.length} new). ` +
+      `Message IDs: [${sentMessageIds.join(', ')}]`
+    );
 
     // Also save to topic_messages table if using approval topic
     const { config } = await import("../../../utils/config");
     if (config.approvalTopicId && threadId) {
       const { saveTopicMessage } = await import("../../../db/index");
+      let savedCount = 0;
+      let failedCount = 0;
       for (const messageId of sentMessageIds) {
         try {
           await saveTopicMessage(
@@ -811,15 +820,19 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
             config.approvalTopicId,
             "approval"
           );
+          savedCount++;
         } catch (error) {
-          logger.error(`Failed to save topic message ${messageId}`, { error });
+          failedCount++;
+          logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, { error, approvalId });
         }
       }
-      logger.debug(`Saved ${sentMessageIds.length} preview messages to topic_messages table`);
+      logger.info(
+        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table (${failedCount} failed)`
+      );
     }
 
     logger.info(
-      `Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`
+      `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`
     );
   } catch (error) {
     logger.error("Error in viewmedia callback", {
