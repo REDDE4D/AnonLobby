@@ -8,14 +8,18 @@ export async function saveTopicMessage(
   messageId: number,
   chatId: number,
   topicId: number,
-  topicType: "bot_log" | "approval" | "audit" | "flag"
+  topicType: "bot_log" | "approval" | "audit" | "flag",
+  options?: {
+    approvalId?: number;
+    flagId?: number;
+  }
 ): Promise<void> {
   try {
     await query(
-      `INSERT INTO topic_messages (message_id, chat_id, topic_id, topic_type)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO topic_messages (message_id, chat_id, topic_id, topic_type, approval_id, flag_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (message_id, chat_id, topic_id) DO NOTHING`,
-      [messageId, chatId, topicId, topicType]
+      [messageId, chatId, topicId, topicType, options?.approvalId || null, options?.flagId || null]
     );
   } catch (error) {
     logger.error("Failed to save topic message", {
@@ -24,6 +28,8 @@ export async function saveTopicMessage(
       chatId,
       topicId,
       topicType,
+      approvalId: options?.approvalId,
+      flagId: options?.flagId,
     });
   }
 }
@@ -34,24 +40,42 @@ export async function saveTopicMessage(
  */
 export async function getTopicMessages(
   chatId: number,
-  topicId: number
+  topicId: number,
+  options?: {
+    approvalId?: number;
+    flagId?: number;
+  }
 ): Promise<number[]> {
   try {
-    const result = await queryMany<{ message_id: number }>(
-      `SELECT message_id
+    let queryStr = `SELECT message_id
        FROM topic_messages
        WHERE chat_id = $1
          AND topic_id = $2
-         AND created_at > NOW() - INTERVAL '48 hours'
-       ORDER BY message_id DESC`,
-      [chatId, topicId]
-    );
+         AND created_at > NOW() - INTERVAL '48 hours'`;
+
+    const params: any[] = [chatId, topicId];
+
+    if (options?.approvalId !== undefined) {
+      queryStr += ` AND approval_id = $${params.length + 1}`;
+      params.push(options.approvalId);
+    }
+
+    if (options?.flagId !== undefined) {
+      queryStr += ` AND flag_id = $${params.length + 1}`;
+      params.push(options.flagId);
+    }
+
+    queryStr += ` ORDER BY message_id DESC`;
+
+    const result = await queryMany<{ message_id: number }>(queryStr, params);
     return result.map((row) => row.message_id);
   } catch (error) {
     logger.error("Failed to get topic messages", {
       error,
       chatId,
       topicId,
+      approvalId: options?.approvalId,
+      flagId: options?.flagId,
     });
     return [];
   }

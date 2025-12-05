@@ -20,7 +20,8 @@ export async function relaySenderSingleMessage(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: import("../../../../types/database").UserRole
+  role?: import("../../../../types/database").UserRole,
+  quotedMessagePrefix?: string
 ): Promise<any> {
   return relaySingleMessageToRecipient(
     ctx,
@@ -32,6 +33,7 @@ export async function relaySenderSingleMessage(
     replyToAlias,
     replyToMessageId,
     RELAY_CONFIG.MAX_RETRIES,
-    role
+    role,
+    quotedMessagePrefix
   );
 }

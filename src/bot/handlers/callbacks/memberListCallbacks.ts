@@ -818,7 +818,8 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
             messageId,
             parseInt(config.adminGroupChatId),
             config.approvalTopicId,
-            "approval"
+            "approval",
+            { approvalId }
           );
           savedCount++;
         } catch (error) {
@@ -827,7 +828,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         }
       }
       logger.info(
-        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table (${failedCount} failed)`
+        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId} (${failedCount} failed)`
       );
     }
 

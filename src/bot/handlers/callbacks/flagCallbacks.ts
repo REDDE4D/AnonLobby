@@ -3,12 +3,8 @@ import { BotContext } from "../../middleware/auth";
 import { logger, logModAction } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
 import { config } from "../../../utils/config";
-import {
-  getUserById,
-  getUserByAlias,
-  findSimilarAliases,
-} from "../../services/user";
-import { issueWarning, issueBan } from "../../services/moderationService";
+import { getUserById } from "../../services/user";
+import { issueWarning, issueBan, getUserWarnings } from "../../services/moderationService";
 import {
   safeAnswerCallback,
   safeEditMessageText,
@@ -16,6 +12,7 @@ import {
   flagWarningSessionsMap,
   flagPreviewMessages,
   deleteFlagPreviewMessage,
+  sendLobbyNotification,
 } from "./shared/helpers";
 
 export const flagCallbacks = new Composer<BotContext>();
@@ -263,7 +260,8 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const reason = "Content flagged as inappropriate";
 
   try {
-    await issueWarning(targetUser.id, user.id, reason);
+    const result = await issueWarning(targetUser.id, user.id, reason);
+    const warningCount = await getUserWarnings(targetUser.id);
 
     // Update flag status
     const { updateFlagStatus } = await import("../../services/flagService");
@@ -279,6 +277,10 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
         targetUser.telegram_id,
         `⚠️ <b>Warning Issued</b>\n\n` +
           `Reason: ${reason}\n\n` +
+          `Warnings: ${warningCount.length}/3\n\n` +
+          (result.autoBanned
+            ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
+            : ``) +
           `Please review the rules with /rules`,
         { parse_mode: "HTML" }
       );
@@ -286,13 +288,32 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
       // User may have blocked bot
     }
 
+    // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
+    await sendLobbyNotification(
+      ctx.telegram,
+      `⚠️ <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Action: Warning issued\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Warnings: ${warningCount.length}/3\n` +
+        `Moderator: ${escapeHtml(moderatorDisplayName)}` +
+        (result.autoBanned
+          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
+          : ``)
+    );
+
     const callbackMessage = ctx.callbackQuery?.message;
     const originalText =
       callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
 
     await safeEditMessageText(
       ctx,
-      originalText + `\n\n⚠️ <b>Warning issued to ${alias}</b>`,
+      originalText + `\n\n⚠️ <b>Warning issued to ${alias}</b>` +
+        (result.autoBanned ? ` (Auto-banned for 3 warnings)` : ``),
       { parse_mode: "HTML" }
     );
     await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
@@ -438,6 +459,8 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
 
   try {
     await issueBan(targetUser.id, user.id, reason);
+    const { banUser } = await import("../../services/user");
+    await banUser(targetUser.id, reason);
 
     // Update flag status
     const { updateFlagStatus } = await import("../../services/flagService");
@@ -451,12 +474,29 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
     try {
       await ctx.telegram.sendMessage(
         targetUser.telegram_id,
-        `🚫 <b>You Have Been Banned</b>\n\n` + `Reason: ${reason}`,
+        `🚫 <b>You Have Been Banned</b>\n\n` +
+          `Reason: ${reason}\n` +
+          `Lobby: ${config.lobbyName}\n\n` +
+          `You can no longer access this lobby`,
         { parse_mode: "HTML" }
       );
     } catch (e) {
       // Ignore
     }
+
+    // Send notification to lobby
+    const { getRankEmoji } = await import("../../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+
+    await sendLobbyNotification(
+      ctx.telegram,
+      `🚫 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(alias)}\n` +
+        `Action: Banned\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Moderator: ${escapeHtml(moderatorDisplayName)}`
+    );
 
     const callbackMessage = ctx.callbackQuery?.message;
     const originalText =
@@ -476,85 +516,4 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
     logger.error("Error banning user from flag", { error });
     await safeAnswerCallback(ctx, "❌ Error issuing ban");
   }
-});
-
-/**
- * Handle text messages during flag warning session (custom warning reason input)
- */
-flagCallbacks.on("text", async (ctx, next) => {
-  const userId = ctx.from?.id;
-  const user = ctx.dbUser!;
-
-  // Check for flag warning session
-  if (userId && flagWarningSessionsMap.has(userId)) {
-    const session = flagWarningSessionsMap.get(userId)!;
-    const text = ctx.message.text;
-
-    // Process the warning
-    const targetUser = await getUserByAlias(session.alias);
-    if (!targetUser) {
-      const suggestions = await findSimilarAliases(session.alias);
-      let message = `❌ User "${escapeHtml(session.alias)}" not found.`;
-
-      if (suggestions.length > 0) {
-        message += `\n\n<b>Did you mean:</b>\n`;
-        suggestions.forEach((alias) => {
-          message += `• ${escapeHtml(alias)}\n`;
-        });
-      }
-
-      await ctx.reply(message, { parse_mode: "HTML" });
-      flagWarningSessionsMap.delete(userId);
-      return;
-    }
-
-    try {
-      await issueWarning(targetUser.id, user.id, text);
-
-      // Update flag status
-      const { updateFlagStatus } = await import("../../services/flagService");
-      await updateFlagStatus(session.flagId, "resolved");
-
-      // Delete preview message if it exists
-      const chatId = parseInt(config.adminGroupChatId);
-      await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
-
-      // Notify target
-      try {
-        await ctx.telegram.sendMessage(
-          targetUser.telegram_id,
-          `⚠️ <b>Warning Issued</b>\n\n` +
-            `Reason: ${text}\n\n` +
-            `Please review the rules with /rules`,
-          { parse_mode: "HTML" }
-        );
-      } catch (e) {
-        // User may have blocked bot
-      }
-
-      await ctx.reply(
-        `✅ <b>Warning Issued</b>\n\n` +
-          `User: ${session.alias}\n` +
-          `Reason: ${text}\n` +
-          `Flag #${session.flagId} resolved.`,
-        { parse_mode: "HTML" }
-      );
-
-      logModAction(user.telegram_id, targetUser.telegram_id, "warn", text);
-      logger.info(
-        `Flag ${session.flagId} resolved - custom warning issued to ${session.alias}`
-      );
-
-      // Clean up session
-      flagWarningSessionsMap.delete(userId);
-    } catch (error) {
-      logger.error("Error issuing custom warning from flag", { error });
-      await ctx.reply("❌ Error issuing warning. Please try again.");
-    }
-
-    return; // Don't pass to next handler
-  }
-
-  // No active session, pass to next handler
-  return next();
 });

@@ -56,7 +56,8 @@ export async function relaySingleMessageToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
-  role?: import("../../../../types/database").UserRole
+  role?: import("../../../../types/database").UserRole,
+  quotedMessagePrefix?: string
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -75,7 +76,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
@@ -86,7 +88,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -97,7 +100,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -108,7 +112,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -119,7 +124,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -130,7 +136,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -141,7 +148,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -152,7 +160,8 @@ export async function relaySingleMessageToRecipient(
           alias,
           replyToAlias,
           replyToMessageId,
-          role
+          role,
+          quotedMessagePrefix
         );
       }
 

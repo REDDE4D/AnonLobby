@@ -33,15 +33,22 @@ export async function sendTextToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.TextMessage> {
-  const formattedText = formatTextMessage(
+  let formattedText = formatTextMessage(
     rankEmoji,
     alias,
     msg.text,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    formattedText = quotedMessagePrefix + formattedText;
+  }
+
   return await sendMessageRateLimited(telegram, recipientTelegramId, formattedText, {
     parse_mode: "HTML",
     reply_parameters: replyToMessageId
@@ -63,15 +70,22 @@ export async function sendPhotoToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.PhotoMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendPhotoRateLimited(
     telegram,
     recipientTelegramId,
@@ -99,15 +113,22 @@ export async function sendVideoToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.VideoMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendVideoRateLimited(
     telegram,
     recipientTelegramId,
@@ -135,15 +156,22 @@ export async function sendDocumentToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.DocumentMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendDocumentRateLimited(
     telegram,
     recipientTelegramId,
@@ -171,15 +199,22 @@ export async function sendAudioToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.AudioMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendAudioRateLimited(
     telegram,
     recipientTelegramId,
@@ -207,15 +242,22 @@ export async function sendVoiceToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.VoiceMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendVoiceRateLimited(
     telegram,
     recipientTelegramId,
@@ -243,15 +285,22 @@ export async function sendAnimationToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  role?: UserRole
+  role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.AnimationMessage> {
-  const caption = formatMediaCaption(
+  let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role
   );
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    caption = quotedMessagePrefix + caption;
+  }
+
   return await sendAnimationRateLimited(
     telegram,
     recipientTelegramId,
@@ -280,10 +329,17 @@ export async function sendStickerToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  _role?: UserRole
+  _role?: UserRole,
+  quotedMessagePrefix?: string
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
-  const aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
+  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
+
+  // If recipient doesn't have the reply message, prepend quoted fallback
+  if (quotedMessagePrefix && !replyToMessageId) {
+    aliasText = quotedMessagePrefix + aliasText;
+  }
+
   await sendMessageRateLimited(telegram, recipientTelegramId, aliasText, {
     parse_mode: "HTML",
     reply_parameters: replyToMessageId

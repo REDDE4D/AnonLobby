@@ -24,6 +24,7 @@ import { LRUCache } from "../../../utils/lruCache";
 import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
 import { withTimeout, TimeoutError } from "../../../utils/time";
+import { parseRelayedMessageHeader } from "../../../utils/messageFormatting";
 import {
   getOriginalMessageId,
   getRelayedMessageId,
@@ -181,15 +182,43 @@ export async function handleMediaGroupItem(
     // Check if this is a reply to another message
     let replyToMessageId: number | undefined = undefined;
     let repliedToAlias: string | undefined = undefined;
+    // NOTE: quotedMessagePrefix not used for media groups - reply info is stored in DB messages
+    // and handled through relayMediaGroupToRecipient function
+    // let quotedMessagePrefix: string | undefined = undefined;
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
-      const originalDbMessageId = await getOriginalMessageId(
-        user.telegram_id,
-        msg.reply_to_message.message_id,
-        user.id
-      );
+      // Retry logic to handle race condition with batch storage
+      // (same as in singleMessageProcessor.ts)
+      const maxRetries = 3;
+      const retryDelays = [100, 200, 500]; // Total 800ms max
+      let originalDbMessageId: number | undefined;
+
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        originalDbMessageId = await getOriginalMessageId(
+          user.telegram_id,
+          msg.reply_to_message.message_id,
+          user.id
+        );
+
+        if (originalDbMessageId) {
+          break; // Found it!
+        }
+
+        if (attempt < maxRetries - 1) {
+          // Wait before retry with exponential backoff
+          await new Promise((resolve) =>
+            setTimeout(resolve, retryDelays[attempt])
+          );
+          logger.debug(
+            `[MEDIA_GROUP] Retry ${attempt + 1}/${maxRetries} for reply mapping lookup - user ${
+              user.id
+            } replying to telegram_msg_id ${msg.reply_to_message.message_id}`
+          );
+        }
+      }
 
       if (originalDbMessageId) {
+        // Found the mapping - fetch original message and sender
         const originalMessage = await getMessageById(originalDbMessageId);
         if (originalMessage) {
           const originalSender = await getUserById(
@@ -198,7 +227,31 @@ export async function handleMediaGroupItem(
           if (originalSender) {
             replyToMessageId = originalDbMessageId;
             repliedToAlias = originalSender.alias || undefined;
+            // NOTE: Media groups don't need quotedMessagePrefix - reply info is in DB
           }
+        }
+      } else {
+        // FALLBACK: Could not find reply mapping after retries
+        logger.warn(
+          `[MEDIA_GROUP] Reply mapping not found after ${maxRetries} retries, using quoted fallback ` +
+            `for user ${user.id} replying to telegram_msg_id ${msg.reply_to_message.message_id}`
+        );
+
+        // Try to extract info from the reply_to_message directly
+        const replyMsg = msg.reply_to_message;
+        if ("text" in replyMsg || "caption" in replyMsg) {
+          const content =
+            ("text" in replyMsg ? replyMsg.text : replyMsg.caption) || "";
+
+          // Parse the relayed message format to extract alias/rank
+          const parsed = parseRelayedMessageHeader(content);
+
+          // NOTE: Media groups don't use quotedMessagePrefix in relay
+          // The retry logic above will help find the mapping in most cases
+
+          logger.info(
+            `[MEDIA_GROUP] Reply mapping not found - relay will proceed without reply link: alias=${parsed.alias}, emoji=${parsed.emoji}`
+          );
         }
       }
     }

@@ -12,6 +12,7 @@ import {
   storeMessage,
   extractFileData,
   getMessageById,
+  getMessageType,
 } from "../../services/mediaService";
 import { getUserById, getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
@@ -19,6 +20,10 @@ import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
 import { settingsManager } from "../../../utils/settingsManager";
+import {
+  formatQuotedMessage,
+  parseRelayedMessageHeader,
+} from "../../../utils/messageFormatting";
 import {
   getOriginalMessageId,
   getRelayedMessageId,
@@ -64,15 +69,42 @@ export async function handleSingleMessage(
     // Check if this is a reply to another message
     let replyToMessageId: number | undefined = undefined;
     let repliedToAlias: string | undefined = undefined;
+    let quotedMessagePrefix: string | undefined = undefined;
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
-      const originalDbMessageId = await getOriginalMessageId(
-        user.telegram_id,
-        msg.reply_to_message.message_id,
-        user.id
-      );
+      // Retry logic to handle race condition with batch storage
+      // When messages are relayed, mappings are batch-stored AFTER relay completes
+      // This creates a timing window where fast replies might not find the mapping yet
+      const maxRetries = 3;
+      const retryDelays = [100, 200, 500]; // Total 800ms max
+      let originalDbMessageId: number | undefined;
+
+      for (let attempt = 0; attempt < maxRetries; attempt++) {
+        originalDbMessageId = await getOriginalMessageId(
+          user.telegram_id,
+          msg.reply_to_message.message_id,
+          user.id
+        );
+
+        if (originalDbMessageId) {
+          break; // Found it!
+        }
+
+        if (attempt < maxRetries - 1) {
+          // Wait before retry with exponential backoff
+          await new Promise((resolve) =>
+            setTimeout(resolve, retryDelays[attempt])
+          );
+          logger.debug(
+            `Retry ${attempt + 1}/${maxRetries} for reply mapping lookup - user ${
+              user.id
+            } replying to telegram_msg_id ${msg.reply_to_message.message_id}`
+          );
+        }
+      }
 
       if (originalDbMessageId) {
+        // Found the mapping - fetch original message and sender
         const originalMessage = await getMessageById(originalDbMessageId);
         if (originalMessage) {
           const originalSender = await getUserById(
@@ -84,7 +116,50 @@ export async function handleSingleMessage(
             logger.debug(
               `Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`
             );
+
+            // Always prepare fallback quote in case some recipients don't have the original
+            // (e.g., they blocked the sender, or partial relay failure)
+            quotedMessagePrefix = formatQuotedMessage({
+              senderAlias: originalSender.alias || "Unknown",
+              senderRankEmoji: getRankEmoji(originalSender.reputation),
+              messageType: originalMessage.type,
+              content: originalMessage.caption || undefined,
+            });
           }
+        }
+      } else {
+        // FALLBACK: Could not find reply mapping after retries
+        // This happens when:
+        // 1. User replied extremely fast (race condition with batch storage)
+        // 2. Mapping was never stored (partial batch failure)
+        // 3. Cache evicted and DB lookup failed
+        logger.warn(
+          `Reply mapping not found after ${maxRetries} retries, using quoted fallback ` +
+            `for user ${user.id} replying to telegram_msg_id ${msg.reply_to_message.message_id}`
+        );
+
+        // Try to extract info from the reply_to_message directly
+        // This is the relayed message the user is replying to
+        const replyMsg = msg.reply_to_message;
+        if ("text" in replyMsg || "caption" in replyMsg) {
+          const content =
+            ("text" in replyMsg ? replyMsg.text : replyMsg.caption) || "";
+
+          // Parse the relayed message format to extract alias/rank
+          // Format is usually: "[emoji] Alias\n\n[content]"
+          const parsed = parseRelayedMessageHeader(content);
+
+          quotedMessagePrefix = formatQuotedMessage({
+            senderAlias: parsed.alias || "Unknown",
+            senderRankEmoji: parsed.emoji || "",
+            messageType:
+              getMessageType({ message: replyMsg } as any) || "text",
+            content: parsed.content,
+          });
+
+          logger.info(
+            `Using fallback quote for reply: alias=${parsed.alias}, emoji=${parsed.emoji}`
+          );
         }
       }
     }
@@ -275,8 +350,18 @@ export async function handleSingleMessage(
             ? replyMessageIdMap.get(recipient.id)
             : undefined;
 
-          // Log when a recipient is missing the reply link
-          if (replyToMessageId && !recipientReplyToMessageId) {
+          // If recipient doesn't have the original message, use quoted fallback
+          // This happens when:
+          // 1. Recipient blocked the original sender (never received the message)
+          // 2. Partial relay failure (mapping not stored for this recipient)
+          // 3. Recipient joined after the original message was sent
+          let quotedPrefixForRecipient: string | undefined = undefined;
+          if (replyToMessageId && !recipientReplyToMessageId && quotedMessagePrefix) {
+            quotedPrefixForRecipient = quotedMessagePrefix;
+            logger.debug(
+              `[RELAY] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${replyToMessageId} - using quoted fallback`
+            );
+          } else if (replyToMessageId && !recipientReplyToMessageId) {
             logger.debug(
               `[RELAY] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${replyToMessageId}`
             );
@@ -292,7 +377,8 @@ export async function handleSingleMessage(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            user.role
+            user.role,
+            quotedPrefixForRecipient // NEW: Pass quoted fallback for recipients missing original
           );
 
           // Check if user is deactivated
@@ -420,10 +506,17 @@ export async function handleSingleMessage(
 
     // Relay back to sender
     let senderReplyToMessageId: number | undefined = undefined;
+    let senderQuotedPrefix: string | undefined = undefined;
     if (replyToMessageId) {
       const relayedMsgId = await getRelayedMessageId(replyToMessageId, user.id);
       if (relayedMsgId) {
         senderReplyToMessageId = relayedMsgId;
+      } else if (quotedMessagePrefix) {
+        // Sender doesn't have the reply link either - use quoted fallback
+        senderQuotedPrefix = quotedMessagePrefix;
+        logger.debug(
+          `[RELAY] Sender ${user.id} missing reply message ID for original message ${replyToMessageId} - using quoted fallback`
+        );
       }
     }
 
@@ -435,7 +528,8 @@ export async function handleSingleMessage(
       user.alias!,
       repliedToAlias,
       senderReplyToMessageId,
-      user.role
+      user.role,
+      senderQuotedPrefix // NEW: Pass quoted fallback if sender doesn't have reply link
     );
     if (senderMsg && senderMsg.message_id) {
       await storeMessageMapping(

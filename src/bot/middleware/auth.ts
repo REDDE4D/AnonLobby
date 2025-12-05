@@ -229,17 +229,45 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
   ctx,
   next
 ) => {
+  const { config } = await import("../../utils/config");
+  const chatId = ctx.chat?.id.toString();
+
   // Allow callback queries from admin/mod groups (for approval buttons, etc.)
   if (ctx.callbackQuery) {
-    const chatId = ctx.chat?.id.toString();
-    const { config } = await import("../../utils/config");
-
     if (
       chatId === config.adminGroupChatId ||
       chatId === config.modGroupChatId
     ) {
       logger.debug(`Allowing callback query from admin/mod group: ${chatId}`);
       return next();
+    }
+  }
+
+  // Allow text messages from admin/mod groups ONLY when there's a pending action
+  if (
+    ctx.message &&
+    "text" in ctx.message &&
+    (chatId === config.adminGroupChatId || chatId === config.modGroupChatId)
+  ) {
+    const userId = ctx.from?.id;
+    if (userId) {
+      // Check if this user has pending actions that require text input
+      const { getPendingModerationAction, getPendingRejectionAction } =
+        await import("../handlers/callbacks/shared/utilities");
+      const { flagWarningSessionsMap } = await import(
+        "../handlers/callbacks/shared/helpers"
+      );
+
+      const hasPendingModAction = getPendingModerationAction(userId);
+      const hasPendingRejection = getPendingRejectionAction(userId);
+      const hasFlagWarningSession = flagWarningSessionsMap.has(userId);
+
+      if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession) {
+        logger.debug(
+          `Allowing text message from admin/mod group for user ${userId} with pending action`
+        );
+        return next();
+      }
     }
   }
 

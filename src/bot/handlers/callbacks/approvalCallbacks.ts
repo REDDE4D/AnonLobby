@@ -39,12 +39,38 @@ async function cleanupApprovalMedia(
   // This is kept in the topic as an audit trail of the approval/rejection decision
 
   // Delete ONLY the preview media messages (header + media group shown when clicking "View Media")
-  const previewMessageIds = approvalMediaMessages.get(approvalId);
+  let previewMessageIds = approvalMediaMessages.get(approvalId);
 
   logger.info(
     `[CLEANUP DEBUG] Starting cleanup for approval ${approvalId}. ` +
     `Cache lookup result: ${previewMessageIds ? `${previewMessageIds.length} messages found` : 'NO MESSAGES FOUND IN CACHE'}`
   );
+
+  // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
+  if (!previewMessageIds || previewMessageIds.length === 0) {
+    if (config.approvalTopicId) {
+      logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${approvalId}...`);
+      const { getTopicMessages } = await import("../../../db/index");
+      previewMessageIds = await getTopicMessages(chatId, config.approvalTopicId, { approvalId });
+
+      if (previewMessageIds.length > 0) {
+        logger.info(
+          `[CLEANUP] ✅ Found ${previewMessageIds.length} preview messages in database for approval ${approvalId}. ` +
+          `Message IDs: [${previewMessageIds.join(', ')}]`
+        );
+      } else {
+        logger.info(
+          `[CLEANUP] Database lookup found no messages for approval ${approvalId}. ` +
+          `This likely means "View Media" was never clicked for this approval.`
+        );
+      }
+    } else {
+      logger.warn(
+        `[CLEANUP] ⚠️ No approval topic configured, cannot fall back to database. ` +
+        `Preview messages for approval ${approvalId} cannot be cleaned up.`
+      );
+    }
+  }
 
   if (previewMessageIds && previewMessageIds.length > 0) {
     logger.info(
@@ -80,12 +106,6 @@ async function cleanupApprovalMedia(
     logger.info(
       `[CLEANUP] Removed approval ${approvalId} from approvalMediaMessages cache. ` +
       `Deletion results: ${totalDeleted} succeeded, ${totalFailed} failed`
-    );
-  } else {
-    logger.warn(
-      `[CLEANUP] ⚠️ No preview messages found in cache for approval ${approvalId}. ` +
-      `This could mean: (1) "View Media" was never clicked, (2) cache entry was evicted, or (3) already cleaned up. ` +
-      `Cache size: ${approvalMediaMessages.size}/${approvalMediaMessages['maxSize']}`
     );
   }
 
@@ -328,6 +348,27 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     }
 
     const alias = targetUser.alias || "Unknown";
+
+    // Update the original approval message to show it's being processed
+    const callbackMessage = ctx.callbackQuery?.message;
+    const originalText =
+      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+
+    if (callbackMessage && "message_id" in callbackMessage) {
+      try {
+        await safeEditMessageText(
+          ctx,
+          originalText + `\n\n⏳ <b>Rejection in progress...</b>\n` +
+            `Awaiting reason from @${ctx.from?.username || ctx.from?.id}`,
+          { parse_mode: "HTML" }
+        );
+      } catch (e) {
+        logger.warn("Failed to update approval message during rejection", {
+          error: e instanceof Error ? e.message : e,
+          approvalId,
+        });
+      }
+    }
 
     // Prompt for reason with inline keyboard
     const { Markup } = await import("telegraf");

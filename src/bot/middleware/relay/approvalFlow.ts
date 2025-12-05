@@ -128,9 +128,14 @@ export async function sendApprovalRequest(
         sendOptions
       );
 
-      // NOTE: We intentionally do NOT track the notification message for deletion
-      // The approval notification (with buttons) serves as an audit trail and should remain
+      // Store the notification message ID in the approval record
+      // This allows us to edit the message later to show approval/rejection status
+      // NOTE: We still won't delete this message - it serves as an audit trail
       // Only the preview media (from "View Media" button) will be cleaned up after approval/rejection
+      const { updateApprovalNotificationMessageId } = await import(
+        "../../services/approvalService"
+      );
+      await updateApprovalNotificationMessageId(approval.id, result.message_id);
 
       logger.debug(
         `Approval notification sent with message ID ${result.message_id} for approval ${approval.id}`

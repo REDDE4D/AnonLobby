@@ -15,17 +15,25 @@ import {
   issueBan,
   getUserWarnings,
 } from "../services/moderationService";
-import { getUserById, banUser } from "../services/user";
+import { getUserById, getUserByAlias, findSimilarAliases, banUser } from "../services/user";
 import { config } from "../../utils/config";
 import { sendLobbyNotification } from "./moderation/shared";
+import { flagWarningSessionsMap, deleteFlagPreviewMessage } from "./callbacks/shared/helpers";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
 /**
- * Handle text input for pending moderation actions and rejections
+ * Handle text input for pending moderation actions, rejections, and flag warnings
  */
 moderationTextHandler.on("text", async (ctx, next) => {
   const user = ctx.dbUser!;
+  const userId = ctx.from?.id;
+
+  // Check for flag warning session first (highest priority)
+  if (userId && flagWarningSessionsMap.has(userId)) {
+    await handleFlagWarningSession(ctx, user, userId);
+    return;
+  }
 
   // Check if this user has a pending moderation action
   const pendingAction = getPendingModerationAction(user.telegram_id);
@@ -378,12 +386,39 @@ async function handlePendingRejection(
     // Cleanup approval preview media (NOT the notification - that stays as audit trail)
     // Only deletes the header + media group shown when clicking "View Media"
     const { approvalMediaMessages } = await import("./callbacks/shared/helpers");
-    const previewMessageIds = approvalMediaMessages.get(pendingRejection.approvalId);
+    let previewMessageIds = approvalMediaMessages.get(pendingRejection.approvalId);
 
     logger.info(
       `[CLEANUP DEBUG] Starting cleanup for approval ${pendingRejection.approvalId} (custom reason reject). ` +
       `Cache lookup result: ${previewMessageIds ? `${previewMessageIds.length} messages found` : 'NO MESSAGES FOUND IN CACHE'}`
     );
+
+    // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
+    if (!previewMessageIds || previewMessageIds.length === 0) {
+      if (config.approvalTopicId) {
+        logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
+        const { getTopicMessages } = await import("../../db/index");
+        const chatId = parseInt(config.adminGroupChatId);
+        previewMessageIds = await getTopicMessages(chatId, config.approvalTopicId, { approvalId: pendingRejection.approvalId });
+
+        if (previewMessageIds.length > 0) {
+          logger.info(
+            `[CLEANUP] ✅ Found ${previewMessageIds.length} preview messages in database for approval ${pendingRejection.approvalId}. ` +
+            `Message IDs: [${previewMessageIds.join(', ')}]`
+          );
+        } else {
+          logger.info(
+            `[CLEANUP] Database lookup found no messages for approval ${pendingRejection.approvalId}. ` +
+            `This likely means "View Media" was never clicked for this approval.`
+          );
+        }
+      } else {
+        logger.warn(
+          `[CLEANUP] ⚠️ No approval topic configured, cannot fall back to database. ` +
+          `Preview messages for approval ${pendingRejection.approvalId} cannot be cleaned up.`
+        );
+      }
+    }
 
     if (previewMessageIds && previewMessageIds.length > 0) {
       const chatId = parseInt(config.adminGroupChatId);
@@ -443,6 +478,37 @@ async function handlePendingRejection(
       );
     }
 
+    // Update the original approval notification message in the admin group
+    if (approval.notification_message_id) {
+      try {
+        const chatId = parseInt(config.adminGroupChatId);
+        await ctx.telegram.editMessageText(
+          chatId,
+          approval.notification_message_id,
+          undefined,
+          `❌ <b>Rejected</b>\n\n` +
+            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+            `🆔 User ID: ${targetUser.id}\n` +
+            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+            `📝 Reason: ${escapeHtml(reason)}\n\n` +
+            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+          { parse_mode: "HTML" }
+        );
+        logger.debug(`Successfully updated approval notification message ${approval.notification_message_id}`);
+      } catch (e) {
+        logger.error("Failed to update approval notification message", {
+          error: e instanceof Error ? e.message : e,
+          errorType: e instanceof Error ? e.constructor.name : typeof e,
+          messageId: approval.notification_message_id,
+          approvalId: approval.id,
+        });
+      }
+    } else {
+      logger.warn(
+        `No notification_message_id found for approval ${approval.id}, cannot update original message`
+      );
+    }
+
     await ctx.reply(
       `✅ <b>User Rejected</b>\n\n` +
         `User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
@@ -468,5 +534,107 @@ async function handlePendingRejection(
 
     await ctx.reply("❌ An error occurred while processing the rejection.");
     clearPendingRejectionAction(moderator.telegram_id);
+  }
+}
+
+/**
+ * Handle flag warning session (custom warning reason input)
+ */
+async function handleFlagWarningSession(
+  ctx: BotContext,
+  moderator: any,
+  userId: number
+): Promise<void> {
+  const session = flagWarningSessionsMap.get(userId)!;
+  const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+
+  // Process the warning
+  const targetUser = await getUserByAlias(session.alias);
+  if (!targetUser) {
+    const suggestions = await findSimilarAliases(session.alias);
+    let message = `❌ User "${escapeHtml(session.alias)}" not found.`;
+
+    if (suggestions.length > 0) {
+      message += `\n\n<b>Did you mean:</b>\n`;
+      suggestions.forEach((alias) => {
+        message += `• ${escapeHtml(alias)}\n`;
+      });
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+    flagWarningSessionsMap.delete(userId);
+    return;
+  }
+
+  try {
+    const result = await issueWarning(targetUser.id, moderator.id, text);
+    const warningCount = await getUserWarnings(targetUser.id);
+
+    // Update flag status
+    const { updateFlagStatus } = await import("../services/flagService");
+    await updateFlagStatus(session.flagId, "resolved");
+
+    // Delete preview message if it exists
+    const chatId = parseInt(config.adminGroupChatId);
+    await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `⚠️ <b>Warning Issued</b>\n\n` +
+          `Reason: ${text}\n\n` +
+          `Warnings: ${warningCount.length}/3\n\n` +
+          (result.autoBanned
+            ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
+            : ``) +
+          `Please review the rules with /rules`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // User may have blocked bot
+    }
+
+    // Send notification to lobby
+    const { getRankEmoji } = await import("../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
+    await sendLobbyNotification(
+      ctx.telegram,
+      `⚠️ <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(session.alias)}\n` +
+        `Action: Warning issued\n` +
+        `Reason: ${escapeHtml(text)}\n` +
+        `Warnings: ${warningCount.length}/3\n` +
+        `Moderator: ${escapeHtml(moderatorDisplayName)}` +
+        (result.autoBanned
+          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
+          : ``)
+    );
+
+    await ctx.reply(
+      `✅ <b>Warning Issued</b>\n\n` +
+        `User: ${session.alias}\n` +
+        `Reason: ${text}\n` +
+        `Warnings: ${warningCount.length}/3\n` +
+        `Flag #${session.flagId} resolved.` +
+        (result.autoBanned
+          ? `\n\n🚫 User was auto-banned for 24 hours for accumulating 3 warnings.`
+          : ``),
+      { parse_mode: "HTML" }
+    );
+
+    logModAction(moderator.telegram_id, targetUser.telegram_id, "warn", text);
+    logger.info(
+      `Flag ${session.flagId} resolved - custom warning issued to ${session.alias}`
+    );
+
+    // Clean up session
+    flagWarningSessionsMap.delete(userId);
+  } catch (error) {
+    logger.error("Error issuing custom warning from flag", { error });
+    await ctx.reply("❌ Error issuing warning. Please try again.");
+    // Don't delete the session on error, allow retry
   }
 }
