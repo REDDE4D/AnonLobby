@@ -24,7 +24,7 @@ export const pool = new Pool({
   connectionString: config.databaseUrl,
   max: config.dbPoolMaxConnections, // Configurable, auto-detects PgBouncer
   idleTimeoutMillis: 30000, // 30s - balanced between reuse and cleanup (increased from 10s for better performance)
-  connectionTimeoutMillis: 15000, // 15s - allows for connection acquisition during high load (increased from 10s)
+  connectionTimeoutMillis: 10000, // 10s - fail faster to prevent cascading failures (reduced from 15s)
   // Additional safeguards for connection management
   allowExitOnIdle: true, // Allow pool to close idle connections to prevent leaks
   maxUses: 10000, // Recycle connections after 10k queries (increased from 7.5k for better reuse)
@@ -45,6 +45,82 @@ logger.info(
 const MAX_QUEUE_SIZE = 200; // Self-hosted can handle higher queue
 const POOL_WARNING_THRESHOLD = 0.8; // Alert when 80% utilized
 const POOL_CRITICAL_THRESHOLD = 0.95; // Critical alert when 95% utilized
+
+/**
+ * Circuit Breaker Pattern for Database Connection Pool
+ * Prevents cascading failures by failing fast when pool is exhausted
+ * Opens after CIRCUIT_BREAKER_THRESHOLD consecutive failures
+ * Attempts to recover after CIRCUIT_BREAKER_RESET_MS milliseconds
+ */
+let circuitBreakerOpen = false;
+let circuitBreakerOpenTime = 0;
+const CIRCUIT_BREAKER_THRESHOLD = 10; // Open after 10 consecutive failures
+const CIRCUIT_BREAKER_RESET_MS = 30000; // Try to reset after 30 seconds
+let consecutiveFailures = 0;
+
+/**
+ * Check if circuit breaker is open (pool exhausted, fail fast)
+ * @returns true if circuit breaker is open (reject new queries)
+ */
+export function isCircuitBreakerOpen(): boolean {
+  if (circuitBreakerOpen) {
+    // Check if we should try to reset
+    if (Date.now() - circuitBreakerOpenTime > CIRCUIT_BREAKER_RESET_MS) {
+      logger.info("[DB] Circuit breaker reset window reached, attempting recovery");
+      circuitBreakerOpen = false;
+      consecutiveFailures = 0;
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Record a database connection failure
+ * Opens circuit breaker if threshold exceeded
+ */
+export function recordConnectionFailure(): void {
+  consecutiveFailures++;
+  if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
+    circuitBreakerOpen = true;
+    circuitBreakerOpenTime = Date.now();
+    logger.error("⚠️ CIRCUIT BREAKER OPENED - Database connection failures exceeded threshold", {
+      consecutiveFailures,
+      threshold: CIRCUIT_BREAKER_THRESHOLD,
+      poolStats: {
+        total: pool.totalCount,
+        idle: pool.idleCount,
+        waiting: pool.waitingCount,
+      },
+    });
+
+    logCriticalError("Database circuit breaker opened", {
+      consecutiveFailures,
+      threshold: CIRCUIT_BREAKER_THRESHOLD,
+      poolTotal: pool.totalCount,
+      poolIdle: pool.idleCount,
+      poolWaiting: pool.waitingCount,
+    }).catch(() => {});
+  }
+}
+
+/**
+ * Record a successful database connection
+ * Resets failure counter and closes circuit breaker if open
+ */
+export function recordConnectionSuccess(): void {
+  if (consecutiveFailures > 0) {
+    logger.info("[DB] Connection successful, resetting failure counter", {
+      previousFailures: consecutiveFailures,
+    });
+    consecutiveFailures = 0;
+  }
+  if (circuitBreakerOpen) {
+    logger.info("⚠️ CIRCUIT BREAKER CLOSED - Connection recovered");
+    circuitBreakerOpen = false;
+  }
+}
 
 // Connection pool monitoring
 let connectionCount = 0;

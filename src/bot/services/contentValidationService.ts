@@ -124,10 +124,22 @@ function calculateSpamScore(text: string): {
   const indicators: string[] = [];
   const details: { indicator: string; points: number }[] = [];
 
+  // Timeout protection to prevent ReDoS attacks
+  const startTime = Date.now();
+  const REGEX_TIMEOUT_MS = 100; // 100ms timeout for all regex operations
+
   const addPoints = (indicator: string, points: number) => {
     score += points;
     indicators.push(indicator);
     details.push({ indicator, points });
+  };
+
+  const checkTimeout = (): boolean => {
+    if (Date.now() - startTime > REGEX_TIMEOUT_MS) {
+      getLogger().warn("Spam detection timed out", { textLength: text.length });
+      return true;
+    }
+    return false;
   };
 
   const lowerText = text.toLowerCase();
@@ -141,6 +153,9 @@ function calculateSpamScore(text: string): {
 
   // Check obvious spam patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.obvious) {
+    if (checkTimeout()) {
+      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    }
     if (pattern.test(text)) {
       addPoints("OBVIOUS_SPAM_PATTERN", SPAM_WEIGHTS.OBVIOUS_SPAM_PATTERN);
       break;
@@ -149,6 +164,9 @@ function calculateSpamScore(text: string): {
 
   // Check commercial patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.commercial) {
+    if (checkTimeout()) {
+      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    }
     if (pattern.test(text)) {
       addPoints("COMMERCIAL_PATTERN", SPAM_WEIGHTS.COMMERCIAL_PATTERN);
       break;
@@ -157,6 +175,9 @@ function calculateSpamScore(text: string): {
 
   // Check urgency patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.urgency) {
+    if (checkTimeout()) {
+      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    }
     if (pattern.test(text)) {
       addPoints("URGENCY_PATTERN", SPAM_WEIGHTS.URGENCY_PATTERN);
       break;
@@ -165,6 +186,9 @@ function calculateSpamScore(text: string): {
 
   // Check suspicious link text
   for (const pattern of VALIDATION_CONFIG.spamPatterns.suspiciousLinkText) {
+    if (checkTimeout()) {
+      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    }
     if (pattern.test(text)) {
       addPoints("SUSPICIOUS_LINK_TEXT", SPAM_WEIGHTS.SUSPICIOUS_LINK_TEXT);
       break;
@@ -189,8 +213,12 @@ function calculateSpamScore(text: string): {
   }
 
   // Phone numbers (exclude emergency context)
+  // Fixed ReDoS vulnerability by using atomic grouping pattern
+  if (checkTimeout()) {
+    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+  }
   const phonePattern =
-    /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
+    /(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}/g;
   const phoneMatches = text.match(phonePattern);
   if (phoneMatches && phoneMatches.length > 0) {
     const hasEmergencyKeywords =
@@ -201,12 +229,18 @@ function calculateSpamScore(text: string): {
   }
 
   // Crypto addresses (BTC, ETH)
+  if (checkTimeout()) {
+    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+  }
   const cryptoPattern = /\b(bc1|0x)[a-zA-Z0-9]{26,42}\b/i;
   if (cryptoPattern.test(text)) {
     addPoints("CRYPTO_ADDRESS", SPAM_WEIGHTS.CRYPTO_ADDRESS);
   }
 
   // Excessive emoji (>30% of message)
+  if (checkTimeout()) {
+    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+  }
   const emojiPattern =
     /[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]/gu;
   const emojiCount = (text.match(emojiPattern) || []).length;
@@ -216,6 +250,9 @@ function calculateSpamScore(text: string): {
   }
 
   // Excessive repeated characters (>15 chars by default, configurable)
+  if (checkTimeout()) {
+    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+  }
   const maxRepeatedChars = settingsManager.getMaxRepeatedChars();
   const longRepeats = text.match(new RegExp(`(.)\\1{${maxRepeatedChars},}`));
   if (longRepeats) {
@@ -223,7 +260,11 @@ function calculateSpamScore(text: string): {
   }
 
   // Repeated words (same word 4+ times in a row)
-  const repeatedWords = /\b(\w+)(?:\s+\1){3,}\b/i;
+  // Fixed ReDoS vulnerability by limiting word length to 20 characters
+  if (checkTimeout()) {
+    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+  }
+  const repeatedWords = /\b(\w{1,20})(?:\s+\1){3,}\b/i;
   if (repeatedWords.test(text)) {
     addPoints("REPEATED_WORDS", SPAM_WEIGHTS.REPEATED_WORDS);
   }

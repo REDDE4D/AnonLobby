@@ -98,10 +98,16 @@ export async function processBatched<T, U = T>(
 export const processingMessages = new Map<string, number>();
 
 /**
- * Maximum time a message should be processing (8 minutes = handler timeout)
+ * Maximum time a message should be processing (2 minutes, reduced from 8 to prevent memory accumulation)
  * After this time, we consider the message stuck and remove it
  */
-const PROCESSING_TIMEOUT_MS = 8 * 60 * 1000; // 8 minutes
+const PROCESSING_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes
+
+/**
+ * Hard limit on processing messages map size to prevent memory exhaustion
+ * If exceeded, oldest entries are force-cleaned
+ */
+const MAX_PROCESSING_MESSAGES = 10000;
 
 /**
  * Periodic cleanup for processingMessages to prevent memory leaks
@@ -142,7 +148,7 @@ setInterval(() => {
       `[RELAY] ${processingMessages.size} messages currently processing`
     );
   }
-}, 30000); // Every 30 seconds
+}, 15000); // Every 15 seconds (reduced from 30s for more aggressive cleanup)
 
 /**
  * Clear all processing message tracking state
@@ -151,4 +157,38 @@ setInterval(() => {
 export function clearProcessingMessages(): void {
   processingMessages.clear();
   logger.debug("[RELAY_ORCHESTRATOR] Cleared processing messages state");
+}
+
+/**
+ * Force cleanup of oldest processing messages if map reaches capacity
+ * Called before adding new messages to prevent memory exhaustion
+ *
+ * @returns true if cleanup was performed
+ */
+export function enforceProcessingMessagesLimit(): boolean {
+  if (processingMessages.size >= MAX_PROCESSING_MESSAGES) {
+    logger.error("[RELAY] Processing messages at capacity, forcing cleanup", {
+      currentSize: processingMessages.size,
+      maxSize: MAX_PROCESSING_MESSAGES,
+    });
+
+    // Force cleanup of oldest 10%
+    const sorted = Array.from(processingMessages.entries()).sort(
+      (a, b) => a[1] - b[1]
+    );
+    const toRemove = Math.floor(sorted.length * 0.1);
+
+    for (let i = 0; i < toRemove; i++) {
+      processingMessages.delete(sorted[i][0]);
+    }
+
+    logger.info("[RELAY] Force-cleaned oldest processing messages", {
+      removedCount: toRemove,
+      newSize: processingMessages.size,
+    });
+
+    return true;
+  }
+
+  return false;
 }

@@ -15,11 +15,27 @@ class SettingsManager {
   private cache: Map<string, any> = new Map();
   private lastRefresh: Date | null = null;
   private refreshInterval: NodeJS.Timeout | null = null;
+  private isInitializing: boolean = false; // Guard against concurrent initialization
 
   /**
    * Initialize the settings cache by loading all settings from database
+   * Protected against concurrent calls with isInitializing flag
    */
   async initialize(): Promise<void> {
+    // Prevent concurrent initialization
+    if (this.isInitializing) {
+      logger.warn("[SettingsManager] Already initializing, skipping duplicate call");
+      return;
+    }
+
+    // Check if already initialized
+    if (this.cache.size > 0) {
+      logger.warn("[SettingsManager] Already initialized, skipping duplicate call");
+      return;
+    }
+
+    this.isInitializing = true;
+
     try {
       await this.refresh();
       logger.info("[SettingsManager] Initialized successfully");
@@ -30,6 +46,8 @@ class SettingsManager {
         "[SettingsManager] Falling back to environment variable defaults"
       );
       this.loadDefaults();
+    } finally {
+      this.isInitializing = false;
     }
   }
 
@@ -60,11 +78,15 @@ class SettingsManager {
 
   /**
    * Start auto-refresh interval
+   * Protected against multiple calls - clears existing interval first
    * @param intervalMs Refresh interval in milliseconds (default: 5 minutes)
    */
   startAutoRefresh(intervalMs: number = 5 * 60 * 1000): void {
+    // Prevent duplicate intervals by clearing existing one
     if (this.refreshInterval) {
+      logger.warn("[SettingsManager] Clearing old auto-refresh interval");
       clearInterval(this.refreshInterval);
+      this.refreshInterval = null; // Ensure it's null before creating new one
     }
 
     this.refreshInterval = setInterval(async () => {

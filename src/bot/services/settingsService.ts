@@ -2,6 +2,7 @@ import { queryOne, queryMany } from "../../db";
 import { BotSetting, SettingCategory } from "../../types/database";
 import { logger } from "../../utils/logger";
 import { auditSystemEvent } from "../../utils/auditLog";
+import { validateJsonSetting } from "./settingsSchemas";
 
 /**
  * Get a single setting by key
@@ -93,15 +94,23 @@ export async function updateSetting(
   // Convert value to JSONB-compatible format
   let jsonbValue: string;
   if (setting.type === "json") {
-    // For JSON type, validate it's valid JSON
+    // For JSON type, validate it's valid JSON and matches schema
     try {
+      let parsedValue: any;
       if (typeof value === "string") {
-        JSON.parse(value);
+        parsedValue = JSON.parse(value);
         jsonbValue = value;
       } else {
+        parsedValue = value;
         jsonbValue = JSON.stringify(value);
       }
+
+      // Validate against schema (throws error with descriptive message if invalid)
+      validateJsonSetting(key, parsedValue);
     } catch (error) {
+      if (error instanceof Error) {
+        throw new Error(`Invalid value for setting '${key}': ${error.message}`);
+      }
       throw new Error(`Invalid JSON value for setting '${key}'`);
     }
   } else {

@@ -13,10 +13,11 @@ import { RELAY_CONFIG, CACHE_CONFIG } from "./types";
 /**
  * Store for mapping relayed messages back to original messages
  * Key: `${recipientTelegramId}:${relayedMessageId}` -> originalMessageDbId
+ * TTL reduced from 24h to 2h to prevent cache thrashing (most replies happen within 1 hour)
  */
 export const messageMapping = new LRUCache<string, number>({
   maxSize: CACHE_CONFIG.DEFAULT_MAX_SIZE,
-  ttlMs: CACHE_CONFIG.DEFAULT_TTL_MS, // 24 hours
+  ttlMs: 2 * 60 * 60 * 1000, // 2 hours (reduced from 24 hours to prevent cache thrashing)
 });
 
 // Start automatic cleanup (runs every hour)

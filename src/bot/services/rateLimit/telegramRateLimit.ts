@@ -46,19 +46,28 @@ const processingUsers = new Set<number>();
  */
 const MAX_QUEUE_SIZE_PER_USER = 200;
 
+/**
+ * Global limit across all users to prevent total memory exhaustion
+ * 1000 users × 100 messages average = 100,000 messages
+ */
+const MAX_TOTAL_QUEUED_MESSAGES = 100000;
+
 // Global processing state
 let globalProcessingActive = false;
 
 /**
  * Watchdog timer to detect stuck user queues
  * Cleans up queues that have been processing for too long
+ * Reduced threshold and frequency to prevent memory accumulation
  */
 setInterval(() => {
+  // Check per-user queue sizes
   for (const [chatId, queue] of userQueues.entries()) {
-    if (queue.length > MAX_QUEUE_SIZE_PER_USER * 2) {
+    // Reduced threshold from 2x to 1x for earlier cleanup
+    if (queue.length > MAX_QUEUE_SIZE_PER_USER) {
       logger.error(
         `⚠️ CRITICAL: Queue for chat ${chatId} is too large (${queue.length}), clearing`,
-        { chatId, queueSize: queue.length }
+        { chatId, queueSize: queue.length, maxSize: MAX_QUEUE_SIZE_PER_USER }
       );
       // Clear queue and notify all waiting messages
       queue.forEach((msg) =>
@@ -68,7 +77,42 @@ setInterval(() => {
       processingUsers.delete(chatId);
     }
   }
-}, 60000); // Check every minute
+
+  // Check global queue size across all users
+  const totalQueued = Array.from(userQueues.values()).reduce(
+    (sum, q) => sum + q.length,
+    0
+  );
+
+  if (totalQueued > MAX_TOTAL_QUEUED_MESSAGES) {
+    logger.error(
+      `⚠️ CRITICAL: Total queued messages (${totalQueued}) exceeds global limit`,
+      {
+        totalQueued,
+        activeUsers: userQueues.size,
+        maxTotal: MAX_TOTAL_QUEUED_MESSAGES,
+      }
+    );
+
+    // Emergency: clear largest queues first
+    const sorted = Array.from(userQueues.entries()).sort(
+      (a, b) => b[1].length - a[1].length
+    );
+
+    for (let i = 0; i < Math.min(10, sorted.length); i++) {
+      const [chatId, queue] = sorted[i];
+      logger.error(
+        `Emergency clearing queue for chat ${chatId} (${queue.length} messages)`,
+        { chatId, queueSize: queue.length }
+      );
+      queue.forEach((msg) =>
+        msg.reject(new Error("Queue cleared - memory pressure"))
+      );
+      userQueues.delete(chatId);
+      processingUsers.delete(chatId);
+    }
+  }
+}, 30000); // Check every 30 seconds (reduced from 60s for more aggressive cleanup)
 
 // Track last send time per chat to respect per-chat limits
 // Using LRUCache with 24-hour TTL to prevent memory leaks

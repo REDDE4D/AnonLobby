@@ -133,11 +133,12 @@ class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
 
 /**
  * Cache for media group buffers with TTL and automatic cleanup
- * Max 1000 buffers with 5 minute TTL (much longer than the 3 second processing window)
+ * Max 1000 buffers with 30 second TTL (10x the 3 second processing window)
+ * Reduced from 5 minutes to prevent memory accumulation
  */
 export const mediaGroupBuffers = new MediaGroupBufferCache({
   maxSize: 1000,
-  ttlMs: 5 * 60 * 1000, // 5 minutes
+  ttlMs: 30 * 1000, // 30 seconds (reduced from 5 minutes)
 });
 
 // Start automatic cleanup every 5 minutes
@@ -153,6 +154,36 @@ export const processingMediaGroups = new Set<string>();
  * Maps media group ID to a Promise that completes when the operation is done
  */
 const mediaGroupLocks = new Map<string, Promise<void>>();
+
+/**
+ * Track lock creation timestamps to detect and clean up stale locks
+ * Maps media group ID to timestamp when lock was created
+ */
+const lockTimestamps = new Map<string, number>();
+
+/**
+ * Timeout for media group locks (30 seconds)
+ * Locks should only exist during buffer operations (~100ms)
+ * Stale locks are force-cleaned to prevent deadlocks
+ */
+const LOCK_TIMEOUT_MS = 30 * 1000;
+
+/**
+ * Periodic cleanup for stale media group locks
+ * Prevents memory leaks and deadlocks from uncompleted operations
+ */
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, timestamp] of lockTimestamps.entries()) {
+    if (now - timestamp > LOCK_TIMEOUT_MS) {
+      mediaGroupLocks.delete(key);
+      lockTimestamps.delete(key);
+      logger.warn(`[MEDIA_GROUP] Cleared stale lock: ${key}`, {
+        age: Math.round((now - timestamp) / 1000) + "s",
+      });
+    }
+  }
+}, 30000); // Check every 30 seconds
 
 /**
  * Handle media group item - buffer items and send as group
@@ -177,6 +208,7 @@ export async function handleMediaGroupItem(
     resolveLock = resolve;
   });
   mediaGroupLocks.set(mediaGroupId, lockPromise);
+  lockTimestamps.set(mediaGroupId, Date.now()); // Track creation time for cleanup
 
   try {
     // Check if this is a reply to another message
@@ -490,6 +522,7 @@ export async function handleMediaGroupItem(
     // Always release the lock
     resolveLock!();
     mediaGroupLocks.delete(mediaGroupId);
+    lockTimestamps.delete(mediaGroupId); // Clean up timestamp tracking
   }
 }
 

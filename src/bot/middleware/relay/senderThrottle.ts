@@ -45,9 +45,10 @@ const senderQueues = new Map<number, SenderQueue>();
  */
 const QUEUE_PROCESSING_DELAY_MS = 500; // 500ms delay between processing messages from same sender
 const MAX_QUEUE_SIZE_PER_SENDER = 50; // Max 50 queued messages per sender
-const QUEUE_TIMEOUT_MS = 5 * 60 * 1000; // Clear stale queues after 5 minutes
+const QUEUE_TIMEOUT_MS = 2 * 60 * 1000; // Clear stale queues after 2 minutes (reduced from 5 to prevent accumulation)
 const RAPID_SEND_THRESHOLD = 2; // Consider it "rapid" if 2+ messages within threshold
 const RAPID_SEND_WINDOW_MS = 2000; // 2 second window for rapid detection
+const MAX_ITERATIONS_PER_CYCLE = 1000; // Prevent infinite loops - max iterations per processing cycle
 
 /**
  * Cleanup stale queues periodically
@@ -66,7 +67,7 @@ setInterval(() => {
       );
     }
   }
-}, 60000); // Check every minute
+}, 30000); // Check every 30 seconds (reduced from 60s for more aggressive cleanup)
 
 /**
  * Check if user is sending messages rapidly (within the rapid send window)
@@ -169,7 +170,29 @@ export async function processSenderQueue(
   queueState.processing = true;
 
   try {
-    while (queueState.queue.length > 0) {
+    let iterations = 0;
+
+    while (
+      queueState.queue.length > 0 &&
+      iterations < MAX_ITERATIONS_PER_CYCLE
+    ) {
+      iterations++;
+
+      // Safety check every 100 iterations to detect runaway queues
+      if (iterations % 100 === 0 && queueState.queue.length > 100) {
+        if (queueState.queue.length > MAX_QUEUE_SIZE_PER_SENDER * 0.9) {
+          logger.error(
+            `[SENDER_THROTTLE] Queue growing too fast for user ${userId}, pausing`,
+            {
+              iterations,
+              queueLength: queueState.queue.length,
+              maxQueueSize: MAX_QUEUE_SIZE_PER_SENDER,
+            }
+          );
+          break;
+        }
+      }
+
       const item = queueState.queue.shift();
       if (!item) break;
 
@@ -213,14 +236,27 @@ export async function processSenderQueue(
         }
       }
     }
+
+    // Log warning if iteration limit was reached
+    if (iterations >= MAX_ITERATIONS_PER_CYCLE) {
+      logger.warn(
+        `[SENDER_THROTTLE] Hit iteration limit for user ${userId}`,
+        {
+          iterations,
+          remainingQueue: queueState.queue.length,
+          maxIterations: MAX_ITERATIONS_PER_CYCLE,
+        }
+      );
+    }
   } finally {
     // Mark as not processing
     queueState.processing = false;
 
-    // Clean up if queue is empty
+    // Clean up immediately if queue is empty (reduced memory footprint)
     if (queueState.queue.length === 0) {
+      senderQueues.delete(userId);
       logger.debug(
-        `[SENDER_THROTTLE] Queue processing complete for user ${userId}`
+        `[SENDER_THROTTLE] Queue empty, removed for user ${userId}`
       );
     }
   }

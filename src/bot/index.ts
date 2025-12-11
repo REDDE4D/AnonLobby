@@ -162,11 +162,28 @@ function createBot() {
 }
 
 /**
+ * Mutex flags to prevent concurrent cron job execution
+ * Prevents data corruption and resource exhaustion from overlapping jobs
+ */
+let quotaEnforcementRunning = false;
+let weeklyResetRunning = false;
+let topicCleanupRunning = false;
+
+/**
  * Setup scheduled quota enforcement
  */
 function setupQuotaEnforcement() {
   // Run daily at midnight
   cron.schedule("0 0 * * *", async () => {
+    // Prevent concurrent execution
+    if (quotaEnforcementRunning) {
+      logger.warn("⚠️ Quota enforcement already running, skipping this execution");
+      return;
+    }
+
+    quotaEnforcementRunning = true;
+    const startTime = Date.now();
+
     logger.info("Running quota enforcement job");
     await logScheduledJob("Daily Quota Enforcement", "started");
 
@@ -242,11 +259,23 @@ function setupQuotaEnforcement() {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
       }).catch(() => {});
+    } finally {
+      quotaEnforcementRunning = false;
+      logger.info(`Quota enforcement completed in ${Date.now() - startTime}ms`);
     }
   });
 
   // Reset weekly quotas for users who need it (run every hour)
   cron.schedule("0 * * * *", async () => {
+    // Prevent concurrent execution
+    if (weeklyResetRunning) {
+      logger.warn("⚠️ Weekly reset already running, skipping this execution");
+      return;
+    }
+
+    weeklyResetRunning = true;
+    const startTime = Date.now();
+
     logger.info("Checking for weekly quota resets");
 
     try {
@@ -285,11 +314,23 @@ function setupQuotaEnforcement() {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
       }).catch(() => {});
+    } finally {
+      weeklyResetRunning = false;
+      logger.info(`Weekly reset completed in ${Date.now() - startTime}ms`);
     }
   });
 
   // Clean up old topic messages from database (run every 6 hours)
   cron.schedule("0 */6 * * *", async () => {
+    // Prevent concurrent execution
+    if (topicCleanupRunning) {
+      logger.warn("⚠️ Topic cleanup already running, skipping this execution");
+      return;
+    }
+
+    topicCleanupRunning = true;
+    const startTime = Date.now();
+
     logger.info("Running topic message cleanup");
     await logScheduledJob("Topic Message Cleanup", "started");
 
@@ -315,6 +356,9 @@ function setupQuotaEnforcement() {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
       }).catch(() => {});
+    } finally {
+      topicCleanupRunning = false;
+      logger.info(`Topic cleanup completed in ${Date.now() - startTime}ms`);
     }
   });
 

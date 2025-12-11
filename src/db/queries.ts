@@ -1,5 +1,10 @@
 import { QueryResult, QueryResultRow } from "pg";
-import { pool } from "./pool";
+import {
+  pool,
+  isCircuitBreakerOpen,
+  recordConnectionFailure,
+  recordConnectionSuccess,
+} from "./pool";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
 import { logCriticalError } from "../utils/auditLog";
@@ -96,6 +101,17 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[]
 ): Promise<QueryResult<T>> {
+  // Circuit breaker check - fail fast if pool is exhausted
+  if (isCircuitBreakerOpen()) {
+    const error = new Error(
+      "Database circuit breaker open - pool exhausted, failing fast to prevent cascading failures"
+    );
+    logger.error("Query rejected by circuit breaker", {
+      message: error.message,
+    });
+    throw error;
+  }
+
   const start = Date.now();
   let lastError: unknown;
 
@@ -103,6 +119,9 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
     try {
       const result = await pool.query<T>(text, params);
       const duration = Date.now() - start;
+
+      // Record successful connection for circuit breaker
+      recordConnectionSuccess();
 
       if (attempt > 0) {
         logger.info("Query succeeded after retry", {
@@ -121,6 +140,9 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
       return result;
     } catch (error) {
       lastError = error;
+
+      // Record connection failure for circuit breaker
+      recordConnectionFailure();
 
       // Don't retry if this is the last attempt or error is not retryable
       if (attempt === RETRY_CONFIG.maxRetries || !isRetryableError(error)) {

@@ -19,7 +19,10 @@ import { withTimeout, TimeoutError } from "../../../utils/time";
 import { settingsManager } from "../../../utils/settingsManager";
 
 // Import modular components
-import { processingMessages } from "./relayOrchestrator";
+import {
+  processingMessages,
+  enforceProcessingMessagesLimit,
+} from "./relayOrchestrator";
 import { containsLinks, canPostLinks } from "./linkFilter";
 import {
   handleMediaGroupItem,
@@ -86,6 +89,9 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     );
     return;
   }
+
+  // Enforce size limit to prevent memory exhaustion (force cleanup oldest 10% if at capacity)
+  enforceProcessingMessagesLimit();
 
   // Mark message as being processed with timestamp
   processingMessages.set(messageKey, Date.now());
