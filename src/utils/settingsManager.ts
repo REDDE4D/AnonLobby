@@ -53,22 +53,40 @@ class SettingsManager {
 
   /**
    * Refresh settings cache from database
+   * Maximum 1000 settings to prevent memory exhaustion from corrupted database
    */
   async refresh(): Promise<void> {
     try {
       const settings = await getAllSettings();
 
+      // Safety check: limit to 1000 settings to prevent memory exhaustion
+      const MAX_SETTINGS = 1000;
+      if (settings.length > MAX_SETTINGS) {
+        logger.error(
+          `[SettingsManager] Database returned ${settings.length} settings (max ${MAX_SETTINGS}). This may indicate database corruption.`,
+          {
+            settingsCount: settings.length,
+            maxAllowed: MAX_SETTINGS,
+          }
+        );
+        throw new Error(
+          `Too many settings in database (${settings.length} > ${MAX_SETTINGS})`
+        );
+      }
+
       // Clear existing cache
       this.cache.clear();
 
-      // Populate cache with parsed values
-      for (const setting of settings) {
+      // Populate cache with parsed values (with safety limit)
+      let parsedCount = 0;
+      for (const setting of settings.slice(0, MAX_SETTINGS)) {
         this.cache.set(setting.key, parseSettingValue(setting));
+        parsedCount++;
       }
 
       this.lastRefresh = new Date();
       logger.info(
-        `[SettingsManager] Refreshed ${settings.length} settings from database`
+        `[SettingsManager] Refreshed ${parsedCount} settings from database`
       );
     } catch (error) {
       logger.error("[SettingsManager] Failed to refresh settings:", error);

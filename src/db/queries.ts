@@ -29,6 +29,67 @@ const RETRY_CONFIG = {
 };
 
 /**
+ * Query-Level Circuit Breaker
+ * Prevents retry storms at scale (1000+ users × 3 retries = 3000 queries hammering DB)
+ * Opens faster than pool-level circuit breaker to protect database
+ */
+let queryCircuitBreakerOpen = false;
+let queryCircuitBreakerOpenTime = 0;
+let queryConsecutiveFailures = 0;
+const QUERY_CIRCUIT_BREAKER_THRESHOLD = 5; // Open after 5 consecutive query failures (faster than pool's 10)
+const QUERY_CIRCUIT_BREAKER_RESET_MS = 15000; // Try to reset after 15 seconds (faster than pool's 30s)
+
+/**
+ * Check if query-level circuit breaker is open
+ */
+function isQueryCircuitBreakerOpen(): boolean {
+  if (queryCircuitBreakerOpen) {
+    // Check if we should try to reset
+    if (Date.now() - queryCircuitBreakerOpenTime > QUERY_CIRCUIT_BREAKER_RESET_MS) {
+      logger.info("[DB] Query circuit breaker reset window reached, attempting recovery");
+      queryCircuitBreakerOpen = false;
+      queryConsecutiveFailures = 0;
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Record a query failure for circuit breaker
+ */
+function recordQueryFailure(): void {
+  queryConsecutiveFailures++;
+  if (queryConsecutiveFailures >= QUERY_CIRCUIT_BREAKER_THRESHOLD) {
+    queryCircuitBreakerOpen = true;
+    queryCircuitBreakerOpenTime = Date.now();
+    logger.error("⚠️ QUERY CIRCUIT BREAKER OPENED - Preventing retry storm", {
+      consecutiveFailures: queryConsecutiveFailures,
+      threshold: QUERY_CIRCUIT_BREAKER_THRESHOLD,
+    });
+
+    logCriticalError("Query circuit breaker opened - preventing retry storm", {
+      consecutiveFailures: queryConsecutiveFailures,
+      threshold: QUERY_CIRCUIT_BREAKER_THRESHOLD,
+    }).catch(() => {});
+  }
+}
+
+/**
+ * Record a successful query for circuit breaker
+ */
+function recordQuerySuccess(): void {
+  if (queryConsecutiveFailures > 0) {
+    queryConsecutiveFailures = 0;
+  }
+  if (queryCircuitBreakerOpen) {
+    logger.info("⚠️ QUERY CIRCUIT BREAKER CLOSED - Queries recovered");
+    queryCircuitBreakerOpen = false;
+  }
+}
+
+/**
  * Sleep for a specified number of milliseconds
  */
 function sleep(ms: number): Promise<void> {
@@ -101,14 +162,26 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   text: string,
   params?: unknown[]
 ): Promise<QueryResult<T>> {
-  // Circuit breaker check - fail fast if pool is exhausted
+  // Query-level circuit breaker check - prevents retry storms at scale
+  if (isQueryCircuitBreakerOpen()) {
+    const error = new Error(
+      "Query circuit breaker open - preventing retry storm, failing fast"
+    );
+    logger.error("Query rejected by query-level circuit breaker", {
+      message: error.message,
+    });
+    throw error;
+  }
+
+  // Pool-level circuit breaker check - fail fast if pool is exhausted
   if (isCircuitBreakerOpen()) {
     const error = new Error(
       "Database circuit breaker open - pool exhausted, failing fast to prevent cascading failures"
     );
-    logger.error("Query rejected by circuit breaker", {
+    logger.error("Query rejected by pool circuit breaker", {
       message: error.message,
     });
+    recordQueryFailure(); // Also count for query-level circuit breaker
     throw error;
   }
 
@@ -120,8 +193,9 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
       const result = await pool.query<T>(text, params);
       const duration = Date.now() - start;
 
-      // Record successful connection for circuit breaker
+      // Record successful connection for both circuit breakers
       recordConnectionSuccess();
+      recordQuerySuccess();
 
       if (attempt > 0) {
         logger.info("Query succeeded after retry", {
@@ -141,11 +215,14 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
     } catch (error) {
       lastError = error;
 
-      // Record connection failure for circuit breaker
+      // Record connection failure for pool circuit breaker
       recordConnectionFailure();
 
       // Don't retry if this is the last attempt or error is not retryable
       if (attempt === RETRY_CONFIG.maxRetries || !isRetryableError(error)) {
+        // Record query failure for query-level circuit breaker
+        recordQueryFailure();
+
         logger.error("Query error (not retrying)", {
           // text and params removed to prevent logging sensitive data
           error,

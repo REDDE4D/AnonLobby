@@ -581,6 +581,9 @@ async function handleFlagWarningSession(
     return;
   }
 
+  // Send progress feedback
+  const statusMsg = await ctx.reply("⏳ <b>Processing warning...</b>", { parse_mode: "HTML" });
+
   try {
     const result = await issueWarning(targetUser.id, moderator.id, text);
     const warningCount = await getUserWarnings(targetUser.id);
@@ -628,15 +631,42 @@ async function handleFlagWarningSession(
           : ``)
     );
 
-    // Delete the notification message if we have the message ID
+    // Update the notification message if we have the message ID
     if (session.notificationMessageId) {
       const chatId = parseInt(config.adminGroupChatId);
       try {
-        await ctx.telegram.deleteMessage(chatId, session.notificationMessageId);
-        logger.info(`Deleted flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
+        const { getFlagById } = await import("../services/flagService");
+        const flag = await getFlagById(session.flagId);
+        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+
+        await ctx.telegram.editMessageText(
+          chatId,
+          session.notificationMessageId,
+          undefined,
+          `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+            `<b>Flag ID:</b> #${session.flagId}\n` +
+            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+            `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
+            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+            `<b>Action:</b> Warning issued\n` +
+            `<b>Warning Reason:</b> ${escapeHtml(text)}\n` +
+            `<b>Warnings:</b> ${warningCount.length}/3\n` +
+            `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
+            `<b>Date:</b> ${new Date().toLocaleString()}` +
+            (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``),
+          { parse_mode: "HTML" }
+        );
+        logger.info(`Updated flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
       } catch (error) {
-        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
+    }
+
+    // Delete the status message
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+    } catch (e) {
+      // Ignore if already deleted
     }
 
     await ctx.reply(
@@ -696,6 +726,9 @@ async function handleFlagBanSession(
     return;
   }
 
+  // Send progress feedback
+  const statusMsg = await ctx.reply("⏳ <b>Processing ban...</b>", { parse_mode: "HTML" });
+
   try {
     await issueBan(targetUser.id, moderator.id, reason);
     await banUser(targetUser.id, reason);
@@ -736,15 +769,40 @@ async function handleFlagBanSession(
         `Moderator: ${escapeHtml(moderatorDisplayName)}`
     );
 
-    // Delete the notification message if we have the message ID
+    // Update the notification message if we have the message ID
     if (session.notificationMessageId) {
       const chatId = parseInt(config.adminGroupChatId);
       try {
-        await ctx.telegram.deleteMessage(chatId, session.notificationMessageId);
-        logger.info(`Deleted flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
+        const { getFlagById } = await import("../services/flagService");
+        const flag = await getFlagById(session.flagId);
+        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+
+        await ctx.telegram.editMessageText(
+          chatId,
+          session.notificationMessageId,
+          undefined,
+          `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
+            `<b>Flag ID:</b> #${session.flagId}\n` +
+            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+            `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
+            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+            `<b>Action:</b> Banned\n` +
+            `<b>Ban Reason:</b> ${escapeHtml(reason)}\n` +
+            `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
+            `<b>Date:</b> ${new Date().toLocaleString()}`,
+          { parse_mode: "HTML" }
+        );
+        logger.info(`Updated flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
       } catch (error) {
-        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
+    }
+
+    // Delete the status message
+    try {
+      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+    } catch (e) {
+      // Ignore if already deleted
     }
 
     await ctx.reply(

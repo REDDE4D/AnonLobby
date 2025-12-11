@@ -620,8 +620,10 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       sendOptions
     );
 
-    // Track message IDs for cleanup
+    // Track message IDs for cleanup and failures
     const sentMessageIds: number[] = [headerMsg.message_id];
+    let failedMediaCount = 0;
+    const failedMediaTypes: string[] = [];
 
     // Group messages that can be sent as media groups
     const mediaGroupTypes = ["photo", "video", "document"];
@@ -716,6 +718,13 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           error: error instanceof Error ? error.message : error,
           batchSize: batch.length,
         });
+        // Track failed media items
+        failedMediaCount += batch.length;
+        batch.forEach((m) => {
+          if (!failedMediaTypes.includes(m.type)) {
+            failedMediaTypes.push(m.type);
+          }
+        });
       }
     }
 
@@ -792,6 +801,11 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           error: error instanceof Error ? error.message : error,
           messageType: message.type,
         });
+        // Track failed media items
+        failedMediaCount++;
+        if (!failedMediaTypes.includes(message.type)) {
+          failedMediaTypes.push(message.type);
+        }
       }
     }
 
@@ -833,8 +847,28 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     }
 
     logger.info(
-      `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent)`
+      `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent, ${failedMediaCount} failed)`
     );
+
+    // Send summary message if there were failures
+    if (failedMediaCount > 0) {
+      const summaryOptions: { parse_mode: "HTML"; message_thread_id?: number } = {
+        parse_mode: "HTML",
+      };
+      if (threadId) {
+        summaryOptions.message_thread_id = threadId;
+      }
+
+      await ctx.telegram.sendMessage(
+        ctx.chat!.id,
+        `⚠️ <b>Media Display Summary</b>\n\n` +
+          `✅ Successfully sent: ${messages.length - failedMediaCount}/${messages.length} media items\n` +
+          `❌ Failed to send: ${failedMediaCount} media items\n\n` +
+          `Failed types: ${failedMediaTypes.join(", ")}\n\n` +
+          `<i>Failed media may have been deleted or corrupted. Check logs for details.</i>`,
+        summaryOptions
+      );
+    }
   } catch (error) {
     logger.error("Error in viewmedia callback", {
       error: error instanceof Error ? error.message : error,

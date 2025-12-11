@@ -54,6 +54,7 @@ const POOL_CRITICAL_THRESHOLD = 0.95; // Critical alert when 95% utilized
  */
 let circuitBreakerOpen = false;
 let circuitBreakerOpenTime = 0;
+let circuitBreakerRecovering = false; // Prevents concurrent recovery attempts
 const CIRCUIT_BREAKER_THRESHOLD = 10; // Open after 10 consecutive failures
 const CIRCUIT_BREAKER_RESET_MS = 30000; // Try to reset after 30 seconds
 let consecutiveFailures = 0;
@@ -64,12 +65,19 @@ let consecutiveFailures = 0;
  */
 export function isCircuitBreakerOpen(): boolean {
   if (circuitBreakerOpen) {
-    // Check if we should try to reset
+    // Check if we should try to reset (only one request at a time)
     if (Date.now() - circuitBreakerOpenTime > CIRCUIT_BREAKER_RESET_MS) {
-      logger.info("[DB] Circuit breaker reset window reached, attempting recovery");
-      circuitBreakerOpen = false;
-      consecutiveFailures = 0;
-      return false;
+      // Use recovery flag to prevent concurrent reset attempts
+      if (!circuitBreakerRecovering) {
+        circuitBreakerRecovering = true;
+        logger.info("[DB] Circuit breaker reset window reached, attempting recovery");
+        circuitBreakerOpen = false;
+        consecutiveFailures = 0;
+        // Recovery flag will be cleared on next success/failure
+        return false;
+      }
+      // Another request is already attempting recovery, reject this one
+      return true;
     }
     return true;
   }
@@ -82,6 +90,16 @@ export function isCircuitBreakerOpen(): boolean {
  */
 export function recordConnectionFailure(): void {
   consecutiveFailures++;
+
+  // If recovering and failure occurs, recovery failed - re-open circuit breaker
+  if (circuitBreakerRecovering) {
+    logger.warn("[DB] Circuit breaker recovery failed, re-opening");
+    circuitBreakerOpen = true;
+    circuitBreakerOpenTime = Date.now();
+    circuitBreakerRecovering = false;
+    return;
+  }
+
   if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
     circuitBreakerOpen = true;
     circuitBreakerOpenTime = Date.now();
@@ -119,6 +137,11 @@ export function recordConnectionSuccess(): void {
   if (circuitBreakerOpen) {
     logger.info("⚠️ CIRCUIT BREAKER CLOSED - Connection recovered");
     circuitBreakerOpen = false;
+  }
+  // Clear recovery flag on success
+  if (circuitBreakerRecovering) {
+    logger.info("[DB] Circuit breaker recovery successful");
+    circuitBreakerRecovering = false;
   }
 }
 

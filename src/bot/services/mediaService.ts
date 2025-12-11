@@ -304,6 +304,25 @@ export async function getRecentMediaMessages(
 }
 
 /**
+ * Get the N most recent media messages from a user (for initial approval)
+ * Returns exactly count messages, ordered by creation time (oldest first)
+ * This ensures we only get the exact number of initial media items for approval
+ */
+export async function getInitialMediaMessages(
+  userId: number,
+  count: number
+): Promise<Message[]> {
+  return queryMany<Message>(
+    `SELECT * FROM messages
+     WHERE sender_user_id = $1
+     AND type != 'text'
+     ORDER BY created_at DESC
+     LIMIT $2`,
+    [userId, count]
+  ).then(messages => messages.reverse()); // Reverse to get oldest first
+}
+
+/**
  * Check if a file with the same file_unique_id was sent by this user within the last N minutes
  * Returns the previous message if found (duplicate), null otherwise
  */

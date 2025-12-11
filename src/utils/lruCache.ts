@@ -290,18 +290,17 @@ export class LRUCache<K, V> {
 
   /**
    * Get all entries (useful for debugging)
+   * Returns a generator to avoid creating intermediate Map (memory optimization)
    */
-  entries(): IterableIterator<[K, V]> {
-    const validEntries = new Map<K, V>();
+  *entries(): IterableIterator<[K, V]> {
     const now = Date.now();
 
     for (const [key, entry] of this.cache.entries()) {
+      // Only yield non-expired entries
       if (now - entry.timestamp <= this.ttlMs) {
-        validEntries.set(key, entry.value);
+        yield [key, entry.value];
       }
     }
-
-    return validEntries.entries();
   }
 
   /**

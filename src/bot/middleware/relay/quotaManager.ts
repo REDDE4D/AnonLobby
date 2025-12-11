@@ -9,7 +9,7 @@ import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import {
   isMediaType,
-  getRecentMediaMessages,
+  getInitialMediaMessages,
 } from "../../services/mediaService";
 import {
   incrementWeeklyMediaCount,
@@ -63,11 +63,29 @@ export async function updateUserQuota(
           `User ${userId} completed initial requirement (${newCount}/${settingsManager.getInitialMediaRequirement()})`
         );
 
-        // Get ALL initial media message IDs from the user's recent submissions
-        const allInitialMedia = await getRecentMediaMessages(userId, 35);
-        const allMessageIds = allInitialMedia.map((msg) => msg.id);
-        logger.debug(
-          `Collected ${allMessageIds.length} initial media IDs for approval`
+        // Get exactly the required number of initial media messages (no more, no less)
+        // This prevents users from manipulating the count or having old messages included
+        const requiredCount = settingsManager.getInitialMediaRequirement();
+        const allInitialMedia = await getInitialMediaMessages(userId, requiredCount);
+
+        // Validate that we have exactly the required number of messages
+        if (allInitialMedia.length < requiredCount) {
+          logger.error(
+            `User ${userId} reported ${newCount} initial media but only found ${allInitialMedia.length} messages in database. ` +
+            `This is a data inconsistency. Blocking approval request.`
+          );
+          // Don't send approval - data is inconsistent
+          return {
+            shouldContinue: false,
+            shouldSendApproval: false,
+            newCount,
+          };
+        }
+
+        // Take only the required number of messages (in case user sent more)
+        const allMessageIds = allInitialMedia.slice(0, requiredCount).map((msg) => msg.id);
+        logger.info(
+          `Collected ${allMessageIds.length} initial media IDs for approval (required: ${requiredCount}, found: ${allInitialMedia.length})`
         );
 
         return {

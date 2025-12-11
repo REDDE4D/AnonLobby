@@ -204,21 +204,48 @@ flagCallbacks.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
   }
 
   try {
-    const { updateFlagStatus } = await import("../../services/flagService");
+    const { updateFlagStatus, getFlagById } = await import("../../services/flagService");
+    const { getMessageById } = await import("../../services/mediaService");
+    const { getUserById } = await import("../../services/user");
+
+    // Get flag details for the updated message
+    const flag = await getFlagById(flagId);
+    if (!flag) {
+      await safeAnswerCallback(ctx, "❌ Flag not found");
+      return;
+    }
+
+    const message = await getMessageById(flag.message_id);
+    const sender = message ? await getUserById(message.sender_user_id) : null;
+    const flagger = await getUserById(flag.flagged_by_user_id);
+
     await updateFlagStatus(flagId, "dismissed");
 
     // Delete preview message if it exists
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
 
-    // Delete the notification message itself
+    // Update the notification message instead of deleting it
     const callbackMessage = ctx.callbackQuery?.message;
-    if (callbackMessage) {
+    if (callbackMessage && "message_id" in callbackMessage) {
       try {
-        await ctx.telegram.deleteMessage(chatId, callbackMessage.message_id);
-        logger.info(`Deleted flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
+        await ctx.telegram.editMessageText(
+          chatId,
+          callbackMessage.message_id,
+          undefined,
+          `✅ <b>Flag Dismissed</b>\n\n` +
+            `<b>Flag ID:</b> #${flag.id}\n` +
+            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+            `<b>Sender:</b> ${escapeHtml(sender?.alias || "Unknown")}\n` +
+            `<b>Reason:</b> ${escapeHtml(flag.reason || "No reason provided")}\n\n` +
+            `<b>Action:</b> Dismissed\n` +
+            `<b>Dismissed by:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+            `<b>Date:</b> ${new Date().toLocaleString()}`,
+          { parse_mode: "HTML" }
+        );
+        logger.info(`Updated flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
       } catch (error) {
-        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
     }
 
@@ -263,6 +290,27 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
   const reason = "Content flagged as inappropriate";
+
+  // Update the message to show processing status
+  const callbackMessage = ctx.callbackQuery?.message;
+  if (callbackMessage && "text" in callbackMessage) {
+    try {
+      await safeEditMessageText(
+        ctx,
+        callbackMessage.text + `\n\n⏳ <b>Processing warning...</b>\n` +
+          `Moderator: @${ctx.from?.username || ctx.from?.id}`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      logger.warn("Failed to update flag message during warning", {
+        error: e instanceof Error ? e.message : e,
+        flagId,
+      });
+    }
+  }
+
+  // Answer callback immediately to show responsiveness
+  await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
     const chatId = parseInt(config.adminGroupChatId);
@@ -311,14 +359,35 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
           : ``)
     );
 
-    // Delete the notification message
+    // Update the notification message instead of deleting it
     const callbackMessage = ctx.callbackQuery?.message;
-    if (callbackMessage) {
+    if (callbackMessage && "message_id" in callbackMessage) {
       try {
-        await ctx.telegram.deleteMessage(chatId, callbackMessage.message_id);
-        logger.info(`Deleted flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
+        const { getFlagById } = await import("../../services/flagService");
+
+        const flag = await getFlagById(flagId);
+        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+
+        await ctx.telegram.editMessageText(
+          chatId,
+          callbackMessage.message_id,
+          undefined,
+          `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+            `<b>Flag ID:</b> #${flagId}\n` +
+            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+            `<b>Sender:</b> ${escapeHtml(alias)}\n` +
+            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+            `<b>Action:</b> Warning issued\n` +
+            `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
+            `<b>Warnings:</b> ${warningCount.length}/3\n` +
+            `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+            `<b>Date:</b> ${new Date().toLocaleString()}` +
+            (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``),
+          { parse_mode: "HTML" }
+        );
+        logger.info(`Updated flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
       } catch (error) {
-        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
     }
 

@@ -56,6 +56,7 @@ export interface MediaGroupBuffer {
   telegram: Telegram; // Store telegram instance to avoid stale context
   chatId: number; // Store chat ID for operations
   isProcessing: boolean; // Flag to prevent duplicate processing
+  cancelled: boolean; // Flag to cancel timeout callback execution (prevents memory leaks)
 }
 
 /**
@@ -64,12 +65,15 @@ export interface MediaGroupBuffer {
  */
 class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
   /**
-   * Override delete to clear timeout before removing
+   * Override delete to clear timeout and set cancellation flag before removing
+   * This prevents memory leaks from timeout callback promise chains
    */
   delete(key: string): boolean {
     const entry = this.cache.get(key);
     if (entry) {
       try {
+        // Set cancellation flag to prevent timeout callback execution
+        entry.value.cancelled = true;
         clearTimeout(entry.value.timeout);
         logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key}`);
       } catch (error) {
@@ -162,11 +166,17 @@ const mediaGroupLocks = new Map<string, Promise<void>>();
 const lockTimestamps = new Map<string, number>();
 
 /**
- * Timeout for media group locks (30 seconds)
+ * Timeout for media group locks (10 seconds - reduced from 30s)
  * Locks should only exist during buffer operations (~100ms)
- * Stale locks are force-cleaned to prevent deadlocks
+ * Stale locks are force-cleaned to prevent deadlocks and memory leaks
  */
-const LOCK_TIMEOUT_MS = 30 * 1000;
+const LOCK_TIMEOUT_MS = 10 * 1000; // Reduced to 10s for faster cleanup
+
+/**
+ * Cleanup interval for stale locks (check every 10 seconds)
+ * More frequent checks to quickly detect and clean stale locks
+ */
+const LOCK_CLEANUP_INTERVAL_MS = 10 * 1000;
 
 /**
  * Periodic cleanup for stale media group locks
@@ -174,16 +184,78 @@ const LOCK_TIMEOUT_MS = 30 * 1000;
  */
 setInterval(() => {
   const now = Date.now();
+  let cleanedCount = 0;
+
   for (const [key, timestamp] of lockTimestamps.entries()) {
     if (now - timestamp > LOCK_TIMEOUT_MS) {
       mediaGroupLocks.delete(key);
       lockTimestamps.delete(key);
+      cleanedCount++;
+
       logger.warn(`[MEDIA_GROUP] Cleared stale lock: ${key}`, {
         age: Math.round((now - timestamp) / 1000) + "s",
+        reason: "Lock exceeded timeout - possible crashed operation",
       });
     }
   }
-}, 30000); // Check every 30 seconds
+
+  // Log summary if locks were cleaned
+  if (cleanedCount > 0) {
+    logger.warn(
+      `[MEDIA_GROUP] Lock cleanup: removed ${cleanedCount} stale locks`,
+      {
+        remainingLocks: lockTimestamps.size,
+      }
+    );
+  }
+
+  // Warn if too many locks are accumulating
+  if (lockTimestamps.size > 100) {
+    logger.error(
+      `[MEDIA_GROUP] WARNING: ${lockTimestamps.size} active locks detected`,
+      {
+        message:
+          "High number of locks may indicate a problem with lock cleanup or high concurrency",
+      }
+    );
+  }
+}, LOCK_CLEANUP_INTERVAL_MS);
+
+/**
+ * Helper to delete messages with batched error logging
+ * Reduces log spam when many deletions fail
+ */
+async function deleteMessagesWithBatchedLogging(
+  telegram: Telegram,
+  chatId: number,
+  messages: TelegramMessage[]
+): Promise<void> {
+  const results = await Promise.allSettled(
+    messages.map((msg) =>
+      (telegram as any).deleteMessage(chatId, msg.message_id)
+    )
+  );
+
+  // Count and batch log failures instead of individual logging
+  const failures = results.filter((r) => r.status === "rejected");
+  if (failures.length > 0) {
+    logger.warn(
+      `[MEDIA_GROUP] Failed to delete ${failures.length}/${messages.length} messages`,
+      {
+        chatId,
+        totalMessages: messages.length,
+        failures: failures.length,
+        // Only log first few errors to avoid spam
+        sampleErrors: failures.slice(0, 3).map((r) => {
+          if (r.status === "rejected") {
+            return r.reason instanceof Error ? r.reason.message : String(r.reason);
+          }
+          return null;
+        }),
+      }
+    );
+  }
+}
 
 /**
  * Handle media group item - buffer items and send as group
@@ -315,7 +387,17 @@ export async function handleMediaGroupItem(
         telegram: ctx.telegram as any,
         chatId: ctx.chat!.id,
         isProcessing: false,
+        cancelled: false,
         timeout: setTimeout(() => {
+          // Check cancellation flag to prevent memory leak from stale promise chains
+          const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
+          if (!currentBuffer || currentBuffer.cancelled) {
+            logger.debug(
+              `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
+            );
+            return;
+          }
+
           // Wrap in try-catch to prevent unhandled promise rejections
           processMediaGroup(mediaGroupId).catch((error) => {
             logger.error(
@@ -325,7 +407,7 @@ export async function handleMediaGroupItem(
 
             // Notify user about failure
             const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-            if (failedBuffer) {
+            if (failedBuffer && !failedBuffer.cancelled) {
               sendMessageRateLimited(
                 failedBuffer.telegram as any,
                 failedBuffer.chatId,
@@ -375,7 +457,17 @@ export async function handleMediaGroupItem(
           telegram: ctx.telegram as any,
           chatId: ctx.chat!.id,
           isProcessing: false,
+          cancelled: false,
           timeout: setTimeout(() => {
+            // Check cancellation flag to prevent memory leak from stale promise chains
+            const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
+            if (!currentBuffer || currentBuffer.cancelled) {
+              logger.debug(
+                `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
+              );
+              return;
+            }
+
             processMediaGroup(mediaGroupId).catch((error) => {
               logger.error(
                 `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
@@ -384,7 +476,7 @@ export async function handleMediaGroupItem(
 
               // Notify user about failure
               const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-              if (failedBuffer) {
+              if (failedBuffer && !failedBuffer.cancelled) {
                 sendMessageRateLimited(
                   failedBuffer.telegram as any,
                   failedBuffer.chatId,
@@ -411,7 +503,17 @@ export async function handleMediaGroupItem(
         // Only update timeout if not already processing
         if (!buffer.isProcessing) {
           clearTimeout(buffer.timeout);
+          buffer.cancelled = false; // Reset cancellation flag for new timeout
           buffer.timeout = setTimeout(() => {
+            // Check cancellation flag to prevent memory leak from stale promise chains
+            const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
+            if (!currentBuffer || currentBuffer.cancelled) {
+              logger.debug(
+                `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
+              );
+              return;
+            }
+
             // Wrap in try-catch to prevent unhandled promise rejections
             processMediaGroup(mediaGroupId).catch((error) => {
               logger.error(
@@ -421,7 +523,7 @@ export async function handleMediaGroupItem(
 
               // Notify user about failure
               const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-              if (failedBuffer) {
+              if (failedBuffer && !failedBuffer.cancelled) {
                 sendMessageRateLimited(
                   failedBuffer.telegram as any,
                   failedBuffer.chatId,
@@ -658,17 +760,8 @@ async function processMediaGroupInternal(
 
     // Handle initial quota collection BEFORE deleting messages
     if (!quotaResult.shouldContinue) {
-      // Delete original messages
-      // Delete all messages in parallel (5-10x faster)
-      await Promise.allSettled(
-        messages.map((msg) =>
-          (telegram as any)
-            .deleteMessage(chatId, msg.message_id)
-            .catch((e: unknown) =>
-              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-            )
-        )
-      );
+      // Delete original messages with batched error logging
+      await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
       if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
         await sendApprovalRequest(
@@ -696,17 +789,8 @@ async function processMediaGroupInternal(
     // Check permissions BEFORE deleting messages
     const permissionError = await checkUserMessagePermission(userId);
     if (permissionError) {
-      // Delete original messages
-      // Delete all messages in parallel (5-10x faster)
-      await Promise.allSettled(
-        messages.map((msg) =>
-          (telegram as any)
-            .deleteMessage(chatId, msg.message_id)
-            .catch((e: unknown) =>
-              logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-            )
-        )
-      );
+      // Delete original messages with batched error logging
+      await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
       await sendMessageRateLimited(telegram as any, chatId, permissionError, {
         parse_mode: "HTML",
@@ -714,17 +798,8 @@ async function processMediaGroupInternal(
       return;
     }
 
-    // Delete original messages after all checks pass
-    // Delete all messages in parallel (5-10x faster)
-    await Promise.allSettled(
-      messages.map((msg) =>
-        (telegram as any)
-          .deleteMessage(chatId, msg.message_id)
-          .catch((e: unknown) =>
-            logger.warn(`Could not delete message ${msg.message_id}: ${e}`)
-          )
-      )
-    );
+    // Delete original messages after all checks pass with batched error logging
+    await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
     // Get recipients and relay
     const recipients = await getRecipientsForRelay(userId);

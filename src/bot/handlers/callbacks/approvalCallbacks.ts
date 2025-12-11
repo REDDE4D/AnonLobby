@@ -135,10 +135,19 @@ async function cleanupApprovalMedia(
     );
   } else if (previewMessageIds && previewMessageIds.length > 0) {
     logger.error(
-      `[CLEANUP] ❌ CRITICAL: Cleanup for approval ${approvalId} found ${previewMessageIds.length} messages but failed to delete ANY of them!`
+      `[CLEANUP] ❌ CRITICAL: Cleanup for approval ${approvalId} found ${previewMessageIds.length} messages but failed to delete ANY of them!`,
+      {
+        approvalId,
+        chatId,
+        messageCount: previewMessageIds.length,
+        messageIds: previewMessageIds,
+      }
     );
   } else {
-    logger.info(`[CLEANUP] No messages to cleanup for approval ${approvalId} (cache was empty)`);
+    logger.info(
+      `[CLEANUP] No messages to cleanup for approval ${approvalId}. ` +
+      `This likely means "View Media" was never clicked, which is normal.`
+    );
   }
 }
 

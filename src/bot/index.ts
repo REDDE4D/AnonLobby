@@ -170,6 +170,63 @@ let weeklyResetRunning = false;
 let topicCleanupRunning = false;
 
 /**
+ * Timestamps for cron job start times (for stuck detection)
+ * If a job hasn't completed in MAX_JOB_DURATION_MS, force reset the flag
+ */
+let quotaEnforcementStartTime = 0;
+let weeklyResetStartTime = 0;
+let topicCleanupStartTime = 0;
+
+/**
+ * Maximum duration for cron jobs before considering them stuck (2 hours)
+ */
+const MAX_JOB_DURATION_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Check and reset stuck cron job flags
+ * Prevents permanent deadlock if a job crashes without clearing its flag
+ */
+function checkStuckJobs(): void {
+  const now = Date.now();
+
+  if (quotaEnforcementRunning && quotaEnforcementStartTime > 0) {
+    if (now - quotaEnforcementStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Quota enforcement", {
+        duration: Math.round((now - quotaEnforcementStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag",
+      });
+      quotaEnforcementRunning = false;
+      quotaEnforcementStartTime = 0;
+    }
+  }
+
+  if (weeklyResetRunning && weeklyResetStartTime > 0) {
+    if (now - weeklyResetStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Weekly reset", {
+        duration: Math.round((now - weeklyResetStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag",
+      });
+      weeklyResetRunning = false;
+      weeklyResetStartTime = 0;
+    }
+  }
+
+  if (topicCleanupRunning && topicCleanupStartTime > 0) {
+    if (now - topicCleanupStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Topic cleanup", {
+        duration: Math.round((now - topicCleanupStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag",
+      });
+      topicCleanupRunning = false;
+      topicCleanupStartTime = 0;
+    }
+  }
+}
+
+// Check for stuck jobs every 30 minutes
+setInterval(checkStuckJobs, 30 * 60 * 1000);
+
+/**
  * Setup scheduled quota enforcement
  */
 function setupQuotaEnforcement() {
@@ -182,7 +239,8 @@ function setupQuotaEnforcement() {
     }
 
     quotaEnforcementRunning = true;
-    const startTime = Date.now();
+    quotaEnforcementStartTime = Date.now();
+    const startTime = quotaEnforcementStartTime;
 
     logger.info("Running quota enforcement job");
     await logScheduledJob("Daily Quota Enforcement", "started");
@@ -190,6 +248,7 @@ function setupQuotaEnforcement() {
     try {
       // Check weekly quota failures
       const weeklyFailures = await getUsersFailingWeeklyQuota();
+      const failedWeeklyDeletes: typeof weeklyFailures = [];
 
       for (const user of weeklyFailures) {
         try {
@@ -199,6 +258,7 @@ function setupQuotaEnforcement() {
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
+          failedWeeklyDeletes.push(user); // Track failed deletions
           await logCriticalError(
             `Failed to delete user ${user.alias} (ID: ${user.id}) for weekly quota failure`,
             { error: error instanceof Error ? error.message : String(error) }
@@ -206,8 +266,33 @@ function setupQuotaEnforcement() {
         }
       }
 
+      // Retry failed deletions once after a delay (database might have recovered)
+      if (failedWeeklyDeletes.length > 0) {
+        logger.warn(
+          `Retrying ${failedWeeklyDeletes.length} failed weekly quota deletions after delay`
+        );
+        await delay(5000); // Wait 5 seconds for database to recover
+
+        for (const user of failedWeeklyDeletes) {
+          try {
+            await deleteUser(user.id);
+            logger.info(
+              `[RETRY] Successfully deleted user ${user.alias} for failing weekly quota`
+            );
+            await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+          } catch (error) {
+            logger.error(
+              `[RETRY] Still failed to delete user ${user.id} after retry`,
+              { error }
+            );
+            // Don't log to botlog again, already logged above
+          }
+        }
+      }
+
       // Check initial quota failures
       const initialFailures = await getUsersFailingInitialQuota();
+      const failedInitialDeletes: typeof initialFailures = [];
 
       for (const user of initialFailures) {
         try {
@@ -217,10 +302,35 @@ function setupQuotaEnforcement() {
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
+          failedInitialDeletes.push(user); // Track failed deletions
           await logCriticalError(
             `Failed to delete user ${user.alias} (ID: ${user.id}) for initial quota failure`,
             { error: error instanceof Error ? error.message : String(error) }
           ).catch(() => {});
+        }
+      }
+
+      // Retry failed deletions once after a delay
+      if (failedInitialDeletes.length > 0) {
+        logger.warn(
+          `Retrying ${failedInitialDeletes.length} failed initial quota deletions after delay`
+        );
+        await delay(5000); // Wait 5 seconds for database to recover
+
+        for (const user of failedInitialDeletes) {
+          try {
+            await deleteUser(user.id);
+            logger.info(
+              `[RETRY] Successfully deleted user ${user.alias} for failing initial quota`
+            );
+            await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+          } catch (error) {
+            logger.error(
+              `[RETRY] Still failed to delete user ${user.id} after retry`,
+              { error }
+            );
+            // Don't log to botlog again, already logged above
+          }
         }
       }
 
@@ -261,6 +371,7 @@ function setupQuotaEnforcement() {
       }).catch(() => {});
     } finally {
       quotaEnforcementRunning = false;
+      quotaEnforcementStartTime = 0;
       logger.info(`Quota enforcement completed in ${Date.now() - startTime}ms`);
     }
   });
@@ -274,7 +385,8 @@ function setupQuotaEnforcement() {
     }
 
     weeklyResetRunning = true;
-    const startTime = Date.now();
+    weeklyResetStartTime = Date.now();
+    const startTime = weeklyResetStartTime;
 
     logger.info("Checking for weekly quota resets");
 
@@ -316,6 +428,7 @@ function setupQuotaEnforcement() {
       }).catch(() => {});
     } finally {
       weeklyResetRunning = false;
+      weeklyResetStartTime = 0;
       logger.info(`Weekly reset completed in ${Date.now() - startTime}ms`);
     }
   });
@@ -329,7 +442,8 @@ function setupQuotaEnforcement() {
     }
 
     topicCleanupRunning = true;
-    const startTime = Date.now();
+    topicCleanupStartTime = Date.now();
+    const startTime = topicCleanupStartTime;
 
     logger.info("Running topic message cleanup");
     await logScheduledJob("Topic Message Cleanup", "started");
@@ -358,6 +472,7 @@ function setupQuotaEnforcement() {
       }).catch(() => {});
     } finally {
       topicCleanupRunning = false;
+      topicCleanupStartTime = 0;
       logger.info(`Topic cleanup completed in ${Date.now() - startTime}ms`);
     }
   });
@@ -391,6 +506,58 @@ async function clearAllQueues() {
  * Main function to start the bot
  */
 async function main() {
+  // ============================================================================
+  // PROCESS-LEVEL ERROR HANDLERS
+  // ============================================================================
+  // Handle unhandled promise rejections to prevent silent failures
+  process.on("unhandledRejection", (reason, promise) => {
+    logger.error("⚠️ UNHANDLED PROMISE REJECTION", {
+      reason: reason instanceof Error ? reason.message : String(reason),
+      stack: reason instanceof Error ? reason.stack : undefined,
+      promise: promise.toString(),
+    });
+
+    // Log to admin channel for critical visibility
+    logCriticalError(
+      "Unhandled Promise Rejection",
+      {
+        reason: reason instanceof Error ? reason.message : String(reason),
+        stack: reason instanceof Error ? reason.stack : undefined,
+      }
+    ).catch((logErr) => {
+      logger.error("Failed to log unhandled rejection to admin channel", {
+        logErr,
+      });
+    });
+  });
+
+  // Handle uncaught exceptions (should not happen with proper error handling)
+  process.on("uncaughtException", (error) => {
+    logger.error("⚠️ UNCAUGHT EXCEPTION - CRITICAL", {
+      error: error.message,
+      stack: error.stack,
+    });
+
+    // Log to admin channel
+    logCriticalError(
+      "Uncaught Exception - Bot may be unstable",
+      {
+        error: error.message,
+        stack: error.stack,
+      }
+    ).catch(() => {
+      // If we can't log, just exit
+      logger.error("Failed to log uncaught exception, exiting...");
+      process.exit(1);
+    });
+
+    // Give time for logging, then exit
+    setTimeout(() => {
+      logger.error("Exiting due to uncaught exception");
+      process.exit(1);
+    }, 1000);
+  });
+
   logger.info("=".repeat(60));
   logger.info("Starting AnonLobby Bot...");
   logger.info("=".repeat(60));

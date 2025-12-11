@@ -94,24 +94,45 @@ export class TimeoutError extends Error {
  * @param timeoutMs Timeout in milliseconds
  * @param errorMessage Custom error message for timeout
  * @returns Promise that rejects with TimeoutError if timeout is exceeded
+ *
+ * Uses a cancellation flag to prevent race conditions where the timeout
+ * fires after the promise completes, preventing memory leaks.
  */
 export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
   errorMessage?: string
 ): Promise<T> {
-  let timeoutHandle: NodeJS.Timeout;
+  let timeoutHandle: NodeJS.Timeout | undefined;
+  let timeoutFired = false; // Flag to track if timeout has fired
 
   const timeoutPromise = new Promise<never>((_, reject) => {
     timeoutHandle = setTimeout(() => {
+      timeoutFired = true;
       reject(new TimeoutError(errorMessage || `Operation timed out after ${timeoutMs}ms`));
     }, timeoutMs);
   });
 
   try {
-    return await Promise.race([promise, timeoutPromise]);
-  } finally {
-    clearTimeout(timeoutHandle!);
+    // Race the promises
+    const result = await Promise.race([promise, timeoutPromise]);
+
+    // If we got here, the promise completed first
+    // Clear the timeout immediately to prevent it from firing
+    if (timeoutHandle !== undefined && !timeoutFired) {
+      clearTimeout(timeoutHandle);
+      timeoutHandle = undefined;
+    }
+
+    return result;
+  } catch (error) {
+    // If timeout fired, it's already cleared (no handle to clear)
+    // If promise rejected, clear the timeout
+    if (timeoutHandle !== undefined && !timeoutFired) {
+      clearTimeout(timeoutHandle);
+      timeoutHandle = undefined;
+    }
+    throw error;
   }
 }
 
