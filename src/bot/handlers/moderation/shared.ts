@@ -125,7 +125,7 @@ export function isOwner(ctx: BotContext): boolean {
   return (
     ctx.dbUser?.role === "admin" &&
     config.initialAdminTelegramId &&
-    ctx.dbUser?.telegram_id === parseInt(config.initialAdminTelegramId)
+    ctx.dbUser?.telegram_id === config.initialAdminTelegramId
   );
 }
 

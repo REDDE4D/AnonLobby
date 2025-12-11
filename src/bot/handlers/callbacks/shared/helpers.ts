@@ -9,6 +9,7 @@ import { LRUCache } from "../../../../utils/lruCache";
 import {
   RuleEditSession,
   FlagWarningSession,
+  FlagBanSession,
   WelcomeEditSession,
 } from "./types";
 import { User } from "../../../../types/database";
@@ -39,7 +40,7 @@ export function isOwnerPermission(user: User): boolean {
   return (
     user.role === "admin" &&
     config.initialAdminTelegramId &&
-    user.telegram_id === parseInt(config.initialAdminTelegramId)
+    user.telegram_id === config.initialAdminTelegramId
   );
 }
 
@@ -157,6 +158,13 @@ export const flagWarningSessionsMap = new LRUCache<number, FlagWarningSession>({
   ttlMs: 15 * 60 * 1000, // 15 minutes
 });
 
+// Session storage for custom ban reasons from flags
+// Using LRU cache with 15-minute TTL to prevent memory leaks
+export const flagBanSessionsMap = new LRUCache<number, FlagBanSession>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
 // Storage for approval media message IDs (for cleanup after decision)
 // Key: approvalId -> array of message IDs sent to admin group (preview media)
 // Using LRU cache with 24-hour TTL
@@ -198,6 +206,7 @@ export const flagPreviewMessages = new LRUCache<number, number[]>({
 // Start automatic cleanup for all session caches
 ruleEditSessions.startAutoCleanup();
 flagWarningSessionsMap.startAutoCleanup();
+flagBanSessionsMap.startAutoCleanup();
 approvalMediaMessages.startAutoCleanup();
 approvalNotificationMessages.startAutoCleanup();
 memberSearchSessions.startAutoCleanup();

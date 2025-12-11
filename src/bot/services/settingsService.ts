@@ -147,6 +147,16 @@ export async function updateSetting(
     }
   }
 
+  // Log audit event for spam detection toggle
+  if (key === "spam_detection_enabled") {
+    const isEnabled = parseSettingValue(updated) === true;
+    const action = isEnabled ? "enabled" : "disabled";
+    await auditSystemEvent(
+      `🛡️ Spam detection ${action}`,
+      `An admin has ${action} spam detection for user messages.`
+    );
+  }
+
   return updated;
 }
 

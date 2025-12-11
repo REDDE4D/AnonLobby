@@ -33,7 +33,24 @@ export async function getUserById(id: number): Promise<User | null> {
  * @returns Promise resolving to User object or null if not found
  */
 export async function getUserByAlias(alias: string): Promise<User | null> {
-  return queryOne<User>("SELECT * FROM users WHERE alias = $1", [alias]);
+  // Import logger for debugging
+  const { logger } = await import('../../../utils/logger');
+
+  // Debug logging to investigate encoding issues
+  logger.debug(`getUserByAlias - searching for: "${alias}"`, {
+    aliasLength: alias.length,
+    aliasBytes: Buffer.from(alias).toString('hex'),
+    codePoints: Array.from(alias).map(c => c.codePointAt(0))
+  });
+
+  const result = await queryOne<User>("SELECT * FROM users WHERE alias = $1", [alias]);
+
+  logger.debug(`getUserByAlias - result: ${result ? 'found' : 'not found'}`, {
+    searchedAlias: alias,
+    foundAlias: result?.alias
+  });
+
+  return result;
 }
 
 /**

@@ -116,6 +116,11 @@ class SettingsManager {
     this.cache.set("max_media_group_size", 10);
     this.cache.set("duplicate_detection_enabled", true);
     this.cache.set("duplicate_detection_window_minutes", 30);
+    this.cache.set("spam_detection_enabled", true);
+    this.cache.set("spam_reject_threshold", 70);
+    this.cache.set("spam_warn_threshold", 40);
+    this.cache.set("max_repeated_chars", 15);
+    this.cache.set("max_repeated_chars_percent", 0.6);
 
     // Aliases
     this.cache.set("alias_min_length", 3);
@@ -226,6 +231,26 @@ class SettingsManager {
 
   getDuplicateDetectionWindowMinutes(): number {
     return this.getOrDefault("duplicate_detection_window_minutes", 30);
+  }
+
+  getSpamDetectionEnabled(): boolean {
+    return this.getOrDefault("spam_detection_enabled", true);
+  }
+
+  getSpamRejectThreshold(): number {
+    return this.getOrDefault("spam_reject_threshold", 70);
+  }
+
+  getSpamWarnThreshold(): number {
+    return this.getOrDefault("spam_warn_threshold", 40);
+  }
+
+  getMaxRepeatedChars(): number {
+    return this.getOrDefault("max_repeated_chars", 15);
+  }
+
+  getMaxRepeatedCharsPercent(): number {
+    return this.getOrDefault("max_repeated_chars_percent", 0.6);
   }
 
   // Alias Settings

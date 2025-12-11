@@ -164,6 +164,26 @@ adminCommandsHandler.command("whitelist", async (ctx) => {
   }
 
   const targetAlias = parts.slice(1).join(" ");
+
+  // Debug logging to investigate encoding issues
+  logger.info(`Whitelist command - searching for alias: "${targetAlias}"`, {
+    aliasLength: targetAlias.length,
+    aliasBytes: Buffer.from(targetAlias).toString('hex'),
+    codePoints: Array.from(targetAlias).map(c => c.codePointAt(0)),
+    admin: user.alias
+  });
+
+  // Query all aliases containing similar characters for comparison
+  const { queryMany } = await import("../../../db");
+  const allUsers = await queryMany<any>(
+    `SELECT alias, encode(alias::bytea, 'hex') as alias_hex FROM users WHERE alias LIKE $1 LIMIT 10`,
+    [`%${targetAlias.substring(0, 3)}%`]
+  );
+  logger.info(`Similar aliases in database:`, {
+    count: allUsers.length,
+    aliases: allUsers.map((u: any) => ({ alias: u.alias, hex: u.alias_hex }))
+  });
+
   const targetUser = await getUserByAlias(targetAlias);
 
   if (!targetUser) {
@@ -529,6 +549,149 @@ function getTimeAgo(date: Date): string {
   if (diffHours < 24) return `${diffHours}h ago`;
   return `${diffDays}d ago`;
 }
+
+/**
+ * /recreateapprovals command - recreate approval notifications for pending approvals (admin only)
+ */
+adminCommandsHandler.command("recreateapprovals", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const pendingApprovals = await getAllPendingApprovals();
+
+    if (pendingApprovals.length === 0) {
+      await ctx.reply("✅ No pending approval requests found.");
+      return;
+    }
+
+    await ctx.reply(
+      `🔄 <b>Recreating Approval Notifications</b>\n\n` +
+        `Found ${pendingApprovals.length} pending approval${
+          pendingApprovals.length > 1 ? "s" : ""
+        }.\n\n` +
+        `<i>Sending approval notifications to admin group...</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    let successCount = 0;
+    let failedCount = 0;
+    const failedApprovals: string[] = [];
+
+    for (const approval of pendingApprovals) {
+      try {
+        const approvalUser = await getUserById(approval.user_id);
+        if (!approvalUser) {
+          logger.warn(
+            `User ${approval.user_id} not found for approval ${approval.id}`
+          );
+          failedCount++;
+          failedApprovals.push(`Approval #${approval.id} (User #${approval.user_id})`);
+          continue;
+        }
+
+        const { config } = await import("../../../utils/config");
+        const { settingsManager } = await import("../../../utils/settingsManager");
+        const { createApprovalKeyboard } = await import("../../../utils/telegram");
+        const { sendMessageRateLimited } = await import("../../services/rateLimit");
+        const { updateApprovalNotificationMessageId } = await import(
+          "../../services/approvalService"
+        );
+
+        const messageIds = JSON.parse(approval.message_ids);
+
+        const notificationMessage =
+          `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n` +
+          `<b>User:</b> ${approvalUser.alias || "Not set"}\n` +
+          `<b>User ID:</b> <code>${approvalUser.id}</code>\n` +
+          `<b>Telegram ID:</b> <code>${approvalUser.telegram_id}</code>\n\n` +
+          `<b>Status:</b> ✅ Requirements Met (${messageIds.length}/${settingsManager.getInitialMediaRequirement()} media)\n` +
+          `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
+          `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>\n\n` +
+          `⚠️ <i>Recreated by @${ctx.from?.username || ctx.from?.id}</i>`;
+
+        const keyboard = createApprovalKeyboard(
+          approvalUser.id,
+          approval.id.toString()
+        );
+
+        const sendOptions: any = {
+          parse_mode: "HTML",
+          reply_markup: keyboard.reply_markup,
+        };
+
+        // If using a forum/topics group, specify the topic ID
+        if (config.approvalTopicId) {
+          sendOptions.message_thread_id = config.approvalTopicId;
+        }
+
+        const result = await sendMessageRateLimited(
+          ctx.telegram,
+          Number(config.adminGroupChatId),
+          notificationMessage,
+          sendOptions
+        );
+
+        // Update the notification message ID in the approval record
+        await updateApprovalNotificationMessageId(approval.id, result.message_id);
+
+        // Track the approval message in topic_messages table for topic cleanup commands
+        if (config.approvalTopicId) {
+          const { saveTopicMessage } = await import("../../../db/index");
+          await saveTopicMessage(
+            result.message_id,
+            Number(config.adminGroupChatId),
+            config.approvalTopicId,
+            "approval"
+          );
+        }
+
+        successCount++;
+        logger.info(
+          `Recreated approval notification for approval ${approval.id} (user: ${approvalUser.alias})`
+        );
+      } catch (error) {
+        logger.error("Error recreating approval notification", {
+          approvalId: approval.id,
+          error: error instanceof Error ? error.message : error,
+        });
+        failedCount++;
+        failedApprovals.push(`Approval #${approval.id}`);
+      }
+    }
+
+    let message = `✅ <b>Approval Notifications Recreated</b>\n\n`;
+    message += `✅ Successfully recreated: ${successCount}\n`;
+    if (failedCount > 0) {
+      message += `❌ Failed: ${failedCount}\n\n`;
+      if (failedApprovals.length > 0) {
+        message += `<b>Failed approvals:</b>\n`;
+        failedApprovals.forEach((approval) => {
+          message += `• ${escapeHtml(approval)}\n`;
+        });
+      }
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    await auditAdminAction(
+      user.alias!,
+      "Recreated Approval Notifications",
+      `Recreated ${successCount} approval notification${successCount !== 1 ? "s" : ""}`
+    );
+
+    logger.info(
+      `Recreated ${successCount} approval notifications by ${user.alias}`
+    );
+  } catch (error) {
+    logger.error("Error in recreateapprovals command", { error });
+    await ctx.reply("❌ An error occurred while recreating approvals.");
+  }
+});
 
 /**
  * /ratelimits command - view and manage auto-blocked users (admin/mod only)

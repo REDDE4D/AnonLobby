@@ -9,6 +9,14 @@ export interface FlagWarningSession {
   alias: string;
   flagId: number;
   previewMessageId?: number;
+  notificationMessageId?: number;
+}
+
+export interface FlagBanSession {
+  alias: string;
+  userId: number;
+  flagId: number;
+  notificationMessageId?: number;
 }
 
 export interface WelcomeEditSession {

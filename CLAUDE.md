@@ -149,6 +149,35 @@ Three roles (enum in DB):
 - `admin` - All mod permissions + promote users, whitelist, announcements
 - Mods cannot moderate other mods/admins (only admins can)
 
+### Spam Detection
+
+The bot includes a multi-factor spam detection system that scores messages based on multiple indicators:
+
+**Configuration** (admin settings menu - `/settings` → Relay Settings):
+- `Spam Detection Enabled` - Toggle spam detection on/off (default: enabled)
+- `Spam Reject Threshold` - Score threshold for rejection, 0-100 (default: 70)
+- `Spam Warn Threshold` - Score threshold for logging, 0-100 (default: 40)
+- `Max Repeated Chars` - Max consecutive repeated characters (default: 15)
+- `Max Repeated Chars Percent` - Max percent of repeated chars, 0.0-1.0 (default: 0.6)
+
+Admins can change these settings in real-time via the `/settings` command without restarting the bot.
+
+**Spam Indicators** (weighted scoring):
+- Obvious spam patterns (80 points): "make $5000 per day", "guaranteed profit"
+- Commercial patterns (50 points): Multi-word commercial phrases
+- Urgency patterns (30 points): "act now", "limited time"
+- Excessive caps (40 points): >80% uppercase
+- Phone numbers (50 points): Except emergency context
+- Crypto addresses (60 points): BTC/ETH wallet addresses
+- Excessive emoji (35 points): >30% of message
+
+**Allowlist**: Messages containing allowlisted phrases bypass all spam checks:
+- "telegram translate", "download telegram", "visit telegram", etc.
+
+Messages scoring 71+ are rejected. Messages scoring 41-70 are logged but allowed.
+
+**Implementation**: `src/bot/services/contentValidationService.ts` contains the scoring logic.
+
 ### Audit Logging (src/utils/auditLog.ts)
 
 - System events and moderation actions logged to admin group

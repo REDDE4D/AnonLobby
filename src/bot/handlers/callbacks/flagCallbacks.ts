@@ -4,12 +4,13 @@ import { logger, logModAction } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
 import { config } from "../../../utils/config";
 import { getUserById } from "../../services/user";
-import { issueWarning, issueBan, getUserWarnings } from "../../services/moderationService";
+import { issueWarning, getUserWarnings } from "../../services/moderationService";
 import {
   safeAnswerCallback,
   safeEditMessageText,
   hasModerationPermission,
   flagWarningSessionsMap,
+  flagBanSessionsMap,
   flagPreviewMessages,
   deleteFlagPreviewMessage,
   sendLobbyNotification,
@@ -210,13 +211,17 @@ flagCallbacks.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
 
+    // Delete the notification message itself
     const callbackMessage = ctx.callbackQuery?.message;
-    const originalText =
-      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+    if (callbackMessage) {
+      try {
+        await ctx.telegram.deleteMessage(chatId, callbackMessage.message_id);
+        logger.info(`Deleted flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
+      } catch (error) {
+        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+      }
+    }
 
-    await safeEditMessageText(ctx, originalText + "\n\n✅ <b>Dismissed</b>", {
-      parse_mode: "HTML",
-    });
     await safeAnswerCallback(ctx, "✅ Flag dismissed");
     logger.info(`Flag ${flagId} dismissed by ${user.alias}`);
   } catch (error) {
@@ -260,6 +265,7 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const reason = "Content flagged as inappropriate";
 
   try {
+    const chatId = parseInt(config.adminGroupChatId);
     const result = await issueWarning(targetUser.id, user.id, reason);
     const warningCount = await getUserWarnings(targetUser.id);
 
@@ -268,7 +274,6 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
 
     // Notify target
@@ -306,16 +311,17 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
           : ``)
     );
 
+    // Delete the notification message
     const callbackMessage = ctx.callbackQuery?.message;
-    const originalText =
-      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+    if (callbackMessage) {
+      try {
+        await ctx.telegram.deleteMessage(chatId, callbackMessage.message_id);
+        logger.info(`Deleted flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
+      } catch (error) {
+        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+      }
+    }
 
-    await safeEditMessageText(
-      ctx,
-      originalText + `\n\n⚠️ <b>Warning issued to ${alias}</b>` +
-        (result.autoBanned ? ` (Auto-banned for 3 warnings)` : ``),
-      { parse_mode: "HTML" }
-    );
     await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
     logger.info(`Flag ${flagId} resolved - warning issued to ${alias}`);
@@ -358,10 +364,15 @@ flagCallbacks.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  // Store session for this moderator
+  // Store session for this moderator including notification message ID
   const moderatorId = ctx.from?.id;
+  const notificationMessageId = ctx.callbackQuery?.message?.message_id;
   if (moderatorId) {
-    flagWarningSessionsMap.set(moderatorId, { alias, flagId });
+    flagWarningSessionsMap.set(moderatorId, {
+      alias,
+      flagId,
+      notificationMessageId
+    });
   }
 
   await safeAnswerCallback(ctx, "✏️ Send warning reason as your next message");
@@ -423,7 +434,7 @@ flagCallbacks.action(/^warn_custom_cancel_flag:(\d+)$/, async (ctx) => {
 });
 
 /**
- * Handle ban from flag callback
+ * Handle ban from flag callback (asks for reason)
  */
 flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
@@ -455,65 +466,72 @@ flagCallbacks.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  const reason = "Banned for flagged content";
+  // Store session for this moderator including notification message ID
+  const moderatorId = ctx.from?.id;
+  const notificationMessageId = ctx.callbackQuery?.message?.message_id;
+  if (moderatorId) {
+    flagBanSessionsMap.set(moderatorId, {
+      alias,
+      userId,
+      flagId,
+      notificationMessageId
+    });
+  }
 
-  try {
-    await issueBan(targetUser.id, user.id, reason);
-    const { banUser } = await import("../../services/user");
-    await banUser(targetUser.id, reason);
+  await safeAnswerCallback(ctx, "✏️ Send ban reason as your next message");
 
-    // Update flag status
-    const { updateFlagStatus } = await import("../../services/flagService");
-    await updateFlagStatus(flagId, "resolved");
+  // Send instruction message with cancel button
+  interface SendOptions {
+    parse_mode: "HTML";
+    message_thread_id?: number;
+    reply_markup?: any;
+  }
 
-    // Delete preview message if it exists
-    const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+  const { Markup } = await import("telegraf");
+  const sendOptions: SendOptions = {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard([
+      [Markup.button.callback("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)]
+    ]).reply_markup
+  };
+  const callbackMessage = ctx.callbackQuery?.message;
+  if (callbackMessage && "message_thread_id" in callbackMessage) {
+    sendOptions.message_thread_id = callbackMessage.message_thread_id;
+  }
 
-    // Notify target
-    try {
-      await ctx.telegram.sendMessage(
-        targetUser.telegram_id,
-        `🚫 <b>You Have Been Banned</b>\n\n` +
-          `Reason: ${reason}\n` +
-          `Lobby: ${config.lobbyName}\n\n` +
-          `You can no longer access this lobby`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // Ignore
-    }
+  await ctx.telegram.sendMessage(
+    ctx.chat!.id,
+    `🚫 <b>Ban ${escapeHtml(alias)}</b>\n\n` +
+      `Please send the ban reason as your next message.`,
+    sendOptions
+  );
+});
 
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+/**
+ * Handle cancel ban from flag callback
+ */
+flagCallbacks.action(/^ban_custom_cancel_flag:(\d+)$/, async (ctx) => {
+  const moderatorId = parseInt(ctx.match[1], 10);
+  const currentUserId = ctx.from?.id;
 
-    await sendLobbyNotification(
-      ctx.telegram,
-      `🚫 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(alias)}\n` +
-        `Action: Banned\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}`
-    );
+  // Verify the user canceling is the one who initiated the ban
+  if (currentUserId !== moderatorId) {
+    await safeAnswerCallback(ctx, "❌ This is not your session");
+    return;
+  }
 
-    const callbackMessage = ctx.callbackQuery?.message;
-    const originalText =
-      callbackMessage && "text" in callbackMessage ? callbackMessage.text : "";
+  // Clear the session
+  if (flagBanSessionsMap.has(moderatorId)) {
+    flagBanSessionsMap.delete(moderatorId);
+    await safeAnswerCallback(ctx, "✅ Ban cancelled");
 
+    // Edit the message to show it was cancelled
     await safeEditMessageText(
       ctx,
-      originalText + `\n\n🚫 <b>${alias} has been banned</b>`,
-      {
-        parse_mode: "HTML",
-      }
+      "❌ <b>Ban Cancelled</b>\n\nNo action taken.",
+      { parse_mode: "HTML" }
     );
-    await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
-    logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
-    logger.info(`Flag ${flagId} resolved - ${alias} banned`);
-  } catch (error) {
-    logger.error("Error banning user from flag", { error });
-    await safeAnswerCallback(ctx, "❌ Error issuing ban");
+  } else {
+    await safeAnswerCallback(ctx, "⚠️ No active ban session found");
   }
 });

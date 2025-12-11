@@ -18,7 +18,7 @@ import {
 import { getUserById, getUserByAlias, findSimilarAliases, banUser } from "../services/user";
 import { config } from "../../utils/config";
 import { sendLobbyNotification } from "./moderation/shared";
-import { flagWarningSessionsMap, deleteFlagPreviewMessage } from "./callbacks/shared/helpers";
+import { flagWarningSessionsMap, flagBanSessionsMap, deleteFlagPreviewMessage } from "./callbacks/shared/helpers";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -32,6 +32,12 @@ moderationTextHandler.on("text", async (ctx, next) => {
   // Check for flag warning session first (highest priority)
   if (userId && flagWarningSessionsMap.has(userId)) {
     await handleFlagWarningSession(ctx, user, userId);
+    return;
+  }
+
+  // Check for flag ban session (second priority)
+  if (userId && flagBanSessionsMap.has(userId)) {
+    await handleFlagBanSession(ctx, user, userId);
     return;
   }
 
@@ -509,13 +515,22 @@ async function handlePendingRejection(
       );
     }
 
-    await ctx.reply(
-      `✅ <b>User Rejected</b>\n\n` +
-        `User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-        `Reason: ${escapeHtml(reason)}\n\n` +
-        `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
-      { parse_mode: "HTML" }
-    );
+    // Delete the user's text message (the reason they typed)
+    try {
+      await ctx.deleteMessage();
+    } catch (e) {
+      logger.debug("Could not delete moderator's reason message", { error: e });
+    }
+
+    // Delete the prompt message if we have its ID
+    const promptMsgId = (pendingRejection as any).promptMessageId;
+    if (promptMsgId) {
+      try {
+        await ctx.telegram.deleteMessage(ctx.chat!.id, promptMsgId);
+      } catch (e) {
+        logger.debug("Could not delete rejection prompt message", { error: e });
+      }
+    }
 
     logger.info(
       `❌ User ${targetUser.id} (${targetUser.alias}) rejected by ${
@@ -613,6 +628,17 @@ async function handleFlagWarningSession(
           : ``)
     );
 
+    // Delete the notification message if we have the message ID
+    if (session.notificationMessageId) {
+      const chatId = parseInt(config.adminGroupChatId);
+      try {
+        await ctx.telegram.deleteMessage(chatId, session.notificationMessageId);
+        logger.info(`Deleted flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
+      } catch (error) {
+        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
     await ctx.reply(
       `✅ <b>Warning Issued</b>\n\n` +
         `User: ${session.alias}\n` +
@@ -635,6 +661,110 @@ async function handleFlagWarningSession(
   } catch (error) {
     logger.error("Error issuing custom warning from flag", { error });
     await ctx.reply("❌ Error issuing warning. Please try again.");
+    // Don't delete the session on error, allow retry
+  }
+}
+
+/**
+ * Handle flag ban session (custom ban reason input)
+ */
+async function handleFlagBanSession(
+  ctx: BotContext,
+  moderator: any,
+  userId: number
+): Promise<void> {
+  const session = flagBanSessionsMap.get(userId)!;
+  const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+
+  if (!text || text.trim().length === 0) {
+    await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'Cancel'.");
+    return;
+  }
+
+  if (text.length > 500) {
+    await ctx.reply("❌ Reason is too long. Please keep it under 500 characters.");
+    return;
+  }
+
+  const reason = text.trim();
+
+  // Get the target user
+  const targetUser = await getUserById(session.userId);
+  if (!targetUser) {
+    await ctx.reply("❌ User not found.");
+    flagBanSessionsMap.delete(userId);
+    return;
+  }
+
+  try {
+    await issueBan(targetUser.id, moderator.id, reason);
+    await banUser(targetUser.id, reason);
+
+    // Update flag status
+    const { updateFlagStatus } = await import("../services/flagService");
+    await updateFlagStatus(session.flagId, "resolved");
+
+    // Delete preview message if it exists
+    const chatId = parseInt(config.adminGroupChatId);
+    await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
+
+    // Notify target
+    try {
+      await ctx.telegram.sendMessage(
+        targetUser.telegram_id,
+        `🚫 <b>You Have Been Banned</b>\n\n` +
+          `Reason: ${escapeHtml(reason)}\n` +
+          `Lobby: ${config.lobbyName}\n\n` +
+          `You can no longer access this lobby`,
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // Ignore if user blocked the bot
+    }
+
+    // Send notification to lobby
+    const { getRankEmoji } = await import("../services/rankService");
+    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
+    await sendLobbyNotification(
+      ctx.telegram,
+      `🚫 <b>Moderation Action</b>\n\n` +
+        `User: ${escapeHtml(session.alias)}\n` +
+        `Action: Banned\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Moderator: ${escapeHtml(moderatorDisplayName)}`
+    );
+
+    // Delete the notification message if we have the message ID
+    if (session.notificationMessageId) {
+      const chatId = parseInt(config.adminGroupChatId);
+      try {
+        await ctx.telegram.deleteMessage(chatId, session.notificationMessageId);
+        logger.info(`Deleted flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
+      } catch (error) {
+        logger.debug(`Could not delete flag notification message: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+
+    await ctx.reply(
+      `✅ <b>User Banned</b>\n\n` +
+        `User: ${escapeHtml(session.alias)}\n` +
+        `Reason: ${escapeHtml(reason)}\n` +
+        `Flag #${session.flagId} resolved.`,
+      { parse_mode: "HTML" }
+    );
+
+    logModAction(moderator.telegram_id, targetUser.telegram_id, "ban", reason);
+    logger.info(
+      `Flag ${session.flagId} resolved - ${session.alias} banned with reason: ${reason}`
+    );
+
+    // Clean up session
+    flagBanSessionsMap.delete(userId);
+  } catch (error) {
+    logger.error("Error issuing ban from flag", { error });
+    await ctx.reply("❌ Error issuing ban. Please try again.");
     // Don't delete the session on error, allow retry
   }
 }

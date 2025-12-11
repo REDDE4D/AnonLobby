@@ -14,7 +14,11 @@ import {
   hasModerationPermission,
   approvalMediaMessages,
 } from "./shared/helpers";
-import { getTimeAgo } from "./shared/utilities";
+import {
+  getTimeAgo,
+  storePendingRejectionAction,
+  clearPendingRejectionAction,
+} from "./shared/utilities";
 import {
   relayInitialMediaToLobby,
   sendApprovalWelcomeMessage,
@@ -370,12 +374,12 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
       }
     }
 
-    // Prompt for reason with inline keyboard
+    // Prompt for reason with inline keyboard in the admin group
     const { Markup } = await import("telegraf");
     await safeAnswerCallback(ctx);
-    await ctx.reply(
+    const promptMsg = await ctx.reply(
       `❌ <b>Reject User: ${escapeHtml(alias)}</b>\n\n` +
-        `Please provide a reason for this rejection, or choose an option:`,
+        `Please type your rejection reason in this chat, or choose an option:`,
       {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
@@ -388,12 +392,15 @@ approvalCallbacks.action(/^reject:(\d+)$/, async (ctx) => {
     );
 
     // Store pending action in a temporary map for text input handling
-    const { storePendingRejectionAction } = await import("./shared/utilities");
     storePendingRejectionAction(user.telegram_id, {
       approvalId,
       userAlias: alias,
       userId: targetUser.id,
+      promptMessageId: promptMsg.message_id, // Store message ID so we can delete it later
     });
+    logger.info(
+      `Stored pending rejection for user ${user.telegram_id}, approval ${approvalId}`
+    );
     return;
   } catch (error) {
     logger.error("Error in reject callback", {
@@ -495,30 +502,56 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       });
     }
 
-    // Update the message
-    try {
-      logger.debug(
-        `Editing rejection message, chat=${ctx.chat?.id}, message=${ctx.callbackQuery?.message?.message_id}`
-      );
+    // Update the original approval notification message in the admin group
+    if (approval.notification_message_id) {
+      try {
+        const { config } = await import("../../../utils/config");
+        const chatId = parseInt(config.adminGroupChatId);
+        logger.debug(
+          `Editing original approval notification message, chat=${chatId}, message=${approval.notification_message_id}`
+        );
 
-      await safeEditMessageText(
-        ctx,
-        `❌ <b>Rejected</b>\n\n` +
-          `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-          `🆔 User ID: ${targetUser.id}\n` +
-          `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-          `📝 Reason: ${escapeHtml(reason)}\n\n` +
-          `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
-        { parse_mode: "HTML" }
+        await ctx.telegram.editMessageText(
+          chatId,
+          approval.notification_message_id,
+          undefined,
+          `❌ <b>Rejected</b>\n\n` +
+            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+            `🆔 User ID: ${targetUser.id}\n` +
+            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+            `📝 Reason: ${escapeHtml(reason)}\n\n` +
+            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+          { parse_mode: "HTML" }
+        );
+        logger.debug(`Successfully updated original approval notification message ${approval.notification_message_id}`);
+      } catch (e) {
+        logger.error("Failed to update original approval notification message", {
+          error: e instanceof Error ? e.message : e,
+          errorType: e instanceof Error ? e.constructor.name : typeof e,
+          messageId: approval.notification_message_id,
+          approvalId: approval.id,
+        });
+      }
+    } else {
+      logger.warn(
+        `No notification_message_id found for approval ${approval.id}, cannot update original message`
       );
-      logger.debug(`Successfully edited rejection message`);
-    } catch (e) {
-      logger.error("Failed to edit rejection message", {
-        error: e instanceof Error ? e.message : e,
-        errorType: e instanceof Error ? e.constructor.name : typeof e,
-        chatId: ctx.chat?.id,
-        messageId: ctx.callbackQuery?.message?.message_id,
-      });
+    }
+
+    // Delete the "reason prompt" message where the button was clicked (in admin's private chat)
+    const callbackMessage = ctx.callbackQuery?.message;
+    if (callbackMessage && "message_id" in callbackMessage && "chat" in callbackMessage) {
+      try {
+        await ctx.telegram.deleteMessage(
+          callbackMessage.chat.id,
+          callbackMessage.message_id
+        );
+        logger.debug(`Successfully deleted reason prompt message`);
+      } catch (e) {
+        logger.error("Failed to delete reason prompt message", {
+          error: e instanceof Error ? e.message : e,
+        });
+      }
     }
 
     // Cleanup media messages
@@ -532,7 +565,6 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
     );
 
     // Clear pending action
-    const { clearPendingRejectionAction } = await import("./shared/utilities");
     clearPendingRejectionAction(user.telegram_id);
   } catch (error) {
     logger.error("Error in reject confirmation callback", {
@@ -548,17 +580,90 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
  * Handle reject cancellation
  */
 approvalCallbacks.action(/^reject_cancel:(\d+)$/, async (ctx) => {
+  const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
-  await safeAnswerCallback(ctx, "❌ Rejection cancelled");
+  // Authorization check
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "⛔ Unauthorized");
+    return;
+  }
 
-  await safeEditMessageText(ctx, `❌ <b>Rejection Cancelled</b>\n\nNo action taken.`, {
-    parse_mode: "HTML",
-  });
+  try {
+    // Get the approval to restore the original message
+    const approval = await getPendingApproval(approvalId);
+    if (!approval) {
+      await safeAnswerCallback(ctx, "❌ Approval request not found");
+      await safeEditMessageText(ctx, `❌ <b>Rejection Cancelled</b>\n\nApproval not found.`, {
+        parse_mode: "HTML",
+      });
+      clearPendingRejectionAction(user.telegram_id);
+      return;
+    }
 
-  // Clear pending action
-  const { clearPendingRejectionAction } = await import("./shared/utilities");
-  clearPendingRejectionAction(user.telegram_id);
+    // Get target user info to restore the original message
+    const targetUser = await getUserById(approval.user_id);
+    if (!targetUser) {
+      await safeAnswerCallback(ctx, "❌ User not found");
+      await safeEditMessageText(ctx, `❌ <b>Rejection Cancelled</b>\n\nUser not found.`, {
+        parse_mode: "HTML",
+      });
+      clearPendingRejectionAction(user.telegram_id);
+      return;
+    }
+
+    // Restore the original approval notification message (remove "Rejection in progress..." text)
+    if (approval.notification_message_id) {
+      try {
+        const { config } = await import("../../../utils/config");
+        const chatId = parseInt(config.adminGroupChatId);
+        const messageIds = JSON.parse(approval.message_ids);
+
+        await ctx.telegram.editMessageText(
+          chatId,
+          approval.notification_message_id,
+          undefined,
+          `🔔 <b>New User Approval Request</b>\n\n` +
+            `👤 Alias: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+            `🆔 User ID: ${targetUser.id}\n` +
+            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+            `📊 Media Count: ${messageIds.length}\n` +
+            `⏰ Submitted: ${new Date(approval.created_at).toLocaleString()}`,
+          { parse_mode: "HTML" }
+        );
+        logger.debug(`Restored original approval notification message ${approval.notification_message_id}`);
+      } catch (e) {
+        logger.error("Failed to restore original approval notification message", {
+          error: e instanceof Error ? e.message : e,
+          messageId: approval.notification_message_id,
+          approvalId: approval.id,
+        });
+      }
+    }
+
+    await safeAnswerCallback(ctx, "❌ Rejection cancelled");
+
+    // Restore the prompt message with buttons
+    const { Markup } = await import("telegraf");
+    await safeEditMessageText(ctx, `❌ <b>Rejection Cancelled</b>\n\nNo action taken.`, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback("✅ Approve", `approve:${approvalId}`),
+          Markup.button.callback("❌ Reject", `reject:${approvalId}`),
+        ],
+      ]).reply_markup,
+    });
+
+    // Clear pending action
+    clearPendingRejectionAction(user.telegram_id);
+  } catch (error) {
+    logger.error("Error in reject cancellation callback", {
+      error: error instanceof Error ? error.message : error,
+      approvalId,
+    });
+    await safeAnswerCallback(ctx, "❌ Error cancelling rejection");
+  }
 });
 
 /**

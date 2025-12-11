@@ -1,4 +1,5 @@
 import { Message as TelegramMessage } from "telegraf/types";
+import { settingsManager } from "../../utils/settingsManager";
 
 /**
  * Content validation result
@@ -13,6 +14,24 @@ export interface ValidationResult {
 }
 
 /**
+ * Spam detection scoring weights
+ * Each indicator contributes points toward spam score (0-100)
+ */
+const SPAM_WEIGHTS = {
+  OBVIOUS_SPAM_PATTERN: 80,
+  COMMERCIAL_PATTERN: 50,
+  URGENCY_PATTERN: 30,
+  EXCESSIVE_CAPS: 40,
+  EXCESSIVE_PUNCTUATION: 30,
+  PHONE_NUMBER: 50,
+  CRYPTO_ADDRESS: 60,
+  SUSPICIOUS_LINK_TEXT: 40,
+  EXCESSIVE_EMOJI: 35,
+  EXCESSIVE_REPEATED_CHARS: 40,
+  REPEATED_WORDS: 30,
+};
+
+/**
  * Configuration for content validation
  */
 const VALIDATION_CONFIG = {
@@ -20,15 +39,45 @@ const VALIDATION_CONFIG = {
   maxTextLength: 4000,
   // Maximum caption length for media
   maxCaptionLength: 1000,
-  // Spam detection: maximum consecutive repeated characters
-  maxRepeatedChars: 10,
-  // Spam detection: maximum percentage of message that can be repeated chars
-  maxRepeatedCharsPercent: 0.5,
-  // Spam patterns (case-insensitive regex patterns)
-  spamPatterns: [
-    /(.)\1{20,}/i, // 20+ repeated characters
-    /(buy|click|visit|download|free).*(here|now|today)/i, // Common spam phrases
+
+  // Allowlist for false-positive phrases (case-insensitive partial match)
+  allowlistPhrases: [
+    "telegram translate",
+    "download telegram",
+    "visit telegram",
+    "click to translate",
+    "free feature",
+    "free telegram",
   ],
+
+  // Spam patterns organized by severity
+  spamPatterns: {
+    // Obvious spam (80 points)
+    obvious: [
+      /\b(earn|make)\s*\$?\d+\s*(per|a)\s*(day|week|month|hour)\b/i,
+      /\b(work from home|home based job|passive income)\b/i,
+      /\b(double your (money|income|investment))\b/i,
+      /\b(guaranteed (profit|money|income|returns?))\b/i,
+      /\b(no risk|risk free|100% safe)\b/i,
+      /\b(limited (slots?|spots?|time|offer))\b.*\b(act now|hurry|don't miss)\b/i,
+    ],
+    // Commercial patterns (50 points)
+    commercial: [
+      /\b(buy|purchase|order).{0,50}\b(now|today|here).{0,50}\b(discount|sale|offer|deal)\b/i,
+      /\b(cheap|best price|lowest price).{0,30}\b(click|visit|check|see)\b/i,
+      /\b(limited time).{0,30}\b(offer|deal|discount|sale)\b/i,
+    ],
+    // Urgency patterns (30 points)
+    urgency: [
+      /\b(act now|hurry up|don't wait|limited time|expires soon|last chance)\b/i,
+      /\b(only \d+ (left|remaining|spots?|available))\b/i,
+    ],
+    // Suspicious link text (40 points)
+    suspiciousLinkText: [
+      /\b(click here|visit now|check this out|see here).{0,30}\b(amazing|incredible|unbelievable)\b/i,
+    ],
+  },
+
   // Allowed file types for media (empty means all allowed)
   allowedFileTypes: [] as string[],
   // Maximum file size in bytes - loaded lazily to avoid circular dependency
@@ -60,6 +109,155 @@ function getMaxFileSize(): number {
 }
 
 /**
+ * Calculate spam score for text content
+ * Returns a score from 0-100 where higher = more likely spam
+ *
+ * @param text - The text to analyze
+ * @returns Object containing spam score, indicators, and details
+ */
+function calculateSpamScore(text: string): {
+  score: number;
+  indicators: string[];
+  details: { indicator: string; points: number }[];
+} {
+  let score = 0;
+  const indicators: string[] = [];
+  const details: { indicator: string; points: number }[] = [];
+
+  const addPoints = (indicator: string, points: number) => {
+    score += points;
+    indicators.push(indicator);
+    details.push({ indicator, points });
+  };
+
+  const lowerText = text.toLowerCase();
+
+  // Check allowlist first (bypass if matched)
+  for (const phrase of VALIDATION_CONFIG.allowlistPhrases) {
+    if (lowerText.includes(phrase.toLowerCase())) {
+      return { score: 0, indicators: ["ALLOWLISTED"], details: [] };
+    }
+  }
+
+  // Check obvious spam patterns
+  for (const pattern of VALIDATION_CONFIG.spamPatterns.obvious) {
+    if (pattern.test(text)) {
+      addPoints("OBVIOUS_SPAM_PATTERN", SPAM_WEIGHTS.OBVIOUS_SPAM_PATTERN);
+      break;
+    }
+  }
+
+  // Check commercial patterns
+  for (const pattern of VALIDATION_CONFIG.spamPatterns.commercial) {
+    if (pattern.test(text)) {
+      addPoints("COMMERCIAL_PATTERN", SPAM_WEIGHTS.COMMERCIAL_PATTERN);
+      break;
+    }
+  }
+
+  // Check urgency patterns
+  for (const pattern of VALIDATION_CONFIG.spamPatterns.urgency) {
+    if (pattern.test(text)) {
+      addPoints("URGENCY_PATTERN", SPAM_WEIGHTS.URGENCY_PATTERN);
+      break;
+    }
+  }
+
+  // Check suspicious link text
+  for (const pattern of VALIDATION_CONFIG.spamPatterns.suspiciousLinkText) {
+    if (pattern.test(text)) {
+      addPoints("SUSPICIOUS_LINK_TEXT", SPAM_WEIGHTS.SUSPICIOUS_LINK_TEXT);
+      break;
+    }
+  }
+
+  // Excessive uppercase (>80% caps, min 20 letters)
+  const letters = text.replace(/[^a-zA-Z]/g, "");
+  if (letters.length >= 20) {
+    const upperCount = (text.match(/[A-Z]/g) || []).length;
+    const capsPercent = upperCount / letters.length;
+    if (capsPercent > 0.8) {
+      addPoints("EXCESSIVE_CAPS", SPAM_WEIGHTS.EXCESSIVE_CAPS);
+    }
+  }
+
+  // Excessive punctuation (5+ ! or ?)
+  const exclamationCount = (text.match(/!/g) || []).length;
+  const questionCount = (text.match(/\?/g) || []).length;
+  if (exclamationCount >= 5 || questionCount >= 5) {
+    addPoints("EXCESSIVE_PUNCTUATION", SPAM_WEIGHTS.EXCESSIVE_PUNCTUATION);
+  }
+
+  // Phone numbers (exclude emergency context)
+  const phonePattern =
+    /(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/g;
+  const phoneMatches = text.match(phonePattern);
+  if (phoneMatches && phoneMatches.length > 0) {
+    const hasEmergencyKeywords =
+      /\b(emergency|police|ambulance|fire|help|911|112)\b/i.test(text);
+    if (!hasEmergencyKeywords) {
+      addPoints("PHONE_NUMBER", SPAM_WEIGHTS.PHONE_NUMBER);
+    }
+  }
+
+  // Crypto addresses (BTC, ETH)
+  const cryptoPattern = /\b(bc1|0x)[a-zA-Z0-9]{26,42}\b/i;
+  if (cryptoPattern.test(text)) {
+    addPoints("CRYPTO_ADDRESS", SPAM_WEIGHTS.CRYPTO_ADDRESS);
+  }
+
+  // Excessive emoji (>30% of message)
+  const emojiPattern =
+    /[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]/gu;
+  const emojiCount = (text.match(emojiPattern) || []).length;
+  const emojiPercent = text.length > 0 ? emojiCount / text.length : 0;
+  if (emojiPercent > 0.3 && text.length >= 20) {
+    addPoints("EXCESSIVE_EMOJI", SPAM_WEIGHTS.EXCESSIVE_EMOJI);
+  }
+
+  // Excessive repeated characters (>15 chars by default, configurable)
+  const maxRepeatedChars = settingsManager.getMaxRepeatedChars();
+  const longRepeats = text.match(new RegExp(`(.)\\1{${maxRepeatedChars},}`));
+  if (longRepeats) {
+    addPoints("EXCESSIVE_REPEATED_CHARS", SPAM_WEIGHTS.EXCESSIVE_REPEATED_CHARS);
+  }
+
+  // Repeated words (same word 4+ times in a row)
+  const repeatedWords = /\b(\w+)(?:\s+\1){3,}\b/i;
+  if (repeatedWords.test(text)) {
+    addPoints("REPEATED_WORDS", SPAM_WEIGHTS.REPEATED_WORDS);
+  }
+
+  // Cap score at 100
+  score = Math.min(score, 100);
+
+  return { score, indicators, details };
+}
+
+/**
+ * Format indicator name for user-friendly display
+ *
+ * @param indicator - The indicator key
+ * @returns User-friendly indicator name
+ */
+function formatIndicatorName(indicator: string): string {
+  const names: Record<string, string> = {
+    OBVIOUS_SPAM_PATTERN: "Spam phrase detected",
+    COMMERCIAL_PATTERN: "Commercial advertising",
+    URGENCY_PATTERN: "Pressure/urgency tactics",
+    SUSPICIOUS_LINK_TEXT: "Suspicious link language",
+    EXCESSIVE_CAPS: "Excessive uppercase",
+    EXCESSIVE_PUNCTUATION: "Excessive punctuation",
+    PHONE_NUMBER: "Phone number detected",
+    CRYPTO_ADDRESS: "Cryptocurrency address",
+    EXCESSIVE_EMOJI: "Excessive emoji usage",
+    EXCESSIVE_REPEATED_CHARS: "Excessive repeated characters",
+    REPEATED_WORDS: "Repeated words",
+  };
+  return names[indicator] || indicator;
+}
+
+/**
  * Validate text content for spam and inappropriate content
  *
  * @param text - The text to validate
@@ -83,15 +281,20 @@ export function validateTextContent(
     };
   }
 
+  // Get spam settings from settings manager
+  const maxRepeatedChars = settingsManager.getMaxRepeatedChars();
+  const maxRepeatedCharsPercent = settingsManager.getMaxRepeatedCharsPercent();
+
   // Check for excessive repeated characters
   const repeatedCharMatch = text.match(/(.)\1+/g);
   if (repeatedCharMatch) {
     const maxRepeated = Math.max(...repeatedCharMatch.map((m) => m.length));
-    if (maxRepeated > VALIDATION_CONFIG.maxRepeatedChars) {
+    if (maxRepeated > maxRepeatedChars) {
       return {
         isValid: false,
         reason:
-          "Message contains excessive repeated characters (possible spam)",
+          `Message contains excessive repeated characters (${maxRepeated} characters repeated). ` +
+          `Please use normal text formatting.`,
         severity: "warning",
       };
     }
@@ -104,27 +307,54 @@ export function validateTextContent(
       0
     );
     const repeatedPercent = repeatedCharsTotal / text.length;
-    if (repeatedPercent > VALIDATION_CONFIG.maxRepeatedCharsPercent) {
+    if (repeatedPercent > maxRepeatedCharsPercent) {
       return {
         isValid: false,
-        reason: "Message contains too many repeated characters (possible spam)",
+        reason:
+          `Message contains too many repeated characters (${Math.round(
+            repeatedPercent * 100
+          )}% of message). ` + `Please use normal text formatting.`,
         severity: "warning",
       };
     }
   }
 
-  // Check for known spam patterns
-  for (const pattern of VALIDATION_CONFIG.spamPatterns) {
-    if (pattern.test(text)) {
-      getLogger().warn("Spam pattern detected in message", {
-        pattern: pattern.toString(),
+  // Check if spam detection is enabled via settings
+  if (settingsManager.getSpamDetectionEnabled()) {
+    const spamAnalysis = calculateSpamScore(text);
+
+    const rejectThreshold = settingsManager.getSpamRejectThreshold();
+    const warnThreshold = settingsManager.getSpamWarnThreshold();
+
+    if (spamAnalysis.score >= rejectThreshold) {
+      getLogger().warn("Message rejected as spam", {
+        score: spamAnalysis.score,
+        indicators: spamAnalysis.indicators,
         textPreview: text.substring(0, 100),
       });
+
       return {
         isValid: false,
-        reason: "Message contains spam-like patterns",
-        severity: "warning",
+        reason:
+          `⚠️ <b>Spam Detection</b>\n\n` +
+          `Your message was flagged as potential spam (score: ${spamAnalysis.score}/100).\n\n` +
+          `<b>Detected indicators:</b>\n` +
+          spamAnalysis.details
+            .slice(0, 3)
+            .map((d) => `• ${formatIndicatorName(d.indicator)}`)
+            .join("\n") +
+          (spamAnalysis.details.length > 3
+            ? `\n• ... and ${spamAnalysis.details.length - 3} more`
+            : "") +
+          `\n\n<i>If you believe this is a mistake, please contact an admin.</i>`,
+        severity: "error",
       };
+    } else if (spamAnalysis.score >= warnThreshold) {
+      getLogger().info("Message flagged as suspicious but allowed", {
+        score: spamAnalysis.score,
+        indicators: spamAnalysis.indicators,
+        textPreview: text.substring(0, 100),
+      });
     }
   }
 

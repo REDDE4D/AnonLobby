@@ -9,6 +9,14 @@ import {
 } from "../services/user";
 import { logger } from "../../utils/logger";
 import { safeSendMessage } from "../../utils/telegram";
+import {
+  getPendingModerationAction,
+  getPendingRejectionAction,
+} from "../handlers/callbacks/shared/utilities";
+import {
+  flagWarningSessionsMap,
+  flagBanSessionsMap,
+} from "../handlers/callbacks/shared/helpers";
 
 /**
  * Extended context with user data
@@ -62,7 +70,17 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
       error,
       userId: ctx.from?.id || "unknown",
     });
-    return next();
+
+    // Don't continue execution if we couldn't load user data
+    // This prevents downstream handlers from crashing on undefined ctx.dbUser
+    await safeSendMessage(
+      ctx,
+      "⚠️ <b>Service Temporarily Unavailable</b>\n\n" +
+        "We're experiencing technical difficulties. Please try again in a moment.\n\n" +
+        "If this persists, please contact an administrator.",
+      { parse_mode: "HTML" }
+    );
+    return; // Stop execution, don't call next()
   }
 };
 
@@ -252,21 +270,28 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
     const userId = ctx.from?.id;
     if (userId) {
       // Check if this user has pending actions that require text input
-      const { getPendingModerationAction, getPendingRejectionAction } =
-        await import("../handlers/callbacks/shared/utilities");
-      const { flagWarningSessionsMap } = await import(
-        "../handlers/callbacks/shared/helpers"
-      );
-
       const hasPendingModAction = getPendingModerationAction(userId);
       const hasPendingRejection = getPendingRejectionAction(userId);
       const hasFlagWarningSession = flagWarningSessionsMap.has(userId);
+      const hasFlagBanSession = flagBanSessionsMap.has(userId);
 
-      if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession) {
-        logger.debug(
-          `Allowing text message from admin/mod group for user ${userId} with pending action`
+      logger.info(
+        `[ADMIN TEXT CHECK] User ${userId} text in admin group - ` +
+        `PendingMod: ${!!hasPendingModAction}, ` +
+        `PendingReject: ${!!hasPendingRejection} (data: ${JSON.stringify(hasPendingRejection)}), ` +
+        `FlagWarn: ${hasFlagWarningSession}, ` +
+        `FlagBan: ${hasFlagBanSession}`
+      );
+
+      if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession || hasFlagBanSession) {
+        logger.info(
+          `[ALLOWED] Allowing text message from admin/mod group for user ${userId}`
         );
         return next();
+      } else {
+        logger.info(
+          `[BLOCKED] Blocking text message from admin/mod group for user ${userId} - no pending action`
+        );
       }
     }
   }

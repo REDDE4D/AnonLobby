@@ -4,6 +4,7 @@
  */
 
 import { Markup } from "telegraf";
+import { logger } from "../../../../utils/logger";
 
 /**
  * Format time difference as human-readable string
@@ -219,36 +220,51 @@ const pendingRejectionActions = new Map<
   }
 >();
 
+// Log Map instance creation for debugging
+const mapId = Math.random().toString(36).substring(7);
+logger.info(`[MAP INSTANCE] pendingRejectionActions created with ID: ${mapId}`);
+
 /**
  * Store a pending rejection action waiting for text input
  */
 export function storePendingRejectionAction(
-  telegramId: number,
+  telegramId: string | number,
   actionData: {
     approvalId: number;
     userAlias: string;
     userId: number;
+    promptMessageId?: number;
   }
 ): void {
-  pendingRejectionActions.set(telegramId, actionData);
+  // Normalize to number to match ctx.from.id type
+  const normalizedId = typeof telegramId === 'string' ? parseInt(telegramId) : telegramId;
+  pendingRejectionActions.set(normalizedId, actionData);
+  logger.info(`[STORE REJECTION (${mapId})] Stored for ${normalizedId} (original: ${telegramId}, type: ${typeof telegramId}), map size: ${pendingRejectionActions.size}, all entries: ${JSON.stringify(Array.from(pendingRejectionActions.entries()))}`);
 }
 
 /**
  * Retrieve a pending rejection action
  */
-export function getPendingRejectionAction(telegramId: number):
+export function getPendingRejectionAction(telegramId: string | number):
   | {
       approvalId: number;
       userAlias: string;
       userId: number;
+      promptMessageId?: number;
     }
   | undefined {
-  return pendingRejectionActions.get(telegramId);
+  // Normalize to number to match ctx.from.id type
+  const normalizedId = typeof telegramId === 'string' ? parseInt(telegramId) : telegramId;
+  const result = pendingRejectionActions.get(normalizedId);
+  logger.info(`[GET REJECTION (${mapId})] Looking for ${normalizedId} (original: ${telegramId}, type: ${typeof telegramId}), map size: ${pendingRejectionActions.size}, all entries: ${JSON.stringify(Array.from(pendingRejectionActions.entries()))}, found: ${!!result}`);
+  return result;
 }
 
 /**
  * Clear a pending rejection action
  */
-export function clearPendingRejectionAction(telegramId: number): void {
-  pendingRejectionActions.delete(telegramId);
+export function clearPendingRejectionAction(telegramId: string | number): void {
+  // Normalize to number to match ctx.from.id type
+  const normalizedId = typeof telegramId === 'string' ? parseInt(telegramId) : telegramId;
+  pendingRejectionActions.delete(normalizedId);
 }

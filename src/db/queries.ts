@@ -66,6 +66,30 @@ function isRetryableError(error: unknown): boolean {
 }
 
 /**
+ * Determine if an error should be logged as critical
+ * Some errors are expected business logic (like constraint violations)
+ * and should not be logged as critical at the query level
+ */
+function shouldLogAsCritical(error: unknown): boolean {
+  const errorCode =
+    error && typeof error === "object" && "code" in error
+      ? (error as { code?: string }).code
+      : undefined;
+
+  // Don't log constraint violations as critical - they're often expected
+  // Examples:
+  // - 23505: unique_violation (duplicate pending approvals, etc.)
+  // - 23503: foreign_key_violation
+  // - 23514: check_violation
+  // These should be handled at the application level
+  if (errorCode === "23505" || errorCode === "23503" || errorCode === "23514") {
+    return false;
+  }
+
+  return true;
+}
+
+/**
  * Execute a query with parameters and automatic retry on transient failures
  */
 export async function query<T extends QueryResultRow = QueryResultRow>(
@@ -107,13 +131,21 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
           isRetryable: isRetryableError(error),
         });
 
-        // Log critical query failures to botlog
-        logCriticalError("Database query failed", {
-          // query text removed to prevent logging sensitive data
-          error: error instanceof Error ? error.message : String(error),
-          attempt,
-          isRetryable: isRetryableError(error),
-        }).catch(() => {});
+        // Log critical query failures to botlog (but skip expected constraint violations)
+        if (shouldLogAsCritical(error)) {
+          logCriticalError("Database query failed", {
+            // query text removed to prevent logging sensitive data
+            error: error instanceof Error ? error.message : String(error),
+            attempt,
+            isRetryable: isRetryableError(error),
+          }).catch(() => {});
+        } else {
+          // Log constraint violations at debug level instead
+          logger.debug("Query constraint violation (expected)", {
+            error: error instanceof Error ? error.message : String(error),
+            attempt,
+          });
+        }
 
         throw error;
       }
