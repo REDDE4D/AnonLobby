@@ -157,6 +157,14 @@ export function isMediaType(type: MessageType): boolean {
 }
 
 /**
+ * Check if message type is valid for initial media requirement
+ * Only photos and videos count towards initial media
+ */
+export function isValidInitialMediaType(type: MessageType): boolean {
+  return type === "photo" || type === "video";
+}
+
+/**
  * Get media types from Telegram message
  */
 export function getMessageType(ctx: BotContext): MessageType | null {

@@ -16,15 +16,17 @@ import { logger } from "../../../utils/logger";
  * - After: 2-3 queries total regardless of recipient count
  * - This allows aggressive parallelization without overwhelming the database
  *
- * SELF-HOSTED OPTIMIZATION (2025-11-21 Performance Tuning):
+ * RELIABILITY TUNING (2025-12-14 Rate Limit Fix):
  * - Database optimizations (NOT EXISTS, selective columns) reduced query time from 2-3s to 4ms
- * - Aggressive parallelism works well with self-hosted Bot API
- * - No artificial delays - let Bot API and rate limiter handle flow control
- * - 8 parallel batches to fully utilize 8-core CPU
+ * - Reduced parallelism to prevent Telegram API rate limit (429 errors)
+ * - Telegram global rate limits apply even to self-hosted Bot API
+ * - Strategy: Moderate parallelism + rate limiter delays = reliable high throughput
+ * - Previous: 8 parallel batches × 200 batch size = 1600 concurrent operations (too aggressive)
+ * - Current: 2 parallel batches × 200 batch size × 25 concurrent sends = ~400 operations (sustainable)
  */
 export const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-export const RELAY_BATCH_DELAY_MS = 0; // No delay - self-hosted can handle it
-export const PARALLEL_BATCHES = 8; // Process 8 batches in parallel (1 per CPU core)
+export const RELAY_BATCH_DELAY_MS = 100; // 100ms delay between parallel batch groups to prevent rate limit spikes
+export const PARALLEL_BATCHES = 2; // Reduced from 8 - process 2 batches in parallel to prevent overwhelming Telegram API
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system

@@ -39,3 +39,4 @@ pgbouncer/pgbouncer.pid
 # Docker volumes
 postgres_data/
 pgbouncer_logs/
+crash-img.jpeg

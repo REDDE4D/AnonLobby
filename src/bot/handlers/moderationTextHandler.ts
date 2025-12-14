@@ -401,29 +401,24 @@ async function handlePendingRejection(
 
     // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
     if (!previewMessageIds || previewMessageIds.length === 0) {
-      if (config.approvalTopicId) {
-        logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
-        const { getTopicMessages } = await import("../../db/index");
-        const chatId = parseInt(config.adminGroupChatId);
-        previewMessageIds = await getTopicMessages(chatId, config.approvalTopicId, { approvalId: pendingRejection.approvalId });
+      logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
+      const chatId = parseInt(config.adminGroupChatId);
 
-        if (previewMessageIds.length > 0) {
-          logger.info(
-            `[CLEANUP] ✅ Found ${previewMessageIds.length} preview messages in database for approval ${pendingRejection.approvalId}. ` +
-            `Message IDs: [${previewMessageIds.join(', ')}]`
-          );
-        } else {
-          logger.info(
-            `[CLEANUP] Database lookup found no messages for approval ${pendingRejection.approvalId}. ` +
-            `This likely means "View Media" was never clicked for this approval.`
-          );
-        }
-      } else {
-        logger.warn(
-          `[CLEANUP] ⚠️ No approval topic configured, cannot fall back to database. ` +
-          `Preview messages for approval ${pendingRejection.approvalId} cannot be cleaned up.`
-        );
-      }
+      // Always query by approvalId metadata across ALL topics (most reliable method)
+      // This works regardless of whether messages were saved with approvalTopicId, threadId, or topic_id=0
+      const { query } = await import("../../db/index");
+      const result = await query(
+        `SELECT message_id FROM topic_messages
+         WHERE chat_id = $1 AND metadata @> $2
+         ORDER BY created_at ASC`,
+        [chatId, JSON.stringify({ approvalId: pendingRejection.approvalId })]
+      );
+      previewMessageIds = result.rows.map((row: any) => row.message_id);
+
+      logger.info(
+        `[CLEANUP] Database lookup by approvalId returned ${previewMessageIds.length} messages. ` +
+        (previewMessageIds.length > 0 ? `Message IDs: [${previewMessageIds.join(', ')}]` : 'View Media was never clicked.')
+      );
     }
 
     if (previewMessageIds && previewMessageIds.length > 0) {

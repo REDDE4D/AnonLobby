@@ -239,7 +239,16 @@ export async function handleSingleMessage(
     // Handle initial quota collection for media
     if (!quotaResult.shouldContinue) {
       // Message already deleted early, no need to delete again
-      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+      if (quotaResult.rejectionReason) {
+        // Media type was rejected during initial collection
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
+          quotaResult.rejectionReason,
+          { parse_mode: "HTML" }
+        );
+        return;
+      } else if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
         await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
         return;
       } else if (quotaResult.newCount !== undefined) {

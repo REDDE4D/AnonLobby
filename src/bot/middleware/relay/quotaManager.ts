@@ -9,6 +9,7 @@ import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import {
   isMediaType,
+  isValidInitialMediaType,
   getInitialMediaMessages,
 } from "../../services/mediaService";
 import {
@@ -27,6 +28,7 @@ export interface QuotaUpdateResult {
   shouldSendApproval: boolean;
   allInitialMediaIds?: number[];
   newCount?: number;
+  rejectionReason?: string;
 }
 
 /**
@@ -42,6 +44,26 @@ export async function updateUserQuota(
 ): Promise<QuotaUpdateResult> {
   // Update quotas if media
   if (isMediaType(messageType)) {
+    // Check if user is still collecting initial media
+    if (!hasMetInitialQuota(ctx.dbUser!)) {
+      // Only photos and videos count towards initial media requirement
+      if (!isValidInitialMediaType(messageType)) {
+        logger.info(
+          `User ${userId} tried to send ${messageType} during initial collection. Only photos/videos allowed.`
+        );
+        return {
+          shouldContinue: false,
+          shouldSendApproval: false,
+          rejectionReason:
+            `⚠️ <b>Invalid Media Type</b>\n\n` +
+            `During initial submission, only <b>photos</b> and <b>videos</b> are accepted.\n\n` +
+            `You sent: ${messageType}\n\n` +
+            `Current progress: ${currentInitialCount}/${settingsManager.getInitialMediaRequirement()}\n\n` +
+            `Please send photos or videos to complete your initial requirement.`,
+        };
+      }
+    }
+
     await incrementWeeklyMediaCount(userId, mediaCount);
     await updateLastMediaAt(userId);
     await updateLastActive(userId);

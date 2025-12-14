@@ -785,6 +785,13 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
               mediaOptions
             );
             break;
+          case "sticker":
+            sentMsg = await ctx.telegram.sendSticker(
+              ctx.chat!.id,
+              fileId,
+              threadId ? { message_thread_id: threadId } : {}
+            );
+            break;
           default:
             logger.warn(`Unknown message type: ${message.type}`);
         }
@@ -820,9 +827,12 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       `Message IDs: [${sentMessageIds.join(', ')}]`
     );
 
-    // Also save to topic_messages table if using approval topic
+    // Always save to topic_messages table for cleanup fallback
     const { config } = await import("../../../utils/config");
-    if (config.approvalTopicId && threadId) {
+    // Use thread ID if available, otherwise use 0 (no topic)
+    const topicId = config.approvalTopicId || (threadId ? threadId : 0);
+
+    if (topicId) {
       const { saveTopicMessage } = await import("../../../db/index");
       let savedCount = 0;
       let failedCount = 0;
@@ -831,7 +841,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
           await saveTopicMessage(
             messageId,
             parseInt(config.adminGroupChatId),
-            config.approvalTopicId,
+            topicId,
             "approval",
             { approvalId }
           );
@@ -842,7 +852,12 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         }
       }
       logger.info(
-        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId} (${failedCount} failed)`
+        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
+      );
+    } else {
+      logger.warn(
+        `[VIEW MEDIA] No topic ID available for approval ${approvalId}. ` +
+        `Preview messages saved to cache only. Cleanup may fail if cache is evicted.`
       );
     }
 

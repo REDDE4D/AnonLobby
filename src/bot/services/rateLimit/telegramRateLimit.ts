@@ -126,18 +126,19 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 lastSendTimePerChat.startAutoCleanup();
 
 // Configuration
-// SELF-HOSTED Bot API: No cloud API limits!
-// - Cloud API: 30 msg/sec per bot, 1 msg/sec per chat
-// - Self-hosted: Limited only by your hardware (32GB RAM, 8 cores)
-// - Can do 200+ messages/sec easily with your setup
-const MIN_DELAY_MS = 0; // No artificial delay needed (self-hosted)
-const MAX_DELAY_MS = 0; // No jitter needed with self-hosted (was 5ms)
-const PER_CHAT_MIN_DELAY_MS = 0; // No per-chat delay needed (self-hosted can handle it)
-const MAX_RETRIES = 3;
-const INITIAL_RETRY_DELAY_MS = 500; // Quick retry (500ms)
-const MAX_RETRY_DELAY_MS = 5000; // Max 5 seconds retry delay (reduced from 30s)
-const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle (increased from 5000)
-const CONCURRENT_SENDS = 80; // Process 80 users concurrently (optimal for single-threaded Bot API)
+// SELF-HOSTED Bot API with Telegram Global Rate Limits
+// - Self-hosted removes Cloud API limits (30 msg/sec per bot, 1 msg/sec per chat)
+// - BUT: Telegram still enforces global rate limits at the API gateway level
+// - Hardware: 32GB RAM, 8 cores - can handle high throughput with proper pacing
+// - Strategy: Moderate concurrency + small delays = high throughput without 429 errors
+const MIN_DELAY_MS = 10; // Small delay to prevent overwhelming Telegram API gateway
+const MAX_DELAY_MS = 30; // Small jitter to appear more natural and prevent spike detection
+const PER_CHAT_MIN_DELAY_MS = 50; // Minimum 50ms between messages to same chat (prevents spam detection)
+const MAX_RETRIES = 5; // Increased retries for better reliability during high load
+const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
+const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
+const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
+const CONCURRENT_SENDS = 25; // Reduced from 80 - process 25 users concurrently to prevent overwhelming Telegram API
 
 /**
  * Get a random delay between min and max (in milliseconds)
@@ -218,19 +219,41 @@ async function processUserQueue(chatId: number): Promise<void> {
             error.response.parameters?.retry_after ||
             getRetryDelay(message.retries) / 1000;
 
+          const queueStats = getQueueStats();
           logger.warn(
-            `Rate limited by Telegram. Retry after ${retryAfter}s (attempt ${
+            `⚠️ TELEGRAM RATE LIMIT (429) - Retry after ${retryAfter}s (attempt ${
               message.retries + 1
             }/${MAX_RETRIES})`,
             {
               chatId: message.chatId,
               retries: message.retries,
+              retryAfterSeconds: retryAfter,
+              queueLength: queueStats.queueLength,
+              activeUsers: queueStats.activeUsers,
+              processingUsers: queueStats.processingUsers,
+              errorDescription: error.response.description,
+              suggestion:
+                message.retries === 0
+                  ? "First retry - this is normal during high traffic"
+                  : message.retries >= 2
+                  ? "Multiple retries - consider reducing message volume"
+                  : "Retrying with exponential backoff",
             }
           );
 
           if (message.retries < MAX_RETRIES) {
             // Re-queue with incremented retry count
             const retryDelayMs = retryAfter * 1000;
+
+            logger.info(
+              `Waiting ${Math.round(
+                retryDelayMs / 1000
+              )}s before retry for chat ${message.chatId}`,
+              {
+                retryDelayMs,
+                queuePosition: queue.length,
+              }
+            );
 
             // Wait the specified time before re-queuing
             await sleep(retryDelayMs);
@@ -241,8 +264,15 @@ async function processUserQueue(chatId: number): Promise<void> {
             });
           } else {
             logger.error(
-              `Max retries exceeded for message to chat ${message.chatId}`,
-              { error }
+              `❌ CRITICAL: Rate limit exceeded after ${MAX_RETRIES} retries for chat ${message.chatId}`,
+              {
+                error: error.response.description,
+                totalRetries: MAX_RETRIES,
+                lastRetryAfter: retryAfter,
+                queueStats: getQueueStats(),
+                recommendation:
+                  "Consider increasing MAX_RETRIES or reducing CONCURRENT_SENDS in telegramRateLimit.ts",
+              }
             );
             message.reject(
               new Error(`Rate limit exceeded after ${MAX_RETRIES} retries`)

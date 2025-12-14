@@ -763,7 +763,15 @@ async function processMediaGroupInternal(
       // Delete original messages with batched error logging
       await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
-      if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+      if (quotaResult.rejectionReason) {
+        // Media type was rejected during initial collection
+        await sendMessageRateLimited(
+          telegram as any,
+          chatId,
+          quotaResult.rejectionReason,
+          { parse_mode: "HTML" }
+        );
+      } else if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
         await sendApprovalRequest(
           minimalCtx,
           user,
