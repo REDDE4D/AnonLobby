@@ -1,30 +1,47 @@
+/**
+ * PM2 Ecosystem Configuration for AnonLobby
+ *
+ * This file defines the process configuration for PM2.
+ *
+ * IMPORTANT:
+ * - Only ONE worker instance should run at a time
+ * - Multiple workers will cause duplicate message delivery
+ *
+ * Usage:
+ *   pm2 start ecosystem.config.js
+ *   pm2 restart ecosystem.config.js
+ *   pm2 stop ecosystem.config.js
+ */
+
 module.exports = {
   apps: [
     {
-      name: 'lobbybot',
-      script: './dist/bot/index.js',
-      instances: 1,
-      exec_mode: 'fork',
-      autorestart: true,
-      watch: false,
-      max_memory_restart: '1G',
+      name: "NutHouse",
+      script: "./dist/bot/index.js",
+      instances: 1, // ALWAYS 1 - never scale horizontally
+      exec_mode: "fork",
+      max_memory_restart: "500M",
       env: {
-        NODE_ENV: 'production'
+        NODE_ENV: "production",
       },
-      error_file: './logs/pm2-error.log',
-      out_file: './logs/pm2-out.log',
-      log_file: './logs/pm2-combined.log',
-      time: true,
+      error_file: "./logs/bot-error.log",
+      out_file: "./logs/bot-out.log",
+      log_date_format: "YYYY-MM-DD HH:mm:ss",
       merge_logs: true,
-      // Restart settings
-      min_uptime: '10s',
-      max_restarts: 10,
-      // Graceful shutdown
-      kill_timeout: 5000,
-      listen_timeout: 3000,
-      shutdown_with_message: true,
-      // Environment variables (loads from .env file)
-      env_file: '.env'
-    }
-  ]
+    },
+    {
+      name: "NutHouse-worker",
+      script: "./dist/workers/relayWorker.js",
+      instances: 6, // Run 3 workers for load balancing (BullMQ handles job locking)
+      exec_mode: "fork",
+      max_memory_restart: "500M",
+      env: {
+        NODE_ENV: "production",
+      },
+      error_file: "./logs/worker-error.log",
+      out_file: "./logs/worker-out.log",
+      log_date_format: "YYYY-MM-DD HH:mm:ss",
+      merge_logs: true,
+    },
+  ],
 };

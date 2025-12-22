@@ -1,0 +1,238 @@
+/**
+ * Relay Worker Entry Point
+ *
+ * Standalone Node.js process that consumes relay jobs from the BullMQ queue.
+ * This worker processes message relay operations independently from the main bot,
+ * allowing the bot to stay responsive during bulk relay operations.
+ *
+ * Start with: npm run start:worker (production) or npm run dev:worker (development)
+ */
+
+import { Worker } from "bullmq";
+import { QueueNames } from "../queue/queueNames";
+import { RelayJobData, MediaGroupRelayJobData } from "../queue/jobSchemas";
+import { defaultWorkerOptions } from "../queue/queueConfig";
+import { processRelayJob } from "./processors/relayJobProcessor";
+import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
+import { closeWorkerBotClient } from "./shared/botClient";
+import { closePool } from "../db/pool";
+import { logger } from "../utils/logger";
+import { settingsManager } from "../utils/settingsManager";
+
+/**
+ * Worker instances
+ */
+let relayWorker: Worker<RelayJobData> | null = null;
+let mediaGroupWorker: Worker<MediaGroupRelayJobData> | null = null;
+
+/**
+ * Graceful shutdown flag
+ */
+let isShuttingDown = false;
+
+/**
+ * Start the relay worker
+ */
+async function startWorker() {
+  logger.info("[RELAY_WORKER] Starting relay worker...");
+
+  try {
+    // Initialize settings manager
+    logger.info("[RELAY_WORKER] Initializing settings manager...");
+    await settingsManager.initialize();
+
+    // Apply log level from settings
+    const logLevel = settingsManager.getLogLevel();
+    logger.level = logLevel;
+    logger.info(`[RELAY_WORKER] Log level set to: ${logLevel}`);
+
+    // Create BullMQ Worker for relay queue (single messages)
+    relayWorker = new Worker<RelayJobData>(
+      QueueNames.RELAY,
+      async (job) => {
+        await processRelayJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for media group relay queue
+    mediaGroupWorker = new Worker<MediaGroupRelayJobData>(
+      QueueNames.MEDIA_GROUP_RELAY,
+      async (job) => {
+        await processMediaGroupJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Set up event handlers for relay worker
+    relayWorker.on("completed", (job) => {
+      logger.info(
+        `[RELAY_WORKER] Job ${job.id} completed successfully (user ${job.data.userId})`
+      );
+    });
+
+    relayWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[RELAY_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (user ${job.data.userId}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[RELAY_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    relayWorker.on("error", (error) => {
+      logger.error(`[RELAY_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    relayWorker.on("active", (job) => {
+      logger.debug(
+        `[RELAY_WORKER] Processing job ${job.id} (user ${job.data.userId}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    relayWorker.on("stalled", (jobId) => {
+      logger.warn(`[RELAY_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
+    // Set up event handlers for media group worker
+    mediaGroupWorker.on("completed", (job) => {
+      logger.info(
+        `[MEDIA_GROUP_WORKER] Job ${job.id} completed successfully (user ${job.data.userId}, ${job.data.messageIds.length} items)`
+      );
+    });
+
+    mediaGroupWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[MEDIA_GROUP_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (user ${job.data.userId}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[MEDIA_GROUP_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    mediaGroupWorker.on("error", (error) => {
+      logger.error(`[MEDIA_GROUP_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    mediaGroupWorker.on("active", (job) => {
+      logger.debug(
+        `[MEDIA_GROUP_WORKER] Processing job ${job.id} (user ${job.data.userId}, ${job.data.messageIds.length} items, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    mediaGroupWorker.on("stalled", (jobId) => {
+      logger.warn(`[MEDIA_GROUP_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
+    logger.info(
+      `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
+    );
+  } catch (error) {
+    logger.error(
+      `[RELAY_WORKER] Failed to start worker: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { error }
+    );
+    process.exit(1);
+  }
+}
+
+/**
+ * Graceful shutdown
+ */
+async function shutdown(signal: string) {
+  if (isShuttingDown) {
+    logger.warn(`[RELAY_WORKER] Already shutting down, ignoring ${signal}`);
+    return;
+  }
+
+  isShuttingDown = true;
+  logger.info(`[RELAY_WORKER] Received ${signal}, starting graceful shutdown...`);
+
+  try {
+    // Note: settingsManager.stop() may not exist in all versions
+    // If it doesn't exist, the auto-refresh will stop when process exits
+    logger.info("[RELAY_WORKER] Stopping settings auto-refresh...");
+    if (typeof (settingsManager as any).stop === 'function') {
+      await (settingsManager as any).stop();
+    }
+
+    // Close workers (waits for active jobs to complete)
+    if (relayWorker) {
+      logger.info("[RELAY_WORKER] Closing relay worker (waiting for active jobs)...");
+      await relayWorker.close();
+      logger.info("[RELAY_WORKER] Relay worker closed");
+    }
+
+    if (mediaGroupWorker) {
+      logger.info("[MEDIA_GROUP_WORKER] Closing media group worker (waiting for active jobs)...");
+      await mediaGroupWorker.close();
+      logger.info("[MEDIA_GROUP_WORKER] Media group worker closed");
+    }
+
+    // Close bot client
+    logger.info("[RELAY_WORKER] Closing bot client...");
+    await closeWorkerBotClient();
+
+    // Close database pool
+    logger.info("[RELAY_WORKER] Closing database pool...");
+    await closePool();
+
+    logger.info("[RELAY_WORKER] Graceful shutdown complete");
+    process.exit(0);
+  } catch (error) {
+    logger.error(
+      `[RELAY_WORKER] Error during shutdown: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { error }
+    );
+    process.exit(1);
+  }
+}
+
+/**
+ * Handle uncaught errors
+ */
+process.on("unhandledRejection", (reason, promise) => {
+  logger.error("[RELAY_WORKER] Unhandled Rejection:", {
+    reason,
+    promise,
+  });
+});
+
+process.on("uncaughtException", (error) => {
+  logger.error(
+    `[RELAY_WORKER] Uncaught Exception: ${error.message}`,
+    {
+      error,
+      stack: error.stack,
+    }
+  );
+  // Exit on uncaught exception (let process manager restart)
+  process.exit(1);
+});
+
+/**
+ * Handle shutdown signals
+ */
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+/**
+ * Start the worker
+ */
+startWorker().catch((error) => {
+  logger.error(
+    `[RELAY_WORKER] Fatal error starting worker: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+    { error }
+  );
+  process.exit(1);
+});

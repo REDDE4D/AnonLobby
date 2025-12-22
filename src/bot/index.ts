@@ -25,6 +25,7 @@ import {
   stopHealthCheckServer,
   setHealthCheckBot,
 } from "../utils/healthCheck";
+import { startBullBoard, stopBullBoard } from "../queue/bullBoard";
 
 // Middleware
 import {
@@ -658,6 +659,7 @@ async function main() {
         stopPoolMonitoring();
         settingsManager.stopAutoRefresh();
         await stopHealthCheckServer();
+        await stopBullBoard();
         await logBotShutdown("Manual restart or Ctrl+C");
         bot.stop("SIGINT");
         await closePool();
@@ -674,6 +676,7 @@ async function main() {
         stopPoolMonitoring();
         settingsManager.stopAutoRefresh();
         await stopHealthCheckServer();
+        await stopBullBoard();
         await logBotShutdown("System shutdown or deployment");
         bot.stop("SIGTERM");
         await closePool();
@@ -720,6 +723,21 @@ async function main() {
 
     // Start health check server
     startHealthCheckServer(config.healthCheckPort);
+
+    // Start Bull Board dashboard (if enabled)
+    if (config.bullBoardEnabled) {
+      try {
+        await startBullBoard();
+      } catch (error) {
+        logger.error(
+          `Failed to start Bull Board dashboard: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          { error }
+        );
+        // Continue bot startup even if Bull Board fails
+      }
+    }
 
     logger.info("Press Ctrl+C to stop");
 

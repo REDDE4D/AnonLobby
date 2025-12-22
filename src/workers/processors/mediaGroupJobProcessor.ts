@@ -1,0 +1,428 @@
+/**
+ * Media Group Job Processor
+ *
+ * Processes media group (album) relay jobs enqueued by the main bot.
+ * Handles relay of multiple media items sent together as an album.
+ */
+
+import { Job } from "bullmq";
+import { MediaGroupRelayJobData } from "../../queue/jobSchemas";
+import { getWorkerBotClient } from "../shared/botClient";
+import {
+  getRecipientsForRelay,
+  getUserById,
+} from "../../bot/services/user";
+import { getRankEmoji } from "../../bot/services/rankService";
+import { getMessageById } from "../../bot/services/mediaService";
+import {
+  getRelayedMessageIdsBatch,
+  storeMessageMappingBatch,
+} from "../../bot/middleware/relay/messageMapper";
+import { relayMediaGroupToRecipient } from "../../bot/middleware/relay/mediaHandler/index";
+import {
+  processBatched,
+  RELAY_BATCH_SIZE,
+  PARALLEL_BATCHES,
+} from "../../bot/middleware/relay/relayOrchestrator";
+import {
+  removeDeactivatedUsers,
+  countDeactivatedRelays,
+} from "../../bot/middleware/relay/deactivatedUserHandler";
+import { logger, logError } from "../../utils/logger";
+import { logCriticalError } from "../../utils/auditLog";
+
+/**
+ * Process a media group relay job
+ *
+ * @param job - BullMQ job containing MediaGroupRelayJobData
+ */
+export async function processMediaGroupJob(
+  job: Job<MediaGroupRelayJobData>
+): Promise<void> {
+  const data = job.data;
+
+  logger.info(
+    `[WORKER] Processing media group relay job ${job.id} for user ${data.userId}, media group ${data.mediaGroupId} (${data.messageIds.length} items)`
+  );
+
+  try {
+    // Get user from database
+    const user = await getUserById(data.userId);
+    if (!user) {
+      throw new Error(`User ${data.userId} not found in database`);
+    }
+
+    // Get all messages in the media group from database
+    const messages = await Promise.all(
+      data.messageIds.map((id: number) => getMessageById(id))
+    );
+
+    // Filter out any null messages
+    const validMessages = messages.filter((msg: any) => msg !== null);
+    if (validMessages.length === 0) {
+      throw new Error(
+        `No valid messages found for media group ${data.mediaGroupId}`
+      );
+    }
+
+    if (validMessages.length !== data.messageIds.length) {
+      logger.warn(
+        `[WORKER] Some messages missing for media group ${data.mediaGroupId}: ` +
+          `expected ${data.messageIds.length}, got ${validMessages.length}`
+      );
+    }
+
+    // Get Telegram API client
+    const telegram = getWorkerBotClient();
+
+    // Get recipients (applies current block list)
+    const recipients = await getRecipientsForRelay(data.userId);
+
+    if (recipients.length === 0) {
+      logger.info(
+        `[WORKER] No recipients for user ${data.userId} (everyone blocked or no active users)`
+      );
+      return;
+    }
+
+    // Calculate rank emoji from reputation
+    const rankEmoji = getRankEmoji(data.senderReputation);
+
+    logger.info(
+      `[WORKER] Relaying media group to ${recipients.length} recipients for user ${data.userId}`
+    );
+
+    // Get reply info from first message (if any)
+    let repliedToAlias: string | undefined = undefined;
+    let originalReplyDbMessageId: number | undefined = undefined;
+    const firstMsg = validMessages[0];
+
+    if (firstMsg && firstMsg.reply_to_message_id) {
+      originalReplyDbMessageId = firstMsg.reply_to_message_id;
+      const originalMessage = await getMessageById(originalReplyDbMessageId!);
+      if (originalMessage) {
+        const originalSender = await getUserById(originalMessage.sender_user_id);
+        if (originalSender) {
+          repliedToAlias = originalSender.alias || undefined;
+        }
+      }
+    }
+
+    // Batch fetch reply message IDs for all recipients
+    let replyMessageIdMap = new Map<number, number>();
+    if (originalReplyDbMessageId) {
+      replyMessageIdMap = await getRelayedMessageIdsBatch(
+        originalReplyDbMessageId,
+        recipients.map((r) => r.id)
+      );
+
+      const missingCount = recipients.length - replyMessageIdMap.size;
+      if (missingCount > 0) {
+        logger.warn(
+          `[WORKER] ${missingCount}/${recipients.length} recipients missing reply message ID for media group`
+        );
+      }
+    }
+
+    // Reconstruct Telegram message objects from database
+    const reconstructedMessages = validMessages.map((dbMsg: any) =>
+      reconstructMessageFromDb(dbMsg)
+    );
+
+    // Get message type from first message
+    const messageType = validMessages[0]!.type;
+
+    // Track deactivated users
+    const deactivatedUserTelegramIds: number[] = [];
+
+    // Relay to all recipients using batched processing
+    const relayResults = await processBatched(
+      recipients,
+      RELAY_BATCH_SIZE,
+      async (recipient) => {
+        try {
+          // Use pre-fetched reply message ID
+          const recipientReplyToMessageId = originalReplyDbMessageId
+            ? replyMessageIdMap.get(recipient.id)
+            : undefined;
+
+          // Create minimal context for relay function
+          const minimalCtx = {
+            telegram,
+            chat: { id: data.chatId },
+            dbUser: user, // Required by relay functions
+          };
+
+          const relayResult = await relayMediaGroupToRecipient(
+            minimalCtx as any,
+            recipient.telegram_id,
+            reconstructedMessages,
+            messageType,
+            rankEmoji,
+            data.senderAlias || "Unknown",
+            1, // album number (simplified)
+            repliedToAlias,
+            recipientReplyToMessageId,
+            undefined, // use default retries
+            data.senderRole
+          );
+
+          // Check if user is deactivated
+          if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
+            return { success: false, isDeactivated: true, mappings: [] };
+          }
+
+          // relayMediaGroupToRecipient returns an ARRAY of messages
+          const relayedMessages = relayResult.message;
+
+          // Return mappings for all messages in the group
+          // Telegram sends media groups as separate messages with sequential IDs
+          if (relayedMessages && Array.isArray(relayedMessages) && relayedMessages.length > 0) {
+            const mappings = [];
+
+            // Map each relayed message to its corresponding database message
+            for (let i = 0; i < relayedMessages.length && i < data.messageIds.length; i++) {
+              if (relayedMessages[i] && relayedMessages[i].message_id) {
+                mappings.push({
+                  recipientTelegramId: recipient.telegram_id,
+                  relayedMessageId: relayedMessages[i].message_id,
+                  originalMessageDbId: data.messageIds[i],
+                  recipientUserId: recipient.id,
+                });
+              }
+            }
+
+            if (mappings.length > 0) {
+              return {
+                success: true,
+                isDeactivated: false,
+                mappings,
+              };
+            }
+          }
+
+          // If we got here, relay failed or returned invalid data
+          logger.error("[WORKER] Failed to relay media group to recipient", {
+            senderId: data.userId,
+            senderAlias: data.senderAlias,
+            recipientId: recipient.id,
+            recipientTelegramId: recipient.telegram_id,
+            relayedMessages: relayedMessages,
+            isArray: Array.isArray(relayedMessages),
+            length: Array.isArray(relayedMessages) ? relayedMessages.length : 0,
+          });
+          return { success: false, isDeactivated: false, mappings: [] };
+        } catch (error) {
+          logger.error("[WORKER] Failed to relay media group to recipient", {
+            senderId: data.userId,
+            recipientId: recipient.id,
+            error,
+          });
+          return { success: false, isDeactivated: false, mappings: [] };
+        }
+      },
+      (batchNum, totalBatches) => {
+        // Log progress for large relays
+        if (totalBatches > 5) {
+          logger.info(
+            `[WORKER] Media group progress: batch ${batchNum}/${totalBatches} completed for user ${data.userId}`
+          );
+        }
+      },
+      PARALLEL_BATCHES
+    );
+
+    // Batch store all message mappings
+    const allMappingsToStore = [];
+    for (const result of relayResults) {
+      if (result.status === "fulfilled" && result.value.mappings.length > 0) {
+        allMappingsToStore.push(...result.value.mappings);
+      }
+    }
+
+    if (allMappingsToStore.length > 0) {
+      await storeMessageMappingBatch(allMappingsToStore);
+      logger.debug(
+        `[WORKER] Batch stored ${allMappingsToStore.length} message mappings for media group`
+      );
+    }
+
+    // Remove deactivated users
+    await removeDeactivatedUsers(deactivatedUserTelegramIds);
+
+    const successfulRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "fulfilled" && r.value.success
+    ).length;
+
+    const deactivatedRelays = countDeactivatedRelays(relayResults as any);
+
+    const failedRelays = relayResults.filter(
+      (r: PromiseSettledResult<any>) =>
+        r.status === "rejected" ||
+        (r.status === "fulfilled" &&
+          !r.value.success &&
+          !r.value.isDeactivated)
+    ).length;
+
+    logger.info(
+      `[WORKER] Completed media group relay: ${successfulRelays}/${recipients.length} recipients ` +
+        `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
+    );
+
+    // ========================================
+    // RELAY BACK TO SENDER
+    // ========================================
+    // Send the media group back to the sender so they see what others see
+    try {
+      const senderUser = await getUserById(data.userId);
+      if (!senderUser) {
+        throw new Error(`Sender user ${data.userId} not found`);
+      }
+
+      if (reconstructedMessages.length === 0) {
+        throw new Error('No valid messages to relay to sender');
+      }
+
+      // Debug: Log reconstructed messages structure
+      logger.debug(
+        `[WORKER] Relaying to sender: ${reconstructedMessages.length} messages`,
+        {
+          messageTypes: reconstructedMessages.map((m: any) => {
+            const hasPhoto = 'photo' in m && m.photo;
+            const hasVideo = 'video' in m && m.video;
+            const hasDocument = 'document' in m && m.document;
+            return {
+              type: messageType,
+              hasPhoto,
+              hasVideo,
+              hasDocument,
+              photoLength: hasPhoto ? m.photo.length : 0,
+              videoFileId: hasVideo ? m.video?.file_id : null,
+            };
+          }),
+        }
+      );
+
+      // Relay media group to sender (without reply info for simplicity)
+      const senderRelayResult = await relayMediaGroupToRecipient(
+        { telegram, chat: { id: data.chatId } } as any,
+        senderUser.telegram_id,
+        reconstructedMessages as any,
+        messageType,
+        getRankEmoji(data.senderReputation),
+        data.senderAlias,
+        1, // album number
+        undefined, // no reply alias
+        undefined, // no reply message ID
+        undefined, // use default retries
+        data.senderRole
+      );
+
+      // Store sender message mappings
+      const senderMessages = senderRelayResult.message;
+      if (
+        senderMessages &&
+        Array.isArray(senderMessages) &&
+        senderMessages.length > 0
+      ) {
+        const senderMappings = [];
+        for (
+          let i = 0;
+          i < senderMessages.length && i < data.messageIds.length;
+          i++
+        ) {
+          if (senderMessages[i]?.message_id) {
+            senderMappings.push({
+              recipientTelegramId: senderUser.telegram_id,
+              relayedMessageId: senderMessages[i].message_id,
+              originalMessageDbId: data.messageIds[i],
+              recipientUserId: senderUser.id,
+            });
+          }
+        }
+
+        if (senderMappings.length > 0) {
+          await storeMessageMappingBatch(senderMappings);
+          logger.debug(
+            `[WORKER] Stored ${senderMappings.length} sender message mappings`
+          );
+        }
+      }
+
+      logger.debug(
+        `[WORKER] Successfully relayed media group back to sender ${data.userId}`
+      );
+    } catch (senderError) {
+      // Log but don't fail the job - recipient relay succeeded
+      logger.error(
+        `[WORKER] Failed to relay media group back to sender ${data.userId}`,
+        { senderError }
+      );
+    }
+  } catch (error) {
+    logError(error as Error, {
+      jobId: job.id,
+      userId: data.userId,
+      mediaGroupId: data.mediaGroupId,
+    });
+
+    // Log critical error to bot log topic
+    await logCriticalError(
+      `Worker failed to relay media group from user ${data.userId} (${data.senderAlias})`,
+      {
+        jobId: job.id,
+        userId: data.userId,
+        userAlias: data.senderAlias,
+        mediaGroupId: data.mediaGroupId,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      }
+    ).catch((logErr) => {
+      logger.error("[WORKER] Failed to log media group relay error to botlog", {
+        logErr,
+      });
+    });
+
+    // Re-throw to trigger BullMQ retry
+    throw error;
+  }
+}
+
+/**
+ * Reconstruct a Telegram message object from database data
+ */
+function reconstructMessageFromDb(dbMessage: any): any {
+  const fileData = dbMessage.file_data;
+  const messageType = dbMessage.type;
+
+  const baseMessage = {
+    message_id: dbMessage.original_message_id,
+    date: Math.floor(new Date(dbMessage.created_at).getTime() / 1000),
+    chat: { id: 0, type: "private" },
+    caption: dbMessage.caption,
+  };
+
+  // Add media-specific fields
+  switch (messageType) {
+    case "photo":
+      return {
+        ...baseMessage,
+        photo: fileData ? [fileData] : [],
+      };
+    case "video":
+      return {
+        ...baseMessage,
+        video: fileData || {},
+      };
+    case "document":
+      return {
+        ...baseMessage,
+        document: fileData || {},
+      };
+    default:
+      logger.warn(`[WORKER] Unknown message type in media group: ${messageType}`);
+      return baseMessage;
+  }
+}

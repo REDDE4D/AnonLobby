@@ -43,6 +43,7 @@ import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
 } from "./deactivatedUserHandler";
+import { enqueueMediaGroupRelayJob } from "../../../queue";
 
 /**
  * Buffer for collecting media group items before sending
@@ -809,6 +810,64 @@ async function processMediaGroupInternal(
     // Delete original messages after all checks pass with batched error logging
     await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
+    // FEATURE FLAG: Queue-based relay (if enabled)
+    if (config.queueEnabled) {
+      logger.info(
+        `[QUEUE] Enqueueing media group relay job for user ${userId}, media group ${mediaGroupId} (${messages.length} items)`
+      );
+
+      try {
+        // Enqueue media group relay job
+        const enqueueResult = await enqueueMediaGroupRelayJob({
+          userId,
+          chatId,
+          mediaGroupId,
+          messageIds: dbMessageIds,
+          senderAlias: user.alias!,
+          senderRole: user.role,
+          senderReputation: user.reputation,
+          createdAt: Date.now(),
+        });
+
+        if (!enqueueResult.success) {
+          // Rate limit exceeded
+          if (enqueueResult.rateLimit && !enqueueResult.rateLimit.allowed) {
+            await sendMessageRateLimited(
+              telegram as any,
+              chatId,
+              `⚠️ <b>Slow Down</b>\n\n${enqueueResult.rateLimit.reason}`,
+              { parse_mode: "HTML" }
+            );
+            return;
+          }
+
+          // Other enqueue error
+          throw new Error(
+            enqueueResult.error || "Failed to enqueue media group relay job"
+          );
+        }
+
+        logger.info(
+          `[QUEUE] Successfully enqueued media group job ${enqueueResult.jobId} for user ${userId}`
+        );
+
+        // Done - relay will happen in background via worker
+        return;
+      } catch (error) {
+        logger.error(
+          `[QUEUE] Failed to enqueue media group relay job for user ${userId}:`,
+          error
+        );
+
+        // Fall back to direct relay on queue failure
+        logger.warn(
+          `[QUEUE] Falling back to direct relay for user ${userId} due to queue error`
+        );
+        // Continue to legacy relay logic below
+      }
+    }
+
+    // LEGACY: Direct relay (if queue disabled or queue failed)
     // Get recipients and relay
     const recipients = await getRecipientsForRelay(userId);
     const rankEmoji = getRankEmoji(user.reputation);

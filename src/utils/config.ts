@@ -44,6 +44,20 @@ interface Config {
   messageRelayTimeoutMs: number;
   // Maximum file size in bytes (default: 2GB, Telegram's Bot API limit)
   maxFileSize: number;
+  // Redis configuration (for BullMQ job queues)
+  redisHost: string;
+  redisPort: number;
+  redisPassword?: string;
+  redisDb: number;
+  // Queue worker configuration
+  queueWorkerConcurrency: number;
+  queueMaxJobsPerSecond: number;
+  queueJobTimeout: number;
+  // Bull Board dashboard
+  bullBoardEnabled: boolean;
+  bullBoardPort: number;
+  // Queue feature flag (for gradual rollout)
+  queueEnabled: boolean;
 }
 
 /**
@@ -241,6 +255,40 @@ function parseConfig(): Config {
       "2147483648", // 2GB in bytes (2 * 1024 * 1024 * 1024)
       "MAX_FILE_SIZE"
     ),
+    // Redis configuration (for BullMQ job queues)
+    redisHost: process.env.REDIS_HOST || "localhost",
+    redisPort: parseIntWithValidation(
+      process.env.REDIS_PORT,
+      "6379",
+      "REDIS_PORT"
+    ),
+    redisPassword: process.env.REDIS_PASSWORD || undefined,
+    redisDb: parseIntWithValidation(process.env.REDIS_DB, "0", "REDIS_DB"),
+    // Queue worker configuration
+    queueWorkerConcurrency: parseIntWithValidation(
+      process.env.QUEUE_WORKER_CONCURRENCY,
+      "5",
+      "QUEUE_WORKER_CONCURRENCY"
+    ),
+    queueMaxJobsPerSecond: parseIntWithValidation(
+      process.env.QUEUE_MAX_JOBS_PER_SECOND,
+      "10",
+      "QUEUE_MAX_JOBS_PER_SECOND"
+    ),
+    queueJobTimeout: parseIntWithValidation(
+      process.env.QUEUE_JOB_TIMEOUT,
+      "300000", // 5 minutes
+      "QUEUE_JOB_TIMEOUT"
+    ),
+    // Bull Board dashboard
+    bullBoardEnabled: process.env.BULL_BOARD_ENABLED === "true",
+    bullBoardPort: parseIntWithValidation(
+      process.env.BULL_BOARD_PORT,
+      "3001",
+      "BULL_BOARD_PORT"
+    ),
+    // Queue feature flag (for gradual rollout)
+    queueEnabled: process.env.QUEUE_ENABLED === "true",
   };
 }
 

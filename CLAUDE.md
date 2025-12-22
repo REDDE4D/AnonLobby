@@ -29,6 +29,26 @@ For production deployment with 1000+ users:
 - LRU caching with automatic cleanup to prevent memory leaks
 - Self-hosted Bot API on localhost:8081 for improved performance
 
+### Queue-Based Message Relay (Production)
+
+The bot uses BullMQ for asynchronous message relay processing:
+- **Main bot process** - Handles incoming messages, enqueues relay jobs
+- **Worker processes** - Process relay jobs in background (3 workers for load balancing)
+
+**Architecture**: Multiple workers provide load balancing and faster processing. BullMQ handles job locking automatically to prevent duplicates.
+
+**Deployment**:
+```bash
+# Use PM2 ecosystem file (configures 3 workers)
+pm2 start ecosystem.config.js
+
+# Or manual start (3 workers recommended for production)
+pm2 start dist/workers/relayWorker.js --name NutHouse-worker --instances 3
+
+# Check workers are running
+pm2 list  # Should show 3 NutHouse-worker instances for optimal performance
+```
+
 ## Architecture Overview
 
 ### Core Message Flow

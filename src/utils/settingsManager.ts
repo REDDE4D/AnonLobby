@@ -181,6 +181,14 @@ class SettingsManager {
     this.cache.set("user_rate_limit_per_minute", 50);
     this.cache.set("members_list_page_size", 10);
     this.cache.set("flags_display_limit", 10);
+    // Queue and auto-block rate limits
+    this.cache.set("queue_job_limit_per_minute", 50);
+    this.cache.set("user_rate_auto_block_violations", 3);
+    this.cache.set("user_rate_auto_block_duration_hours", 1);
+    // Command-specific rate limits
+    this.cache.set("command_rate_flag_per_minute", 5);
+    this.cache.set("command_rate_block_per_minute", 10);
+    this.cache.set("command_rate_user_per_minute", 20);
 
     // System
     this.cache.set("maintenance_mode", config.maintenanceMode || false);
@@ -333,6 +341,32 @@ class SettingsManager {
 
   getFlagsDisplayLimit(): number {
     return this.getOrDefault("flags_display_limit", 10);
+  }
+
+  // Queue and Auto-Block Rate Limit Settings
+  getQueueJobLimitPerMinute(): number {
+    return this.getOrDefault("queue_job_limit_per_minute", 50);
+  }
+
+  getUserRateAutoBlockViolations(): number {
+    return this.getOrDefault("user_rate_auto_block_violations", 3);
+  }
+
+  getUserRateAutoBlockDurationHours(): number {
+    return this.getOrDefault("user_rate_auto_block_duration_hours", 1);
+  }
+
+  // Command-Specific Rate Limit Settings
+  getCommandRateFlagPerMinute(): number {
+    return this.getOrDefault("command_rate_flag_per_minute", 5);
+  }
+
+  getCommandRateBlockPerMinute(): number {
+    return this.getOrDefault("command_rate_block_per_minute", 10);
+  }
+
+  getCommandRateUserPerMinute(): number {
+    return this.getOrDefault("command_rate_user_per_minute", 20);
   }
 
   // System Settings

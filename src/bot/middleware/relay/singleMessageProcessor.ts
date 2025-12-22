@@ -50,6 +50,8 @@ import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
 } from "./deactivatedUserHandler";
+import { config } from "../../../utils/config";
+import { enqueueRelayJob } from "../../../queue";
 
 /**
  * Handle single message (text or single media, including media group items)
@@ -298,6 +300,73 @@ export async function handleSingleMessage(
       return;
     }
 
+    // FEATURE FLAG: Queue-based relay (if enabled)
+    if (config.queueEnabled) {
+      logger.info(
+        `[QUEUE] Enqueueing relay job for user ${user.id}, message ${dbMessage.id}`
+      );
+
+      try {
+        // Extract file data for media messages
+        const fileData =
+          messageType !== "text" ? extractFileData(msg) || undefined : undefined;
+
+        // Enqueue relay job
+        const enqueueResult = await enqueueRelayJob({
+          userId: user.id,
+          chatId: ctx.chat!.id,
+          dbMessageId: dbMessage.id,
+          messageType,
+          caption: messageType === "text" ? (msg as any).text : (msg as any).caption,
+          fileData,
+          replyToMessageId,
+          repliedToAlias,
+          quotedMessagePrefix,
+          senderAlias: user.alias!,
+          senderRole: user.role,
+          senderReputation: user.reputation,
+          createdAt: Date.now(),
+        });
+
+        if (!enqueueResult.success) {
+          // Rate limit exceeded
+          if (enqueueResult.rateLimit && !enqueueResult.rateLimit.allowed) {
+            await sendMessageRateLimited(
+              ctx.telegram,
+              ctx.chat!.id,
+              `⚠️ <b>Slow Down</b>\n\n${enqueueResult.rateLimit.reason}`,
+              { parse_mode: "HTML" }
+            );
+            return;
+          }
+
+          // Other enqueue error
+          throw new Error(
+            enqueueResult.error || "Failed to enqueue relay job"
+          );
+        }
+
+        logger.info(
+          `[QUEUE] Successfully enqueued job ${enqueueResult.jobId} for user ${user.id}`
+        );
+
+        // Done - relay will happen in background via worker
+        return;
+      } catch (error) {
+        logger.error(
+          `[QUEUE] Failed to enqueue relay job for user ${user.id}:`,
+          error
+        );
+
+        // Fall back to direct relay on queue failure
+        logger.warn(
+          `[QUEUE] Falling back to direct relay for user ${user.id} due to queue error`
+        );
+        // Continue to legacy relay logic below
+      }
+    }
+
+    // LEGACY: Direct relay (if queue disabled or queue failed)
     // Get recipients
     const recipients = await getRecipientsForRelay(user.id);
     const rankEmoji = getRankEmoji(user.reputation);

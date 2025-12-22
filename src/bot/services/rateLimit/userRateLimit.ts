@@ -42,13 +42,16 @@ const commandRateLimits = new LRUCache<string, number[]>({
 
 commandRateLimits.startAutoCleanup();
 
-// Configuration
-const USER_RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute window
-// Use configurable rate limit (default 50 messages per minute)
-// This allows bulk media forwarding without triggering spam warnings
+// Configuration - now using settingsManager with fallbacks
+const USER_RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute window (fixed)
+
+// Dynamic getters for configurable values
 const getUserMaxMessagesPerWindow = () =>
   settingsManager.getUserRateLimitPerMinute();
-const USER_MAX_VIOLATIONS = 3; // Ban after 3 violations
+const getUserMaxViolations = () =>
+  settingsManager.getUserRateAutoBlockViolations();
+const getAutoBlockDurationMs = () =>
+  settingsManager.getUserRateAutoBlockDurationHours() * 60 * 60 * 1000;
 
 /**
  * Check if a user is rate limited
@@ -77,7 +80,7 @@ export function checkUserRateLimit(userId: number): {
 
   // Check if user is auto-blocked
   if (userData.autoBlocked && userData.autoBlockedAt) {
-    const blockDurationMs = 60 * 60 * 1000; // 1 hour block
+    const blockDurationMs = getAutoBlockDurationMs();
     const blockElapsed = now - userData.autoBlockedAt;
 
     if (blockElapsed < blockDurationMs) {
@@ -147,9 +150,10 @@ export function checkUserRateLimit(userId: number): {
       }
     );
 
-    if (newViolations >= USER_MAX_VIOLATIONS) {
-      // Auto-block user for 1 hour
-      const blockDurationMs = 60 * 60 * 1000; // 1 hour
+    const maxViolations = getUserMaxViolations();
+    if (newViolations >= maxViolations) {
+      // Auto-block user
+      const blockDurationMs = getAutoBlockDurationMs();
       const blockExpiresAt = new Date(now + blockDurationMs);
       const blockExpiresFormatted = blockExpiresAt.toLocaleString("en-US", {
         month: "short",
@@ -158,6 +162,7 @@ export function checkUserRateLimit(userId: number): {
         minute: "2-digit",
         timeZoneName: "short",
       });
+      const blockDurationHours = Math.ceil(blockDurationMs / (60 * 60 * 1000));
 
       userRateLimits.set(userId, {
         ...userData,
@@ -172,9 +177,9 @@ export function checkUserRateLimit(userId: number): {
         auditSystemEvent(
           `🚫 User Auto-Blocked for Rate Limiting`,
           `User ID: ${userId}\n` +
-            `Violations: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
+            `Violations: ${newViolations}/${maxViolations}\n` +
             `Messages in window: ${newCount}/${maxMessages}\n` +
-            `Block Duration: 1 hour\n` +
+            `Block Duration: ${blockDurationHours} hour${blockDurationHours !== 1 ? "s" : ""}\n` +
             `Block Expires: ${blockExpiresFormatted}`
         ).catch((err) =>
           logger.error("Failed to send audit log for auto-block", { err })
@@ -184,7 +189,7 @@ export function checkUserRateLimit(userId: number): {
       return {
         allowed: false,
         reason:
-          `⛔ You have been automatically blocked for 1 hour due to ${newViolations} spam violations.\n\n` +
+          `⛔ You have been automatically blocked for ${blockDurationHours} hour${blockDurationHours !== 1 ? "s" : ""} due to ${newViolations} spam violations.\n\n` +
           `📅 Block expires: ${blockExpiresFormatted}\n\n` +
           `Contact @talktolucas_bot for more information.\n\n` +
           `Please wait before sending more messages. Repeated violations may result in a permanent ban.`,
@@ -210,16 +215,17 @@ export function checkUserRateLimit(userId: number): {
       auditSystemEvent(
         `⚠️ User Rate Limit Violation`,
         `User ID: ${userId}\n` +
-          `Violation: ${newViolations}/${USER_MAX_VIOLATIONS}\n` +
+          `Violation: ${newViolations}/${maxViolations}\n` +
           `Messages in window: ${newCount}/${maxMessages}\n` +
           `Action: Warning sent (${
-            USER_MAX_VIOLATIONS - newViolations
+            maxViolations - newViolations
           } warnings remaining before auto-block)`
       ).catch((err) =>
         logger.error("Failed to send audit log for rate limit", { err })
       );
     }
 
+    const blockDurationHours = Math.ceil(getAutoBlockDurationMs() / (60 * 60 * 1000));
     return {
       allowed: false,
       reason:
@@ -227,11 +233,11 @@ export function checkUserRateLimit(userId: number): {
         `⏱️ Wait ${retryAfterSeconds} second${
           retryAfterSeconds !== 1 ? "s" : ""
         } before sending another message.\n\n` +
-        `⛔ Warning ${newViolations}/${USER_MAX_VIOLATIONS} - ${
-          USER_MAX_VIOLATIONS - newViolations
+        `⛔ Warning ${newViolations}/${maxViolations} - ${
+          maxViolations - newViolations
         } more violation${
-          USER_MAX_VIOLATIONS - newViolations !== 1 ? "s" : ""
-        } will result in a 1-hour block.`,
+          maxViolations - newViolations !== 1 ? "s" : ""
+        } will result in a ${blockDurationHours}-hour block.`,
       retryAfterMs,
     };
   }
@@ -274,7 +280,7 @@ export function getAllAutoBlockedUsers(): Array<{
   violations: number;
 }> {
   const now = Date.now();
-  const blockDurationMs = 60 * 60 * 1000; // 1 hour
+  const blockDurationMs = getAutoBlockDurationMs();
   const blockedUsers: Array<{
     userId: number;
     blockedAt: Date;
@@ -337,10 +343,10 @@ export function unblockUser(userId: number): boolean {
  * Check if user can execute a sensitive command
  * Prevents spam/abuse of commands like /flag, /block, etc.
  *
- * Rate limits:
- * - /flag: 5 per minute
- * - /block: 10 per minute
- * - /user: 20 per minute (for lookups)
+ * Rate limits (configurable via settings):
+ * - /flag: command_rate_flag_per_minute (default: 5)
+ * - /block: command_rate_block_per_minute (default: 10)
+ * - /user: command_rate_user_per_minute (default: 20)
  *
  * @param userId - The user ID
  * @param command - The command name (e.g., "flag", "block", "user")
@@ -350,11 +356,20 @@ export function checkCommandRateLimit(
   userId: number,
   command: string
 ): { allowed: boolean; reason?: string; retryAfterSec?: number } {
-  // Configure limits per command (uses per minute)
+  // Configure limits per command (dynamically from settings)
   const limits: { [key: string]: { max: number; windowMs: number } } = {
-    flag: { max: 5, windowMs: 60000 }, // 5 flags per minute
-    block: { max: 10, windowMs: 60000 }, // 10 blocks per minute
-    user: { max: 20, windowMs: 60000 }, // 20 user lookups per minute
+    flag: {
+      max: settingsManager.getCommandRateFlagPerMinute(),
+      windowMs: 60000,
+    },
+    block: {
+      max: settingsManager.getCommandRateBlockPerMinute(),
+      windowMs: 60000,
+    },
+    user: {
+      max: settingsManager.getCommandRateUserPerMinute(),
+      windowMs: 60000,
+    },
   };
 
   const limit = limits[command];
