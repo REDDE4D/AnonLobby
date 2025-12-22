@@ -94,7 +94,7 @@ contentManagementHandler.command("delete", async (ctx) => {
   let reason = "Unknown";
 
   // Check if user is replying to a message
-  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
+  const replyMsg = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message : undefined;
   if (!replyMsg) {
     await ctx.reply(
       "❓ <b>Delete Message</b>\n\n" +
@@ -115,6 +115,8 @@ contentManagementHandler.command("delete", async (ctx) => {
   );
 
   // getOriginalMessageId now queries database as fallback
+  logger.info(`[DELETE] Looking up message mapping: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}, adminAlias=${user.alias}`);
+
   const dbMessageId = await getOriginalMessageId(
     user.telegram_id,
     replyMsg.message_id,
@@ -122,6 +124,7 @@ contentManagementHandler.command("delete", async (ctx) => {
   );
 
   if (!dbMessageId) {
+    logger.warn(`[DELETE] Message mapping NOT FOUND: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}`);
     await ctx.reply(
       "❌ <b>Cannot Delete This Message</b>\n\n" +
         "This may happen if:\n" +
@@ -133,6 +136,11 @@ contentManagementHandler.command("delete", async (ctx) => {
     );
     return;
   }
+
+  logger.info("Found message mapping for delete", {
+    dbMessageId,
+    adminUserId: user.id
+  });
 
   try {
     const { deleteMessage, getMessageById, getMessagesByMediaGroup, deleteMediaGroup } = await import(
@@ -351,7 +359,7 @@ contentManagementHandler.command("msglink", async (ctx) => {
   const user = ctx.dbUser!;
 
   // Check if user is replying to a message
-  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
+  const replyMsg = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message : undefined;
   if (!replyMsg) {
     await ctx.reply(
       "❓ <b>Generate Message Link</b>\n\n" +

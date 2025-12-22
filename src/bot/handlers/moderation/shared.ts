@@ -1,5 +1,4 @@
 import { Telegram } from "telegraf";
-import { Message } from "telegraf/types";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -164,7 +163,7 @@ export async function getAliasFromReply(
   ctx: BotContext
 ): Promise<{ alias: string | null; errorMessage?: string }> {
   const user = ctx.dbUser!;
-  const replyMsg = (ctx.message as Message.TextMessage).reply_to_message;
+  const replyMsg = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message : undefined;
 
   if (!replyMsg) {
     return { alias: null };

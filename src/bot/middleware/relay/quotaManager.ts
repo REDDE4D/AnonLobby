@@ -126,6 +126,24 @@ export async function updateUserQuota(
           shouldSendApproval: false,
           newCount,
         };
+      } else {
+        // Edge case: newCount >= requirement BUT currentInitialCount >= requirement
+        // This should never happen in normal flow, but can occur with:
+        // 1. Stale user data in ctx.dbUser
+        // 2. Race conditions with concurrent media groups
+        // 3. Database inconsistencies
+        // CRITICAL: Block message from being relayed - user needs approval
+        logger.warn(
+          `User ${userId} has initial_media_count=${newCount} >= requirement, ` +
+          `but currentInitialCount=${currentInitialCount} is also >= requirement. ` +
+          `This indicates stale data or race condition. Blocking message from relay.`
+        );
+
+        return {
+          shouldContinue: false,
+          shouldSendApproval: false,
+          newCount,
+        };
       }
     }
   } else {

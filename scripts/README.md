@@ -1,6 +1,52 @@
-# Production Fix Scripts
+# Production Scripts
 
-This directory contains automated scripts to fix critical production issues with the Lobbybot.
+This directory contains deployment scripts and automated fix scripts for the Lobbybot.
+
+## 🚀 Deployment Scripts
+
+### Quick Deploy (Recommended for Regular Updates)
+
+```bash
+./scripts/quick-deploy.sh
+```
+
+**What it does:**
+- Cleans and rebuilds the TypeScript code
+- Syncs files to production server (with --delete to remove old files)
+- Offers to run database migrations if needed
+- Restarts the bot
+- Shows recent logs to verify deployment
+
+This is the recommended way to deploy code changes, bug fixes, or new features.
+
+### Full Deployment Script (Advanced Options)
+
+```bash
+# Standard deployment
+./scripts/deploy.sh
+
+# Skip build (deploy existing dist/)
+./scripts/deploy.sh --skip-build
+
+# Deploy without restarting bot
+./scripts/deploy.sh --no-restart
+
+# Dry run (see what would be deployed)
+./scripts/deploy.sh --dry-run
+
+# Show help
+./scripts/deploy.sh --help
+```
+
+**Features:**
+- Automatic dist/ cleanup before build
+- SSH connection verification
+- Intelligent migration detection and prompts
+- Color-coded output for easy reading
+- Post-deployment log viewing
+- Multiple deployment modes (dry-run, no-restart, skip-build)
+
+---
 
 ## 🚨 Critical Fixes Applied
 

@@ -357,39 +357,9 @@ async function handlePendingRejection(
       targetUser.telegram_id
     );
 
-    // Notify user before deletion
-    try {
-      await sendMessageRateLimited(
-        ctx.telegram,
-        targetUser.telegram_id,
-        `❌ <b>Application Rejected</b>\n\n` +
-          `Reason: ${escapeHtml(reason)}\n\n` +
-          `Your initial media submissions were rejected.\n` +
-          `You can rejoin and try again by sending /start.`,
-        { parse_mode: "HTML" }
-      );
-      logger.debug(`Notified user ${targetUser.id} of rejection`);
-    } catch (e) {
-      logger.error("Failed to notify rejected user", {
-        userId: targetUser.id,
-        error: e instanceof Error ? e.message : e,
-      });
-    }
-
-    // Delete user from database
-    try {
-      await deleteUser(targetUser.id);
-      logger.info(
-        `Deleted rejected user ${targetUser.alias} (ID: ${targetUser.id})`
-      );
-    } catch (e) {
-      logger.error("Failed to delete rejected user", {
-        userId: targetUser.id,
-        error: e instanceof Error ? e.message : e,
-      });
-    }
-
-    // Cleanup approval preview media (NOT the notification - that stays as audit trail)
+    // Cleanup approval preview media BEFORE deleting user
+    // IMPORTANT: Must cleanup BEFORE user deletion to prevent cascade delete of topic_messages
+    // (deleting user → cascades to pending_approvals → cascades to topic_messages)
     // Only deletes the header + media group shown when clicking "View Media"
     const { approvalMediaMessages } = await import("./callbacks/shared/helpers");
     let previewMessageIds = approvalMediaMessages.get(pendingRejection.approvalId);
@@ -404,14 +374,14 @@ async function handlePendingRejection(
       logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
       const chatId = parseInt(config.adminGroupChatId);
 
-      // Always query by approvalId metadata across ALL topics (most reliable method)
+      // Always query by approval_id column across ALL topics (most reliable method)
       // This works regardless of whether messages were saved with approvalTopicId, threadId, or topic_id=0
       const { query } = await import("../../db/index");
       const result = await query(
         `SELECT message_id FROM topic_messages
-         WHERE chat_id = $1 AND metadata @> $2
+         WHERE chat_id = $1 AND approval_id = $2
          ORDER BY created_at ASC`,
-        [chatId, JSON.stringify({ approvalId: pendingRejection.approvalId })]
+        [chatId, pendingRejection.approvalId]
       );
       previewMessageIds = result.rows.map((row: any) => row.message_id);
 
@@ -477,6 +447,38 @@ async function handlePendingRejection(
         `[CLEANUP] ⚠️ No preview messages found in cache for approval ${pendingRejection.approvalId}. ` +
         `This could mean: (1) "View Media" was never clicked, (2) cache entry was evicted, or (3) already cleaned up`
       );
+    }
+
+    // Notify user before deletion
+    try {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        targetUser.telegram_id,
+        `❌ <b>Application Rejected</b>\n\n` +
+          `Reason: ${escapeHtml(reason)}\n\n` +
+          `Your initial media submissions were rejected.\n` +
+          `You can rejoin and try again by sending /start.`,
+        { parse_mode: "HTML" }
+      );
+      logger.debug(`Notified user ${targetUser.id} of rejection`);
+    } catch (e) {
+      logger.error("Failed to notify rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
+    // Delete user from database (AFTER cleanup to prevent cascade delete)
+    try {
+      await deleteUser(targetUser.id);
+      logger.info(
+        `Deleted rejected user ${targetUser.alias} (ID: ${targetUser.id})`
+      );
+    } catch (e) {
+      logger.error("Failed to delete rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
     }
 
     // Update the original approval notification message in the admin group

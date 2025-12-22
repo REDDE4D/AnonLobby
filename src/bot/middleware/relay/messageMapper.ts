@@ -322,6 +322,8 @@ export async function getOriginalMessageId(
   // Fallback to database query if not in cache
   if (recipientUserId !== undefined) {
     try {
+      logger.info(`[MAPPER] Querying database for mapping: recipientUserId=${recipientUserId}, relayedMessageId=${relayedMessageId}`);
+
       const result = await query(
         `SELECT message_id FROM relayed_messages
          WHERE recipient_user_id = $1 AND telegram_message_id = $2
@@ -329,16 +331,28 @@ export async function getOriginalMessageId(
         [recipientUserId, relayedMessageId]
       );
 
+      logger.info(`[MAPPER] Database query returned ${result.rows.length} rows`);
+
       if (result.rows.length > 0) {
         const foundMessageId = result.rows[0].message_id;
         // Cache the result for future lookups
         messageMapping.set(key, foundMessageId);
-        logger.debug("Fetched message mapping from database", {
-          recipientTelegramId,
-          relayedMessageId,
-          dbMessageId: foundMessageId,
-        });
+        logger.info(`[MAPPER] Found mapping in database: messageId=${foundMessageId}`);
         return foundMessageId;
+      } else {
+        logger.warn(`[MAPPER] No mapping found in database for recipientUserId=${recipientUserId}, relayedMessageId=${relayedMessageId}`);
+
+        // Diagnostic: Check if ANY mappings exist for this recipient
+        const diagnosticResult = await query(
+          `SELECT COUNT(*) as count, MAX(telegram_message_id) as max_msg_id, MIN(telegram_message_id) as min_msg_id
+           FROM relayed_messages
+           WHERE recipient_user_id = $1`,
+          [recipientUserId]
+        );
+
+        if (diagnosticResult.rows.length > 0) {
+          logger.info(`[MAPPER] Diagnostic - Total mappings for user ${recipientUserId}: count=${diagnosticResult.rows[0].count}, max_msg_id=${diagnosticResult.rows[0].max_msg_id}, min_msg_id=${diagnosticResult.rows[0].min_msg_id}`);
+        }
       }
     } catch (error) {
       logger.error("Failed to fetch message mapping from database", {

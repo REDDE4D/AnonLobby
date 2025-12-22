@@ -832,34 +832,29 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     // Use thread ID if available, otherwise use 0 (no topic)
     const topicId = config.approvalTopicId || (threadId ? threadId : 0);
 
-    if (topicId) {
-      const { saveTopicMessage } = await import("../../../db/index");
-      let savedCount = 0;
-      let failedCount = 0;
-      for (const messageId of sentMessageIds) {
-        try {
-          await saveTopicMessage(
-            messageId,
-            parseInt(config.adminGroupChatId),
-            topicId,
-            "approval",
-            { approvalId }
-          );
-          savedCount++;
-        } catch (error) {
-          failedCount++;
-          logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, { error, approvalId });
-        }
+    // Save to database even when topicId is 0 (no topic configured)
+    // The approval_id is what matters for cleanup, not the topicId
+    const { saveTopicMessage } = await import("../../../db/index");
+    let savedCount = 0;
+    let failedCount = 0;
+    for (const messageId of sentMessageIds) {
+      try {
+        await saveTopicMessage(
+          messageId,
+          parseInt(config.adminGroupChatId),
+          topicId,
+          "approval",
+          { approvalId }
+        );
+        savedCount++;
+      } catch (error) {
+        failedCount++;
+        logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, { error, approvalId });
       }
-      logger.info(
-        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
-      );
-    } else {
-      logger.warn(
-        `[VIEW MEDIA] No topic ID available for approval ${approvalId}. ` +
-        `Preview messages saved to cache only. Cleanup may fail if cache is evicted.`
-      );
     }
+    logger.info(
+      `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
+    );
 
     logger.info(
       `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent, ${failedMediaCount} failed)`

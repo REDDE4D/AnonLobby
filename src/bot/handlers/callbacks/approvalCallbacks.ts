@@ -54,14 +54,14 @@ async function cleanupApprovalMedia(
   if (!previewMessageIds || previewMessageIds.length === 0) {
     logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${approvalId}...`);
 
-    // Always query by approvalId metadata across ALL topics (most reliable method)
+    // Always query by approval_id column across ALL topics (most reliable method)
     // This works regardless of whether messages were saved with approvalTopicId, threadId, or topic_id=0
     const { query } = await import("../../../db/index");
     const result = await query(
       `SELECT message_id FROM topic_messages
-       WHERE chat_id = $1 AND metadata @> $2
+       WHERE chat_id = $1 AND approval_id = $2
        ORDER BY created_at ASC`,
-      [chatId, JSON.stringify({ approvalId })]
+      [chatId, approvalId]
     );
     previewMessageIds = result.rows.map((row: any) => row.message_id);
 
@@ -476,6 +476,11 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       targetUser.telegram_id
     );
 
+    // Cleanup media messages BEFORE deleting user
+    // IMPORTANT: Must cleanup BEFORE user deletion to prevent cascade delete of topic_messages
+    // (deleting user → cascades to pending_approvals → cascades to topic_messages)
+    await cleanupApprovalMedia(ctx, approvalId);
+
     // Notify user before deletion
     try {
       await ctx.telegram.sendMessage(
@@ -494,7 +499,7 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       });
     }
 
-    // Delete user from database
+    // Delete user from database (AFTER cleanup to prevent cascade delete)
     const { deleteUser } = await import("../../services/user");
     try {
       await deleteUser(targetUser.id);
@@ -557,9 +562,6 @@ approvalCallbacks.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
         });
       }
     }
-
-    // Cleanup media messages
-    await cleanupApprovalMedia(ctx, approvalId);
 
     await safeAnswerCallback(ctx, "❌ User rejected");
     logger.info(
