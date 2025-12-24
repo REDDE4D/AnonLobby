@@ -83,23 +83,68 @@ aliasHandler.on("text", async (ctx, next) => {
       logger.info(`User ${user.telegram_id} changed alias`);
     } else {
       // User is setting alias for the first time
-      await ctx.reply(
-        `✅ <b>Alias Set!</b>\n\n` +
-          `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
-          `<b>Next Steps:</b>\n` +
-          `📸 Send ${settingsManager.getInitialMediaRequirement()} media items within the next ${settingsManager.getInitialMediaWindowMinutes()} minutes to fully join the lobby.\n\n` +
-          `Media can be:\n` +
-          `• Photos 🖼️\n` +
-          `• Videos 🎥\n` +
-          `• Documents 📄\n` +
-          `• Audio 🎵\n` +
-          `• Voice messages 🎤\n` +
-          `• Animations 🎞️\n\n` +
-          `After that, you'll need to send ${settingsManager.getWeeklyMediaRequirement()} media per week to stay active.\n\n` +
-          `Type /help for more information!`,
-        { parse_mode: "HTML" }
-      );
-      logger.info(`User ${user.telegram_id} set alias`);
+      const config = settingsManager.getApprovalConfiguration();
+
+      // Check if instant mode is enabled
+      if (config.enabled && config.mode === "instant") {
+        // Instant mode - trigger approval immediately
+        await ctx.reply(
+          `✅ <b>Alias Set!</b>\n\n` +
+            `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
+            `⚡ <b>Instant Approval Mode</b>\n` +
+            `Your profile has been submitted for admin approval. You'll be notified once approved!\n\n` +
+            `Type /help for more information while you wait.`,
+          { parse_mode: "HTML" }
+        );
+
+        logger.info(
+          `User ${user.telegram_id} set alias - triggering instant approval`
+        );
+
+        // Update user object with new alias
+        user.alias = text;
+
+        // Trigger approval request
+        const { sendApprovalRequest } = await import(
+          "../../middleware/relay/approvalFlow"
+        );
+        await sendApprovalRequest(ctx, user, []);
+      } else {
+        // Normal mode messages based on approval configuration
+        let nextSteps = "";
+
+        if (!config.enabled) {
+          nextSteps =
+            `🎉 You can now start chatting in the lobby!\n\n` +
+            `Send any message to chat with other members.`;
+        } else if (config.mode === "text") {
+          nextSteps =
+            `📝 Next, you need to submit a text introduction.\n\n` +
+            `Use /intro to write your introduction (${config.textMinLength}-${config.textMaxLength} characters).`;
+        } else if (config.mode === "hybrid") {
+          nextSteps =
+            `📋 Next, you need to complete:\n` +
+            `• 📸 Send ${settingsManager.getInitialMediaRequirement()} media items\n` +
+            `• ✍️ Submit a text introduction (/intro)\n\n` +
+            `${config.hybridRequireBoth ? "Both are required" : "Complete either one"} to trigger approval.`;
+        } else {
+          // Media mode (default)
+          nextSteps =
+            `📸 Send ${settingsManager.getInitialMediaRequirement()} media items within the next ${settingsManager.getInitialMediaWindowMinutes()} minutes to fully join the lobby.\n\n` +
+            `Media can be: Photos 🖼️, Videos 🎥, Documents 📄, Audio 🎵, Voice 🎤, Animations 🎞️`;
+        }
+
+        await ctx.reply(
+          `✅ <b>Alias Set!</b>\n\n` +
+            `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
+            `<b>Next Steps:</b>\n` +
+            `${nextSteps}\n\n` +
+            `Type /help for more information!`,
+          { parse_mode: "HTML" }
+        );
+
+        logger.info(`User ${user.telegram_id} set alias`);
+      }
     }
   } catch (error) {
     logger.error("Error setting alias", { error, userId: user.id });

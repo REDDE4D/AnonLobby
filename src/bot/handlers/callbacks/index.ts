@@ -13,6 +13,8 @@ import { topicCleanupCallbacks } from "./topicCleanupCallbacks";
 import { adminMenuCallbacks } from "./adminMenuCallbacks";
 import { checkBlockedCallbacks } from "./checkBlockedCallbacks";
 import { didYouMeanCallbacks } from "./didYouMeanCallbacks";
+import { pollCreationMenuCallbacks } from "./admin/pollCreationMenu";
+import { pollVoteCallbacks } from "./pollVoteCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -29,6 +31,8 @@ import { didYouMeanCallbacks } from "./didYouMeanCallbacks";
  * - Admin menu callbacks (settings management, system control, warnings view)
  * - Check blocked callbacks (delete blocked/deleted/deactivated users)
  * - Did you mean callbacks (interactive command suggestions)
+ * - Poll creation menu callbacks (interactive poll builder)
+ * - Poll vote callbacks (vote, view results, admin poll management)
  */
 export const callbacksHandler = new Composer<BotContext>();
 
@@ -44,3 +48,5 @@ callbacksHandler.use(topicCleanupCallbacks);
 callbacksHandler.use(adminMenuCallbacks);
 callbacksHandler.use(checkBlockedCallbacks);
 callbacksHandler.use(didYouMeanCallbacks);
+callbacksHandler.use(pollCreationMenuCallbacks);
+callbacksHandler.use(pollVoteCallbacks);

@@ -2,7 +2,6 @@ import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
-  getAllUsers,
   getActiveMembersForList,
   getInactiveMembersForList,
   getBannedMembers,
@@ -15,11 +14,7 @@ import {
   escapeHtml,
 } from "../../../utils/telegram";
 import { logger } from "../../../utils/logger";
-import { auditAdminAction, logCriticalError } from "../../../utils/auditLog";
-import {
-  createProgressBar,
-  shouldUpdateProgress,
-} from "../../../utils/progressBar";
+import { logCriticalError } from "../../../utils/auditLog";
 import { isMod, isAdmin, getAliasFromReply } from "./shared";
 
 export const memberManagementHandler = new Composer<BotContext>();
@@ -270,7 +265,7 @@ memberManagementHandler.command("members", async (ctx) => {
 });
 
 /**
- * /checkblocked command - Check for blocked/deleted users
+ * /checkblocked command - Check for blocked/deleted users (queued)
  */
 memberManagementHandler.command("checkblocked", async (ctx) => {
   if (!isAdmin(ctx)) {
@@ -280,334 +275,42 @@ memberManagementHandler.command("checkblocked", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  // Send initial status message
-  const statusMsg = await ctx.reply(
-    "🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n" +
-      "This may take a moment. Please wait...",
-    { parse_mode: "HTML" }
-  );
-
   try {
-    const allUsers = await getAllUsers();
-    const blockedOrDeleted: Array<{
-      name: string;
-      username: string | null;
-      telegramId: number;
-      alias: string | null;
-      status: "blocked" | "deleted" | "deactivated" | "unreachable";
-    }> = [];
+    // Enqueue the admin operation job
+    const { enqueueAdminOpsJob } = await import("../../../queue");
 
-    let checked = 0;
-    let lastUpdate = 0;
-    const startTime = Date.now();
-
-    // Test each user
-    for (const testUser of allUsers) {
-      checked++;
-
-      // Update progress with visual progress bar
-      if (shouldUpdateProgress(checked, allUsers.length, lastUpdate)) {
-        lastUpdate = checked;
-        try {
-          const progressBar = createProgressBar(
-            checked,
-            allUsers.length,
-            15,
-            true,
-            startTime
-          );
-
-          await ctx.telegram.editMessageText(
-            ctx.chat!.id,
-            statusMsg.message_id,
-            undefined,
-            `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
-              `${progressBar}\n` +
-              `Found: ${blockedOrDeleted.length} inaccessible`,
-            { parse_mode: "HTML" }
-          );
-        } catch (error) {
-          // Ignore edit errors (message might be too old)
-        }
-      }
-
-      try {
-        // Try to send a test message (chat action) - this catches more issues than getChat()
-        // Use sendChatAction as it's lightweight and reveals delivery issues
-        await ctx.telegram.sendChatAction(testUser.telegram_id, "typing");
-
-        // Small delay after successful test to avoid rate limits
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      } catch (error: unknown) {
-        // Determine the type of error
-        let status: "blocked" | "deleted" | "deactivated" | "unreachable" =
-          "blocked";
-
-        const errorMsg = (
-          error instanceof Error ? error.message : String(error)
-        ).toLowerCase();
-        const errorDescription = (
-          error &&
-          typeof error === "object" &&
-          "response" in error &&
-          error.response &&
-          typeof error.response === "object" &&
-          "description" in error.response
-            ? String(error.response.description)
-            : ""
-        ).toLowerCase();
-
-        if (
-          errorMsg.includes("user is deactivated") ||
-          errorDescription.includes("user is deactivated")
-        ) {
-          status = "deactivated";
-        } else if (
-          errorMsg.includes("user not found") ||
-          errorMsg.includes("chat not found") ||
-          errorDescription.includes("user not found") ||
-          errorDescription.includes("chat not found")
-        ) {
-          status = "deleted";
-        } else if (
-          errorMsg.includes("bot was blocked") ||
-          errorMsg.includes("user is deactivated") ||
-          errorDescription.includes("bot was blocked")
-        ) {
-          status = "blocked";
-        } else {
-          // Other delivery failures (network, privacy settings, etc.)
-          status = "unreachable";
-        }
-
-        // Construct name from available data
-        const nameParts = [];
-        if (testUser.first_name) nameParts.push(testUser.first_name);
-        if (testUser.last_name) nameParts.push(testUser.last_name);
-        const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
-
-        blockedOrDeleted.push({
-          name,
-          username: testUser.username || null,
-          telegramId: testUser.telegram_id,
-          alias: testUser.alias,
-          status,
-        });
-
-        logger.info(`Found ${status} user`, {
-          telegramId: testUser.telegram_id,
-          name,
-          alias: testUser.alias,
-          error: errorMsg || errorDescription,
-        });
-      }
-
-      // Small delay to avoid rate limits
-      if (checked % 20 === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
-
-    // Generate report
-    let report = `🔍 <b>Blocked/Deleted Users Report</b>\n`;
-    report += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
-    report += `Checked: ${allUsers.length} users\n`;
-    report += `Found: ${blockedOrDeleted.length} inaccessible\n\n`;
-
-    if (blockedOrDeleted.length === 0) {
-      report += `✅ All users are accessible!`;
-    } else {
-      // Group by status
-      const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
-      const deleted = blockedOrDeleted.filter((u) => u.status === "deleted");
-      const deactivated = blockedOrDeleted.filter(
-        (u) => u.status === "deactivated"
-      );
-      const unreachable = blockedOrDeleted.filter(
-        (u) => u.status === "unreachable"
-      );
-
-      if (blocked.length > 0) {
-        report += `🚫 <b>Blocked Bot (${blocked.length})</b>\n`;
-        blocked.forEach((u) => {
-          const usernameStr = u.username ? `@${u.username}` : "No username";
-          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
-          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
-          report += `  ID: <code>${u.telegramId}</code>\n`;
-        });
-        report += `\n`;
-      }
-
-      if (deleted.length > 0) {
-        report += `❌ <b>Deleted Account (${deleted.length})</b>\n`;
-        deleted.forEach((u) => {
-          const usernameStr = u.username ? `@${u.username}` : "No username";
-          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
-          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
-          report += `  ID: <code>${u.telegramId}</code>\n`;
-        });
-        report += `\n`;
-      }
-
-      if (deactivated.length > 0) {
-        report += `⚠️ <b>Deactivated Account (${deactivated.length})</b>\n`;
-        deactivated.forEach((u) => {
-          const usernameStr = u.username ? `@${u.username}` : "No username";
-          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
-          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
-          report += `  ID: <code>${u.telegramId}</code>\n`;
-        });
-        report += `\n`;
-      }
-
-      if (unreachable.length > 0) {
-        report += `📵 <b>Unreachable (${unreachable.length})</b>\n`;
-        report += `<i>Privacy settings, network issues, or other delivery problems</i>\n`;
-        unreachable.forEach((u) => {
-          const usernameStr = u.username ? `@${u.username}` : "No username";
-          const aliasStr = u.alias ? ` (${escapeHtml(u.alias)})` : "";
-          report += `• ${escapeHtml(u.name)} - ${usernameStr}${aliasStr}\n`;
-          report += `  ID: <code>${u.telegramId}</code>\n`;
-        });
-      }
-    }
-
-    // Delete status message and send final report
-    try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
-    } catch (error) {
-      // Ignore delete errors
-    }
-
-    // Store scan results in cache for deletion callbacks
-    const { storeCheckBlockedResults } = await import(
-      "../callbacks/checkBlockedCallbacks"
-    );
-    const scanId = await storeCheckBlockedResults(
-      user.telegram_id,
-      blockedOrDeleted
-    );
-
-    // Create inline keyboard with delete options
-    const { Markup } = await import("telegraf");
-    const buttons: any[][] = [];
-
-    // Group counts
-    const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
-    const deleted = blockedOrDeleted.filter((u) => u.status === "deleted");
-    const deactivated = blockedOrDeleted.filter(
-      (u) => u.status === "deactivated"
-    );
-    const unreachable = blockedOrDeleted.filter(
-      (u) => u.status === "unreachable"
-    );
-
-    if (blockedOrDeleted.length > 0) {
-      // Individual category buttons
-      if (blocked.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Blocked (${blocked.length})`,
-            `delete_blocked:${scanId}:blocked`
-          ),
-        ]);
-      }
-      if (deleted.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Deleted (${deleted.length})`,
-            `delete_blocked:${scanId}:deleted`
-          ),
-        ]);
-      }
-      if (deactivated.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Deactivated (${deactivated.length})`,
-            `delete_blocked:${scanId}:deactivated`
-          ),
-        ]);
-      }
-      if (unreachable.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Unreachable (${unreachable.length})`,
-            `delete_blocked:${scanId}:unreachable`
-          ),
-        ]);
-      }
-
-      // Delete all button
-      buttons.push([
-        Markup.button.callback(
-          `🗑️ Delete All Inaccessible (${blockedOrDeleted.length})`,
-          `delete_blocked:${scanId}:all`
-        ),
-      ]);
-    }
-
-    // Split report if it's too long (Telegram has a 4096 character limit)
-    if (report.length > 4000) {
-      const parts = [];
-      let currentPart = "";
-      const lines = report.split("\n");
-
-      for (const line of lines) {
-        if (currentPart.length + line.length + 1 > 4000) {
-          parts.push(currentPart);
-          currentPart = line + "\n";
-        } else {
-          currentPart += line + "\n";
-        }
-      }
-      if (currentPart) parts.push(currentPart);
-
-      // Send each part (only add buttons to last part)
-      for (let i = 0; i < parts.length; i++) {
-        const isLastPart = i === parts.length - 1;
-        await ctx.reply(
-          i === 0
-            ? parts[i]
-            : `<b>Blocked/Deleted Users (continued ${i + 1}/${
-                parts.length
-              })</b>\n\n${parts[i]}`,
-          {
-            parse_mode: "HTML",
-            ...(isLastPart && buttons.length > 0
-              ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
-              : {}),
-          }
-        );
-      }
-    } else {
-      await ctx.reply(report, {
-        parse_mode: "HTML",
-        ...(buttons.length > 0
-          ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
-          : {}),
-      });
-    }
-
-    // Log the action
-    await auditAdminAction(
-      user.alias!,
-      "Checked Blocked/Deleted Users",
-      `Found ${blockedOrDeleted.length} inaccessible out of ${allUsers.length} users`
-    );
-
-    logger.info(`Admin ${user.alias} checked for blocked/deleted users`, {
-      totalUsers: allUsers.length,
-      blockedOrDeletedCount: blockedOrDeleted.length,
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "checkBlocked",
+      createdAt: Date.now(),
     });
+
+    if (result.success) {
+      await ctx.reply(
+        "✅ <b>Check Blocked Users - Job Queued</b>\n\n" +
+          `Your request has been queued for processing.\n\n` +
+          `Job ID: <code>${result.jobId}</code>\n\n` +
+          `You will receive the results shortly. The bot will remain responsive while this processes in the background.`,
+        { parse_mode: "HTML" }
+      );
+
+      logger.info(`Admin ${user.alias} queued checkBlocked operation`, {
+        jobId: result.jobId,
+      });
+    } else {
+      throw new Error(result.error || "Failed to enqueue job");
+    }
   } catch (error) {
-    logger.error("Error checking blocked/deleted users", { error });
-    await logCriticalError("Failed to check blocked/deleted users", {
+    logger.error("Error enqueueing checkBlocked job", { error });
+    await logCriticalError("Failed to enqueue checkBlocked job", {
       admin: user.alias,
       error: error instanceof Error ? error.message : String(error),
     }).catch(() => {});
 
     await ctx.reply(
-      "❌ An error occurred while checking users. Check the logs for details.",
+      "❌ An error occurred while queueing the operation. Check the logs for details.",
       { parse_mode: "HTML" }
     );
   }

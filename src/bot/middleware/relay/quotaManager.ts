@@ -20,6 +20,7 @@ import {
 } from "../../services/quotaService";
 import { hasBeenRejected } from "../../services/approvalService";
 import { updateLastMediaAt, updateLastActive } from "../../services/user";
+import { checkApprovalRequirements } from "../../services/approvalRequirementService";
 import { logger } from "../../../utils/logger";
 import { settingsManager } from "../../../utils/settingsManager";
 
@@ -76,44 +77,56 @@ export async function updateUserQuota(
       const newCount = await incrementInitialMediaCount(userId, mediaCount);
       logger.debug(`User ${userId} initial count after increment: ${newCount}`);
 
-      // Check if user just completed their initial requirement
+      // Update user object with new count for requirement checking
+      ctx.dbUser!.initial_media_count = newCount;
+
+      // Check if user should trigger approval based on current mode
+      const requirements = await checkApprovalRequirements(ctx.dbUser!);
+
       if (
-        newCount >= settingsManager.getInitialMediaRequirement() &&
+        requirements.shouldTriggerApproval &&
         currentInitialCount < settingsManager.getInitialMediaRequirement()
       ) {
         logger.info(
-          `User ${userId} completed initial requirement (${newCount}/${settingsManager.getInitialMediaRequirement()})`
+          `User ${userId} met approval requirements in ${requirements.mode} mode`
         );
 
-        // Get exactly the required number of initial media messages (no more, no less)
-        // This prevents users from manipulating the count or having old messages included
-        const requiredCount = settingsManager.getInitialMediaRequirement();
-        const allInitialMedia = await getInitialMediaMessages(userId, requiredCount);
-
-        // Validate that we have exactly the required number of messages
-        if (allInitialMedia.length < requiredCount) {
-          logger.error(
-            `User ${userId} reported ${newCount} initial media but only found ${allInitialMedia.length} messages in database. ` +
-            `This is a data inconsistency. Blocking approval request.`
+        // Collect media IDs only if mode involves media
+        let allMessageIds: number[] = [];
+        if (requirements.mode === "media" || requirements.mode === "hybrid") {
+          const requiredCount = settingsManager.getInitialMediaRequirement();
+          const allInitialMedia = await getInitialMediaMessages(
+            userId,
+            requiredCount
           );
-          // Don't send approval - data is inconsistent
-          return {
-            shouldContinue: false,
-            shouldSendApproval: false,
-            newCount,
-          };
-        }
 
-        // Take only the required number of messages (in case user sent more)
-        const allMessageIds = allInitialMedia.slice(0, requiredCount).map((msg) => msg.id);
-        logger.info(
-          `Collected ${allMessageIds.length} initial media IDs for approval (required: ${requiredCount}, found: ${allInitialMedia.length})`
-        );
+          // Validate that we have the required number of messages
+          if (allInitialMedia.length < requiredCount) {
+            logger.error(
+              `User ${userId} reported ${newCount} initial media but only found ${allInitialMedia.length} messages in database. ` +
+                `This is a data inconsistency. Blocking approval request.`
+            );
+            // Don't send approval - data is inconsistent
+            return {
+              shouldContinue: false,
+              shouldSendApproval: false,
+              newCount,
+            };
+          }
+
+          // Take only the required number of messages (in case user sent more)
+          allMessageIds = allInitialMedia
+            .slice(0, requiredCount)
+            .map((msg) => msg.id);
+          logger.info(
+            `Collected ${allMessageIds.length} initial media IDs for approval (required: ${requiredCount}, found: ${allInitialMedia.length})`
+          );
+        }
 
         return {
           shouldContinue: false,
           shouldSendApproval: true,
-          allInitialMediaIds: allMessageIds,
+          allInitialMediaIds: allMessageIds.length > 0 ? allMessageIds : undefined,
           newCount,
         };
       } else if (newCount < settingsManager.getInitialMediaRequirement()) {

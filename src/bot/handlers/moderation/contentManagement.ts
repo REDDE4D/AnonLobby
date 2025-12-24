@@ -13,10 +13,6 @@ import {
   auditModAction,
   logCriticalError,
 } from "../../../utils/auditLog";
-import {
-  createProgressBar,
-  shouldUpdateProgress,
-} from "../../../utils/progressBar";
 import { isMod, isAdmin } from "./shared";
 
 export const contentManagementHandler = new Composer<BotContext>();
@@ -199,128 +195,38 @@ contentManagementHandler.command("delete", async (ctx) => {
     const sender = await getUserById(message.sender_user_id);
     senderAlias = sender?.alias || "Unknown";
 
-    // Try to delete from sender's chat with retry logic
-    // Note: Messages older than 48h cannot be deleted by Telegram API
-    const { deleteMessageWithRetry } = await import("../../../utils/telegram");
-    const senderDeleteResult = await deleteMessageWithRetry(
-      ctx.telegram,
-      sender!.telegram_id,
-      message.original_message_id
-    );
-
-    if (senderDeleteResult.success) {
-      logger.info(
-        `Deleted message ${message.original_message_id} from sender ${
-          sender!.telegram_id
-        }`
-      );
-    } else {
-      const reason = senderDeleteResult.isPermanent
-        ? "message too old or already deleted"
-        : "temporary error";
-      logger.warn(
-        `Could not delete message ${message.original_message_id} from sender: ${reason}`,
-        { error: senderDeleteResult.error }
-      );
-    }
-
-    // Delete all relayed messages from recipients' chats
-    let successfulDeletions = 0;
-    let failedDeletions = 0;
-
-    // Send progress update if deleting from many users
-    let statusUpdateMsg = null;
-    if (relayedMessages.length > 10) {
-      statusUpdateMsg = await ctx.reply(
-        `🗑️ <b>Deleting Message...</b>\n\n` +
-          `Removing message from ${relayedMessages.length} users' chats...\n` +
-          `This may take a moment.`,
-        { parse_mode: "HTML" }
-      );
-    }
-
-    let lastUpdate = 0;
-    const startTime = Date.now();
-    const totalDeletions = relayedMessages.length;
-
-    for (const relayed of relayedMessages) {
-      const deleteResult = await deleteMessageWithRetry(
-        ctx.telegram,
-        relayed.telegram_id,
-        relayed.telegram_message_id
-      );
-
-      if (deleteResult.success) {
-        successfulDeletions++;
-        logger.info(
-          `Deleted relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}`
-        );
-      } else {
-        failedDeletions++;
-        const reason = deleteResult.isPermanent
-          ? "permanent error (too old or not found)"
-          : "temporary error after retries";
-        logger.warn(
-          `Could not delete relayed message ${relayed.telegram_message_id} from user ${relayed.telegram_id}: ${reason}`,
-          { error: deleteResult.error }
-        );
-      }
-
-      // Update progress if we have a status message
-      const processed = successfulDeletions + failedDeletions;
-      if (statusUpdateMsg && shouldUpdateProgress(processed, totalDeletions, lastUpdate)) {
-        lastUpdate = processed;
-        try {
-          const progressBar = createProgressBar(
-            processed,
-            totalDeletions,
-            20,
-            true,
-            startTime
-          );
-
-          await ctx.telegram.editMessageText(
-            ctx.chat!.id,
-            statusUpdateMsg.message_id,
-            undefined,
-            `🗑️ <b>Deleting Message...</b>\n\n` +
-              `${progressBar}\n\n` +
-              `📊 <b>Progress:</b>\n` +
-              `  ✓ Deleted: ${successfulDeletions}\n` +
-              `  ✗ Failed: ${failedDeletions}`,
-            { parse_mode: "HTML" }
-          );
-        } catch (error) {
-          // Ignore edit errors
-        }
-      }
-    }
-
-    // Delete the status message if it exists
-    if (statusUpdateMsg) {
-      try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, statusUpdateMsg.message_id);
-      } catch (error) {
-        // Ignore delete errors
-      }
-    }
-
     // Extract reason from command
     const messageText = (ctx.message as Message.TextMessage).text || "";
     reason = messageText.replace("/delete", "").trim() || "Deleted by admin";
 
+    // Enqueue the deletion job (worker will handle deleting from all chats)
+    const { enqueueAdminOpsJob } = await import("../../../queue");
+
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "deleteMessage",
+      data: {
+        messageDbId: dbMessageId,
+        senderTelegramId: sender!.telegram_id,
+      },
+      createdAt: Date.now(),
+    });
+
+    if (!result.success) {
+      throw new Error(result.error || "Failed to enqueue deletion job");
+    }
+
     await ctx.reply(
-      `✅ <b>Message Deleted</b>\n\n` +
+      `✅ <b>Message Deletion - Job Queued</b>\n\n` +
         `📤 From: ${senderAlias}\n` +
         `📊 Type: ${message.type}\n` +
         `🔢 Messages marked as deleted: ${deletedCount}\n` +
-        `🗑️ Deleted from recipients: ${successfulDeletions}/${relayedMessages.length}\n` +
+        `🗑️ Recipients: ${relayedMessages.length} users\n` +
         `📝 Reason: ${reason}\n\n` +
-        `<i>Note: ${
-          failedDeletions > 0
-            ? `${failedDeletions} message(s) could not be deleted (likely older than 48 hours or already deleted)`
-            : "All messages successfully deleted from users' chats"
-        }</i>`,
+        `Job ID: <code>${result.jobId}</code>\n\n` +
+        `The deletion has been queued for background processing. You'll receive a confirmation when complete.`,
       { parse_mode: "HTML" }
     );
 

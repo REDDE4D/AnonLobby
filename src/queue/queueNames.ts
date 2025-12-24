@@ -20,6 +20,18 @@ export const QueueNames = {
    * Processes albums (multiple photos/videos sent together)
    */
   MEDIA_GROUP_RELAY: "media-group-relay",
+
+  /**
+   * Queue for admin operations
+   * Processes long-running admin tasks like checking blocked users
+   */
+  ADMIN_OPS: "admin-ops",
+
+  /**
+   * Queue for approval operations
+   * Processes approval notifications with Telegram info fetching
+   */
+  APPROVAL_OPS: "approval-ops",
 } as const;
 
 /**

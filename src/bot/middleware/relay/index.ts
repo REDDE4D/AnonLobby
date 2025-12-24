@@ -187,6 +187,41 @@ async function relayMessageWithHandling(
     return;
   }
 
+  // Check global content restrictions
+  const canBypass =
+    ctx.dbUser!.role === "admin" ||
+    ctx.dbUser!.role === "mod" ||
+    ctx.dbUser!.is_whitelisted;
+
+  if (!canBypass) {
+    const messagesRestricted = settingsManager.getMessagesRestricted();
+    const mediaRestricted = settingsManager.getMediaRestricted();
+
+    if (messagesRestricted && messageType === "text") {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        "🔒 <b>Messages Restricted</b>\n\n" +
+          "Text messages are currently restricted by administrators. " +
+          "Only whitelisted users can send messages at this time.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    if (mediaRestricted && messageType !== "text") {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        "🔒 <b>Media Restricted</b>\n\n" +
+          "Media sharing is currently restricted by administrators. " +
+          "Only whitelisted users can send media at this time.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+  }
+
   // Log incoming message details for debugging
   logger.info(
     `[RELAY] Incoming message: user=${userId}, type=${messageType}, ` +

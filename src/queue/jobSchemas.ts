@@ -6,6 +6,7 @@
  */
 
 import { MessageType, UserRole, FileData } from "../types/database";
+import { ApprovalMode, TelegramAccountInfo } from "../types/approvalConfig";
 
 /**
  * Data for a single message relay job
@@ -91,6 +92,122 @@ export interface MediaGroupRelayJobData {
 }
 
 /**
+ * Data for admin operation jobs
+ *
+ * Supports various admin operations that may take a long time:
+ * - checkBlocked: Check for blocked/deleted users
+ * - announce: Send announcement to all active users
+ * - recreateApprovals: Recreate approval notifications for pending approvals
+ * - clearTopic: Clear all messages from a topic
+ * - lobbyNotification: Send moderation notification to all active users
+ * - deleteMessage: Delete a message from all recipients
+ */
+export interface AdminOpsJobData {
+  /** Admin user's database ID */
+  adminUserId: number;
+
+  /** Admin user's Telegram chat ID (to send results back) */
+  adminChatId: number;
+
+  /** Admin user's alias (for audit logging) */
+  adminAlias: string;
+
+  /** Type of admin operation */
+  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll";
+
+  /** Operation-specific data */
+  data?: {
+    /** For announce operation: the announcement message */
+    announcement?: string;
+
+    /** For clearTopic operation: the topic ID to clear */
+    topicId?: number;
+
+    /** For clearTopic operation: the topic name/type */
+    topicType?: "botlog" | "approvals" | "audit" | "flag";
+
+    /** For lobbyNotification operation: the message to send to all users */
+    lobbyMessage?: string;
+
+    /** For deleteMessage operation: the database message ID to delete */
+    messageDbId?: number;
+
+    /** For deleteMessage operation: the sender's Telegram ID */
+    senderTelegramId?: number;
+
+    /** For sendPoll operation: the poll question */
+    pollQuestion?: string;
+
+    /** For sendPoll operation: poll options array */
+    pollOptions?: string[];
+
+    /** For sendPoll operation: whether votes are anonymous */
+    isAnonymous?: boolean;
+
+    /** For sendPoll operation: whether multiple answers are allowed */
+    allowsMultipleAnswers?: boolean;
+
+    /** For sendPoll operation: poll type (regular or quiz) */
+    type?: "regular" | "quiz";
+
+    /** For sendPoll operation: correct option ID for quiz mode (0-based) */
+    correctOptionId?: number;
+
+    /** For sendPoll operation: explanation shown after quiz answer */
+    explanation?: string;
+
+    /** For sendPoll operation: Unix timestamp when poll should close */
+    closeDate?: number;
+  };
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
+ * Data for approval operation jobs
+ *
+ * Processes approval-related tasks asynchronously:
+ * - sendApprovalNotification: Create approval record and send notification to admin group
+ * - fetchTelegramInfo: Fetch Telegram account information for enhanced approval context
+ */
+export interface ApprovalOpsJobData {
+  /** User's database ID */
+  userId: number;
+
+  /** User's Telegram ID */
+  userTelegramId: number;
+
+  /** User's alias */
+  userAlias: string;
+
+  /** User's account creation date (for age calculation) */
+  userCreatedAt: number; // Timestamp in ms
+
+  /** Type of approval operation */
+  operation: "sendApprovalNotification";
+
+  /** Approval mode that triggered this request */
+  approvalMode: ApprovalMode;
+
+  /** Message IDs for media-based approvals */
+  messageIds?: number[];
+
+  /** Introduction text for text-based approvals */
+  introductionText?: string;
+
+  /** Telegram account information (fetched asynchronously) */
+  telegramInfo?: TelegramAccountInfo;
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
  * Union type of all job data types
  */
-export type JobData = RelayJobData | MediaGroupRelayJobData;
+export type JobData =
+  | RelayJobData
+  | MediaGroupRelayJobData
+  | AdminOpsJobData
+  | ApprovalOpsJobData;

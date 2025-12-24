@@ -41,6 +41,18 @@ moderationTextHandler.on("text", async (ctx, next) => {
     return;
   }
 
+  // Check for rejection reason edit session (third priority)
+  const { getRejectionReasonEditSession } = await import(
+    "./callbacks/admin/rejectionReasonsMenu"
+  );
+  if (userId) {
+    const rejectionReasonSession = getRejectionReasonEditSession(userId);
+    if (rejectionReasonSession) {
+      await handleRejectionReasonEdit(ctx, user, rejectionReasonSession);
+      return;
+    }
+  }
+
   // Check if this user has a pending moderation action
   const pendingAction = getPendingModerationAction(user.telegram_id);
   const pendingRejection = getPendingRejectionAction(user.telegram_id);
@@ -468,6 +480,30 @@ async function handlePendingRejection(
       });
     }
 
+    // Track custom rejection reason usage
+    try {
+      const { trackRejectionReasonUsage } = await import(
+        "../services/rejectionReasonService"
+      );
+      await trackRejectionReasonUsage(
+        null, // reason_id = null for custom reasons
+        reason,
+        moderator.telegram_id,
+        pendingRejection.approvalId,
+        targetUser.id,
+        true // is_custom = true
+      );
+      logger.debug("Tracked custom rejection reason usage", {
+        approvalId: pendingRejection.approvalId,
+        reason,
+      });
+    } catch (e) {
+      // Non-fatal error - log but continue
+      logger.warn("Failed to track rejection reason usage", {
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
     // Delete user from database (AFTER cleanup to prevent cascade delete)
     try {
       await deleteUser(targetUser.id);
@@ -821,5 +857,161 @@ async function handleFlagBanSession(
     logger.error("Error issuing ban from flag", { error });
     await ctx.reply("❌ Error issuing ban. Please try again.");
     // Don't delete the session on error, allow retry
+  }
+}
+
+/**
+ * Handle rejection reason edit session text input
+ */
+async function handleRejectionReasonEdit(
+  ctx: BotContext,
+  user: any,
+  session: { action: "add" | "edit"; reasonId?: number }
+): Promise<void> {
+  // Type guard to ensure we have a text message
+  if (!ctx.message || !("text" in ctx.message)) {
+    await ctx.reply("❌ Please send a text message.");
+    return;
+  }
+
+  const reasonText = ctx.message.text.trim();
+
+  if (!reasonText) {
+    await ctx.reply("❌ Please provide a reason text.");
+    return;
+  }
+
+  // Validate length
+  if (reasonText.length < 3 || reasonText.length > 200) {
+    await ctx.reply(
+      "❌ Rejection reason must be 3-200 characters.\n\n" +
+        `Your text: ${reasonText.length} characters`
+    );
+    return;
+  }
+
+  const {
+    clearRejectionReasonEditSession,
+  } = await import("./callbacks/admin/rejectionReasonsMenu");
+  const {
+    createRejectionReason,
+    updateRejectionReason,
+    getAllRejectionReasons,
+    getActiveReasonCount,
+  } = await import("../services/rejectionReasonService");
+
+  try {
+    if (session.action === "add") {
+      // Create new rejection reason
+      const newReason = await createRejectionReason(
+        reasonText,
+        user.telegram_id
+      );
+
+      if (!newReason) {
+        await ctx.reply(
+          "❌ Failed to create rejection reason.\n\n" +
+            "Possible causes:\n" +
+            "• Active limit reached (10 max)\n" +
+            "• Invalid text length\n" +
+            "• Database error"
+        );
+        return;
+      }
+
+      await ctx.reply(
+        `✅ <b>Rejection Reason Created</b>\n\n` +
+          `Text: ${escapeHtml(newReason.reason_text)}\n` +
+          `Status: Active`,
+        { parse_mode: "HTML" }
+      );
+
+      logger.info("Created rejection reason", {
+        id: newReason.id,
+        text: reasonText,
+        createdBy: user.telegram_id,
+      });
+    } else if (session.action === "edit" && session.reasonId) {
+      // Update existing rejection reason
+      const updatedReason = await updateRejectionReason(
+        session.reasonId,
+        reasonText
+      );
+
+      if (!updatedReason) {
+        await ctx.reply("❌ Failed to update rejection reason.");
+        return;
+      }
+
+      await ctx.reply(
+        `✅ <b>Rejection Reason Updated</b>\n\n` +
+          `New text: ${escapeHtml(updatedReason.reason_text)}`,
+        { parse_mode: "HTML" }
+      );
+
+      logger.info("Updated rejection reason", {
+        id: updatedReason.id,
+        text: reasonText,
+        updatedBy: user.telegram_id,
+      });
+    }
+
+    // Delete the moderator's text message
+    try {
+      await ctx.deleteMessage();
+    } catch (e) {
+      logger.debug("Could not delete moderator's text message", { error: e });
+    }
+
+    // Clear the session
+    clearRejectionReasonEditSession(user.telegram_id);
+
+    // Show updated rejection reasons menu
+    const { Markup } = await import("telegraf");
+    const reasons = await getAllRejectionReasons();
+    const activeCount = await getActiveReasonCount();
+
+    let message = `📝 <b>Rejection Reasons</b>\n\n`;
+    message += `Active: ${activeCount}/10\n\n`;
+
+    if (reasons.length === 0) {
+      message += `<i>No rejection reasons configured.</i>\n\n`;
+    } else {
+      message += `<b>Configured Reasons:</b>\n`;
+      for (const reason of reasons) {
+        const status = reason.is_active ? "✅" : "❌";
+        message += `${status} ${escapeHtml(reason.reason_text)}\n`;
+      }
+      message += `\n`;
+    }
+
+    const buttons: any[][] = [];
+
+    if (activeCount < 10) {
+      buttons.push([
+        Markup.button.callback("➕ Add New Reason", "rejection_reasons:add"),
+      ]);
+    }
+
+    if (reasons.length > 0) {
+      buttons.push([
+        Markup.button.callback("✏️ Manage Reasons", "rejection_reasons:manage"),
+        Markup.button.callback("📊 View Statistics", "rejection_reasons:stats"),
+      ]);
+    }
+
+    buttons.push([Markup.button.callback("🔙 Back", "admin_menu")]);
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+  } catch (error) {
+    logger.error("Error handling rejection reason edit", {
+      error: error instanceof Error ? error.message : error,
+      action: session.action,
+      reasonId: session.reasonId,
+    });
+    await ctx.reply("❌ Error saving rejection reason. Please try again.");
   }
 }

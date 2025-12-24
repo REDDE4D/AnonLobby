@@ -9,7 +9,7 @@ import { DELETION_BATCH_DELAY_MS } from "./shared/constants";
 export const topicCleanupCallbacks = new Composer<BotContext>();
 
 /**
- * Confirm clear bot log topic
+ * Confirm clear bot log topic (queued)
  */
 topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
   const user = ctx.dbUser!;
@@ -19,30 +19,46 @@ topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
     return;
   }
 
-  await safeEditMessageText(ctx, "🔄 Clearing bot log topic...", {
-    parse_mode: "HTML",
-  });
-
   try {
-    const deletedCount = await clearTopicMessages(ctx, config.botLogTopicId!);
+    const { enqueueAdminOpsJob } = await import("../../../queue");
 
-    await safeEditMessageText(
-      ctx,
-      `✅ <b>Bot Log Cleared</b>\n\n` +
-        `Successfully deleted ${deletedCount} message(s) from the bot log topic.`,
-      { parse_mode: "HTML" }
-    );
-
-    await safeAnswerCallback(ctx, "✅ Bot log cleared");
-    logger.info(`Admin ${user.id} (${user.alias}) cleared bot log topic`, {
-      deletedCount,
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "clearTopic",
+      data: {
+        topicId: config.botLogTopicId!,
+        topicType: "botlog",
+      },
+      createdAt: Date.now(),
     });
+
+    if (result.success) {
+      await safeEditMessageText(
+        ctx,
+        `✅ <b>Clear Bot Log - Job Queued</b>\n\n` +
+          `Your request has been queued for processing.\n\n` +
+          `Job ID: <code>${result.jobId}</code>\n\n` +
+          `The bot log topic will be cleared shortly.`,
+        { parse_mode: "HTML" }
+      );
+
+      await safeAnswerCallback(ctx, "✅ Job queued");
+      logger.info(`Admin ${user.alias} queued clear bot log`, {
+        jobId: result.jobId,
+      });
+    } else {
+      throw new Error(result.error || "Failed to enqueue job");
+    }
   } catch (error) {
-    logger.error("Error clearing bot log topic", { error, userId: user.id });
+    logger.error("Error enqueueing clear bot log job", {
+      error,
+      userId: user.id,
+    });
     await safeEditMessageText(
       ctx,
-      "❌ An error occurred while clearing the bot log topic.\n" +
-        "Some messages may have been deleted.",
+      "❌ An error occurred while queueing the operation.",
       { parse_mode: "HTML" }
     );
     await safeAnswerCallback(ctx, "❌ Error occurred");

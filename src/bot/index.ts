@@ -43,6 +43,8 @@ import { moderationHandler } from "./handlers/moderation";
 import { callbacksHandler } from "./handlers/callbacks";
 import { settingsTextHandler } from "./handlers/settingsTextHandler";
 import { moderationTextHandler } from "./handlers/moderationTextHandler";
+import { introductionHandler } from "./handlers/introductionHandler";
+import { pollCreationTextHandler } from "./handlers/pollCreationTextHandler";
 
 // Services
 import {
@@ -104,6 +106,15 @@ function createBot() {
   // Moderation text handler (for moderation action reasons via text input)
   // PRIORITY: Mod actions processed BEFORE relay to prevent accidental message relay
   bot.use(moderationTextHandler.middleware());
+
+  // Introduction handler (for text introduction submissions)
+  // PRIORITY: Text intro capture processed BEFORE relay
+  // Position ensures text introductions are captured before relay processing
+  bot.use(introductionHandler.middleware());
+
+  // Poll creation text handler (for poll builder text input)
+  // PRIORITY: Poll creation input processed BEFORE relay to prevent accidental message relay
+  bot.use(pollCreationTextHandler.middleware());
 
   // Relay middleware (for regular messages - requires alias)
   // LAST IN CHAIN: Only reached if no command/callback/special handler matched
@@ -169,6 +180,7 @@ function createBot() {
 let quotaEnforcementRunning = false;
 let weeklyResetRunning = false;
 let topicCleanupRunning = false;
+let pollAutoCloseRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -177,6 +189,7 @@ let topicCleanupRunning = false;
 let quotaEnforcementStartTime = 0;
 let weeklyResetStartTime = 0;
 let topicCleanupStartTime = 0;
+let pollAutoCloseStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -475,6 +488,63 @@ function setupQuotaEnforcement() {
       topicCleanupRunning = false;
       topicCleanupStartTime = 0;
       logger.info(`Topic cleanup completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Auto-close expired polls (run every 5 minutes)
+  cron.schedule("*/5 * * * *", async () => {
+    // Prevent concurrent execution
+    if (pollAutoCloseRunning) {
+      logger.warn("⚠️ Poll auto-close already running, skipping this execution");
+      return;
+    }
+
+    pollAutoCloseRunning = true;
+    pollAutoCloseStartTime = Date.now();
+    const startTime = pollAutoCloseStartTime;
+
+    logger.info("Running poll auto-close check");
+    await logScheduledJob("Poll Auto-Close", "started");
+
+    try {
+      const { getExpiredActivePolls, closePoll } = await import(
+        "./services/pollService"
+      );
+
+      const expiredPolls = await getExpiredActivePolls();
+
+      if (expiredPolls.length > 0) {
+        logger.info(`Found ${expiredPolls.length} expired polls to close`);
+
+        for (const poll of expiredPolls) {
+          try {
+            await closePoll(poll.id);
+            logger.info(`Auto-closed poll ${poll.id}: "${poll.question}"`);
+          } catch (error) {
+            logger.error(`Failed to auto-close poll ${poll.id}`, { error });
+          }
+        }
+
+        await logScheduledJob(
+          "Poll Auto-Close",
+          "completed",
+          `Closed ${expiredPolls.length} expired poll${expiredPolls.length !== 1 ? "s" : ""}`
+        );
+      } else {
+        await logScheduledJob("Poll Auto-Close", "completed", "No expired polls");
+      }
+    } catch (error) {
+      logger.error("Error in poll auto-close job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("Poll Auto-Close", "failed", errorMsg);
+      await logCriticalError(`Poll auto-close job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      pollAutoCloseRunning = false;
+      pollAutoCloseStartTime = 0;
+      logger.info(`Poll auto-close completed in ${Date.now() - startTime}ms`);
     }
   });
 

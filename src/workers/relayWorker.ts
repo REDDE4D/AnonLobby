@@ -10,10 +10,12 @@
 
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
-import { RelayJobData, MediaGroupRelayJobData } from "../queue/jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "../queue/jobSchemas";
 import { defaultWorkerOptions } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
+import { processAdminOpsJob } from "./processors/adminOpsJobProcessor";
+import { processApprovalOpsJob } from "./processors/approvalOpsJobProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
@@ -24,6 +26,8 @@ import { settingsManager } from "../utils/settingsManager";
  */
 let relayWorker: Worker<RelayJobData> | null = null;
 let mediaGroupWorker: Worker<MediaGroupRelayJobData> | null = null;
+let adminOpsWorker: Worker<AdminOpsJobData> | null = null;
+let approvalOpsWorker: Worker<ApprovalOpsJobData> | null = null;
 
 /**
  * Graceful shutdown flag
@@ -60,6 +64,24 @@ async function startWorker() {
       QueueNames.MEDIA_GROUP_RELAY,
       async (job) => {
         await processMediaGroupJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for admin operations queue
+    adminOpsWorker = new Worker<AdminOpsJobData>(
+      QueueNames.ADMIN_OPS,
+      async (job) => {
+        await processAdminOpsJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for approval operations queue
+    approvalOpsWorker = new Worker<ApprovalOpsJobData>(
+      QueueNames.APPROVAL_OPS,
+      async (job) => {
+        await processApprovalOpsJob(job);
       },
       defaultWorkerOptions
     );
@@ -128,6 +150,70 @@ async function startWorker() {
       logger.warn(`[MEDIA_GROUP_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    // Set up event handlers for admin ops worker
+    adminOpsWorker.on("completed", (job) => {
+      logger.info(
+        `[ADMIN_OPS_WORKER] Job ${job.id} completed successfully (admin ${job.data.adminAlias}, operation: ${job.data.operation})`
+      );
+    });
+
+    adminOpsWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[ADMIN_OPS_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (admin ${job.data.adminAlias}, operation: ${job.data.operation}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[ADMIN_OPS_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    adminOpsWorker.on("error", (error) => {
+      logger.error(`[ADMIN_OPS_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    adminOpsWorker.on("active", (job) => {
+      logger.debug(
+        `[ADMIN_OPS_WORKER] Processing job ${job.id} (admin ${job.data.adminAlias}, operation: ${job.data.operation}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    adminOpsWorker.on("stalled", (jobId) => {
+      logger.warn(`[ADMIN_OPS_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
+    // Set up event handlers for approval ops worker
+    approvalOpsWorker.on("completed", (job) => {
+      logger.info(
+        `[APPROVAL_OPS_WORKER] Job ${job.id} completed successfully (user ${job.data.userAlias}, operation: ${job.data.operation})`
+      );
+    });
+
+    approvalOpsWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[APPROVAL_OPS_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (user ${job.data.userAlias}, operation: ${job.data.operation}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[APPROVAL_OPS_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    approvalOpsWorker.on("error", (error) => {
+      logger.error(`[APPROVAL_OPS_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    approvalOpsWorker.on("active", (job) => {
+      logger.debug(
+        `[APPROVAL_OPS_WORKER] Processing job ${job.id} (user ${job.data.userAlias}, operation: ${job.data.operation}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    approvalOpsWorker.on("stalled", (jobId) => {
+      logger.warn(`[APPROVAL_OPS_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -173,6 +259,18 @@ async function shutdown(signal: string) {
       logger.info("[MEDIA_GROUP_WORKER] Closing media group worker (waiting for active jobs)...");
       await mediaGroupWorker.close();
       logger.info("[MEDIA_GROUP_WORKER] Media group worker closed");
+    }
+
+    if (adminOpsWorker) {
+      logger.info("[ADMIN_OPS_WORKER] Closing admin ops worker (waiting for active jobs)...");
+      await adminOpsWorker.close();
+      logger.info("[ADMIN_OPS_WORKER] Admin ops worker closed");
+    }
+
+    if (approvalOpsWorker) {
+      logger.info("[APPROVAL_OPS_WORKER] Closing approval ops worker (waiting for active jobs)...");
+      await approvalOpsWorker.close();
+      logger.info("[APPROVAL_OPS_WORKER] Approval ops worker closed");
     }
 
     // Close bot client

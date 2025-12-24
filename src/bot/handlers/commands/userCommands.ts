@@ -149,13 +149,79 @@ userCommands.command("start", async (ctx) => {
   const aliasInputMode = getAliasInputMode();
   aliasInputMode.set(user.telegram_id, true);
 
+  // Get approval configuration to show correct join requirements
+  const approvalConfig = settingsManager.getApprovalConfiguration();
+
+  // Build requirements message based on approval mode
+  let requirementsText = "";
+
+  if (!approvalConfig.enabled) {
+    // No approval required
+    requirementsText =
+      `<b>Getting Started:</b>\n` +
+      `1️⃣ Choose an alias (display name)\n` +
+      `2️⃣ Start chatting right away!\n` +
+      `3️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+  } else {
+    // Approval required - show requirements based on mode
+    switch (approvalConfig.mode) {
+      case "media":
+        requirementsText =
+          `<b>Getting Started:</b>\n` +
+          `1️⃣ Choose an alias (display name)\n` +
+          `2️⃣ 📸 Send ${approvalConfig.mediaRequirement} media items within ${approvalConfig.mediaWindowMinutes} minutes for approval\n` +
+          `3️⃣ ⏳ Wait for admin approval to start chatting\n` +
+          `4️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+        break;
+
+      case "text":
+        requirementsText =
+          `<b>Getting Started:</b>\n` +
+          `1️⃣ Choose an alias (display name)\n` +
+          `2️⃣ ✍️ Write an introduction (${approvalConfig.textMinLength}-${approvalConfig.textMaxLength} characters) with /intro\n` +
+          `3️⃣ ⏳ Wait for admin approval to start chatting\n` +
+          `4️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+        break;
+
+      case "instant":
+        requirementsText =
+          `<b>Getting Started:</b>\n` +
+          `1️⃣ Choose an alias (display name)\n` +
+          `2️⃣ ⚡ Your approval request will be sent immediately\n` +
+          `3️⃣ ⏳ Wait for admin approval to start chatting\n` +
+          `4️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+        break;
+
+      case "hybrid":
+        if (approvalConfig.hybridRequireBoth) {
+          // Both required (AND logic)
+          requirementsText =
+            `<b>Getting Started:</b>\n` +
+            `1️⃣ Choose an alias (display name)\n` +
+            `2️⃣ 🔀 Complete BOTH requirements:\n` +
+            `   📸 Send ${approvalConfig.mediaRequirement} media items within ${approvalConfig.mediaWindowMinutes} minutes\n` +
+            `   ✍️ Write an introduction (${approvalConfig.textMinLength}-${approvalConfig.textMaxLength} chars) with /intro\n` +
+            `3️⃣ ⏳ Wait for admin approval to start chatting\n` +
+            `4️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+        } else {
+          // Either required (OR logic)
+          requirementsText =
+            `<b>Getting Started:</b>\n` +
+            `1️⃣ Choose an alias (display name)\n` +
+            `2️⃣ 🔀 Complete EITHER requirement:\n` +
+            `   📸 Send ${approvalConfig.mediaRequirement} media items within ${approvalConfig.mediaWindowMinutes} minutes, OR\n` +
+            `   ✍️ Write an introduction (${approvalConfig.textMinLength}-${approvalConfig.textMaxLength} chars) with /intro\n` +
+            `3️⃣ ⏳ Wait for admin approval to start chatting\n` +
+            `4️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n`;
+        }
+        break;
+    }
+  }
+
   await ctx.reply(
     `🎭 Welcome to <b>${config.lobbyName}</b>!\n\n` +
       `This is an anonymous lobby where you chat with others using an alias.\n\n` +
-      `<b>Getting Started:</b>\n` +
-      `1️⃣ Choose an alias (display name)\n` +
-      `2️⃣ Send ${settingsManager.getInitialMediaRequirement()} media items within ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
-      `3️⃣ Send ${settingsManager.getWeeklyMediaRequirement()} media items per week to stay active\n\n` +
+      requirementsText +
       `<b>Please choose your alias:</b>\n` +
       `• 3-24 characters\n` +
       `• Can include emoji and spaces\n` +

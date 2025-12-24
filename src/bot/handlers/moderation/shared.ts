@@ -3,18 +3,15 @@ import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
   getUserById,
-  getAllUsers,
 } from "../../services/user";
-import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger } from "../../../utils/logger";
-import {
-  createProgressBar,
-  createCompletionStatus,
-  shouldUpdateProgress,
-} from "../../../utils/progressBar";
 
 /**
- * Send a moderation notification to all lobby members
+ * Send a moderation notification to all lobby members (queued)
+ *
+ * This function now enqueues the notification for background processing
+ * instead of blocking the main bot process. The worker will handle
+ * sending to all users and will notify the admin when complete.
  */
 export async function sendLobbyNotification(
   telegram: Telegram,
@@ -23,82 +20,63 @@ export async function sendLobbyNotification(
   statusMessage?: { chat_id: number; message_id: number }
 ): Promise<void> {
   try {
-    const allUsers = await getAllUsers();
-    const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
+    // Enqueue the lobby notification job
+    const { enqueueAdminOpsJob } = await import("../../../queue");
 
-    let sentCount = 0;
-    let failedCount = 0;
-    let lastUpdate = 0;
-    const startTime = Date.now();
+    const result = await enqueueAdminOpsJob({
+      adminUserId: ctx?.dbUser?.id || 0,
+      adminChatId: ctx?.chat?.id || 0,
+      adminAlias: ctx?.dbUser?.alias || "System",
+      operation: "lobbyNotification",
+      data: {
+        lobbyMessage: message,
+      },
+      createdAt: Date.now(),
+    });
 
-    for (const recipient of activeUsers) {
-      try {
-        await sendMessageRateLimited(telegram, recipient.telegram_id, message, {
-          parse_mode: "HTML",
-        });
-        sentCount++;
-      } catch (error) {
-        logger.error("Failed to send lobby notification", {
-          error,
-          recipientId: recipient.id,
-        });
-        failedCount++;
-      }
-
-      const totalProcessed = sentCount + failedCount;
-
-      // Update progress with visual progress bar
-      if (
-        ctx &&
-        statusMessage &&
-        shouldUpdateProgress(totalProcessed, activeUsers.length, lastUpdate)
-      ) {
-        lastUpdate = totalProcessed;
-        try {
-          const progressBar = createProgressBar(
-            totalProcessed,
-            activeUsers.length,
-            15,
-            true,
-            startTime
-          );
-
-          await telegram.editMessageText(
-            statusMessage.chat_id,
-            statusMessage.message_id,
-            undefined,
-            `📢 <b>Sending Notification to All Users...</b>\n\n${progressBar}`,
-            { parse_mode: "HTML" }
-          );
-        } catch (error) {
-          // Ignore edit errors (message might be too old)
-        }
-      }
+    if (!result.success) {
+      throw new Error(result.error || "Failed to enqueue job");
     }
 
-    // Send final completion status
+    // Send immediate confirmation to admin
     if (ctx && statusMessage) {
       try {
-        const completionStatus = createCompletionStatus(
-          sentCount,
-          failedCount,
-          activeUsers.length
-        );
-        const duration = Math.round((Date.now() - startTime) / 1000);
-
         await telegram.editMessageText(
           statusMessage.chat_id,
           statusMessage.message_id,
           undefined,
-          `📢 <b>Notification Sent</b>\n\n${completionStatus}\nCompleted in ${duration}s`,
+          `✅ <b>Lobby Notification - Job Queued</b>\n\n` +
+            `The notification has been queued for delivery to all active users.\n\n` +
+            `Job ID: <code>${result.jobId}</code>\n\n` +
+            `You'll receive a confirmation when the delivery is complete. The bot will remain responsive while this processes in the background.`,
           { parse_mode: "HTML" }
         );
       } catch (error) {
         // Ignore edit errors
       }
     }
+
+    logger.info(`Lobby notification queued`, {
+      jobId: result.jobId,
+      adminUserId: ctx?.dbUser?.id,
+    });
   } catch (error) {
-    logger.error("Failed to send lobby notifications", { error });
+    logger.error("Failed to enqueue lobby notification", { error });
+
+    // Send error message to admin if possible
+    if (ctx && statusMessage) {
+      try {
+        await telegram.editMessageText(
+          statusMessage.chat_id,
+          statusMessage.message_id,
+          undefined,
+          "❌ An error occurred while queueing the lobby notification. Check the logs for details.",
+          { parse_mode: "HTML" }
+        );
+      } catch (editError) {
+        // Ignore edit errors
+      }
+    }
   }
 }
 

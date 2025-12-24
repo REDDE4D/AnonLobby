@@ -1,5 +1,6 @@
 import { query, queryOne, queryMany } from "../../db";
 import { PendingApproval, ApprovalStatus } from "../../types/database";
+import { CreateApprovalEnhancedParams } from "../../types/approvalConfig";
 
 // Re-export for convenience
 export type { ApprovalStatus };
@@ -47,6 +48,75 @@ export async function createPendingApproval(
         const { logger } = await import("../../utils/logger");
         logger.debug(
           `Duplicate pending approval prevented by database constraint for user_id=${userId}`,
+          { constraint: error.constraint }
+        );
+        return null;
+      }
+    }
+    // Re-throw any other errors
+    throw error;
+  }
+}
+
+/**
+ * Create a pending approval request with enhanced fields
+ *
+ * This version accepts additional context including Telegram account details,
+ * introduction text, and approval mode. Used by the configurable approval system.
+ *
+ * If a pending approval already exists for this user (due to race condition),
+ * returns null instead of throwing an error.
+ *
+ * @param params - Enhanced approval parameters
+ * @returns Created approval record or null if duplicate
+ */
+export async function createPendingApprovalEnhanced(
+  params: CreateApprovalEnhancedParams
+): Promise<PendingApproval | null> {
+  try {
+    const approval = await queryOne<PendingApproval>(
+      `INSERT INTO pending_approvals (
+        user_id,
+        message_ids,
+        approval_mode,
+        introduction_text,
+        telegram_account_age_days,
+        telegram_username,
+        telegram_is_premium,
+        telegram_language_code
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *`,
+      [
+        params.userId,
+        JSON.stringify(params.messageIds),
+        params.approvalMode,
+        params.introductionText || null,
+        params.telegramAccountAgeDays || null,
+        params.telegramUsername || null,
+        params.telegramIsPremium || false,
+        params.telegramLanguageCode || null,
+      ]
+    );
+
+    if (!approval) {
+      throw new Error(
+        `Failed to create enhanced pending approval for user_id=${params.userId}. ` +
+          `Database returned null. Check constraints.`
+      );
+    }
+
+    return approval;
+  } catch (error: any) {
+    // Check if error is a unique constraint violation (duplicate pending approval)
+    if (error.code === "23505") {
+      if (
+        error.constraint?.includes("pending") ||
+        error.constraint?.includes("idx_pending_approvals_unique_user_pending")
+      ) {
+        const { logger } = await import("../../utils/logger");
+        logger.debug(
+          `Duplicate pending approval prevented for user_id=${params.userId}`,
           { constraint: error.constraint }
         );
         return null;

@@ -48,4 +48,5 @@ INSERT INTO bot_settings (key, value, category, type, description, min_value, ma
     'Maximum percentage of message that can be repeated characters (0.0-1.0).',
     0.1,
     1.0
-  );
+  )
+ON CONFLICT (key) DO NOTHING;

@@ -1,20 +1,15 @@
 import { Composer } from "telegraf";
 import { BotContext } from "../../middleware/auth";
-import { getAllUsers } from "../../services/user";
 import { logger } from "../../../utils/logger";
-import { auditAdminAction } from "../../../utils/auditLog";
-import { config } from "../../../utils/config";
-import { sendMessageRateLimited } from "../../services/rateLimit";
-import {
-  createProgressBar,
-  shouldUpdateProgress,
-} from "../../../utils/progressBar";
 import { isAdmin } from "./shared";
+import { settingsManager } from "../../../utils/settingsManager";
+import { updateSetting } from "../../services/settingsService";
+import { auditAdminAction } from "../../../utils/auditLog";
 
 export const lobbyConfigurationHandler = new Composer<BotContext>();
 
 /**
- * /announce command - send announcement to all users (admin only)
+ * /announce command - send announcement to all users (admin only, queued)
  */
 lobbyConfigurationHandler.command("announce", async (ctx) => {
   if (!isAdmin(ctx)) {
@@ -23,7 +18,6 @@ lobbyConfigurationHandler.command("announce", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-
   const parts = ctx.message.text.split(" ").slice(1);
 
   if (parts.length === 0) {
@@ -38,122 +32,44 @@ lobbyConfigurationHandler.command("announce", async (ctx) => {
   }
 
   const announcement = parts.join(" ");
-  // Only get users with aliases (active lobby members)
-  const users = await getAllUsers();
-  const activeUsers = users.filter((u) => u.alias && !u.is_banned);
-
-  let sentCount = 0;
-  let failCount = 0;
-  let pinnedCount = 0;
-
-  // Send initial status message
-  const statusMsg = await ctx.reply(
-    "📢 <b>Sending Announcement...</b>\n\n" +
-      "This may take a moment. Please wait...",
-    { parse_mode: "HTML" }
-  );
 
   try {
-    // Create visually attractive announcement message
-    const formattedAnnouncement =
-      `╔════════════════════════╗\n` +
-      `   🔔 <b>ANNOUNCEMENT</b> 🔔\n` +
-      `╚════════════════════════╝\n\n` +
-      `<b>📣 From: ${config.lobbyName}</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-      `${announcement}\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `<i>📌 This message has been pinned for your attention</i>`;
+    // Enqueue the admin operation job
+    const { enqueueAdminOpsJob } = await import("../../../queue");
 
-    let lastUpdate = 0;
-    const startTime = Date.now();
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "announce",
+      data: {
+        announcement,
+      },
+      createdAt: Date.now(),
+    });
 
-    for (const u of activeUsers) {
-      try {
-        const sentMessage = await sendMessageRateLimited(
-          ctx.telegram,
-          u.telegram_id,
-          formattedAnnouncement,
-          { parse_mode: "HTML" }
-        );
-        sentCount++;
+    if (result.success) {
+      await ctx.reply(
+        "✅ <b>Announcement - Job Queued</b>\n\n" +
+          `Your announcement has been queued for delivery.\n\n` +
+          `Job ID: <code>${result.jobId}</code>\n\n` +
+          `The announcement will be sent to all active users shortly. The bot will remain responsive while this processes in the background.`,
+        { parse_mode: "HTML" }
+      );
 
-        // Update progress with visual progress bar
-        if (shouldUpdateProgress(sentCount, activeUsers.length, lastUpdate)) {
-          lastUpdate = sentCount;
-          try {
-            const progressBar = createProgressBar(
-              sentCount,
-              activeUsers.length,
-              20,
-              true,
-              startTime
-            );
-
-            await ctx.telegram.editMessageText(
-              ctx.chat!.id,
-              statusMsg.message_id,
-              undefined,
-              `📢 <b>Sending Announcement...</b>\n\n` +
-                `${progressBar}\n\n` +
-                `📊 <b>Statistics:</b>\n` +
-                `  ✓ Sent: ${sentCount}\n` +
-                `  📌 Pinned: ${pinnedCount}\n` +
-                `  ✗ Failed: ${failCount}`,
-              { parse_mode: "HTML" }
-            );
-          } catch (error) {
-            // Ignore edit errors (message might be too old)
-          }
-        }
-
-        // Try to pin the message in the user's chat
-        try {
-          await ctx.telegram.pinChatMessage(
-            u.telegram_id,
-            sentMessage.message_id,
-            { disable_notification: true }
-          );
-          pinnedCount++;
-        } catch (pinError) {
-          // Pinning may fail if user hasn't started chat with bot or disabled notifications
-          logger.debug(`Could not pin message for user ${u.id}`, { pinError });
-        }
-      } catch (error) {
-        failCount++;
-        logger.debug(`Failed to send announcement to user ${u.id}`, { error });
-      }
+      logger.info(`Admin ${user.alias} queued announcement`, {
+        jobId: result.jobId,
+        announcementLength: announcement.length,
+      });
+    } else {
+      throw new Error(result.error || "Failed to enqueue job");
     }
-
-    // Update status message with final results
-    await ctx.telegram.editMessageText(
-      ctx.chat!.id,
-      statusMsg.message_id,
-      undefined,
-      `✅ <b>Announcement Delivered!</b>\n\n` +
-        `📊 <b>Statistics:</b>\n` +
-        `  • Total active users: ${activeUsers.length}\n` +
-        `  • Successfully sent: ${sentCount}\n` +
-        `  • Pinned in chats: ${pinnedCount}\n` +
-        `  • Failed: ${failCount}`,
+  } catch (error) {
+    logger.error("Error enqueueing announcement job", { error });
+    await ctx.reply(
+      "❌ An error occurred while queueing the announcement. Check the logs for details.",
       { parse_mode: "HTML" }
     );
-
-    await auditAdminAction(
-      user.alias!,
-      "Announcement Sent",
-      announcement.substring(0, 100) + (announcement.length > 100 ? "..." : "")
-    );
-
-    logger.info(`Announcement sent by ${user.telegram_id}`, {
-      sentCount,
-      pinnedCount,
-      failCount,
-      activeUsers: activeUsers.length,
-    });
-  } catch (error) {
-    logger.error("Error sending announcement", { error });
-    await ctx.reply("❌ An error occurred while sending the announcement.");
   }
 });
 
@@ -240,3 +156,107 @@ lobbyConfigurationHandler.command("editwelcome", async (ctx) => {
     reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
   });
 });
+
+/**
+ * /restrict command - Manage global content restrictions (admin only)
+ */
+lobbyConfigurationHandler.command("restrict", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const parts = ctx.message.text.split(" ").slice(1);
+
+  // Show current status if no arguments
+  if (parts.length === 0 || parts[0] === "status") {
+    const messagesRestricted = settingsManager.getMessagesRestricted();
+    const mediaRestricted = settingsManager.getMediaRestricted();
+
+    await ctx.reply(
+      "🔒 <b>Content Restrictions</b>\n\n" +
+        `Messages: ${messagesRestricted ? "🔴 Restricted" : "🟢 Allowed"}\n` +
+        `Media: ${mediaRestricted ? "🔴 Restricted" : "🟢 Allowed"}\n\n` +
+        "<b>Commands:</b>\n" +
+        "<code>/restrict messages on|off</code> - Toggle message restriction\n" +
+        "<code>/restrict media on|off</code> - Toggle media restriction\n" +
+        "<code>/restrict status</code> - Show current status\n\n" +
+        "<i>Admins, mods, and whitelisted users bypass all restrictions.\n" +
+        "Use /whitelist to add exception users.</i>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const subcommand = parts[0];
+  const action = parts[1];
+
+  // Validate subcommand and action
+  if (!["messages", "media"].includes(subcommand)) {
+    await ctx.reply(
+      "❌ Invalid subcommand. Use: <code>/restrict messages|media on|off</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  if (!["on", "off"].includes(action)) {
+    await ctx.reply(
+      "❌ Invalid action. Use: <code>/restrict messages|media on|off</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  try {
+    // Update the setting
+    const settingKey =
+      subcommand === "messages" ? "messages_restricted" : "media_restricted";
+    const newValue = action === "on";
+
+    await updateSetting(settingKey, newValue, ctx.dbUser!.telegram_id);
+    await settingsManager.refresh();
+
+    // Send confirmation
+    const contentType = subcommand === "messages" ? "Text messages" : "Media";
+    const status = action === "on" ? "restricted" : "unrestricted";
+    await ctx.reply(`✅ ${contentType} ${status} successfully.`);
+
+    // Audit log
+    await auditAdminAction(
+      ctx.dbUser!.alias!,
+      `${contentType} Restriction`,
+      `Set to: ${action}`
+    );
+
+    logger.info(
+      `Admin ${ctx.dbUser!.alias} ${action === "on" ? "enabled" : "disabled"} ${subcommand} restriction`
+    );
+  } catch (error) {
+    logger.error("Error updating content restriction", { error });
+    await ctx.reply(
+      "❌ An error occurred while updating the restriction. Check the logs for details."
+    );
+  }
+});
+
+/**
+ * /createpoll command - Create and send poll to all users (admin only, interactive menu)
+ */
+lobbyConfigurationHandler.command("createpoll", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  try {
+    const { startPollCreation } = await import(
+      "../callbacks/admin/pollCreationMenu"
+    );
+    await startPollCreation(ctx);
+  } catch (error) {
+    logger.error("Error starting poll creation", { error });
+    await ctx.reply("❌ An error occurred. Please try again.");
+  }
+});
+

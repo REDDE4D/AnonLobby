@@ -41,6 +41,8 @@ export interface User {
   last_name?: string | null; // Optional: only exists after migration 007
   username?: string | null; // Optional: only exists after migration 007
   language_code?: string | null; // Optional: only exists after migration 007
+  has_submitted_intro?: boolean; // Optional: only exists after migration 034
+  intro_submitted_at?: Date | null; // Optional: only exists after migration 034
 }
 
 export interface Message {
@@ -149,6 +151,12 @@ export interface PendingApproval {
   status: ApprovalStatus;
   updated_at?: Date | null; // Optional: only exists after migration 014
   notification_message_id?: number | null; // Optional: only exists after migration 025
+  introduction_text?: string | null; // Optional: text introduction (migration 033)
+  telegram_account_age_days?: number | null; // Optional: account age (migration 033)
+  telegram_username?: string | null; // Optional: Telegram username (migration 033)
+  telegram_is_premium?: boolean; // Optional: Premium status (migration 033)
+  telegram_language_code?: string | null; // Optional: Language code (migration 033)
+  approval_mode?: string; // Optional: approval mode (migration 033)
 }
 
 export interface LobbyRule {
@@ -160,6 +168,27 @@ export interface LobbyRule {
   is_active: boolean;
   created_at: Date;
   updated_at: Date;
+}
+
+export interface RejectionReason {
+  id: number;
+  reason_text: string;
+  is_active: boolean;
+  display_order: number;
+  created_at: Date;
+  created_by: number | null;
+  updated_at: Date;
+}
+
+export interface RejectionReasonUsage {
+  id: number;
+  reason_id: number | null;
+  reason_text: string;
+  used_by: number | null;
+  used_at: Date;
+  approval_id: number | null;
+  user_id: number | null;
+  is_custom: boolean;
 }
 
 export type TopicType = "bot_log" | "approval" | "audit" | "flag";
@@ -195,6 +224,7 @@ export type SettingCategory =
   | "relay"
   | "aliases"
   | "rate_limits"
+  | "approval"
   | "system";
 
 export type SettingType = "number" | "string" | "boolean" | "json";

@@ -3,23 +3,28 @@
  *
  * Handles the approval workflow for new users who have submitted
  * their initial media requirements.
+ *
+ * Supports multiple approval modes:
+ * - media: Requires media items (photos/videos)
+ * - text: Requires text introduction
+ * - instant: Triggers immediately after alias is set
+ * - hybrid: Requires both media and text (AND/OR logic)
  */
 
 import { BotContext } from "../auth";
-import {
-  createPendingApproval,
-  getUserPendingApprovals,
-} from "../../services/approvalService";
+import { getUserPendingApprovals } from "../../services/approvalService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
-import { createApprovalKeyboard } from "../../../utils/telegram";
 import { logger, logError } from "../../../utils/logger";
 import { User } from "../../../types/database";
-import { InlineKeyboardMarkup } from "telegraf/types";
-import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
+import { enqueueApprovalOpsJob } from "../../../queue/index";
 
 /**
  * Send approval request to admin group
+ *
+ * This function enqueues an approval notification job to be processed
+ * asynchronously by the worker, which fetches Telegram info and sends
+ * the enhanced notification with all context.
  */
 export async function sendApprovalRequest(
   ctx: BotContext,
@@ -27,9 +32,7 @@ export async function sendApprovalRequest(
   messageIds: number[]
 ): Promise<void> {
   logger.debug(
-    `sendApprovalRequest called for user ${
-      user.id
-    }, messageIds ${messageIds.join(", ")}`
+    `sendApprovalRequest called for user ${user.id}, messageIds ${messageIds.join(", ")}`
   );
 
   try {
@@ -43,32 +46,42 @@ export async function sendApprovalRequest(
       return;
     }
 
-    // Create pending approval
-    const approval = await createPendingApproval(user.id, messageIds);
-
-    // If approval is null, it means a duplicate was prevented by the database constraint
-    // This happens during race conditions when multiple messages trigger approval simultaneously
-    if (!approval) {
-      logger.warn(
-        `Database prevented duplicate approval for user ${user.id} (unique constraint). ` +
-          `Another concurrent process already created the approval.`
-      );
-      return;
-    }
+    // Get approval configuration to determine mode
+    const config = settingsManager.getApprovalConfiguration();
 
     logger.info(
-      `✅ Created pending approval ${approval.id} for user ${user.id} (alias: ${user.alias}) with ${messageIds.length} media items`
+      `Initiating approval request for user ${user.id} (${user.alias}) in ${config.mode} mode`
     );
+
+    // Get introduction text if applicable
+    let introText: string | undefined;
+    if (config.mode === "text" || config.mode === "hybrid") {
+      const { getUserIntroduction } = await import("../../services/introductionService");
+      const intro = await getUserIntroduction(user.id);
+      introText = intro?.introduction_text;
+    }
 
     // Notify user that submission is pending approval
     try {
+      let userMessage = `📤 <b>SUBMITTED FOR APPROVAL</b>\n\n`;
+
+      if (config.mode === "instant") {
+        userMessage += `⚡ Your profile has been sent to the admins for review.\n\n`;
+      } else if (config.mode === "text") {
+        userMessage += `✅ Your introduction has been sent to the admins for review.\n\n`;
+      } else if (config.mode === "hybrid") {
+        userMessage += `✅ Your submission (media and introduction) has been sent to the admins for review.\n\n`;
+      } else {
+        userMessage += `✅ Your initial media has been sent to the admins for review.\n\n`;
+      }
+
+      userMessage += `You'll be notified once they approve or reject your submission.\n\n`;
+      userMessage += `<i>⏳ Please wait for admin review</i>`;
+
       await sendMessageRateLimited(
         ctx.telegram,
         ctx.chat!.id,
-        `📤 <b>SUBMITTED FOR APPROVAL</b>\n\n` +
-          `✅ Your initial media has been sent to the admins for review.\n\n` +
-          `You'll be notified once they approve or reject your submission.\n\n` +
-          `<i>⏳ Please wait for admin review</i>`,
+        userMessage,
         { parse_mode: "HTML" }
       );
       logger.debug(`Notified user ${user.id} about pending approval`);
@@ -79,97 +92,47 @@ export async function sendApprovalRequest(
       });
     }
 
-    // Send notification to admin group - this is critical, so we log any errors
+    // Enqueue approval notification job
+    // The worker will:
+    // 1. Fetch Telegram account info
+    // 2. Create enhanced approval record with all fields
+    // 3. Send notification to admin group with full context
     try {
       logger.info(
-        `📤 Attempting to send approval notification to admin group chat ID: ${config.adminGroupChatId}`
-      );
-      logger.debug(
-        `Admin notification details: userId=${user.id}, alias=${user.alias}, approvalId=${approval.id}`
+        `Enqueueing approval notification job for user ${user.id} (${user.alias})`
       );
 
-      const notificationMessage =
-        `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n` +
-        `<b>User:</b> ${user.alias || "Not set"}\n` +
-        `<b>User ID:</b> <code>${user.id}</code>\n` +
-        `<b>Telegram ID:</b> <code>${user.telegram_id}</code>\n\n` +
-        `<b>Status:</b> ✅ Requirements Met (${settingsManager.getInitialMediaRequirement()}/${settingsManager.getInitialMediaRequirement()} media)\n` +
-        `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
-        `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>`;
+      const result = await enqueueApprovalOpsJob({
+        userId: user.id,
+        userTelegramId: user.telegram_id,
+        userAlias: user.alias || "No alias",
+        userCreatedAt: user.created_at.getTime(),
+        operation: "sendApprovalNotification",
+        approvalMode: config.mode,
+        messageIds: messageIds.length > 0 ? messageIds : undefined,
+        introductionText: introText,
+        createdAt: Date.now(),
+      });
 
-      logger.debug(
-        `Notification message length: ${notificationMessage.length} chars`
-      );
-
-      const keyboard = createApprovalKeyboard(user.id, approval.id.toString());
-      logger.debug(
-        `Created approval keyboard with ${keyboard.reply_markup.inline_keyboard.length} rows`
-      );
-
-      const sendOptions: {
-        parse_mode: "HTML";
-        reply_markup: InlineKeyboardMarkup;
-        message_thread_id?: number;
-      } = {
-        parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
-      };
-
-      // If using a forum/topics group, specify the topic ID
-      if (config.approvalTopicId) {
-        sendOptions.message_thread_id = config.approvalTopicId;
-        logger.debug(`Using approval topic ID: ${config.approvalTopicId}`);
-      }
-
-      const result = await sendMessageRateLimited(
-        ctx.telegram,
-        Number(config.adminGroupChatId),
-        notificationMessage,
-        sendOptions
-      );
-
-      // Store the notification message ID in the approval record
-      // This allows us to edit the message later to show approval/rejection status
-      // NOTE: We still won't delete this message - it serves as an audit trail
-      // Only the preview media (from "View Media" button) will be cleaned up after approval/rejection
-      const { updateApprovalNotificationMessageId } = await import(
-        "../../services/approvalService"
-      );
-      await updateApprovalNotificationMessageId(approval.id, result.message_id);
-
-      logger.debug(
-        `Approval notification sent with message ID ${result.message_id} for approval ${approval.id}`
-      );
-
-      // Track the approval message in topic_messages table for topic cleanup commands
-      if (config.approvalTopicId) {
-        const { saveTopicMessage } = await import("../../../db/index");
-        await saveTopicMessage(
-          result.message_id,
-          Number(config.adminGroupChatId),
-          config.approvalTopicId,
-          "approval"
+      if (result.success) {
+        logger.info(
+          `✅ Approval notification job enqueued successfully (job ID: ${result.jobId}) for user ${user.alias} (${user.id})`
+        );
+      } else {
+        throw new Error(
+          result.error || "Failed to enqueue approval notification job"
         );
       }
-
-      logger.info(
-        `✅ SUCCESS: Approval notification sent to admin group! Message ID: ${result.message_id}`
-      );
-      logger.info(
-        `Approval request #${approval.id} sent for user ${user.alias} (${user.id})`
-      );
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
 
       logger.error(
-        "❌ CRITICAL: Failed to send approval notification to admin group",
+        "❌ CRITICAL: Failed to enqueue approval notification job",
         {
           userId: user.id,
           userAlias: user.alias,
           userTelegramId: user.telegram_id,
-          approvalId: approval.id,
-          adminGroupChatId: config.adminGroupChatId,
           errorMessage: errorMsg,
           errorStack: errorStack,
           errorType:
@@ -183,8 +146,8 @@ export async function sendApprovalRequest(
           ctx.telegram,
           ctx.chat!.id,
           `⚠️ <b>Error</b>\n\n` +
-            `Your submission was recorded (Approval #${approval.id}), but we couldn't notify the admins.\n` +
-            `Please contact an administrator directly and provide this approval ID.`,
+            `We couldn't submit your approval request to the admins.\n` +
+            `Please try again or contact an administrator directly.`,
           { parse_mode: "HTML" }
         );
       } catch (e) {
@@ -192,6 +155,8 @@ export async function sendApprovalRequest(
           error: e,
         });
       }
+
+      throw error;
     }
   } catch (error) {
     logger.error("Failed to create approval request", {

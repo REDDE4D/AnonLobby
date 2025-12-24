@@ -18,6 +18,7 @@ import {
 } from "./admin/settingsMenu";
 import { systemControlCallbacks } from "./admin/systemControl";
 import { dataActionsCallbacks } from "./admin/dataActions";
+import { rejectionReasonsMenuCallbacks } from "./admin/rejectionReasonsMenu";
 
 export const adminMenuCallbacks = new Composer<BotContext>();
 
@@ -25,6 +26,7 @@ export const adminMenuCallbacks = new Composer<BotContext>();
 adminMenuCallbacks.use(settingsMenuCallbacks);
 adminMenuCallbacks.use(systemControlCallbacks);
 adminMenuCallbacks.use(dataActionsCallbacks);
+adminMenuCallbacks.use(rejectionReasonsMenuCallbacks);
 
 // Re-export session accessors for external use
 export { getSettingEditSession, clearSettingEditSession };

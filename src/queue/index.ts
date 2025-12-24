@@ -7,7 +7,7 @@
 
 import { Queue } from "bullmq";
 import { QueueNames } from "./queueNames";
-import { RelayJobData, MediaGroupRelayJobData } from "./jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "./jobSchemas";
 import { defaultQueueOptions } from "./queueConfig";
 import {
   canEnqueueJob,
@@ -32,6 +32,22 @@ export const mediaGroupRelayQueue = new Queue<MediaGroupRelayJobData>(
 );
 
 /**
+ * BullMQ queue for admin operations
+ */
+export const adminOpsQueue = new Queue<AdminOpsJobData>(
+  QueueNames.ADMIN_OPS,
+  defaultQueueOptions
+);
+
+/**
+ * BullMQ queue for approval operations
+ */
+export const approvalOpsQueue = new Queue<ApprovalOpsJobData>(
+  QueueNames.APPROVAL_OPS,
+  defaultQueueOptions
+);
+
+/**
  * Queue statistics
  */
 export interface QueueStats {
@@ -42,6 +58,18 @@ export interface QueueStats {
     failed: number;
   };
   mediaGroup: {
+    waiting: number;
+    active: number;
+    completed: number;
+    failed: number;
+  };
+  adminOps: {
+    waiting: number;
+    active: number;
+    completed: number;
+    failed: number;
+  };
+  approvalOps: {
     waiting: number;
     active: number;
     completed: number;
@@ -179,6 +207,90 @@ export async function enqueueMediaGroupRelayJob(
 }
 
 /**
+ * Enqueue an admin operation job
+ *
+ * @param data - Admin operation job data
+ * @returns EnqueueResult with success status (no rate limiting for admin ops)
+ */
+export async function enqueueAdminOpsJob(
+  data: AdminOpsJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  try {
+    // Enqueue job with unique ID (deduplication)
+    const job = await adminOpsQueue.add(
+      `admin-${data.operation}`, // Job name
+      data,
+      {
+        jobId: `admin-${data.operation}-${data.adminUserId}-${data.createdAt}`, // Unique ID prevents duplicates
+      }
+    );
+
+    logger.info(
+      `[QUEUE] Enqueued admin ops job ${job.id} for admin ${data.adminAlias}, operation: ${data.operation}`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue admin ops job for admin ${data.adminAlias}:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
+ * Enqueue an approval operation job
+ *
+ * @param data - Approval operation job data
+ * @returns EnqueueResult with success status (no rate limiting for approval ops)
+ */
+export async function enqueueApprovalOpsJob(
+  data: ApprovalOpsJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  try {
+    // Enqueue job with unique ID (deduplication)
+    const job = await approvalOpsQueue.add(
+      `approval-${data.operation}`, // Job name
+      data,
+      {
+        jobId: `approval-${data.operation}-${data.userId}-${data.createdAt}`, // Unique ID prevents duplicates
+      }
+    );
+
+    logger.info(
+      `[QUEUE] Enqueued approval ops job ${job.id} for user ${data.userAlias}, operation: ${data.operation}`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue approval ops job for user ${data.userAlias}:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
  * Get queue statistics
  *
  * @returns QueueStats with counts for all queues
@@ -205,6 +317,30 @@ export async function getQueueStats(): Promise<QueueStats> {
       mediaGroupRelayQueue.getFailedCount(),
     ]);
 
+    const [
+      adminOpsWaiting,
+      adminOpsActive,
+      adminOpsCompleted,
+      adminOpsFailed,
+    ] = await Promise.all([
+      adminOpsQueue.getWaitingCount(),
+      adminOpsQueue.getActiveCount(),
+      adminOpsQueue.getCompletedCount(),
+      adminOpsQueue.getFailedCount(),
+    ]);
+
+    const [
+      approvalOpsWaiting,
+      approvalOpsActive,
+      approvalOpsCompleted,
+      approvalOpsFailed,
+    ] = await Promise.all([
+      approvalOpsQueue.getWaitingCount(),
+      approvalOpsQueue.getActiveCount(),
+      approvalOpsQueue.getCompletedCount(),
+      approvalOpsQueue.getFailedCount(),
+    ]);
+
     return {
       relay: {
         waiting: relayWaiting,
@@ -218,6 +354,18 @@ export async function getQueueStats(): Promise<QueueStats> {
         completed: mediaGroupCompleted,
         failed: mediaGroupFailed,
       },
+      adminOps: {
+        waiting: adminOpsWaiting,
+        active: adminOpsActive,
+        completed: adminOpsCompleted,
+        failed: adminOpsFailed,
+      },
+      approvalOps: {
+        waiting: approvalOpsWaiting,
+        active: approvalOpsActive,
+        completed: approvalOpsCompleted,
+        failed: approvalOpsFailed,
+      },
     };
   } catch (error) {
     logger.error("[QUEUE] Failed to get queue stats:", error);
@@ -225,6 +373,8 @@ export async function getQueueStats(): Promise<QueueStats> {
     return {
       relay: { waiting: 0, active: 0, completed: 0, failed: 0 },
       mediaGroup: { waiting: 0, active: 0, completed: 0, failed: 0 },
+      adminOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
+      approvalOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
     };
   }
 }
@@ -241,6 +391,8 @@ export async function cleanupQueues(): Promise<void> {
     await Promise.all([
       relayQueue.obliterate({ force: true }),
       mediaGroupRelayQueue.obliterate({ force: true }),
+      adminOpsQueue.obliterate({ force: true }),
+      approvalOpsQueue.obliterate({ force: true }),
     ]);
     logger.info("[QUEUE] All queues obliterated successfully");
   } catch (error) {
@@ -257,7 +409,12 @@ export async function closeQueues(): Promise<void> {
   logger.info("[QUEUE] Closing all queues...");
 
   try {
-    await Promise.all([relayQueue.close(), mediaGroupRelayQueue.close()]);
+    await Promise.all([
+      relayQueue.close(),
+      mediaGroupRelayQueue.close(),
+      adminOpsQueue.close(),
+      approvalOpsQueue.close(),
+    ]);
     logger.info("[QUEUE] All queues closed successfully");
   } catch (error) {
     logger.error("[QUEUE] Error closing queues:", error);
@@ -265,6 +422,6 @@ export async function closeQueues(): Promise<void> {
 }
 
 // Re-export types and utilities
-export { RelayJobData, MediaGroupRelayJobData } from "./jobSchemas";
+export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "./jobSchemas";
 export { QueueNames } from "./queueNames";
 export { RateLimitResult } from "./rateLimiter";

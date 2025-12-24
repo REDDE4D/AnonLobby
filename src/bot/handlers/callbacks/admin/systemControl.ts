@@ -10,7 +10,7 @@ import { logger } from "../../../../utils/logger";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { updateSetting } from "../../../services/settingsService";
 import { auditAdminAction } from "../../../../utils/auditLog";
-import { safeAnswerCallback, safeEditMessageText, isOwnerPermission } from "../shared/helpers";
+import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
 import { formatQueueStatsMessage } from "../shared/utilities";
 
 export const systemControlCallbacks = new Composer<BotContext>();
@@ -21,8 +21,8 @@ export const systemControlCallbacks = new Composer<BotContext>();
 systemControlCallbacks.action("settings_menu:control", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -71,8 +71,8 @@ systemControlCallbacks.action("settings_menu:control", async (ctx) => {
 systemControlCallbacks.action("control:reload", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -127,8 +127,8 @@ systemControlCallbacks.action("control:reload", async (ctx) => {
 systemControlCallbacks.action("control:restart", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -159,8 +159,8 @@ systemControlCallbacks.action("control:restart", async (ctx) => {
 systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -220,8 +220,8 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
 systemControlCallbacks.action("control:maintenance", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -291,8 +291,8 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
 systemControlCallbacks.action("control:queuestats", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -332,8 +332,8 @@ systemControlCallbacks.action("control:queuestats", async (ctx) => {
 systemControlCallbacks.action("control:queuestats:refresh", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 

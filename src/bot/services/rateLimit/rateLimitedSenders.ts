@@ -151,3 +151,18 @@ export async function editMessageTextRateLimited(
     telegram.editMessageText(chatId, messageId, inlineMessageId, text, extra)
   );
 }
+
+/**
+ * Wrapper for sendPoll with rate limiting
+ */
+export async function sendPollRateLimited(
+  telegram: Telegram,
+  chatId: number,
+  question: string,
+  options: string[],
+  extra?: Record<string, unknown>
+): Promise<Message.PollMessage> {
+  return queueMessage(chatId, () =>
+    telegram.sendPoll(chatId, question, options, extra)
+  );
+}

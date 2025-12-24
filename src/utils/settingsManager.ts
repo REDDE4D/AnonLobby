@@ -144,6 +144,13 @@ class SettingsManager {
     this.cache.set("initial_media_requirement", 5);
     this.cache.set("initial_media_window_minutes", 30);
 
+    // Approval
+    this.cache.set("approval_enabled", true);
+    this.cache.set("approval_mode", "media");
+    this.cache.set("approval_text_min_length", 50);
+    this.cache.set("approval_text_max_length", 500);
+    this.cache.set("approval_hybrid_require_both", true);
+
     // Moderation
     this.cache.set("auto_ban_warning_threshold", 3);
     this.cache.set("auto_ban_duration_hours", 24);
@@ -387,6 +394,63 @@ class SettingsManager {
       "log_level",
       config.nodeEnv === "development" ? "debug" : "info"
     );
+  }
+
+  getMessagesRestricted(): boolean {
+    return this.getOrDefault("messages_restricted", false);
+  }
+
+  getMediaRestricted(): boolean {
+    return this.getOrDefault("media_restricted", false);
+  }
+
+  // Approval Settings
+  getApprovalEnabled(): boolean {
+    return this.getOrDefault("approval_enabled", true);
+  }
+
+  getApprovalMode(): "media" | "text" | "instant" | "hybrid" {
+    return this.getOrDefault("approval_mode", "media") as
+      | "media"
+      | "text"
+      | "instant"
+      | "hybrid";
+  }
+
+  getApprovalTextMinLength(): number {
+    return this.getOrDefault("approval_text_min_length", 50);
+  }
+
+  getApprovalTextMaxLength(): number {
+    return this.getOrDefault("approval_text_max_length", 500);
+  }
+
+  getApprovalHybridRequireBoth(): boolean {
+    return this.getOrDefault("approval_hybrid_require_both", true);
+  }
+
+  /**
+   * Get complete approval configuration as a single object
+   * Convenience method for services that need all approval settings
+   */
+  getApprovalConfiguration(): {
+    enabled: boolean;
+    mode: "media" | "text" | "instant" | "hybrid";
+    mediaRequirement: number;
+    mediaWindowMinutes: number;
+    textMinLength: number;
+    textMaxLength: number;
+    hybridRequireBoth: boolean;
+  } {
+    return {
+      enabled: this.getApprovalEnabled(),
+      mode: this.getApprovalMode(),
+      mediaRequirement: this.getInitialMediaRequirement(),
+      mediaWindowMinutes: this.getInitialMediaWindowMinutes(),
+      textMinLength: this.getApprovalTextMinLength(),
+      textMaxLength: this.getApprovalTextMaxLength(),
+      hybridRequireBoth: this.getApprovalHybridRequireBoth(),
+    };
   }
 
   // ==================== Debug/Admin Methods ====================

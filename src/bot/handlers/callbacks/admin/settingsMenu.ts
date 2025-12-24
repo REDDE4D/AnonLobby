@@ -17,7 +17,7 @@ import {
 import { settingsManager } from "../../../../utils/settingsManager";
 import { SettingCategory } from "../../../../types/database";
 import { auditAdminAction } from "../../../../utils/auditLog";
-import { safeAnswerCallback, safeEditMessageText, isOwnerPermission } from "../shared/helpers";
+import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
 
 export const settingsMenuCallbacks = new Composer<BotContext>();
 
@@ -54,8 +54,8 @@ export function clearSettingEditSession(telegramId: number): void {
 settingsMenuCallbacks.action("settings_menu:close", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -77,6 +77,7 @@ const categoryHandlers = [
   "relay",
   "aliases",
   "rate_limits",
+  "approval",
   "system",
 ] as const;
 
@@ -84,8 +85,8 @@ for (const category of categoryHandlers) {
   settingsMenuCallbacks.action(`settings_menu:${category}`, async (ctx) => {
     const user = ctx.dbUser!;
 
-    if (!isOwnerPermission(user)) {
-      await safeAnswerCallback(ctx, "❌ Owner only");
+    if (!hasAdminPermission(user)) {
+      await safeAnswerCallback(ctx, "❌ Admin only");
       return;
     }
 
@@ -103,6 +104,7 @@ for (const category of categoryHandlers) {
       relay: "📨 Relay Settings",
       aliases: "👤 Alias Settings",
       rate_limits: "⚡ Rate Limit Settings",
+      approval: "✅ Approval Settings",
       system: "🔧 System Settings",
     };
 
@@ -150,7 +152,7 @@ for (const category of categoryHandlers) {
 settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
+  if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
@@ -166,6 +168,9 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
     ],
     [
       Markup.button.callback("⚡ Rate Limits", "settings_menu:rate_limits"),
+      Markup.button.callback("✅ Approval", "settings_menu:approval"),
+    ],
+    [
       Markup.button.callback("🔧 System", "settings_menu:system"),
     ],
     [
@@ -184,6 +189,7 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
       "📨 <b>Relay Settings</b> - Message batching and parallel processing\n" +
       "👤 <b>Alias Settings</b> - Length limits and banned words\n" +
       "⚡ <b>Rate Limits</b> - User rate limits and pagination\n" +
+      "✅ <b>Approval</b> - Approval modes and requirements\n" +
       "🔧 <b>System</b> - Maintenance mode and cache settings\n" +
       "📋 <b>View Warnings</b> - Browse and manage all user warnings\n" +
       "🔄 <b>System Control</b> - Reload config or restart bot",
@@ -202,8 +208,8 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
 settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -273,8 +279,8 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
 settingsMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -468,8 +474,8 @@ settingsMenuCallbacks.action(
 settingsMenuCallbacks.action(/^view_warnings:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 
@@ -534,8 +540,8 @@ settingsMenuCallbacks.action(/^view_warnings:(\d+)$/, async (ctx) => {
 settingsMenuCallbacks.action(/^clear_warnings:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (!isOwnerPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Owner only");
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
 

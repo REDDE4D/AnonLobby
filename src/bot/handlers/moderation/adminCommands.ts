@@ -33,7 +33,7 @@ adminCommandsHandler.command("promote", async (ctx) => {
   if (parts.length < 3) {
     await ctx.reply(
       "❓ <b>Promote User</b>\n\n" +
-        "Usage: `/promote <alias> <role>`\n\n" +
+        "Usage: `/promote &lt;alias&gt; &lt;role&gt;`\n\n" +
         "Roles: user, mod, admin",
       { parse_mode: "HTML" }
     );
@@ -70,7 +70,7 @@ adminCommandsHandler.command("promote", async (ctx) => {
   if (!newRole || !["user", "mod", "admin"].includes(newRole)) {
     await ctx.reply(
       "❌ Invalid or missing role.\n\n" +
-        "Usage: `/promote <alias> <role>`\n\n" +
+        "Usage: `/promote &lt;alias&gt; &lt;role&gt;`\n\n" +
         "Roles: user, mod, admin",
       { parse_mode: "HTML" }
     );
@@ -157,8 +157,9 @@ adminCommandsHandler.command("whitelist", async (ctx) => {
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Whitelist User</b>\n\n" +
-        "Usage: `/whitelist <alias>`\n\n" +
-        "Adds user to whitelist (bypasses quotas)."
+        "Usage: `/whitelist &lt;alias&gt;`\n\n" +
+        "Adds user to whitelist (bypasses quotas).",
+      { parse_mode: "HTML" }
     );
     return;
   }
@@ -168,9 +169,9 @@ adminCommandsHandler.command("whitelist", async (ctx) => {
   // Debug logging to investigate encoding issues
   logger.info(`Whitelist command - searching for alias: "${targetAlias}"`, {
     aliasLength: targetAlias.length,
-    aliasBytes: Buffer.from(targetAlias).toString('hex'),
-    codePoints: Array.from(targetAlias).map(c => c.codePointAt(0)),
-    admin: user.alias
+    aliasBytes: Buffer.from(targetAlias).toString("hex"),
+    codePoints: Array.from(targetAlias).map((c) => c.codePointAt(0)),
+    admin: user.alias,
   });
 
   // Query all aliases containing similar characters for comparison
@@ -181,7 +182,7 @@ adminCommandsHandler.command("whitelist", async (ctx) => {
   );
   logger.info(`Similar aliases in database:`, {
     count: allUsers.length,
-    aliases: allUsers.map((u: any) => ({ alias: u.alias, hex: u.alias_hex }))
+    aliases: allUsers.map((u: any) => ({ alias: u.alias, hex: u.alias_hex })),
   });
 
   const targetUser = await getUserByAlias(targetAlias);
@@ -241,8 +242,9 @@ adminCommandsHandler.command("unwhitelist", async (ctx) => {
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Remove from Whitelist</b>\n\n" +
-        "Usage: `/unwhitelist <alias>`\n\n" +
-        "Removes user from whitelist."
+        "Usage: `/unwhitelist &lt;alias&gt;`\n\n" +
+        "Removes user from whitelist.",
+      { parse_mode: "HTML" }
     );
     return;
   }
@@ -286,9 +288,9 @@ adminCommandsHandler.command("unwhitelist", async (ctx) => {
  * /settings command - comprehensive admin settings dashboard (admin only)
  */
 adminCommandsHandler.command("settings", async (ctx) => {
-  const { isOwner } = await import("./shared");
-  if (!isOwner(ctx)) {
-    await ctx.reply("❌ This command is only available to the bot owner.");
+  const { isAdmin } = await import("./shared");
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to the bot admins.");
     return;
   }
 
@@ -303,6 +305,7 @@ adminCommandsHandler.command("settings", async (ctx) => {
       "👤 <b>Alias Settings</b> - Length limits and banned words\n" +
       "⚡ <b>Rate Limits</b> - User rate limits and pagination\n" +
       "🔧 <b>System</b> - Maintenance mode and cache settings\n" +
+      "📝 <b>Rejection Reasons</b> - Manage approval rejection reasons\n" +
       "📋 <b>View Warnings</b> - Browse and manage all user warnings\n" +
       "🔄 <b>System Control</b> - Reload config or restart bot",
     {
@@ -319,6 +322,12 @@ adminCommandsHandler.command("settings", async (ctx) => {
         [
           Markup.button.callback("⚡ Rate Limits", "settings_menu:rate_limits"),
           Markup.button.callback("🔧 System", "settings_menu:system"),
+        ],
+        [
+          Markup.button.callback(
+            "📝 Rejection Reasons",
+            "settings_menu:rejection_reasons"
+          ),
         ],
         [
           Markup.button.callback("📋 View Warnings", "settings_menu:warnings"),
@@ -551,7 +560,7 @@ function getTimeAgo(date: Date): string {
 }
 
 /**
- * /recreateapprovals command - recreate approval notifications for pending approvals (admin only)
+ * /recreateapprovals command - recreate approval notifications for pending approvals (admin only, queued)
  */
 adminCommandsHandler.command("recreateapprovals", async (ctx) => {
   if (!isAdmin(ctx)) {
@@ -562,134 +571,38 @@ adminCommandsHandler.command("recreateapprovals", async (ctx) => {
   const user = ctx.dbUser!;
 
   try {
-    const pendingApprovals = await getAllPendingApprovals();
+    // Enqueue the admin operation job
+    const { enqueueAdminOpsJob } = await import("../../../queue");
 
-    if (pendingApprovals.length === 0) {
-      await ctx.reply("✅ No pending approval requests found.");
-      return;
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "recreateApprovals",
+      createdAt: Date.now(),
+    });
+
+    if (result.success) {
+      await ctx.reply(
+        "✅ <b>Recreate Approvals - Job Queued</b>\n\n" +
+          `Your request has been queued for processing.\n\n` +
+          `Job ID: <code>${result.jobId}</code>\n\n` +
+          `Approval notifications will be recreated shortly. The bot will remain responsive while this processes in the background.`,
+        { parse_mode: "HTML" }
+      );
+
+      logger.info(`Admin ${user.alias} queued recreateApprovals operation`, {
+        jobId: result.jobId,
+      });
+    } else {
+      throw new Error(result.error || "Failed to enqueue job");
     }
-
+  } catch (error) {
+    logger.error("Error enqueueing recreateApprovals job", { error });
     await ctx.reply(
-      `🔄 <b>Recreating Approval Notifications</b>\n\n` +
-        `Found ${pendingApprovals.length} pending approval${
-          pendingApprovals.length > 1 ? "s" : ""
-        }.\n\n` +
-        `<i>Sending approval notifications to admin group...</i>`,
+      "❌ An error occurred while queueing the operation. Check the logs for details.",
       { parse_mode: "HTML" }
     );
-
-    let successCount = 0;
-    let failedCount = 0;
-    const failedApprovals: string[] = [];
-
-    for (const approval of pendingApprovals) {
-      try {
-        const approvalUser = await getUserById(approval.user_id);
-        if (!approvalUser) {
-          logger.warn(
-            `User ${approval.user_id} not found for approval ${approval.id}`
-          );
-          failedCount++;
-          failedApprovals.push(`Approval #${approval.id} (User #${approval.user_id})`);
-          continue;
-        }
-
-        const { config } = await import("../../../utils/config");
-        const { settingsManager } = await import("../../../utils/settingsManager");
-        const { createApprovalKeyboard } = await import("../../../utils/telegram");
-        const { sendMessageRateLimited } = await import("../../services/rateLimit");
-        const { updateApprovalNotificationMessageId } = await import(
-          "../../services/approvalService"
-        );
-
-        const messageIds = JSON.parse(approval.message_ids);
-
-        const notificationMessage =
-          `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n` +
-          `<b>User:</b> ${approvalUser.alias || "Not set"}\n` +
-          `<b>User ID:</b> <code>${approvalUser.id}</code>\n` +
-          `<b>Telegram ID:</b> <code>${approvalUser.telegram_id}</code>\n\n` +
-          `<b>Status:</b> ✅ Requirements Met (${messageIds.length}/${settingsManager.getInitialMediaRequirement()} media)\n` +
-          `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
-          `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>\n\n` +
-          `⚠️ <i>Recreated by @${ctx.from?.username || ctx.from?.id}</i>`;
-
-        const keyboard = createApprovalKeyboard(
-          approvalUser.id,
-          approval.id.toString()
-        );
-
-        const sendOptions: any = {
-          parse_mode: "HTML",
-          reply_markup: keyboard.reply_markup,
-        };
-
-        // If using a forum/topics group, specify the topic ID
-        if (config.approvalTopicId) {
-          sendOptions.message_thread_id = config.approvalTopicId;
-        }
-
-        const result = await sendMessageRateLimited(
-          ctx.telegram,
-          Number(config.adminGroupChatId),
-          notificationMessage,
-          sendOptions
-        );
-
-        // Update the notification message ID in the approval record
-        await updateApprovalNotificationMessageId(approval.id, result.message_id);
-
-        // Track the approval message in topic_messages table for topic cleanup commands
-        if (config.approvalTopicId) {
-          const { saveTopicMessage } = await import("../../../db/index");
-          await saveTopicMessage(
-            result.message_id,
-            Number(config.adminGroupChatId),
-            config.approvalTopicId,
-            "approval"
-          );
-        }
-
-        successCount++;
-        logger.info(
-          `Recreated approval notification for approval ${approval.id} (user: ${approvalUser.alias})`
-        );
-      } catch (error) {
-        logger.error("Error recreating approval notification", {
-          approvalId: approval.id,
-          error: error instanceof Error ? error.message : error,
-        });
-        failedCount++;
-        failedApprovals.push(`Approval #${approval.id}`);
-      }
-    }
-
-    let message = `✅ <b>Approval Notifications Recreated</b>\n\n`;
-    message += `✅ Successfully recreated: ${successCount}\n`;
-    if (failedCount > 0) {
-      message += `❌ Failed: ${failedCount}\n\n`;
-      if (failedApprovals.length > 0) {
-        message += `<b>Failed approvals:</b>\n`;
-        failedApprovals.forEach((approval) => {
-          message += `• ${escapeHtml(approval)}\n`;
-        });
-      }
-    }
-
-    await ctx.reply(message, { parse_mode: "HTML" });
-
-    await auditAdminAction(
-      user.alias!,
-      "Recreated Approval Notifications",
-      `Recreated ${successCount} approval notification${successCount !== 1 ? "s" : ""}`
-    );
-
-    logger.info(
-      `Recreated ${successCount} approval notifications by ${user.alias}`
-    );
-  } catch (error) {
-    logger.error("Error in recreateapprovals command", { error });
-    await ctx.reply("❌ An error occurred while recreating approvals.");
   }
 });
 
@@ -788,3 +701,421 @@ adminCommandsHandler.command("ratelimits", async (ctx) => {
     await ctx.reply("❌ An error occurred while fetching blocked users.");
   }
 });
+
+/**
+ * /pollhistory command - view poll history (admin only)
+ */
+adminCommandsHandler.command("pollhistory", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getRecentPolls, getPollStats, getTotalPollCount } = await import(
+      "../../services/pollService"
+    );
+
+    // Get statistics
+    const stats = await getPollStats();
+    const totalCount = await getTotalPollCount();
+
+    // Get recent polls (last 10)
+    const recentPolls = await getRecentPolls(10);
+
+    let message = "📊 <b>Poll History</b>\n\n";
+
+    // Show statistics
+    message += `<b>Statistics:</b>\n`;
+    message += `  • Total polls: ${stats.totalPolls}\n`;
+    message += `  • Regular polls: ${stats.totalRegular}\n`;
+    message += `  • Quiz polls: ${stats.totalQuiz}\n`;
+    message += `  • Successfully sent: ${stats.totalSent}\n`;
+    message += `  • Average recipients: ${stats.averageSentTo}\n\n`;
+
+    if (recentPolls.length === 0) {
+      message += `<i>No polls have been created yet.</i>\n\n`;
+      message += `Use /createpoll to create your first poll!`;
+    } else {
+      message += `<b>Recent Polls (last ${recentPolls.length}):</b>\n\n`;
+
+      for (const poll of recentPolls) {
+        const pollType = poll.poll_type === "quiz" ? "🎓 Quiz" : "📊 Poll";
+        const votingType = poll.is_anonymous ? "🔒" : "🔓";
+        const multipleChoice = poll.allows_multiple_answers ? "☑️" : "◻️";
+        const createdAt = new Date(poll.created_at).toLocaleString("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+
+        message += `<b>ID ${poll.id}</b> • ${pollType} ${votingType} ${multipleChoice}\n`;
+        message += `<b>Q:</b> ${escapeHtml(poll.question.substring(0, 60))}${poll.question.length > 60 ? "..." : ""}\n`;
+        message += `<b>Options:</b> ${poll.options.length} • `;
+        message += `<b>Sent to:</b> ${poll.sent_to_count}`;
+        if (poll.failed_count > 0) {
+          message += ` (${poll.failed_count} failed)`;
+        }
+        message += `\n`;
+        message += `<b>By:</b> ${escapeHtml(poll.created_by_alias)} • `;
+        message += `<b>When:</b> ${createdAt}\n\n`;
+      }
+
+      if (totalCount > 10) {
+        message += `<i>Showing 10 of ${totalCount} polls</i>\n\n`;
+      }
+
+      message += `\n<b>Commands:</b>\n`;
+      message += `• <code>/pollinfo &lt;id&gt;</code> - View poll details\n`;
+      message += `• <code>/searchpolls &lt;text&gt;</code> - Search polls`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Poll history viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error viewing poll history", { error });
+    await ctx.reply("❌ An error occurred while fetching poll history.");
+  }
+});
+
+/**
+ * /pollinfo command - view detailed poll information (admin only)
+ */
+adminCommandsHandler.command("pollinfo", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const parts = ctx.message.text.split(" ");
+
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Poll Info</b>\n\n" +
+        "Usage: <code>/pollinfo &lt;poll_id&gt;</code>\n\n" +
+        "Get detailed information about a specific poll.\n\n" +
+        "Example: <code>/pollinfo 5</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const pollId = parseInt(parts[1], 10);
+
+  if (isNaN(pollId)) {
+    await ctx.reply("❌ Invalid poll ID. Please provide a numeric ID.");
+    return;
+  }
+
+  try {
+    const { getPollById } = await import("../../services/pollService");
+
+    const poll = await getPollById(pollId);
+
+    if (!poll) {
+      await ctx.reply(`❌ Poll with ID ${pollId} not found.`);
+      return;
+    }
+
+    const pollType = poll.poll_type === "quiz" ? "🎓 Quiz" : "📊 Regular Poll";
+    const votingType = poll.is_anonymous ? "🔒 Anonymous" : "🔓 Public";
+    const multipleChoice = poll.allows_multiple_answers
+      ? "☑️ Multiple choice"
+      : "◻️ Single choice";
+    const createdAt = new Date(poll.created_at).toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    const sentAt = poll.sent_at
+      ? new Date(poll.sent_at).toLocaleString("en-US", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        })
+      : "Not sent yet";
+
+    let message = `📊 <b>Poll #${poll.id}</b>\n\n`;
+
+    message += `<b>Question:</b>\n${escapeHtml(poll.question)}\n\n`;
+
+    message += `<b>Options:</b>\n`;
+    poll.options.forEach((opt, idx) => {
+      const isCorrect =
+        poll.poll_type === "quiz" && poll.correct_option_id === idx;
+      const marker = isCorrect ? "✅ " : "";
+      message += `${idx + 1}. ${marker}${escapeHtml(opt)}\n`;
+    });
+    message += `\n`;
+
+    message += `<b>Settings:</b>\n`;
+    message += `  • Type: ${pollType}\n`;
+    message += `  • Voting: ${votingType}\n`;
+    message += `  • Mode: ${multipleChoice}\n`;
+
+    if (poll.poll_type === "quiz") {
+      if (poll.explanation) {
+        message += `  • Explanation: ${escapeHtml(poll.explanation)}\n`;
+      }
+    }
+
+    if (poll.close_date) {
+      const closeDate = new Date(poll.close_date * 1000).toLocaleString(
+        "en-US",
+        {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }
+      );
+      message += `  • Auto-closes: ${closeDate}\n`;
+    }
+
+    message += `\n`;
+
+    message += `<b>Delivery:</b>\n`;
+    message += `  • Successfully sent: ${poll.sent_to_count}\n`;
+    if (poll.failed_count > 0) {
+      message += `  • Failed: ${poll.failed_count}\n`;
+    }
+    message += `\n`;
+
+    message += `<b>Metadata:</b>\n`;
+    message += `  • Created by: ${escapeHtml(poll.created_by_alias)}\n`;
+    message += `  • Created at: ${createdAt}\n`;
+    message += `  • Sent at: ${sentAt}\n`;
+    if (poll.job_id) {
+      message += `  • Job ID: <code>${poll.job_id}</code>\n`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Poll ${pollId} info viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error viewing poll info", { error, pollId });
+    await ctx.reply("❌ An error occurred while fetching poll information.");
+  }
+});
+
+/**
+ * /searchpolls command - search polls by question text (admin only)
+ */
+adminCommandsHandler.command("searchpolls", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const parts = ctx.message.text.split(" ").slice(1);
+
+  if (parts.length === 0) {
+    await ctx.reply(
+      "❓ <b>Search Polls</b>\n\n" +
+        "Usage: <code>/searchpolls &lt;search term&gt;</code>\n\n" +
+        "Search polls by question text.\n\n" +
+        "Example: <code>/searchpolls favorite color</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const searchTerm = parts.join(" ");
+
+  try {
+    const { searchPolls } = await import("../../services/pollService");
+
+    const results = await searchPolls(searchTerm, 10);
+
+    if (results.length === 0) {
+      await ctx.reply(
+        `🔍 No polls found matching: <b>${escapeHtml(searchTerm)}</b>`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    let message = `🔍 <b>Search Results</b>\n\n`;
+    message += `Found ${results.length} poll${results.length !== 1 ? "s" : ""} matching: <b>${escapeHtml(searchTerm)}</b>\n\n`;
+
+    for (const poll of results) {
+      const pollType = poll.poll_type === "quiz" ? "🎓" : "📊";
+      const createdAt = new Date(poll.created_at).toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+      });
+
+      message += `<b>ID ${poll.id}</b> ${pollType} • `;
+      message += `${escapeHtml(poll.question.substring(0, 50))}${poll.question.length > 50 ? "..." : ""}\n`;
+      message += `By ${escapeHtml(poll.created_by_alias)} • ${createdAt} • `;
+      message += `Sent to ${poll.sent_to_count}\n\n`;
+    }
+
+    message += `\nUse <code>/pollinfo &lt;id&gt;</code> to view details.`;
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Poll search by ${user.alias}: "${searchTerm}"`);
+  } catch (error) {
+    logger.error("Error searching polls", { error, searchTerm });
+    await ctx.reply("❌ An error occurred while searching polls.");
+  }
+});
+
+/**
+ * /pollresults command - view poll voting results (admin only)
+ */
+adminCommandsHandler.command("pollresults", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const parts = ctx.message.text.split(" ");
+
+  if (parts.length < 2) {
+    await ctx.reply(
+      "❓ <b>Poll Results</b>\n\n" +
+        "Usage: <code>/pollresults &lt;poll_id&gt;</code>\n\n" +
+        "View detailed voting results for a poll.\n\n" +
+        "Example: <code>/pollresults 5</code>",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const pollId = parseInt(parts[1], 10);
+
+  if (isNaN(pollId)) {
+    await ctx.reply("❌ Invalid poll ID. Please provide a numeric ID.");
+    return;
+  }
+
+  try {
+    const { getPollById } = await import("../../services/pollService");
+    const { getPollResults, getRecentVoters } = await import(
+      "../../services/voteService"
+    );
+
+    const poll = await getPollById(pollId);
+
+    if (!poll) {
+      await ctx.reply(`❌ Poll with ID ${pollId} not found.`);
+      return;
+    }
+
+    const results = await getPollResults(pollId, !poll.is_anonymous);
+
+    if (!results) {
+      await ctx.reply("❌ Could not load poll results.");
+      return;
+    }
+
+    let message = `📊 <b>Poll Results #${pollId}</b>\n\n`;
+    message += `<b>Q:</b> ${escapeHtml(poll.question)}\n\n`;
+
+    // Show options with vote counts and percentages
+    poll.options.forEach((option, index) => {
+      const voteCount = results.vote_counts[index] || 0;
+      const percentage = results.percentages[index] || 0;
+
+      // Visual progress bar
+      const barLength = 10;
+      const filledBars = Math.round((percentage / 100) * barLength);
+      const progressBar = "▰".repeat(filledBars) + "▱".repeat(barLength - filledBars);
+
+      // Mark correct answer for quiz polls
+      const isCorrectAnswer = poll.poll_type === "quiz" && poll.correct_option_id === index;
+      const correctMark = isCorrectAnswer ? " ✅" : "";
+
+      message += `${index + 1}. ${escapeHtml(option)}${correctMark}\n`;
+      message += `   ${progressBar} ${percentage.toFixed(1)}% (${voteCount} vote${voteCount !== 1 ? "s" : ""})\n\n`;
+    });
+
+    message += `━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+    // Show statistics
+    message += `<b>Statistics:</b>\n`;
+    message += `  • Unique voters: ${results.unique_voters}\n`;
+    message += `  • Total votes: ${results.total_votes}\n`;
+    message += `  • Sent to: ${poll.sent_to_count} users\n`;
+    message += `  • Participation: ${((results.unique_voters / poll.sent_to_count) * 100).toFixed(1)}%\n\n`;
+
+    // Show voting type
+    message += `<b>Settings:</b>\n`;
+    message += `  • Type: ${poll.poll_type === "quiz" ? "Quiz 📝" : "Regular 📊"}\n`;
+    message += `  • Voting: ${poll.is_anonymous ? "Anonymous 🎭" : "Public 🔓"}\n`;
+    message += `  • Mode: ${poll.allows_multiple_answers ? "Multiple choice ☑️" : "Single choice ⚪"}\n`;
+    message += `  • Status: ${poll.is_closed ? "Closed 🔒" : "Active ✅"}\n\n`;
+
+    // Show recent voters
+    const recentVoters = await getRecentVoters(pollId, 5);
+    if (recentVoters.length > 0) {
+      message += `<b>Recent Voters:</b>\n`;
+      recentVoters.forEach((voter) => {
+        const votedAt = new Date(voter.voted_at).toLocaleString("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        message += `  • ${escapeHtml(voter.alias)} - ${votedAt}\n`;
+      });
+      message += `\n`;
+    }
+
+    // For quiz polls, show explanation
+    if (poll.poll_type === "quiz" && poll.explanation) {
+      message += `<b>Explanation:</b>\n${escapeHtml(poll.explanation)}\n\n`;
+    }
+
+    // Show close date info
+    if (poll.close_date && !poll.is_closed) {
+      const now = Math.floor(Date.now() / 1000);
+      const timeLeft = poll.close_date - now;
+
+      if (timeLeft > 0) {
+        const timeLeftStr = formatTimeRemaining(timeLeft);
+        message += `⏰ <b>Auto-closes in:</b> ${timeLeftStr}\n\n`;
+      }
+    } else if (poll.is_closed && poll.closed_at) {
+      const closedAt = new Date(poll.closed_at).toLocaleString("en-US", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+      message += `🔒 <b>Closed at:</b> ${closedAt}\n\n`;
+    }
+
+    message += `<i>💡 Tip: Users can view results by clicking "View Results" on the poll</i>`;
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Poll ${pollId} results viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error viewing poll results", { error, pollId });
+    await ctx.reply("❌ An error occurred while fetching poll results.");
+  }
+});
+
+/**
+ * Format time remaining in human-readable format
+ */
+function formatTimeRemaining(seconds: number): string {
+  if (seconds < 60) {
+    return `${seconds}s`;
+  } else if (seconds < 3600) {
+    const minutes = Math.floor(seconds / 60);
+    return `${minutes}m`;
+  } else if (seconds < 86400) {
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  } else {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  }
+}
