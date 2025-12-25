@@ -42,6 +42,7 @@ systemControlCallbacks.action("settings_menu:control", async (ctx) => {
     `• <b>Reload Config</b> - Refresh settings cache without downtime\n` +
     `• <b>Full Restart</b> - Restart bot process via PM2 (brief downtime)\n` +
     `• <b>Toggle Maintenance</b> - Enable/disable maintenance mode\n` +
+    `• <b>Content Restrictions</b> - Control who can send messages/media\n` +
     `• <b>View Queue Stats</b> - Show message queue statistics`;
 
   await safeEditMessageText(ctx, message, {
@@ -53,6 +54,9 @@ systemControlCallbacks.action("settings_menu:control", async (ctx) => {
       ],
       [
         Markup.button.callback("🛠️ Toggle Maintenance", "control:maintenance"),
+        Markup.button.callback("🚫 Content Restrictions", "control:restrictions"),
+      ],
+      [
         Markup.button.callback("📊 Queue Stats", "control:queuestats"),
       ],
       [
@@ -277,6 +281,247 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
     );
   } catch (error) {
     logger.error("Failed to toggle maintenance mode", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Content Restrictions Panel
+ */
+systemControlCallbacks.action("control:restrictions", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { getSetting } = await import("../../../services/settingsService");
+    const messagesRestricted = (await getSetting("messages_restricted"))?.value === true;
+    const mediaRestricted = (await getSetting("media_restricted"))?.value === true;
+
+    const message =
+      `🚫 <b>Content Restrictions</b>\n\n` +
+      `<b>Messages Restricted:</b> ${messagesRestricted ? "🔒 Enabled" : "✅ Disabled"}\n` +
+      (messagesRestricted
+        ? `Only mods, admins, and whitelisted users can send text messages.\n\n`
+        : `All users can send text messages.\n\n`) +
+      `<b>Media Restricted:</b> ${mediaRestricted ? "🔒 Enabled" : "✅ Disabled"}\n` +
+      (mediaRestricted
+        ? `Only mods, admins, and whitelisted users can send photos/videos.\n\n`
+        : `All users can send photos/videos.\n\n`) +
+      `<i>When enabled, restrictions only apply to normal users.\n` +
+      `Mods, admins, and whitelisted users are always exempt.</i>\n\n` +
+      `<i>Use for temporary lockdowns or special events.</i>`;
+
+    await safeEditMessageText(ctx, message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [
+          Markup.button.callback(
+            `${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`,
+            "control:toggle_messages"
+          ),
+        ],
+        [
+          Markup.button.callback(
+            `${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`,
+            "control:toggle_media"
+          ),
+        ],
+        [
+          Markup.button.callback("⬅️ Back", "settings_menu:control"),
+          Markup.button.callback("❌ Close", "settings_menu:close"),
+        ],
+      ]).reply_markup,
+    });
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to load content restrictions", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Toggle messages restriction
+ */
+systemControlCallbacks.action("control:toggle_messages", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { getSetting } = await import("../../../services/settingsService");
+    const messagesSetting = await getSetting("messages_restricted");
+
+    if (!messagesSetting) {
+      await safeAnswerCallback(ctx, "❌ Setting not found", true);
+      return;
+    }
+
+    const currentValue = messagesSetting.value === true;
+    const newValue = !currentValue;
+
+    await updateSetting("messages_restricted", newValue, user.telegram_id);
+    await settingsManager.refresh();
+
+    await auditAdminAction(
+      user.alias!,
+      `Messages Restriction: ${newValue ? "Enabled" : "Disabled"}`,
+      newValue
+        ? "Only mods/admins/whitelist can send text messages"
+        : "All users can send text messages"
+    );
+
+    await safeAnswerCallback(
+      ctx,
+      `${newValue ? "🔒" : "✅"} Messages ${newValue ? "restricted" : "unrestricted"}`,
+      false
+    );
+
+    // Refresh restrictions panel
+    const mediaRestricted = (await getSetting("media_restricted"))?.value === true;
+
+    await safeEditMessageText(
+      ctx,
+      `🚫 <b>Content Restrictions</b>\n\n` +
+        `<b>Messages Restricted:</b> ${newValue ? "🔒 Enabled" : "✅ Disabled"}\n` +
+        (newValue
+          ? `Only mods, admins, and whitelisted users can send text messages.\n\n`
+          : `All users can send text messages.\n\n`) +
+        `<b>Media Restricted:</b> ${mediaRestricted ? "🔒 Enabled" : "✅ Disabled"}\n` +
+        (mediaRestricted
+          ? `Only mods, admins, and whitelisted users can send photos/videos.\n\n`
+          : `All users can send photos/videos.\n\n`) +
+        `<i>When enabled, restrictions only apply to normal users.\n` +
+        `Mods, admins, and whitelisted users are always exempt.</i>\n\n` +
+        `<i>Use for temporary lockdowns or special events.</i>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback(
+              `${newValue ? "✅ Enable" : "🔒 Disable"} Messages`,
+              "control:toggle_messages"
+            ),
+          ],
+          [
+            Markup.button.callback(
+              `${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`,
+              "control:toggle_media"
+            ),
+          ],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
+  } catch (error) {
+    logger.error("Failed to toggle messages restriction", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Toggle media restriction
+ */
+systemControlCallbacks.action("control:toggle_media", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { getSetting } = await import("../../../services/settingsService");
+    const mediaSetting = await getSetting("media_restricted");
+
+    if (!mediaSetting) {
+      await safeAnswerCallback(ctx, "❌ Setting not found", true);
+      return;
+    }
+
+    const currentValue = mediaSetting.value === true;
+    const newValue = !currentValue;
+
+    await updateSetting("media_restricted", newValue, user.telegram_id);
+    await settingsManager.refresh();
+
+    await auditAdminAction(
+      user.alias!,
+      `Media Restriction: ${newValue ? "Enabled" : "Disabled"}`,
+      newValue
+        ? "Only mods/admins/whitelist can send media"
+        : "All users can send media"
+    );
+
+    await safeAnswerCallback(
+      ctx,
+      `${newValue ? "🔒" : "✅"} Media ${newValue ? "restricted" : "unrestricted"}`,
+      false
+    );
+
+    // Refresh restrictions panel
+    const messagesRestricted = (await getSetting("messages_restricted"))?.value === true;
+
+    await safeEditMessageText(
+      ctx,
+      `🚫 <b>Content Restrictions</b>\n\n` +
+        `<b>Messages Restricted:</b> ${messagesRestricted ? "🔒 Enabled" : "✅ Disabled"}\n` +
+        (messagesRestricted
+          ? `Only mods, admins, and whitelisted users can send text messages.\n\n`
+          : `All users can send text messages.\n\n`) +
+        `<b>Media Restricted:</b> ${newValue ? "🔒 Enabled" : "✅ Disabled"}\n` +
+        (newValue
+          ? `Only mods, admins, and whitelisted users can send photos/videos.\n\n`
+          : `All users can send photos/videos.\n\n`) +
+        `<i>When enabled, restrictions only apply to normal users.\n` +
+        `Mods, admins, and whitelisted users are always exempt.</i>\n\n` +
+        `<i>Use for temporary lockdowns or special events.</i>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback(
+              `${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`,
+              "control:toggle_messages"
+            ),
+          ],
+          [
+            Markup.button.callback(
+              `${newValue ? "✅ Enable" : "🔒 Disable"} Media`,
+              "control:toggle_media"
+            ),
+          ],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
+  } catch (error) {
+    logger.error("Failed to toggle media restriction", { error });
     await safeAnswerCallback(
       ctx,
       `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,

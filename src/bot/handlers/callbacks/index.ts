@@ -15,6 +15,11 @@ import { checkBlockedCallbacks } from "./checkBlockedCallbacks";
 import { didYouMeanCallbacks } from "./didYouMeanCallbacks";
 import { pollCreationMenuCallbacks } from "./admin/pollCreationMenu";
 import { pollVoteCallbacks } from "./pollVoteCallbacks";
+import { quickModerationCallbacks } from "./admin/quickModeration";
+import { systemControlCallbacks } from "./admin/systemControl";
+import { pollManagementCallbacks } from "./admin/pollManagement";
+import { userManagementCallbacks } from "./admin/userManagement";
+import { warningManagementCallbacks } from "./admin/warningManagement";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -33,6 +38,11 @@ import { pollVoteCallbacks } from "./pollVoteCallbacks";
  * - Did you mean callbacks (interactive command suggestions)
  * - Poll creation menu callbacks (interactive poll builder)
  * - Poll vote callbacks (vote, view results, admin poll management)
+ * - Quick moderation callbacks (interactive moderation flows with user picker)
+ * - System control callbacks (reload, restart, maintenance mode, content restrictions)
+ * - Poll management callbacks (view poll history, results, close polls)
+ * - User management callbacks (promote, whitelist, unwhitelist with interactive flows)
+ * - Warning management callbacks (view warnings, clear warnings with breadcrumbs)
  */
 export const callbacksHandler = new Composer<BotContext>();
 
@@ -50,3 +60,8 @@ callbacksHandler.use(checkBlockedCallbacks);
 callbacksHandler.use(didYouMeanCallbacks);
 callbacksHandler.use(pollCreationMenuCallbacks);
 callbacksHandler.use(pollVoteCallbacks);
+callbacksHandler.use(quickModerationCallbacks);
+callbacksHandler.use(systemControlCallbacks);
+callbacksHandler.use(pollManagementCallbacks);
+callbacksHandler.use(userManagementCallbacks);
+callbacksHandler.use(warningManagementCallbacks);
