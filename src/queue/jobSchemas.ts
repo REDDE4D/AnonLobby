@@ -113,7 +113,7 @@ export interface AdminOpsJobData {
   adminAlias: string;
 
   /** Type of admin operation */
-  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll";
+  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll";
 
   /** Operation-specific data */
   data?: {
@@ -158,6 +158,12 @@ export interface AdminOpsJobData {
 
     /** For sendPoll operation: Unix timestamp when poll should close */
     closeDate?: number;
+
+    /** For repostPoll operation: the poll ID to repost */
+    pollId?: number;
+
+    /** For repostPoll operation: whether this is a manual repost (vs automatic) */
+    isManualRepost?: boolean;
   };
 
   /** Job creation timestamp (ms since epoch) */

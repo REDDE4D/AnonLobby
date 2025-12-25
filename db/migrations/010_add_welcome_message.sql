@@ -7,11 +7,11 @@ CREATE TABLE IF NOT EXISTS welcome_message (
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
 
--- Insert default welcome message
-INSERT INTO welcome_message (message) VALUES
-('🎉 Welcome to the lobby! We''re excited to have you here.
+-- Insert default welcome message only if table is empty (idempotent)
+INSERT INTO welcome_message (message)
+SELECT '🎉 Welcome to the lobby! We''re excited to have you here.
 
 Feel free to share media, engage with others, and enjoy the community.
 
-Remember to follow the rules and stay active to maintain your membership.')
-ON CONFLICT DO NOTHING;
+Remember to follow the rules and stay active to maintain your membership.'
+WHERE NOT EXISTS (SELECT 1 FROM welcome_message LIMIT 1);

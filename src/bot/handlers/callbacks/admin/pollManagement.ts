@@ -178,6 +178,136 @@ pollManagementCallbacks.action(/^admin:poll:close:confirm:(\d+)$/, async (ctx) =
 });
 
 /**
+ * Repost Poll - Show confirmation
+ */
+pollManagementCallbacks.action(/^admin:poll:repost:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  const pollId = parseInt(match[1], 10);
+
+  try {
+    const poll = await getPollById(pollId);
+
+    if (!poll) {
+      await safeAnswerCallback(ctx, "❌ Poll not found", true);
+      return;
+    }
+
+    if (poll.is_closed) {
+      await safeAnswerCallback(ctx, "❌ Cannot repost closed poll", true);
+      return;
+    }
+
+    if (poll.repost_count >= poll.max_reposts) {
+      await safeAnswerCallback(
+        ctx,
+        `❌ Maximum reposts reached (${poll.max_reposts})`,
+        true
+      );
+      return;
+    }
+
+    await safeEditMessageText(
+      ctx,
+      `🔄 <b>Repost Poll</b>\n\n` +
+        `Question: ${escapeHtml(poll.question)}\n\n` +
+        `Current repost count: ${poll.repost_count}/${poll.max_reposts}\n\n` +
+        `Are you sure you want to repost this poll to all active users?\n\n` +
+        `<i>The poll will be sent with current vote counts and a "Reposted at" timestamp.</i>`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback(
+              "✅ Yes, Repost Now",
+              `admin:poll:repost:confirm:${pollId}`
+            ),
+            Markup.button.callback("❌ Cancel", `admin:poll:view:${pollId}`),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to show repost confirmation", { error, pollId });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Repost Poll - Confirm
+ */
+pollManagementCallbacks.action(/^admin:poll:repost:confirm:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  const pollId = parseInt(match[1], 10);
+
+  try {
+    const { enqueueAdminOpsJob } = await import("../../../../queue");
+
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "repostPoll",
+      data: {
+        pollId,
+        isManualRepost: true,
+      },
+      createdAt: Date.now(),
+    });
+
+    if (result.success) {
+      await safeAnswerCallback(ctx, "✅ Poll repost queued!", false);
+
+      await safeEditMessageText(
+        ctx,
+        `✅ <b>Poll Repost Queued</b>\n\n` +
+          `Poll #${pollId} will be reposted to all active users shortly.\n\n` +
+          `Job ID: <code>${result.jobId}</code>`,
+        { parse_mode: "HTML" }
+      );
+
+      await auditAdminAction(
+        user.alias!,
+        `Manual Poll Repost Queued`,
+        `Poll #${pollId}`
+      );
+    } else {
+      await safeAnswerCallback(
+        ctx,
+        `❌ Failed: ${result.error}`,
+        true
+      );
+    }
+  } catch (error) {
+    logger.error("Failed to repost poll", { error, pollId });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
  * Show Poll List
  */
 async function showPollList(ctx: BotContext, page: number) {
@@ -201,6 +331,12 @@ async function showPollList(ctx: BotContext, page: number) {
     } else {
       polls.forEach((poll) => {
         const status = poll.is_closed ? "🔒 Closed" : "📊 Active";
+
+        // Add repost indicator if auto-repost is enabled
+        const repostInfo = poll.auto_repost_enabled
+          ? ` 🔄${poll.repost_count}/${poll.max_reposts}`
+          : "";
+
         const turnout = poll.sent_to_count > 0
           ? `${poll.unique_voters}/${poll.sent_to_count} (${Math.round((poll.unique_voters / poll.sent_to_count) * 100)}%)`
           : `${poll.unique_voters} votes`;
@@ -210,7 +346,7 @@ async function showPollList(ctx: BotContext, page: number) {
           : `Created ${formatTimeAgo(new Date(poll.created_at))}`;
 
         message +=
-          `${status} <b>${escapeHtml(poll.question.substring(0, 50))}${poll.question.length > 50 ? "..." : ""}</b>\n` +
+          `${status}${repostInfo} <b>${escapeHtml(poll.question.substring(0, 50))}${poll.question.length > 50 ? "..." : ""}</b>\n` +
           `  Votes: ${turnout} | ${timeInfo}\n` +
           `  By: ${escapeHtml(poll.created_by_alias)}\n\n`;
 
@@ -318,6 +454,18 @@ async function showPollDetails(ctx: BotContext, pollId: number) {
       }
     }
 
+    // Repost information
+    if (poll.auto_repost_enabled && poll.repost_interval_minutes) {
+      message += `<b>Auto-Repost:</b>\n`;
+      message += `  Enabled: Yes\n`;
+      message += `  Interval: ${formatRepostInterval(poll.repost_interval_minutes)}\n`;
+      message += `  Repost count: ${poll.repost_count}/${poll.max_reposts}\n`;
+      if (poll.last_repost_at) {
+        message += `  Last repost: ${formatDateTime(new Date(poll.last_repost_at))}\n`;
+      }
+      message += `\n`;
+    }
+
     message += `<b>Options:</b>\n`;
     poll.options.forEach((option, index) => {
       message += `${index + 1}. ${escapeHtml(option)}\n`;
@@ -328,6 +476,16 @@ async function showPollDetails(ctx: BotContext, pollId: number) {
     if (poll.unique_voters > 0) {
       buttons.push([
         Markup.button.callback("📈 View Results", `admin:poll:results:${poll.id}`),
+      ]);
+    }
+
+    // Add "Repost Now" button if poll can be reposted
+    if (!poll.is_closed && poll.repost_count < poll.max_reposts) {
+      buttons.push([
+        Markup.button.callback(
+          `🔄 Repost Now (${poll.repost_count}/${poll.max_reposts})`,
+          `admin:poll:repost:${poll.id}`
+        ),
       ]);
     }
 
@@ -504,4 +662,18 @@ function formatDateTime(date: Date): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/**
+ * Helper: Format repost interval for display
+ */
+function formatRepostInterval(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes === 60) return "1h";
+  if (minutes < 1440) {
+    const hours = minutes / 60;
+    return hours % 1 === 0 ? `${hours}h` : `${minutes}m`;
+  }
+  const days = minutes / 1440;
+  return days % 1 === 0 ? `${days}d` : `${Math.floor(days)}d ${(minutes % 1440) / 60}h`;
 }

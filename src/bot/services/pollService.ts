@@ -29,6 +29,12 @@ export interface Poll {
   created_at: Date;
   sent_at?: Date;
   job_id?: string;
+  // Reposting fields
+  repost_interval_minutes?: number;
+  last_repost_at?: Date;
+  repost_count: number;
+  max_reposts: number;
+  auto_repost_enabled: boolean;
 }
 
 /**
@@ -46,7 +52,15 @@ export async function createPoll(data: {
   explanation?: string;
   closeDate?: number;
   jobId?: string;
+  // Reposting parameters
+  repostIntervalMinutes?: number;
+  autoRepostEnabled?: boolean;
+  maxReposts?: number;
 }): Promise<Poll> {
+  // Cap max reposts at 10
+  const cappedMaxReposts = data.maxReposts
+    ? Math.min(data.maxReposts, 10)
+    : 10;
   const result = await queryOne<Poll>(
     `INSERT INTO polls (
       created_by_user_id,
@@ -59,8 +73,11 @@ export async function createPoll(data: {
       correct_option_id,
       explanation,
       close_date,
-      job_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      job_id,
+      repost_interval_minutes,
+      auto_repost_enabled,
+      max_reposts
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
     RETURNING *`,
     [
       data.createdByUserId,
@@ -74,6 +91,9 @@ export async function createPoll(data: {
       data.explanation ?? null,
       data.closeDate ?? null,
       data.jobId ?? null,
+      data.repostIntervalMinutes ?? null,
+      data.autoRepostEnabled ?? false,
+      cappedMaxReposts,
     ]
   );
 
@@ -278,4 +298,110 @@ export async function isPollClosed(pollId: number): Promise<boolean> {
   );
 
   return result?.is_closed ?? true; // Default to closed if not found
+}
+
+/**
+ * Get polls that are due for automatic repost
+ * Used by cron job to find polls needing repost
+ */
+export async function getPollsDueForRepost(): Promise<Poll[]> {
+  const now = new Date();
+
+  return queryMany<Poll>(
+    `SELECT * FROM polls
+     WHERE auto_repost_enabled = true
+       AND is_closed = false
+       AND repost_count < max_reposts
+       AND repost_interval_minutes IS NOT NULL
+       AND (
+         last_repost_at IS NULL
+         OR last_repost_at + (repost_interval_minutes || ' minutes')::INTERVAL <= $1
+       )
+     ORDER BY last_repost_at ASC NULLS FIRST
+     LIMIT 50`,
+    [now]
+  );
+}
+
+/**
+ * Record a poll repost (increment counter, update timestamp)
+ * Called after successful repost
+ */
+export async function recordPollRepost(pollId: number): Promise<void> {
+  await query(
+    `UPDATE polls
+     SET repost_count = repost_count + 1,
+         last_repost_at = NOW()
+     WHERE id = $1`,
+    [pollId]
+  );
+}
+
+/**
+ * Check if a poll can be reposted
+ * Validates poll exists, not closed, and under repost limit
+ */
+export async function canRepostPoll(
+  pollId: number
+): Promise<{ allowed: boolean; reason?: string }> {
+  const poll = await getPollById(pollId);
+
+  if (!poll) {
+    return { allowed: false, reason: "Poll not found" };
+  }
+
+  if (poll.is_closed) {
+    return { allowed: false, reason: "Poll is closed" };
+  }
+
+  if (poll.repost_count >= poll.max_reposts) {
+    return {
+      allowed: false,
+      reason: `Maximum reposts reached (${poll.max_reposts})`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Trigger a poll repost (manual or from cron)
+ * Enqueues repost job via adminOpsQueue
+ */
+export async function triggerPollRepost(
+  pollId: number,
+  adminUserId: number,
+  adminAlias: string
+): Promise<{ success: boolean; error?: string; jobId?: string }> {
+  // Validate poll can be reposted
+  const validation = await canRepostPoll(pollId);
+  if (!validation.allowed) {
+    return { success: false, error: validation.reason };
+  }
+
+  const poll = await getPollById(pollId);
+  if (!poll) {
+    return { success: false, error: "Poll not found" };
+  }
+
+  // Enqueue repost job via adminOpsQueue
+  const { enqueueAdminOpsJob } = await import("../../queue");
+
+  const result = await enqueueAdminOpsJob({
+    adminUserId,
+    adminChatId: 0, // Will be filled by caller for manual reposts
+    adminAlias,
+    operation: "repostPoll",
+    data: {
+      pollId,
+      isManualRepost: false, // Default to false, caller can override
+    },
+    createdAt: Date.now(),
+  });
+
+  if (result.success) {
+    return { success: true, jobId: result.jobId };
+  } else {
+    return { success: false, error: result.error };
+  }
 }

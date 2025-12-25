@@ -22,7 +22,10 @@ export interface PollCreationSession {
   correctOptionId?: number; // 0-based index
   explanation?: string;
   deadlineMinutes?: number;
-  awaitingInput?: "question" | "option" | "explanation" | "deadline";
+  // Reposting settings
+  repostIntervalMinutes?: number;
+  autoRepostEnabled: boolean;
+  awaitingInput?: "question" | "option" | "explanation" | "deadline" | "repostInterval";
   editingOptionIndex?: number; // For editing existing options
 }
 
@@ -97,6 +100,14 @@ function formatPollPreview(session: PollCreationSession): string {
 
   if (session.deadlineMinutes) {
     message += `• Deadline: ${session.deadlineMinutes} minutes\n`;
+  }
+
+  // Repost settings
+  if (session.autoRepostEnabled && session.repostIntervalMinutes) {
+    const interval = formatRepostInterval(session.repostIntervalMinutes);
+    message += `• Auto-repost: Every ${interval}\n`;
+  } else if (session.autoRepostEnabled) {
+    message += `• Auto-repost: Enabled (interval not set)\n`;
   }
 
   return message;
@@ -187,6 +198,18 @@ function createPollMenuKeyboard(session: PollCreationSession) {
     ),
   ]);
 
+  // Auto-repost
+  buttons.push([
+    Markup.button.callback(
+      session.autoRepostEnabled && session.repostIntervalMinutes
+        ? `🔄 Auto-repost: ${formatRepostInterval(session.repostIntervalMinutes)}`
+        : session.autoRepostEnabled
+        ? "🔄 Auto-repost: Set interval"
+        : "🔄 Enable Auto-repost",
+      "poll:configure_repost"
+    ),
+  ]);
+
   // Action buttons
   const canSend = session.question && session.options.length >= 2 &&
                   (!session.isQuizMode || session.correctOptionId !== undefined);
@@ -243,6 +266,7 @@ pollCreationMenuCallbacks.action("poll:set_question", async (ctx) => {
     isAnonymous: true,
     allowsMultipleAnswers: false,
     isQuizMode: false,
+    autoRepostEnabled: false,
   };
 
   session.awaitingInput = "question";
@@ -667,6 +691,9 @@ pollCreationMenuCallbacks.action("poll:send", async (ctx) => {
       closeDate: session.deadlineMinutes
         ? Math.floor(Date.now() / 1000) + session.deadlineMinutes * 60
         : undefined,
+      // Repost settings
+      repostIntervalMinutes: session.repostIntervalMinutes,
+      autoRepostEnabled: session.autoRepostEnabled,
     };
 
     // Enqueue job
@@ -761,11 +788,132 @@ export async function startPollCreation(ctx: BotContext) {
       isAnonymous: true,
       allowsMultipleAnswers: false,
       isQuizMode: false,
+      autoRepostEnabled: false,
     };
     setPollCreationSession(user.telegram_id, session);
   }
 
   await showPollMenu(ctx, session);
+}
+
+/**
+ * Configure repost settings - show interval picker
+ */
+pollCreationMenuCallbacks.action("poll:configure_repost", async (ctx) => {
+  const user = ctx.dbUser!;
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const session = getPollCreationSession(user.telegram_id);
+  if (!session) {
+    await safeAnswerCallback(ctx, "❌ Session expired");
+    return;
+  }
+
+  await safeEditMessageText(
+    ctx,
+    "<b>Auto-Repost Configuration</b>\n\n" +
+      "Choose repost interval:\n\n" +
+      "<i>The poll will be reposted to all active users automatically.</i>\n" +
+      "<i>Maximum 10 reposts per poll.</i>",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [Markup.button.callback("⏱️ Hourly", "poll:repost_interval:60")],
+        [Markup.button.callback("⏱️ Every 3 hours", "poll:repost_interval:180")],
+        [Markup.button.callback("⏱️ Every 6 hours", "poll:repost_interval:360")],
+        [Markup.button.callback("⏱️ Daily (24h)", "poll:repost_interval:1440")],
+        [Markup.button.callback("✏️ Custom interval", "poll:repost_interval:custom")],
+        [Markup.button.callback("❌ Disable Auto-repost", "poll:repost_interval:disable")],
+        [Markup.button.callback("« Back", "poll:back_to_menu")],
+      ]).reply_markup,
+    }
+  );
+
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Set repost interval
+ */
+pollCreationMenuCallbacks.action(/^poll:repost_interval:(60|180|360|1440|custom|disable)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const session = getPollCreationSession(user.telegram_id);
+  if (!session) {
+    await safeAnswerCallback(ctx, "❌ Session expired");
+    return;
+  }
+
+  const choice = ctx.match[1];
+
+  if (choice === "disable") {
+    session.autoRepostEnabled = false;
+    session.repostIntervalMinutes = undefined;
+    setPollCreationSession(user.telegram_id, session);
+    await safeAnswerCallback(ctx, "Auto-repost disabled");
+    await showPollMenu(ctx, session);
+  } else if (choice === "custom") {
+    session.awaitingInput = "repostInterval";
+    setPollCreationSession(user.telegram_id, session);
+
+    await safeAnswerCallback(ctx, "Send custom interval");
+    await ctx.reply(
+      "⏱️ <b>Custom Repost Interval</b>\n\n" +
+        "Send the interval in minutes (minimum 60 = 1 hour).\n\n" +
+        "Examples:\n• 60 = hourly\n• 180 = every 3 hours\n• 720 = every 12 hours\n\n" +
+        "Send /cancel to abort.",
+      { parse_mode: "HTML" }
+    );
+  } else {
+    const minutes = parseInt(choice, 10);
+    session.autoRepostEnabled = true;
+    session.repostIntervalMinutes = minutes;
+    setPollCreationSession(user.telegram_id, session);
+
+    await safeAnswerCallback(ctx, `Auto-repost: Every ${formatRepostInterval(minutes)}`);
+    await showPollMenu(ctx, session);
+  }
+});
+
+/**
+ * Back to main menu
+ */
+pollCreationMenuCallbacks.action("poll:back_to_menu", async (ctx) => {
+  const user = ctx.dbUser!;
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const session = getPollCreationSession(user.telegram_id);
+  if (!session) {
+    await safeAnswerCallback(ctx, "❌ Session expired");
+    return;
+  }
+
+  await showPollMenu(ctx, session);
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Helper: Format repost interval for display
+ */
+function formatRepostInterval(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes === 60) return "1h";
+  if (minutes < 1440) {
+    const hours = minutes / 60;
+    return hours % 1 === 0 ? `${hours}h` : `${minutes}m`;
+  }
+  const days = minutes / 1440;
+  return days % 1 === 0 ? `${days}d` : `${Math.floor(days)}d ${(minutes % 1440) / 60}h`;
 }
 
 /**

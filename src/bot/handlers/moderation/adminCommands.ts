@@ -1101,6 +1101,76 @@ adminCommandsHandler.command("pollresults", async (ctx) => {
 });
 
 /**
+ * /repostpoll command - Manually repost a poll (admin only)
+ */
+adminCommandsHandler.command("repostpoll", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const args = ctx.message.text.split(" ").slice(1);
+
+  if (args.length !== 1) {
+    await ctx.reply(
+      "❌ Usage: /repostpoll <poll_id>\n\n" +
+        "Example: /repostpoll 123",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const pollId = parseInt(args[0], 10);
+  if (isNaN(pollId)) {
+    await ctx.reply("❌ Invalid poll ID. Must be a number.");
+    return;
+  }
+
+  try {
+    const { enqueueAdminOpsJob } = await import("../../../queue");
+
+    // Trigger repost with manual flag
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "repostPoll",
+      data: {
+        pollId,
+        isManualRepost: true,
+      },
+      createdAt: Date.now(),
+    });
+
+    if (result.success) {
+      await ctx.reply(
+        `✅ Poll #${pollId} repost queued!\n\n` +
+          `Job ID: <code>${result.jobId}</code>\n\n` +
+          `The poll will be reposted to all active users shortly.`,
+        { parse_mode: "HTML" }
+      );
+
+      logger.info(`Admin ${user.alias} manually triggered repost of poll ${pollId}`, {
+        pollId,
+        jobId: result.jobId,
+      });
+    } else {
+      await ctx.reply(
+        `❌ Failed to queue poll repost\n\n` + `Reason: ${result.error}`,
+        { parse_mode: "HTML" }
+      );
+    }
+  } catch (error) {
+    logger.error("Error in /repostpoll command", { error, pollId });
+    await ctx.reply(
+      "❌ An error occurred while queueing the poll repost. Check the logs.",
+      { parse_mode: "HTML" }
+    );
+  }
+});
+
+/**
  * Format time remaining in human-readable format
  */
 function formatTimeRemaining(seconds: number): string {

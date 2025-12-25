@@ -168,6 +168,7 @@ class SettingsManager {
     this.cache.set("spam_warn_threshold", 40);
     this.cache.set("max_repeated_chars", 15);
     this.cache.set("max_repeated_chars_percent", 0.6);
+    this.cache.set("username_blocking_enabled", true);
 
     // Aliases
     this.cache.set("alias_min_length", 3);
@@ -306,6 +307,10 @@ class SettingsManager {
 
   getMaxRepeatedCharsPercent(): number {
     return this.getOrDefault("max_repeated_chars_percent", 0.6);
+  }
+
+  getUsernameBlockingEnabled(): boolean {
+    return this.getOrDefault("username_blocking_enabled", true);
   }
 
   // Alias Settings

@@ -59,6 +59,9 @@ export async function processAdminOpsJob(
       case "sendPoll":
         await processSendPollOperation(job);
         break;
+      case "repostPoll":
+        await processRepostPollOperation(job);
+        break;
       default:
         throw new Error(`Unknown admin operation: ${data.operation}`);
     }
@@ -1286,6 +1289,195 @@ async function processSendPollOperation(
       );
     } catch (sendError) {
       logger.error("Failed to send error message to admin", { sendError });
+    }
+
+    throw error;
+  }
+}
+
+/**
+ * Process repostPoll operation
+ * Reposts an existing poll to all active users with current vote counts
+ */
+async function processRepostPollOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+
+  if (!data.data?.pollId) {
+    throw new Error("Poll ID is required for repost operation");
+  }
+
+  const pollId = data.data.pollId;
+  const isManualRepost = data.data.isManualRepost ?? false;
+
+  try {
+    // Get poll from database
+    const { getPollById, recordPollRepost, canRepostPoll } = await import(
+      "../../bot/services/pollService"
+    );
+    const { getPollResults } = await import("../../bot/services/voteService");
+
+    const poll = await getPollById(pollId);
+    if (!poll) {
+      throw new Error(`Poll ${pollId} not found`);
+    }
+
+    // Validate poll can be reposted
+    const validation = await canRepostPoll(pollId);
+    if (!validation.allowed) {
+      if (data.adminChatId) {
+        await telegram.sendMessage(
+          data.adminChatId,
+          `❌ Cannot repost poll #${pollId}: ${validation.reason}`,
+          { parse_mode: "HTML" }
+        );
+      }
+      return;
+    }
+
+    // Get all active users
+    const users = await getAllUsers();
+    const activeUsers = users.filter((u) => u.alias && !u.is_banned);
+
+    let sentCount = 0;
+    let failCount = 0;
+
+    // Send status message if manual repost
+    let statusMsg;
+    if (isManualRepost && data.adminChatId) {
+      statusMsg = await telegram.sendMessage(
+        data.adminChatId,
+        `🔄 <b>Reposting Poll #${pollId}...</b>\n\n` +
+          `Question: ${escapeHtml(poll.question)}\n\n` +
+          `This may take a moment. Please wait...`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    // Import formatter and rate limiter
+    const { formatPollMessage, createPollKeyboard } = await import(
+      "../../bot/services/pollFormatter"
+    );
+    const { sendMessageRateLimited } = await import(
+      "../../bot/services/rateLimit"
+    );
+
+    // Get current results
+    const results = await getPollResults(pollId);
+
+    let lastUpdate = 0;
+    const startTime = Date.now();
+
+    // Format poll message with current votes + repost timestamp
+    const repostTimestamp = new Date().toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const pollMessage =
+      formatPollMessage(poll, results) +
+      `\n\n🔄 <i>Reposted at ${repostTimestamp}</i>`;
+
+    const pollKeyboard = createPollKeyboard(pollId, poll);
+
+    // Send poll to each active user
+    for (const u of activeUsers) {
+      try {
+        await sendMessageRateLimited(telegram, u.telegram_id, pollMessage, {
+          parse_mode: "HTML",
+          reply_markup: pollKeyboard.reply_markup,
+        });
+
+        sentCount++;
+
+        // Update progress (manual repost only)
+        if (
+          isManualRepost &&
+          statusMsg &&
+          shouldUpdateProgress(sentCount, activeUsers.length, lastUpdate)
+        ) {
+          lastUpdate = sentCount;
+          try {
+            const progressBar = createProgressBar(
+              sentCount,
+              activeUsers.length,
+              20,
+              true,
+              startTime
+            );
+
+            await telegram.editMessageText(
+              data.adminChatId,
+              statusMsg.message_id,
+              undefined,
+              `🔄 <b>Reposting Poll #${pollId}...</b>\n\n` +
+                `${progressBar}\n\n` +
+                `📊 <b>Statistics:</b>\n` +
+                `  ✓ Sent: ${sentCount}\n` +
+                `  ✗ Failed: ${failCount}`,
+              { parse_mode: "HTML" }
+            );
+          } catch (error) {
+            // Ignore edit errors
+          }
+        }
+      } catch (error) {
+        failCount++;
+        logger.debug(`Failed to repost poll to user ${u.id}`, { error });
+      }
+    }
+
+    // Record repost in database
+    await recordPollRepost(pollId);
+
+    // Update status with final results (manual repost only)
+    if (isManualRepost && statusMsg && data.adminChatId) {
+      await telegram.editMessageText(
+        data.adminChatId,
+        statusMsg.message_id,
+        undefined,
+        `✅ <b>Poll #${pollId} Reposted!</b>\n\n` +
+          `📊 <b>Statistics:</b>\n` +
+          `  • Total active users: ${activeUsers.length}\n` +
+          `  • Successfully sent: ${sentCount}\n` +
+          `  • Failed: ${failCount}\n\n` +
+          `Repost count: ${poll.repost_count + 1}/${poll.max_reposts}`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    const repostType = isManualRepost ? "Manual" : "Auto";
+    await auditAdminAction(
+      data.adminAlias,
+      `${repostType} Poll Repost`,
+      `Poll #${pollId} - "${poll.question.substring(0, 50)}${poll.question.length > 50 ? "..." : ""}" (${poll.repost_count + 1}/${poll.max_reposts})`
+    );
+
+    logger.info(`${repostType} repost of poll ${pollId} by ${data.adminAlias}`, {
+      pollId,
+      sentCount,
+      failCount,
+      activeUsers: activeUsers.length,
+      repostCount: poll.repost_count + 1,
+    });
+  } catch (error) {
+    logger.error("Error reposting poll", { error, pollId });
+
+    // Send error message to admin
+    if (data.adminChatId) {
+      try {
+        await telegram.sendMessage(
+          data.adminChatId,
+          `❌ An error occurred while reposting poll #${pollId}.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (sendError) {
+        logger.error("Failed to send error message to admin", { sendError });
+      }
     }
 
     throw error;

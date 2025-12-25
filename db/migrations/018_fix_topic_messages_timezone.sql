@@ -2,12 +2,23 @@
 -- All other timestamp columns in the database use WITH TIME ZONE
 -- Related to CODE_QUALITY_ANALYSIS.md Issue #19
 
--- Alter the created_at column to include timezone information
-ALTER TABLE topic_messages
-ALTER COLUMN created_at TYPE TIMESTAMP WITH TIME ZONE
-USING created_at AT TIME ZONE 'UTC';
+-- Alter the created_at column to include timezone information (idempotent)
+DO $$
+BEGIN
+  -- Only convert if column is currently without time zone
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_name = 'topic_messages'
+    AND column_name = 'created_at'
+    AND data_type = 'timestamp without time zone'
+  ) THEN
+    ALTER TABLE topic_messages
+    ALTER COLUMN created_at TYPE TIMESTAMP WITH TIME ZONE
+    USING created_at AT TIME ZONE 'UTC';
+  END IF;
+END $$;
 
--- Make it NOT NULL and set default to NOW()
+-- Make it NOT NULL and set default to NOW() (idempotent)
 ALTER TABLE topic_messages
 ALTER COLUMN created_at SET NOT NULL;
 

@@ -87,6 +87,10 @@ pollCreationTextHandler.on("text", async (ctx, next) => {
         await handleDeadlineInput(ctx, session, text);
         break;
 
+      case "repostInterval":
+        await handleRepostIntervalInput(ctx, session, text);
+        break;
+
       default:
         return next();
     }
@@ -258,6 +262,58 @@ async function handleDeadlineInput(
   }
 
   await ctx.reply(`✅ Deadline set to ${timeDesc}!`, { parse_mode: "HTML" });
+
+  // Show updated poll menu
+  const { startPollCreation } = await import("./callbacks/admin/pollCreationMenu");
+  await startPollCreation(ctx);
+}
+
+/**
+ * Handle repost interval input
+ */
+async function handleRepostIntervalInput(
+  ctx: BotContext,
+  session: any,
+  text: string
+) {
+  const minutes = parseInt(text, 10);
+
+  if (isNaN(minutes)) {
+    await ctx.reply("❌ Please enter a valid number of minutes:");
+    return;
+  }
+
+  if (minutes < 60) {
+    await ctx.reply("❌ Repost interval must be at least 60 minutes (1 hour). Please try again:");
+    return;
+  }
+
+  session.autoRepostEnabled = true;
+  session.repostIntervalMinutes = minutes;
+  session.awaitingInput = undefined;
+  setPollCreationSession(ctx.dbUser!.telegram_id, session);
+
+  // Calculate human-readable time
+  let timeDesc = "";
+  if (minutes === 60) {
+    timeDesc = "1 hour";
+  } else if (minutes < 1440) {
+    const hours = minutes / 60;
+    if (hours % 1 === 0) {
+      timeDesc = `${hours} hours`;
+    } else {
+      timeDesc = `${minutes} minutes`;
+    }
+  } else {
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    timeDesc = `${days} day${days !== 1 ? "s" : ""}`;
+    if (hours > 0) {
+      timeDesc += ` ${hours} hour${hours !== 1 ? "s" : ""}`;
+    }
+  }
+
+  await ctx.reply(`✅ Auto-repost interval set to every ${timeDesc}!`, { parse_mode: "HTML" });
 
   // Show updated poll menu
   const { startPollCreation } = await import("./callbacks/admin/pollCreationMenu");

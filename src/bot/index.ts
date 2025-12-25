@@ -181,6 +181,7 @@ let quotaEnforcementRunning = false;
 let weeklyResetRunning = false;
 let topicCleanupRunning = false;
 let pollAutoCloseRunning = false;
+let pollAutoRepostRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -190,6 +191,7 @@ let quotaEnforcementStartTime = 0;
 let weeklyResetStartTime = 0;
 let topicCleanupStartTime = 0;
 let pollAutoCloseStartTime = 0;
+let pollAutoRepostStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -545,6 +547,86 @@ function setupQuotaEnforcement() {
       pollAutoCloseRunning = false;
       pollAutoCloseStartTime = 0;
       logger.info(`Poll auto-close completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Auto-repost polls (run every 5 minutes)
+  cron.schedule("*/5 * * * *", async () => {
+    // Prevent concurrent execution
+    if (pollAutoRepostRunning) {
+      logger.warn("⚠️ Poll auto-repost already running, skipping this execution");
+      return;
+    }
+
+    pollAutoRepostRunning = true;
+    pollAutoRepostStartTime = Date.now();
+    const startTime = pollAutoRepostStartTime;
+
+    logger.info("Running poll auto-repost check");
+    await logScheduledJob("Poll Auto-Repost", "started");
+
+    try {
+      const { getPollsDueForRepost } = await import("./services/pollService");
+      const { enqueueAdminOpsJob } = await import("./queue");
+
+      const duePolls = await getPollsDueForRepost();
+
+      if (duePolls.length > 0) {
+        logger.info(`Found ${duePolls.length} polls due for automatic repost`);
+
+        for (const poll of duePolls) {
+          try {
+            // Enqueue repost job via adminOpsQueue
+            const result = await enqueueAdminOpsJob({
+              adminUserId: poll.created_by_user_id,
+              adminChatId: 0,
+              adminAlias: poll.created_by_alias,
+              operation: "repostPoll",
+              data: {
+                pollId: poll.id,
+                isManualRepost: false,
+              },
+              createdAt: Date.now(),
+            });
+
+            if (result.success) {
+              logger.info(
+                `Queued auto-repost for poll ${poll.id}: "${poll.question}" (job: ${result.jobId})`
+              );
+            } else {
+              logger.warn(
+                `Failed to queue auto-repost for poll ${poll.id}: ${result.error}`
+              );
+            }
+          } catch (error) {
+            logger.error(`Failed to auto-repost poll ${poll.id}`, { error });
+          }
+        }
+
+        await logScheduledJob(
+          "Poll Auto-Repost",
+          "completed",
+          `Queued ${duePolls.length} poll${duePolls.length !== 1 ? "s" : ""} for repost`
+        );
+      } else {
+        await logScheduledJob(
+          "Poll Auto-Repost",
+          "completed",
+          "No polls due for repost"
+        );
+      }
+    } catch (error) {
+      logger.error("Error in poll auto-repost job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("Poll Auto-Repost", "failed", errorMsg);
+      await logCriticalError(`Poll auto-repost job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      pollAutoRepostRunning = false;
+      pollAutoRepostStartTime = 0;
+      logger.info(`Poll auto-repost completed in ${Date.now() - startTime}ms`);
     }
   });
 

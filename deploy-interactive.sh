@@ -39,6 +39,11 @@ deploy_to_instance() {
         --exclude .git \
         dist/ ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/dist/
 
+    # Sync db/migrations directory
+    echo "  → Syncing db/migrations/ directory..."
+    rsync -avz --delete \
+        db/migrations/ ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/db/migrations/
+
     # Sync package.json
     echo "  → Syncing package.json..."
     rsync -avz \
@@ -52,6 +57,10 @@ deploy_to_instance() {
         echo "  → Syncing ecosystem.config.cjs..."
         rsync -avz ecosystem.config.cjs ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/
     fi
+
+    # Run migrations
+    echo "  → Running database migrations..."
+    ssh ${SERVER_USER}@${SERVER_HOST} "cd ${instance_dir} && npm run migrate"
 
     # Restart PM2 service
     echo "  → Restarting PM2 service (${pm2_name})..."

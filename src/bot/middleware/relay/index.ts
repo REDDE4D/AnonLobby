@@ -24,6 +24,7 @@ import {
   enforceProcessingMessagesLimit,
 } from "./relayOrchestrator";
 import { containsLinks, canPostLinks } from "./linkFilter";
+import { containsUsernames, canPostUsernames } from "./usernameFilter";
 import {
   handleMediaGroupItem,
   clearMediaGroupState,
@@ -301,6 +302,31 @@ async function relayMessageWithHandling(
       { parse_mode: "HTML" }
     );
     return;
+  }
+
+  // Check for usernames in message text or caption (if blocking enabled)
+  if (settingsManager.getUsernameBlockingEnabled()) {
+    const messageText =
+      ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
+    const messageEntities =
+      ("entities" in msg && msg.entities) ||
+      ("caption_entities" in msg && msg.caption_entities) ||
+      undefined;
+
+    if (
+      containsUsernames(messageText, messageEntities) &&
+      !canPostUsernames(ctx.dbUser!)
+    ) {
+      await sendMessageRateLimited(
+        ctx.telegram,
+        ctx.chat!.id,
+        "⚠️ <b>Usernames Not Allowed</b>\n\n" +
+          "Only moderators and administrators can post Telegram usernames (@username) in the lobby.\n" +
+          "Please remove any usernames from your message.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
   }
 
   // Reject messages forwarded from the bot itself

@@ -136,7 +136,10 @@ userCallbacks.action("admin_help", async (ctx) => {
           "  /clearbotlog - Clear bot log topic\n" +
           "  /clearapprovals - Clear approvals topic\n" +
           "  /clearaudit - Clear audit log topic\n" +
-          "  /clearflag - Clear flag topic"
+          "  /clearflag - Clear flag topic\n\n" +
+          "<b>📊 Poll Management (Admin Only)</b>\n" +
+          "  /createpoll - Create interactive poll with options\n" +
+          "  /repostpoll &lt;id&gt; - Manually repost a poll"
         : ""
     }\n\n` +
     `<b>💡 Tips</b>\n` +
