@@ -240,3 +240,46 @@ export interface BotSetting {
   updated_at: Date;
   updated_by: number | null;
 }
+
+export type TicketStatus = "open" | "assigned" | "resolved" | "closed";
+export type TicketCategory =
+  | "bug_report"
+  | "question"
+  | "ban_appeal"
+  | "report_user"
+  | "feature_request"
+  | "technical_issue"
+  | "other";
+
+export interface SupportTicket {
+  id: number;
+  ticket_number: number;
+  user_id: number;
+  category: TicketCategory;
+  status: TicketStatus;
+  subject: string | null;
+  initial_message: string | null;
+  topic_id: number | null;
+  topic_message_id: number | null;
+  assigned_to_user_id: number | null;
+  assigned_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+  resolved_at: Date | null;
+  closed_at: Date | null;
+  closed_by_user_id: number | null;
+  last_message_at: Date;
+  message_count: number;
+}
+
+export interface TicketMessage {
+  id: number;
+  ticket_id: number;
+  sender_user_id: number;
+  sender_telegram_id: number;
+  message_text: string | null;
+  message_type: string;
+  user_telegram_message_id: number | null;
+  admin_telegram_message_id: number | null;
+  created_at: Date;
+}

@@ -59,6 +59,9 @@ settingsMenuCallbacks.action("settings_menu:close", async (ctx) => {
     return;
   }
 
+  // Clear any active edit session when closing the menu
+  clearSettingEditSession(user.telegram_id);
+
   try {
     await ctx.deleteMessage();
   } catch (error) {
@@ -89,6 +92,9 @@ for (const category of categoryHandlers) {
       await safeAnswerCallback(ctx, "❌ Admin only");
       return;
     }
+
+    // Clear any active edit session when navigating to category view
+    clearSettingEditSession(user.telegram_id);
 
     const settings = await getSettingsByCategory(category as SettingCategory);
 
@@ -156,6 +162,9 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
     await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
+
+  // Clear any active edit session when navigating back to main menu
+  clearSettingEditSession(user.telegram_id);
 
   const keyboard = Markup.inlineKeyboard([
     [

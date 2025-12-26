@@ -152,12 +152,28 @@ export async function getAliasFromReply(
     "../../middleware/relay/messageMapper"
   );
 
+  // === DIAGNOSTIC LOGGING ===
+  logger.info(`[MODERATION] === ATTEMPTING LOOKUP ===`, {
+    moderator: {
+      telegram_id: user.telegram_id,
+      user_id: user.id,
+      alias: user.alias
+    },
+    replyingTo: {
+      message_id: replyMsg.message_id,
+      message_id_type: typeof replyMsg.message_id
+    }
+  });
+  // === END DIAGNOSTIC LOGGING ===
+
   // getOriginalMessageId now queries database as fallback
   const dbMessageId = await getOriginalMessageId(
     user.telegram_id,
     replyMsg.message_id,
     user.id
   );
+
+  logger.info(`[MODERATION] getOriginalMessageId returned: ${dbMessageId || 'undefined'}`);
 
   if (!dbMessageId) {
     logger.debug("Could not find message mapping for reply", {

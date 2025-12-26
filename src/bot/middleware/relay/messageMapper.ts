@@ -312,56 +312,99 @@ export async function getOriginalMessageId(
 ): Promise<number | undefined> {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
 
+  // === START DIAGNOSTIC LOGGING ===
+  logger.info(`[MAPPER] === LOOKUP CALLED ===`, {
+    recipientTelegramId,
+    recipientTelegramIdType: typeof recipientTelegramId,
+    relayedMessageId,
+    relayedMessageIdType: typeof relayedMessageId,
+    recipientUserId,
+    recipientUserIdType: typeof recipientUserId,
+    cacheKey: key
+  });
+  // === END DIAGNOSTIC LOGGING ===
+
   // Check cache first
   const dbMessageId = messageMapping.get(key);
 
   if (dbMessageId) {
+    logger.info(`[MAPPER] ✓ Found in cache: ${dbMessageId}`);
     return dbMessageId;
   }
+
+  logger.info(`[MAPPER] Cache miss, querying database...`);
 
   // Fallback to database query if not in cache
   if (recipientUserId !== undefined) {
     try {
-      logger.info(`[MAPPER] Querying database for mapping: recipientUserId=${recipientUserId}, relayedMessageId=${relayedMessageId}`);
+      // === BEFORE QUERY LOGGING ===
+      logger.info(`[MAPPER] → Database query parameters:`, {
+        recipientUserId,
+        recipientUserIdType: typeof recipientUserId,
+        relayedMessageId,
+        relayedMessageIdType: typeof relayedMessageId
+      });
 
       const result = await query(
-        `SELECT message_id FROM relayed_messages
+        `SELECT message_id, recipient_user_id, telegram_message_id FROM relayed_messages
          WHERE recipient_user_id = $1 AND telegram_message_id = $2
          LIMIT 1`,
         [recipientUserId, relayedMessageId]
       );
 
-      logger.info(`[MAPPER] Database query returned ${result.rows.length} rows`);
+      // === AFTER QUERY LOGGING ===
+      logger.info(`[MAPPER] ← Database returned ${result.rows.length} rows`);
 
       if (result.rows.length > 0) {
-        const foundMessageId = result.rows[0].message_id;
-        // Cache the result for future lookups
-        messageMapping.set(key, foundMessageId);
-        logger.info(`[MAPPER] Found mapping in database: messageId=${foundMessageId}`);
-        return foundMessageId;
-      } else {
-        logger.warn(`[MAPPER] No mapping found in database for recipientUserId=${recipientUserId}, relayedMessageId=${relayedMessageId}`);
+        const row = result.rows[0];
+        logger.info(`[MAPPER] ✓ Found mapping:`, {
+          message_id: row.message_id,
+          recipient_user_id: row.recipient_user_id,
+          telegram_message_id: row.telegram_message_id,
+          matched_params: {
+            recipientUserId_match: row.recipient_user_id === recipientUserId,
+            telegram_message_id_match: row.telegram_message_id === relayedMessageId
+          }
+        });
 
-        // Diagnostic: Check if ANY mappings exist for this recipient
-        const diagnosticResult = await query(
-          `SELECT COUNT(*) as count, MAX(telegram_message_id) as max_msg_id, MIN(telegram_message_id) as min_msg_id
+        // Cache the result for future lookups
+        messageMapping.set(key, row.message_id);
+        return row.message_id;
+      } else {
+        // === DIAGNOSTIC: Show what's actually in DB for this user ===
+        logger.warn(`[MAPPER] ✗ No mapping found!`);
+
+        const sampleResult = await query(
+          `SELECT message_id, recipient_user_id, telegram_message_id, created_at
            FROM relayed_messages
-           WHERE recipient_user_id = $1`,
+           WHERE recipient_user_id = $1
+           ORDER BY created_at DESC LIMIT 5`,
           [recipientUserId]
         );
 
-        if (diagnosticResult.rows.length > 0) {
-          logger.info(`[MAPPER] Diagnostic - Total mappings for user ${recipientUserId}: count=${diagnosticResult.rows[0].count}, max_msg_id=${diagnosticResult.rows[0].max_msg_id}, min_msg_id=${diagnosticResult.rows[0].min_msg_id}`);
-        }
+        logger.warn(`[MAPPER] Sample of user's recent mappings (showing what IDs are actually stored):`, {
+          searchedFor: {
+            recipientUserId,
+            relayedMessageId
+          },
+          userRecentMappings: sampleResult.rows.map(r => ({
+            telegram_message_id: r.telegram_message_id,
+            message_id: r.message_id,
+            created_at: r.created_at,
+            matches_searched: r.telegram_message_id === relayedMessageId
+          }))
+        });
       }
     } catch (error) {
-      logger.error("Failed to fetch message mapping from database", {
+      logger.error("[MAPPER] ✗ Database query failed:", {
+        error,
         recipientTelegramId,
         relayedMessageId,
         recipientUserId,
-        error,
       });
     }
+  } else {
+    logger.warn(`[MAPPER] ✗ recipientUserId is undefined, cannot query database`);
   }
 
   return undefined;

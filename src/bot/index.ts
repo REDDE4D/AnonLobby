@@ -45,6 +45,9 @@ import { settingsTextHandler } from "./handlers/settingsTextHandler";
 import { moderationTextHandler } from "./handlers/moderationTextHandler";
 import { introductionHandler } from "./handlers/introductionHandler";
 import { pollCreationTextHandler } from "./handlers/pollCreationTextHandler";
+import { ticketTextHandler } from "./handlers/ticketTextHandler";
+import { handleAdminTicketReply } from "./middleware/ticketReplyDetector";
+import { setTicketBotInstance } from "./services/ticketService";
 
 // Services
 import {
@@ -116,6 +119,14 @@ function createBot() {
   // PRIORITY: Poll creation input processed BEFORE relay to prevent accidental message relay
   bot.use(pollCreationTextHandler.middleware());
 
+  // Ticket text handler (for support ticket message relay)
+  // PRIORITY: Ticket messages processed BEFORE lobby relay to route to correct topic
+  bot.use(ticketTextHandler.middleware());
+
+  // Admin ticket reply detector (for admin replies in ticket topics)
+  // Detects admin messages in ticket forum topics and relays them to users
+  bot.on("message", handleAdminTicketReply);
+
   // Relay middleware (for regular messages - requires alias)
   // LAST IN CHAIN: Only reached if no command/callback/special handler matched
   // This ensures message relaying never blocks command processing
@@ -180,8 +191,7 @@ function createBot() {
 let quotaEnforcementRunning = false;
 let weeklyResetRunning = false;
 let topicCleanupRunning = false;
-let pollAutoCloseRunning = false;
-let pollAutoRepostRunning = false;
+let pollMaintenanceRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -190,8 +200,7 @@ let pollAutoRepostRunning = false;
 let quotaEnforcementStartTime = 0;
 let weeklyResetStartTime = 0;
 let topicCleanupStartTime = 0;
-let pollAutoCloseStartTime = 0;
-let pollAutoRepostStartTime = 0;
+let pollMaintenanceStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -207,9 +216,9 @@ function checkStuckJobs(): void {
 
   if (quotaEnforcementRunning && quotaEnforcementStartTime > 0) {
     if (now - quotaEnforcementStartTime > MAX_JOB_DURATION_MS) {
-      logger.error("⚠️ STUCK JOB DETECTED: Quota enforcement", {
+      logger.error("⚠️ STUCK JOB DETECTED: Remove Inactive Users job is stuck", {
         duration: Math.round((now - quotaEnforcementStartTime) / 1000 / 60) + " minutes",
-        action: "Force resetting flag",
+        action: "Force resetting flag to allow next run",
       });
       quotaEnforcementRunning = false;
       quotaEnforcementStartTime = 0;
@@ -218,9 +227,9 @@ function checkStuckJobs(): void {
 
   if (weeklyResetRunning && weeklyResetStartTime > 0) {
     if (now - weeklyResetStartTime > MAX_JOB_DURATION_MS) {
-      logger.error("⚠️ STUCK JOB DETECTED: Weekly reset", {
+      logger.error("⚠️ STUCK JOB DETECTED: Weekly Activity Reset job is stuck", {
         duration: Math.round((now - weeklyResetStartTime) / 1000 / 60) + " minutes",
-        action: "Force resetting flag",
+        action: "Force resetting flag to allow next run",
       });
       weeklyResetRunning = false;
       weeklyResetStartTime = 0;
@@ -229,12 +238,23 @@ function checkStuckJobs(): void {
 
   if (topicCleanupRunning && topicCleanupStartTime > 0) {
     if (now - topicCleanupStartTime > MAX_JOB_DURATION_MS) {
-      logger.error("⚠️ STUCK JOB DETECTED: Topic cleanup", {
+      logger.error("⚠️ STUCK JOB DETECTED: Database Maintenance job is stuck", {
         duration: Math.round((now - topicCleanupStartTime) / 1000 / 60) + " minutes",
-        action: "Force resetting flag",
+        action: "Force resetting flag to allow next run",
       });
       topicCleanupRunning = false;
       topicCleanupStartTime = 0;
+    }
+  }
+
+  if (pollMaintenanceRunning && pollMaintenanceStartTime > 0) {
+    if (now - pollMaintenanceStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Poll Maintenance job is stuck", {
+        duration: Math.round((now - pollMaintenanceStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      pollMaintenanceRunning = false;
+      pollMaintenanceStartTime = 0;
     }
   }
 }
@@ -250,7 +270,7 @@ function setupQuotaEnforcement() {
   cron.schedule("0 0 * * *", async () => {
     // Prevent concurrent execution
     if (quotaEnforcementRunning) {
-      logger.warn("⚠️ Quota enforcement already running, skipping this execution");
+      logger.warn("⚠️ Remove Inactive Users job already running, skipping this execution to prevent conflicts");
       return;
     }
 
@@ -258,8 +278,8 @@ function setupQuotaEnforcement() {
     quotaEnforcementStartTime = Date.now();
     const startTime = quotaEnforcementStartTime;
 
-    logger.info("Running quota enforcement job");
-    await logScheduledJob("Daily Quota Enforcement", "started");
+    logger.info("Running Remove Inactive Users job (daily activity check)");
+    await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "started");
 
     try {
       // Check weekly quota failures
@@ -372,15 +392,15 @@ function setupQuotaEnforcement() {
         `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}, Incomplete users: ${incompleteDeleted}`
       );
       await logScheduledJob(
-        "Daily Quota Enforcement",
+        "🧹 Remove Inactive Users (Daily Activity Check)",
         "completed",
-        `Deleted ${totalDeleted} users (${weeklyFailures.length} weekly, ${initialFailures.length} initial, ${incompleteDeleted} incomplete)`
+        `Removed ${totalDeleted} inactive users: ${weeklyFailures.length} didn't meet weekly activity, ${initialFailures.length} didn't complete onboarding, ${incompleteDeleted} never started`
       );
       await logQuotaEnforcement(totalDeleted);
     } catch (error) {
       logger.error("Error in quota enforcement job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("Daily Quota Enforcement", "failed", errorMsg);
+      await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "failed", errorMsg);
       await logCriticalError(`Quota enforcement job failed: ${errorMsg}`, {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
@@ -388,7 +408,7 @@ function setupQuotaEnforcement() {
     } finally {
       quotaEnforcementRunning = false;
       quotaEnforcementStartTime = 0;
-      logger.info(`Quota enforcement completed in ${Date.now() - startTime}ms`);
+      logger.info(`Remove Inactive Users job completed in ${Date.now() - startTime}ms`);
     }
   });
 
@@ -396,7 +416,7 @@ function setupQuotaEnforcement() {
   cron.schedule("0 * * * *", async () => {
     // Prevent concurrent execution
     if (weeklyResetRunning) {
-      logger.warn("⚠️ Weekly reset already running, skipping this execution");
+      logger.warn("⚠️ Weekly Activity Reset job already running, skipping this execution to prevent conflicts");
       return;
     }
 
@@ -404,7 +424,7 @@ function setupQuotaEnforcement() {
     weeklyResetStartTime = Date.now();
     const startTime = weeklyResetStartTime;
 
-    logger.info("Checking for weekly quota resets");
+    logger.info("Running Weekly Activity Reset check (hourly)");
 
     try {
       const { queryMany } = await import("../db");
@@ -429,15 +449,15 @@ function setupQuotaEnforcement() {
       if (resetCount > 0) {
         logger.info(`Reset weekly quota for ${resetCount} users`);
         await logScheduledJob(
-          "Hourly Quota Reset",
+          "🔄 Renew Weekly Activity Requirements (Hourly Check)",
           "completed",
-          `Reset quota for ${resetCount} users`
+          `Renewed activity period for ${resetCount} users (resets their 7-day activity counter)`
         );
       }
     } catch (error) {
       logger.error("Error in weekly quota reset job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("Hourly Quota Reset", "failed", errorMsg);
+      await logScheduledJob("🔄 Renew Weekly Activity Requirements (Hourly Check)", "failed", errorMsg);
       await logCriticalError(`Weekly quota reset job failed: ${errorMsg}`, {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
@@ -445,7 +465,7 @@ function setupQuotaEnforcement() {
     } finally {
       weeklyResetRunning = false;
       weeklyResetStartTime = 0;
-      logger.info(`Weekly reset completed in ${Date.now() - startTime}ms`);
+      logger.info(`Weekly Activity Reset job completed in ${Date.now() - startTime}ms`);
     }
   });
 
@@ -453,7 +473,7 @@ function setupQuotaEnforcement() {
   cron.schedule("0 */6 * * *", async () => {
     // Prevent concurrent execution
     if (topicCleanupRunning) {
-      logger.warn("⚠️ Topic cleanup already running, skipping this execution");
+      logger.warn("⚠️ Database Maintenance job already running, skipping this execution to prevent conflicts");
       return;
     }
 
@@ -461,8 +481,8 @@ function setupQuotaEnforcement() {
     topicCleanupStartTime = Date.now();
     const startTime = topicCleanupStartTime;
 
-    logger.info("Running topic message cleanup");
-    await logScheduledJob("Topic Message Cleanup", "started");
+    logger.info("Running Database Maintenance job (clean old admin messages)");
+    await logScheduledJob("🗄️ Database Maintenance (Clean Old Admin Messages)", "started");
 
     try {
       const { cleanupOldTopicMessages } = await import("../db");
@@ -474,14 +494,14 @@ function setupQuotaEnforcement() {
         );
       }
       await logScheduledJob(
-        "Topic Message Cleanup",
+        "🗄️ Database Maintenance (Clean Old Admin Messages)",
         "completed",
-        `Cleaned up ${deletedCount} old records`
+        `Removed ${deletedCount} old message records to keep database clean and fast`
       );
     } catch (error) {
       logger.error("Error in topic message cleanup job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("Topic Message Cleanup", "failed", errorMsg);
+      await logScheduledJob("🗄️ Database Maintenance (Clean Old Admin Messages)", "failed", errorMsg);
       await logCriticalError(`Topic message cleanup job failed: ${errorMsg}`, {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
@@ -489,31 +509,34 @@ function setupQuotaEnforcement() {
     } finally {
       topicCleanupRunning = false;
       topicCleanupStartTime = 0;
-      logger.info(`Topic cleanup completed in ${Date.now() - startTime}ms`);
+      logger.info(`Database Maintenance job completed in ${Date.now() - startTime}ms`);
     }
   });
 
-  // Auto-close expired polls (run every 5 minutes)
+  // Poll maintenance: auto-close expired polls and auto-repost active polls (run every 5 minutes)
+  // Combined into single job to reduce notification spam - only logs when work is done
   cron.schedule("*/5 * * * *", async () => {
     // Prevent concurrent execution
-    if (pollAutoCloseRunning) {
-      logger.warn("⚠️ Poll auto-close already running, skipping this execution");
+    if (pollMaintenanceRunning) {
+      logger.warn("⚠️ Poll Maintenance job already running, skipping this execution to prevent conflicts");
       return;
     }
 
-    pollAutoCloseRunning = true;
-    pollAutoCloseStartTime = Date.now();
-    const startTime = pollAutoCloseStartTime;
+    pollMaintenanceRunning = true;
+    pollMaintenanceStartTime = Date.now();
+    const startTime = pollMaintenanceStartTime;
 
-    logger.info("Running poll auto-close check");
-    await logScheduledJob("Poll Auto-Close", "started");
+    logger.info("Running Poll Maintenance check (every 5 minutes)");
 
     try {
-      const { getExpiredActivePolls, closePoll } = await import(
+      const { getExpiredActivePolls, closePoll, getPollsDueForRepost } = await import(
         "./services/pollService"
       );
+      const { enqueueAdminOpsJob } = await import("../queue");
 
+      // Check for expired polls to close
       const expiredPolls = await getExpiredActivePolls();
+      let closedCount = 0;
 
       if (expiredPolls.length > 0) {
         logger.info(`Found ${expiredPolls.length} expired polls to close`);
@@ -521,55 +544,17 @@ function setupQuotaEnforcement() {
         for (const poll of expiredPolls) {
           try {
             await closePoll(poll.id);
+            closedCount++;
             logger.info(`Auto-closed poll ${poll.id}: "${poll.question}"`);
           } catch (error) {
             logger.error(`Failed to auto-close poll ${poll.id}`, { error });
           }
         }
-
-        await logScheduledJob(
-          "Poll Auto-Close",
-          "completed",
-          `Closed ${expiredPolls.length} expired poll${expiredPolls.length !== 1 ? "s" : ""}`
-        );
-      } else {
-        await logScheduledJob("Poll Auto-Close", "completed", "No expired polls");
       }
-    } catch (error) {
-      logger.error("Error in poll auto-close job", { error });
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("Poll Auto-Close", "failed", errorMsg);
-      await logCriticalError(`Poll auto-close job failed: ${errorMsg}`, {
-        error: errorMsg,
-        stack: error instanceof Error ? error.stack : undefined,
-      }).catch(() => {});
-    } finally {
-      pollAutoCloseRunning = false;
-      pollAutoCloseStartTime = 0;
-      logger.info(`Poll auto-close completed in ${Date.now() - startTime}ms`);
-    }
-  });
 
-  // Auto-repost polls (run every 5 minutes)
-  cron.schedule("*/5 * * * *", async () => {
-    // Prevent concurrent execution
-    if (pollAutoRepostRunning) {
-      logger.warn("⚠️ Poll auto-repost already running, skipping this execution");
-      return;
-    }
-
-    pollAutoRepostRunning = true;
-    pollAutoRepostStartTime = Date.now();
-    const startTime = pollAutoRepostStartTime;
-
-    logger.info("Running poll auto-repost check");
-    await logScheduledJob("Poll Auto-Repost", "started");
-
-    try {
-      const { getPollsDueForRepost } = await import("./services/pollService");
-      const { enqueueAdminOpsJob } = await import("./queue");
-
+      // Check for polls due for repost
       const duePolls = await getPollsDueForRepost();
+      let repostedCount = 0;
 
       if (duePolls.length > 0) {
         logger.info(`Found ${duePolls.length} polls due for automatic repost`);
@@ -590,6 +575,7 @@ function setupQuotaEnforcement() {
             });
 
             if (result.success) {
+              repostedCount++;
               logger.info(
                 `Queued auto-repost for poll ${poll.id}: "${poll.question}" (job: ${result.jobId})`
               );
@@ -602,35 +588,41 @@ function setupQuotaEnforcement() {
             logger.error(`Failed to auto-repost poll ${poll.id}`, { error });
           }
         }
+      }
+
+      // Only log to bot log topic if there was actual work done (reduces spam)
+      if (closedCount > 0 || repostedCount > 0) {
+        const actions = [];
+        if (closedCount > 0) {
+          actions.push(`closed ${closedCount} expired poll${closedCount !== 1 ? "s" : ""}`);
+        }
+        if (repostedCount > 0) {
+          actions.push(`reposted ${repostedCount} active poll${repostedCount !== 1 ? "s" : ""}`);
+        }
 
         await logScheduledJob(
-          "Poll Auto-Repost",
+          "📊 Poll Maintenance (Every 5 Minutes)",
           "completed",
-          `Queued ${duePolls.length} poll${duePolls.length !== 1 ? "s" : ""} for repost`
-        );
-      } else {
-        await logScheduledJob(
-          "Poll Auto-Repost",
-          "completed",
-          "No polls due for repost"
+          `${actions.join(" and ").charAt(0).toUpperCase() + actions.join(" and ").slice(1)}`
         );
       }
+      // If no work was done, only log to console (not to bot log topic)
     } catch (error) {
-      logger.error("Error in poll auto-repost job", { error });
+      logger.error("Error in poll maintenance job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("Poll Auto-Repost", "failed", errorMsg);
-      await logCriticalError(`Poll auto-repost job failed: ${errorMsg}`, {
+      await logScheduledJob("📊 Poll Maintenance (Every 5 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Poll maintenance job failed: ${errorMsg}`, {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
       }).catch(() => {});
     } finally {
-      pollAutoRepostRunning = false;
-      pollAutoRepostStartTime = 0;
-      logger.info(`Poll auto-repost completed in ${Date.now() - startTime}ms`);
+      pollMaintenanceRunning = false;
+      pollMaintenanceStartTime = 0;
+      logger.info(`Poll Maintenance job completed in ${Date.now() - startTime}ms`);
     }
   });
 
-  logger.info("Quota enforcement scheduled");
+  logger.info("✅ All automated maintenance jobs scheduled successfully");
 }
 
 /**
@@ -786,9 +778,10 @@ async function main() {
 
     const bot = createBot();
 
-    // Set bot instance for audit logging and health checks
+    // Set bot instance for audit logging, health checks, and tickets
     setAuditBotInstance(bot);
     setHealthCheckBot(bot);
+    setTicketBotInstance(bot);
 
     // Clear all queues if configured
     if (config.clearQueuesOnRestart) {

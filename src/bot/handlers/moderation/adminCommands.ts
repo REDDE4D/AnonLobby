@@ -360,10 +360,18 @@ adminCommandsHandler.command("admin", async (ctx) => {
       "• Whitelist/unwhitelist users\n" +
       "• View all members\n" +
       "• Check blocked users\n\n" +
+      "⚡ <b>Quick Moderation</b>\n" +
+      "• Warn, mute, kick, or ban users\n" +
+      "• View active mutes\n" +
+      "• Interactive user picker\n\n" +
       "📋 <b>Pending Items</b>\n" +
       "• View pending approvals\n" +
       "• View incomplete users\n" +
       "• View flagged content\n\n" +
+      "📊 <b>Poll Management</b>\n" +
+      "• View poll history\n" +
+      "• View results with charts\n" +
+      "• Create and close polls\n\n" +
       "🚫 <b>Rate Limits</b>\n" +
       "• View auto-blocked users\n" +
       "• Manage rate limit violations\n\n" +
@@ -379,7 +387,11 @@ adminCommandsHandler.command("admin", async (ctx) => {
       reply_markup: Markup.inlineKeyboard([
         [
           Markup.button.callback("👥 User Management", "admin_action:users"),
+          Markup.button.callback("⚡ Quick Moderation", "admin:quickmod"),
+        ],
+        [
           Markup.button.callback("📋 Pending Items", "admin_action:pending"),
+          Markup.button.callback("📊 Poll Management", "admin:polls:0"),
         ],
         [
           Markup.button.callback("🚫 Rate Limits", "admin_action:ratelimits"),
@@ -387,7 +399,7 @@ adminCommandsHandler.command("admin", async (ctx) => {
         ],
         [
           Markup.button.callback("🧹 Topic Cleanup", "admin_action:cleanup"),
-          Markup.button.callback("📊 Queue Stats", "admin_action:queuestats"),
+          Markup.button.callback("📈 Queue Stats", "admin_action:queuestats"),
         ],
         [Markup.button.callback("❌ Close Menu", "admin_action:close")],
       ]).reply_markup,
@@ -1167,6 +1179,80 @@ adminCommandsHandler.command("repostpoll", async (ctx) => {
       "❌ An error occurred while queueing the poll repost. Check the logs.",
       { parse_mode: "HTML" }
     );
+  }
+});
+
+/**
+ * /listtickets command - List all support tickets (mod/admin only)
+ */
+adminCommandsHandler.command("listtickets", async (ctx) => {
+  if (!isMod(ctx)) {
+    await ctx.reply("❌ This command is only available to mods and admins.");
+    return;
+  }
+
+  try {
+    const { getAllTickets } = await import("../../services/ticketService");
+    const { TICKET_CATEGORIES } = await import("../../../types/ticket");
+    const { getUserById } = await import("../../services/user");
+
+    const tickets = await getAllTickets();
+
+    // Group by status
+    const openTickets = tickets.filter((t) => t.status === "open");
+    const assignedTickets = tickets.filter((t) => t.status === "assigned");
+    const resolvedTickets = tickets.filter((t) => t.status === "resolved");
+
+    let message = `🎫 <b>All Support Tickets</b>\n\n`;
+    message += `📂 Open: ${openTickets.length}\n`;
+    message += `👤 Assigned: ${assignedTickets.length}\n`;
+    message += `✅ Resolved: ${resolvedTickets.length}\n\n`;
+
+    if (openTickets.length > 0) {
+      message += `<b>🆕 Unassigned Tickets:</b>\n`;
+      for (const ticket of openTickets.slice(0, 10)) {
+        const category = TICKET_CATEGORIES[ticket.category];
+        const ticketUser = await getUserById(ticket.user_id);
+        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(ticketUser?.alias || "Unknown")}\n`;
+        message += `   Created: ${new Date(ticket.created_at).toLocaleDateString()}\n`;
+      }
+      if (openTickets.length > 10) {
+        message += `\n<i>...and ${openTickets.length - 10} more</i>\n`;
+      }
+    }
+
+    if (assignedTickets.length > 0) {
+      message += `\n<b>👤 Assigned Tickets:</b>\n`;
+      for (const ticket of assignedTickets.slice(0, 5)) {
+        const category = TICKET_CATEGORIES[ticket.category];
+        const ticketUser = await getUserById(ticket.user_id);
+        const assignedUser = ticket.assigned_to_user_id
+          ? await getUserById(ticket.assigned_to_user_id)
+          : null;
+        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(ticketUser?.alias || "Unknown")}\n`;
+        message += `   Assigned to: ${escapeHtml(assignedUser?.alias || "Unknown")}\n`;
+      }
+      if (assignedTickets.length > 5) {
+        message += `\n<i>...and ${assignedTickets.length - 5} more</i>\n`;
+      }
+    }
+
+    if (tickets.length === 0) {
+      message += `\n<i>No tickets found.</i>`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Admin ${ctx.dbUser!.alias} listed all tickets`, {
+      adminId: ctx.dbUser!.id,
+      totalTickets: tickets.length,
+    });
+  } catch (error) {
+    logger.error("Failed to list tickets", {
+      error,
+      adminId: ctx.dbUser!.id,
+    });
+    await ctx.reply("❌ Failed to retrieve tickets. Please try again later.");
   }
 });
 

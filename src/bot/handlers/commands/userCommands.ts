@@ -250,6 +250,8 @@ userCommands.command("help", async (ctx) => {
     `  /help - Show this help message\n` +
     `  /stats - View your statistics\n` +
     `  /alias - Change your alias\n` +
+    `  /ticket - Create a support ticket\n` +
+    `  /mytickets - View your support tickets\n` +
     `  /block &lt;alias&gt; - Block/unblock user\n` +
     `  /flag - Flag inappropriate content\n` +
     `  /rules - View lobby rules\n` +
@@ -269,11 +271,12 @@ userCommands.command("help", async (ctx) => {
     `  • Reply to messages for threads\n` +
     `  • Send media albums/groups\n` +
     `  • Block unwanted users\n` +
-    `  • Flag inappropriate content\n\n` +
+    `  • Flag inappropriate content\n` +
+    `  • Create support tickets for help\n\n` +
     `<i>Earn reputation by sending media and rise through the ranks!</i>`;
 
+  const { Markup } = await import("telegraf");
   if (isAdmin) {
-    const { Markup } = await import("telegraf");
     await ctx.reply(helpText, {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
@@ -281,7 +284,12 @@ userCommands.command("help", async (ctx) => {
       ]).reply_markup,
     });
   } else {
-    await ctx.reply(helpText, { parse_mode: "HTML" });
+    await ctx.reply(helpText, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [Markup.button.callback("🎫 Create Support Ticket", "ticket_start")],
+      ]).reply_markup,
+    });
   }
 });
 
@@ -303,6 +311,128 @@ userCommands.command("stats", async (ctx) => {
   }
 
   await ctx.reply(formatStats(stats), { parse_mode: "HTML" });
+});
+
+/**
+ * /ticket command - Create support ticket
+ */
+userCommands.command("ticket", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  // Check if user has existing open tickets
+  const { getUserActiveTickets } = await import("../../services/ticketService");
+  const activeTickets = await getUserActiveTickets(user.id);
+
+  // Limit: Max 3 open tickets per user
+  if (activeTickets.length >= 3) {
+    await ctx.reply(
+      `⚠️ <b>Ticket Limit Reached</b>\n\n` +
+        `You already have ${activeTickets.length} open ticket(s).\n` +
+        `Please wait for a response or close existing tickets before creating a new one.\n\n` +
+        `Use /mytickets to view your tickets.`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // Display category selection
+  const { Markup } = await import("telegraf");
+  const { TICKET_CATEGORIES } = await import("../../../types/ticket");
+
+  const buttons = Object.entries(TICKET_CATEGORIES).map(([key, cat]) => [
+    Markup.button.callback(`${cat.icon} ${cat.label}`, `ticket_create:${key}`),
+  ]);
+
+  buttons.push([Markup.button.callback("❌ Cancel", "ticket_cancel")]);
+
+  await ctx.reply(
+    `🎫 <b>Create Support Ticket</b>\n\n` + `Select a category for your ticket:`,
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    }
+  );
+});
+
+/**
+ * /mytickets or /tickets command - View user's tickets
+ */
+userCommands.command(["mytickets", "tickets"], async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  const { getUserTickets } = await import("../../services/ticketService");
+  const { TICKET_CATEGORIES } = await import("../../../types/ticket");
+  const tickets = await getUserTickets(user.id);
+
+  if (tickets.length === 0) {
+    await ctx.reply(
+      `📭 <b>No Support Tickets</b>\n\n` +
+        `You don't have any support tickets.\n\n` +
+        `Create one with /ticket`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // Group by status
+  const openTickets = tickets.filter(
+    (t) => t.status === "open" || t.status === "assigned"
+  );
+  const closedTickets = tickets.filter(
+    (t) => t.status === "closed" || t.status === "resolved"
+  );
+
+  let message = `🎫 <b>Your Support Tickets</b>\n\n`;
+
+  if (openTickets.length > 0) {
+    message += `<b>📂 Active Tickets (${openTickets.length}):</b>\n`;
+    for (const ticket of openTickets) {
+      const category = TICKET_CATEGORIES[ticket.category];
+      const status =
+        ticket.status === "assigned" ? "👤 Assigned" : "🆕 Open";
+      message += `\n${category.icon} #${ticket.ticket_number} - ${category.label}\n`;
+      message += `   Status: ${status}\n`;
+      message += `   Created: ${new Date(ticket.created_at).toLocaleDateString()}\n`;
+    }
+  }
+
+  if (closedTickets.length > 0) {
+    message += `\n<b>📁 Closed Tickets (${closedTickets.length}):</b>\n`;
+    // Show last 5 closed tickets
+    for (const ticket of closedTickets.slice(0, 5)) {
+      const category = TICKET_CATEGORIES[ticket.category];
+      message += `\n${category.icon} #${ticket.ticket_number} - ${category.label}\n`;
+      message += `   Closed: ${new Date(ticket.closed_at!).toLocaleDateString()}\n`;
+    }
+  }
+
+  // Add buttons to view/continue tickets
+  const { Markup } = await import("telegraf");
+  const buttons = openTickets.map((ticket) => [
+    Markup.button.callback(
+      `📝 Continue #${ticket.ticket_number}`,
+      `ticket_continue:${ticket.id}`
+    ),
+  ]);
+
+  if (buttons.length === 0) {
+    await ctx.reply(message, { parse_mode: "HTML" });
+  } else {
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+  }
 });
 
 /**

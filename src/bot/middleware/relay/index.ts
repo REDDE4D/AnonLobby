@@ -73,9 +73,15 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     return next();
   }
 
+  // PRIORITY #2: Skip messages from group chats (admin/mod group messages should not be relayed)
+  // This includes ticket replies in admin group forum topics
+  if (ctx.chat?.type !== "private") {
+    return next();
+  }
+
   const msg = ctx.message;
 
-  // PRIORITY #2: Skip commands (redundant safety check - commands are already handled upstream)
+  // PRIORITY #3: Skip commands (redundant safety check - commands are already handled upstream)
   if ("text" in msg && msg.text && msg.text.startsWith("/")) {
     return next();
   }

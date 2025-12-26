@@ -20,6 +20,7 @@ import { systemControlCallbacks } from "./admin/systemControl";
 import { pollManagementCallbacks } from "./admin/pollManagement";
 import { userManagementCallbacks } from "./admin/userManagement";
 import { warningManagementCallbacks } from "./admin/warningManagement";
+import { ticketCallbacks } from "./ticketCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -43,6 +44,7 @@ import { warningManagementCallbacks } from "./admin/warningManagement";
  * - Poll management callbacks (view poll history, results, close polls)
  * - User management callbacks (promote, whitelist, unwhitelist with interactive flows)
  * - Warning management callbacks (view warnings, clear warnings with breadcrumbs)
+ * - Ticket callbacks (create, continue, assign, resolve, close support tickets)
  */
 export const callbacksHandler = new Composer<BotContext>();
 
@@ -65,3 +67,4 @@ callbacksHandler.use(systemControlCallbacks);
 callbacksHandler.use(pollManagementCallbacks);
 callbacksHandler.use(userManagementCallbacks);
 callbacksHandler.use(warningManagementCallbacks);
+callbacksHandler.use(ticketCallbacks);

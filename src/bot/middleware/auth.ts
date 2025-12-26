@@ -261,6 +261,17 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
     }
   }
 
+  // Allow messages from admin group forum topics (for ticket replies)
+  if (
+    ctx.message &&
+    chatId === config.adminGroupChatId &&
+    "message_thread_id" in ctx.message &&
+    ctx.message.message_thread_id
+  ) {
+    logger.debug(`Allowing message from admin group forum topic: ${ctx.message.message_thread_id}`);
+    return next();
+  }
+
   // Allow text messages from admin/mod groups ONLY when there's a pending action
   if (
     ctx.message &&

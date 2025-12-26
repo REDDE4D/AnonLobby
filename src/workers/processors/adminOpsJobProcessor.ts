@@ -1379,7 +1379,7 @@ async function processRepostPollOperation(
     });
 
     const pollMessage =
-      formatPollMessage(poll, results) +
+      formatPollMessage(poll, results || undefined) +
       `\n\n🔄 <i>Reposted at ${repostTimestamp}</i>`;
 
     const pollKeyboard = createPollKeyboard(pollId, poll);
