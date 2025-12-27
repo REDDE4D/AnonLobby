@@ -268,6 +268,17 @@ setInterval(checkStuckJobs, 30 * 60 * 1000);
 function setupQuotaEnforcement() {
   // Run daily at midnight
   cron.schedule("0 0 * * *", async () => {
+    // Check if quota enforcement is enabled
+    if (!settingsManager.getQuotaEnforcementEnabled()) {
+      logger.info("⏭️ Quota enforcement is disabled, skipping user removal");
+      await logScheduledJob(
+        "🧹 Remove Inactive Users (Daily Activity Check)",
+        "completed",
+        "Quota enforcement is disabled - no users removed"
+      );
+      return;
+    }
+
     // Prevent concurrent execution
     if (quotaEnforcementRunning) {
       logger.warn("⚠️ Remove Inactive Users job already running, skipping this execution to prevent conflicts");
@@ -396,7 +407,12 @@ function setupQuotaEnforcement() {
         "completed",
         `Removed ${totalDeleted} inactive users: ${weeklyFailures.length} didn't meet weekly activity, ${initialFailures.length} didn't complete onboarding, ${incompleteDeleted} never started`
       );
-      await logQuotaEnforcement(totalDeleted);
+      await logQuotaEnforcement(
+        totalDeleted,
+        weeklyFailures,
+        initialFailures,
+        incompleteDeleted
+      );
     } catch (error) {
       logger.error("Error in quota enforcement job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);

@@ -321,13 +321,39 @@ export async function logScheduledJob(
  */
 export async function logQuotaEnforcement(
   deletedCount: number,
-  details?: string
+  weeklyFailures?: Array<{ alias: string | null; id: number; telegram_id: number }>,
+  initialFailures?: Array<{ alias: string | null; id: number; telegram_id: number }>,
+  incompleteCount?: number
 ) {
-  const message =
+  let message =
     `⏰ <b>QUOTA ENFORCEMENT</b>\n\n` +
     `<b>Status:</b> ✅ Completed\n` +
-    `<b>Users Removed:</b> ${deletedCount}` +
-    (details ? `\n<b>Details:</b> <i>${details}</i>` : "");
+    `<b>Users Removed:</b> ${deletedCount}`;
+
+  // Add breakdown if there are any deletions
+  if (deletedCount > 0) {
+    message += `\n\n<b>📊 Breakdown:</b>`;
+
+    if (weeklyFailures && weeklyFailures.length > 0) {
+      message += `\n• <b>Weekly Quota Failures:</b> ${weeklyFailures.length}`;
+      weeklyFailures.forEach((user) => {
+        message += `\n  └ ${user.alias || 'Unknown'} <code>(ID: ${user.telegram_id})</code>`;
+      });
+    }
+
+    if (initialFailures && initialFailures.length > 0) {
+      message += `\n• <b>Initial Quota Failures:</b> ${initialFailures.length}`;
+      initialFailures.forEach((user) => {
+        message += `\n  └ ${user.alias || 'Unknown'} <code>(ID: ${user.telegram_id})</code>`;
+      });
+    }
+
+    if (incompleteCount && incompleteCount > 0) {
+      message += `\n• <b>Incomplete Users:</b> ${incompleteCount} (never started approval)`;
+    }
+  } else {
+    message += `\n\n<i>No users removed - all active users met their quotas.</i>`;
+  }
 
   await sendBotLog(message);
 }

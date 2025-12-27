@@ -140,6 +140,7 @@ class SettingsManager {
    */
   private loadDefaults(): void {
     // Quotas
+    this.cache.set("quota_enforcement_enabled", true);
     this.cache.set("weekly_media_requirement", 25);
     this.cache.set("initial_media_requirement", 5);
     this.cache.set("initial_media_window_minutes", 30);
@@ -233,6 +234,10 @@ class SettingsManager {
   // These provide type-safe access to settings
 
   // Quota Settings
+  getQuotaEnforcementEnabled(): boolean {
+    return this.getOrDefault("quota_enforcement_enabled", true);
+  }
+
   getWeeklyMediaRequirement(): number {
     return this.getOrDefault("weekly_media_requirement", 25);
   }
