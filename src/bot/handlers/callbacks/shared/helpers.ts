@@ -1,9 +1,5 @@
 import { BotContext } from "../../../middleware/auth";
-import { getAllUsers } from "../../../services/user";
-import {
-  sendMessageRateLimited,
-  editMessageTextRateLimited,
-} from "../../../services/rateLimit";
+import { editMessageTextRateLimited } from "../../../services/rateLimit";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
 import {
