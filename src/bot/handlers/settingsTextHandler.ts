@@ -10,6 +10,91 @@ import { settingsManager } from "../../utils/settingsManager";
 import { auditAdminAction } from "../../utils/auditLog";
 
 /**
+ * Parse banned alias input - accepts JSON, comma-separated, space-separated, or add/remove operations
+ *
+ * Supports:
+ * - JSON: ["admin", "mod"]
+ * - Comma-separated: admin, mod, moderator
+ * - Space-separated: admin mod moderator
+ * - Add word: +word or add word
+ * - Remove word: -word or remove word
+ *
+ * @param input - User input string
+ * @param currentList - Current banned words list (for add/remove operations)
+ * @returns Parsed array of banned words
+ */
+function parseBannedAliasInput(input: string, currentList: string[] = []): string[] {
+  const trimmed = input.trim();
+
+  // Check for add/remove operations
+  if (trimmed.startsWith('+') || trimmed.toLowerCase().startsWith('add ')) {
+    // Add word(s) to existing list
+    const wordToAdd = trimmed.startsWith('+')
+      ? trimmed.substring(1).trim()
+      : trimmed.substring(4).trim(); // Remove "add "
+
+    if (!wordToAdd) {
+      throw new Error('No word specified to add');
+    }
+
+    // Parse the word(s) to add (could be comma or space separated)
+    const wordsToAdd = wordToAdd.includes(',')
+      ? wordToAdd.split(',').map(w => w.trim()).filter(w => w.length > 0)
+      : wordToAdd.split(/\s+/).filter(w => w.length > 0);
+
+    // Add to current list (avoiding duplicates)
+    const newList = [...currentList];
+    for (const word of wordsToAdd) {
+      if (!newList.includes(word)) {
+        newList.push(word);
+      }
+    }
+    return newList;
+  }
+
+  if (trimmed.startsWith('-') || trimmed.toLowerCase().startsWith('remove ')) {
+    // Remove word(s) from existing list
+    const wordToRemove = trimmed.startsWith('-')
+      ? trimmed.substring(1).trim()
+      : trimmed.substring(7).trim(); // Remove "remove "
+
+    if (!wordToRemove) {
+      throw new Error('No word specified to remove');
+    }
+
+    // Parse the word(s) to remove (could be comma or space separated)
+    const wordsToRemove = wordToRemove.includes(',')
+      ? wordToRemove.split(',').map(w => w.trim()).filter(w => w.length > 0)
+      : wordToRemove.split(/\s+/).filter(w => w.length > 0);
+
+    // Remove from current list
+    return currentList.filter(w => !wordsToRemove.includes(w));
+  }
+
+  // Not an add/remove operation - replace entire list
+
+  // Try JSON first (backwards compatibility)
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.map(w => w.trim()).filter(w => w.length > 0);
+      }
+    } catch {
+      // Not valid JSON, fall through to other parsing
+    }
+  }
+
+  // Try comma-separated
+  if (trimmed.includes(',')) {
+    return trimmed.split(',').map(w => w.trim()).filter(w => w.length > 0);
+  }
+
+  // Try space-separated (split on whitespace)
+  return trimmed.split(/\s+/).filter(w => w.length > 0);
+}
+
+/**
  * Text handler for admin setting edits
  * This middleware intercepts text messages when a user has an active setting edit session
  * and processes the input as a setting value update.
@@ -80,14 +165,34 @@ settingsTextHandler.on("text", async (ctx, next) => {
         return;
       }
     } else if (setting.type === "json") {
-      try {
-        parsedValue = JSON.parse(inputValue);
-      } catch (error) {
-        await ctx.reply(
-          "❌ Invalid JSON. Please enter a valid JSON string.\n\n" +
+      // Special handling for alias_banned_words - accept multiple formats
+      if (session.key === 'alias_banned_words') {
+        try {
+          // Get current list for add/remove operations
+          const currentList = settingsManager.getAliasBannedWords();
+          parsedValue = parseBannedAliasInput(inputValue, currentList);
+        } catch (error) {
+          await ctx.reply(
+            "❌ Invalid input. Please enter words in one of these formats:\n\n" +
+            "• Add word(s): +word or add word (e.g., +unnamed or add test spam)\n" +
+            "• Remove word(s): -word or remove word (e.g., -admin or remove mod staff)\n" +
+            "• Replace all: admin, mod, moderator (comma or space separated)\n" +
+            "• JSON: [\"admin\", \"mod\"]\n\n" +
             `Error: ${error instanceof Error ? error.message : "Unknown error"}`
-        );
-        return;
+          );
+          return;
+        }
+      } else {
+        // Other JSON settings - use standard JSON.parse
+        try {
+          parsedValue = JSON.parse(inputValue);
+        } catch (error) {
+          await ctx.reply(
+            "❌ Invalid JSON. Please enter a valid JSON string.\n\n" +
+            `Error: ${error instanceof Error ? error.message : "Unknown error"}`
+          );
+          return;
+        }
       }
     } else {
       // String type

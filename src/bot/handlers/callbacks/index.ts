@@ -21,6 +21,8 @@ import { pollManagementCallbacks } from "./admin/pollManagement";
 import { userManagementCallbacks } from "./admin/userManagement";
 import { warningManagementCallbacks } from "./admin/warningManagement";
 import { ticketCallbacks } from "./ticketCallbacks";
+import { archiveCallbacks } from "./archiveCallbacks";
+import { paymentCallbacks } from "./paymentCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -68,3 +70,5 @@ callbacksHandler.use(pollManagementCallbacks);
 callbacksHandler.use(userManagementCallbacks);
 callbacksHandler.use(warningManagementCallbacks);
 callbacksHandler.use(ticketCallbacks);
+callbacksHandler.use(archiveCallbacks);
+callbacksHandler.use(paymentCallbacks);

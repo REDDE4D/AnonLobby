@@ -217,8 +217,45 @@ export async function hasBeenRejected(userId: number): Promise<boolean> {
  */
 export async function getAllPendingApprovals(): Promise<PendingApproval[]> {
   return queryMany<PendingApproval>(
-    `SELECT * FROM pending_approvals 
+    `SELECT * FROM pending_approvals
      WHERE status = 'pending'
      ORDER BY created_at ASC`
+  );
+}
+
+/**
+ * Mark a user as needing re-approval (e.g., after being kicked)
+ *
+ * This function:
+ * 1. Sets the needs_reapproval flag to TRUE
+ * 2. Deletes any existing approval records
+ * 3. Resets quota tracking fields
+ *
+ * The user's alias and other data are preserved.
+ *
+ * @param userId - The database ID of the user to mark for re-approval
+ */
+export async function markUserForReapproval(userId: number): Promise<void> {
+  // 1. Set needs_reapproval flag
+  await query(
+    `UPDATE users SET needs_reapproval = TRUE WHERE id = $1`,
+    [userId]
+  );
+
+  // 2. Delete existing approval records
+  await query(
+    `DELETE FROM pending_approvals WHERE user_id = $1`,
+    [userId]
+  );
+
+  // 3. Reset quota tracking
+  await query(
+    `UPDATE users
+     SET initial_media_count = 0,
+         initial_window_expires_at = NULL,
+         has_submitted_intro = FALSE,
+         intro_submitted_at = NULL
+     WHERE id = $1`,
+    [userId]
   );
 }

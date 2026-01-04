@@ -25,8 +25,8 @@ import { logger } from "../../../utils/logger";
  * - Current: 2 parallel batches × 200 batch size × 25 concurrent sends = ~400 operations (sustainable)
  */
 export const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-export const RELAY_BATCH_DELAY_MS = 100; // 100ms delay between parallel batch groups to prevent rate limit spikes
-export const PARALLEL_BATCHES = 2; // Reduced from 8 - process 2 batches in parallel to prevent overwhelming Telegram API
+export const RELAY_BATCH_DELAY_MS = 25; // Reduced from 100ms - faster batch processing with improved Telegram throughput
+export const PARALLEL_BATCHES = 4; // Increased from 2 - better parallelization with faster Telegram rate limiter
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system

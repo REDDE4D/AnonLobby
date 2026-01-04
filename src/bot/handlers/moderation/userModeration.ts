@@ -15,9 +15,10 @@ import {
   getUserActiveMute,
   getUserWarnings,
 } from "../../services/moderationService";
+import { markUserForReapproval } from "../../services/approvalService";
 import { escapeHtml } from "../../../utils/telegram";
 import { logModAction, logger } from "../../../utils/logger";
-import { auditModAction, logCriticalError } from "../../../utils/auditLog";
+import { logCriticalError } from "../../../utils/auditLog";
 import { config } from "../../../utils/config";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import {
@@ -144,7 +145,6 @@ userModerationHandler.command("warn", async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `⚖️ <b>MODERATION ACTION</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -155,7 +155,9 @@ userModerationHandler.command("warn", async (ctx) => {
         `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}` +
         (result.autoBanned
           ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
-          : ``)
+          : ``),
+      user.id,
+      user.alias || "Moderator"
     );
 
     await ctx.reply(
@@ -166,7 +168,6 @@ userModerationHandler.command("warn", async (ctx) => {
     );
 
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
-    await auditModAction(user.alias!, targetAlias, "Warning Issued", reason);
   } catch (error) {
     logger.error("Error issuing warning", { error });
     await logCriticalError(`Failed to issue warning to ${targetAlias}`, {
@@ -272,13 +273,17 @@ userModerationHandler.command("kick", async (ctx) => {
   try {
     await issueKick(targetUser.id, user.id, reason);
 
+    // Mark user as needing re-approval
+    await markUserForReapproval(targetUser.id);
+
     // Notify target user
     await sendMessageRateLimited(
       ctx.telegram,
       targetUser.telegram_id,
       `👢 <b>YOU HAVE BEEN KICKED</b>\n\n` +
         `<b>Reason:</b> <i>${reason}</i>\n\n` +
-        `<i>↩️ You can rejoin by sending /start</i>`,
+        `⚠️ <i>You must be re-approved to access the lobby.</i>\n` +
+        `<i>Send /start to begin the re-approval process.</i>`,
       { parse_mode: "HTML" }
     );
 
@@ -288,20 +293,20 @@ userModerationHandler.command("kick", async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `⚖️ <b>MODERATION ACTION</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `👢 <b>Action:</b> <i>Kicked</i>\n` +
         `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      user.id,
+      user.alias || "Moderator"
     );
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
-    await auditModAction(user.alias!, targetAlias, "User Kicked", reason);
   } catch (error) {
     logger.error("Error kicking user", { error });
     await logCriticalError(`Failed to kick user ${targetAlias}`, {
@@ -425,20 +430,20 @@ userModerationHandler.command("ban", async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `⚖️ <b>MODERATION ACTION</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
         `🚫 <b>Action:</b> <i>Banned</i>\n` +
         `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      user.id,
+      user.alias || "Moderator"
     );
 
     await ctx.reply(`✅ ${targetAlias} has been banned.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
-    await auditModAction(user.alias!, targetAlias, "User Banned", reason);
   } catch (error) {
     logger.error("Error banning user", { error });
     await logCriticalError(`Failed to ban user ${targetAlias}`, {
@@ -498,12 +503,6 @@ userModerationHandler.command("unban", async (ctx) => {
     await ctx.reply(`✅ ${targetAlias} has been unbanned.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "unban");
-    await auditModAction(
-      user.alias!,
-      targetAlias,
-      "User Unbanned",
-      "Ban lifted"
-    );
   } catch (error) {
     logger.error("Error unbanning user", { error });
     await logCriticalError(`Failed to unban user ${targetAlias}`, {
@@ -764,7 +763,6 @@ userModerationHandler.command("mute", async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `⚖️ <b>MODERATION ACTION</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -772,7 +770,9 @@ userModerationHandler.command("mute", async (ctx) => {
         `🔇 <b>Action:</b> <i>Muted</i>\n` +
         `⏱️ <b>Duration:</b> ${durationDisplay}\n` +
         `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      user.id,
+      user.alias || "Moderator"
     );
 
     await ctx.reply(
@@ -782,12 +782,6 @@ userModerationHandler.command("mute", async (ctx) => {
     );
 
     logModAction(user.telegram_id, targetUser.telegram_id, "mute", reason);
-    await auditModAction(
-      user.alias!,
-      targetAlias,
-      "User Muted",
-      `${durationDisplay} - ${reason}`
-    );
   } catch (error) {
     logger.error("Error muting user", { error });
     await logCriticalError(`Failed to mute user ${targetAlias}`, {
@@ -867,25 +861,20 @@ userModerationHandler.command("unmute", async (ctx) => {
       const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
       await sendLobbyNotification(
-        ctx.telegram,
         `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
           `⚖️ <b>MODERATION ACTION</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
           `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
           `✅ <b>Status:</b> Can send messages again\n` +
-          `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`
+          `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+        user.id,
+        user.alias || "Moderator"
       );
 
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);
 
       logModAction(user.telegram_id, targetUser.telegram_id, "unmute");
-      await auditModAction(
-        user.alias!,
-        targetAlias,
-        "User Unmuted",
-        "Mute removed"
-      );
     } else {
       await ctx.reply(`❌ Failed to unmute ${targetAlias}.`);
     }

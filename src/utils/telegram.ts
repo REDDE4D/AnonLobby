@@ -1,5 +1,6 @@
 import { Markup } from "telegraf";
 import { UserRole } from "../types/database";
+import { logger } from "./logger";
 
 /**
  * Telegram utility functions for message formatting and keyboards
@@ -53,6 +54,7 @@ export function formatTextMessage(
 }
 /**
  * Format a media caption
+ * Includes defensive checks to ensure caption is never empty
  */
 export function formatMediaCaption(
   rankEmoji: string,
@@ -61,6 +63,18 @@ export function formatMediaCaption(
   replyToAlias?: string,
   role?: UserRole
 ): string {
+  // Defensive: Ensure rankEmoji and alias are never empty
+  if (!rankEmoji || !alias) {
+    logger.error("[FORMAT] Invalid caption parameters", {
+      rankEmoji,
+      alias,
+      originalCaption,
+      replyToAlias
+    });
+    // Fallback to original caption or empty string
+    return originalCaption || "";
+  }
+
   const displayAlias = addRoleSuffix(alias, role);
   const escapedAlias = escapeHtml(displayAlias);
   let header = `${rankEmoji} <b>${escapedAlias}</b>`;
@@ -79,6 +93,22 @@ export function formatMediaCaption(
 
   return caption;
 }
+
+/**
+ * Format deleted message placeholder
+ * Used when admins delete messages to show a "deleted" notice
+ */
+export function formatDeletedMessagePlaceholder(reason?: string | null): string {
+  const displayReason = reason && reason.trim().length > 0
+    ? escapeHtml(reason)
+    : 'No reason provided';
+
+  return (
+    `🗑️ <b>This post was deleted by an admin</b>\n\n` +
+    `<b>Reason:</b> ${displayReason}`
+  );
+}
+
 /**
  * Create inline keyboard for user info with moderation actions
  * @param userId - User ID (not alias) to use in callback data for security
@@ -239,6 +269,9 @@ export function createApprovalKeyboard(
     [
       Markup.button.callback("✅ Approve", `approve:${approvalId}`),
       Markup.button.callback("❌ Reject", `reject:${approvalId}`),
+    ],
+    [
+      Markup.button.callback("🚫 Block User", `block:${approvalId}`),
     ],
     [
       Markup.button.callback(

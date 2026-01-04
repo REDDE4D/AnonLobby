@@ -41,13 +41,16 @@ import { relayMiddleware } from "./middleware/relay";
 import { commandsHandler } from "./handlers/commands";
 import { moderationHandler } from "./handlers/moderation";
 import { callbacksHandler } from "./handlers/callbacks";
+import { paymentHandlers } from "./handlers/paymentHandlers";
 import { settingsTextHandler } from "./handlers/settingsTextHandler";
+import { deletedMessageImageHandler } from "./handlers/deletedMessageImageHandler";
 import { moderationTextHandler } from "./handlers/moderationTextHandler";
 import { introductionHandler } from "./handlers/introductionHandler";
 import { pollCreationTextHandler } from "./handlers/pollCreationTextHandler";
 import { ticketTextHandler } from "./handlers/ticketTextHandler";
 import { handleAdminTicketReply } from "./middleware/ticketReplyDetector";
 import { setTicketBotInstance } from "./services/ticketService";
+import { reactionHandler } from "./handlers/reactionHandler";
 
 // Services
 import {
@@ -102,6 +105,84 @@ function createBot() {
   // PRIORITY: All button callbacks processed BEFORE relay for instant feedback
   bot.use(callbacksHandler.middleware());
 
+  // CRITICAL FIX: Register pre_checkout_query handler DIRECTLY on bot
+  // There appears to be an issue with Telegraf Composer not receiving these updates
+  bot.on("pre_checkout_query", async (ctx) => {
+    logger.info("🔍 DIRECT HANDLER: pre_checkout_query received!", {
+      updateId: ctx.update.update_id,
+    });
+
+    const query = ctx.preCheckoutQuery;
+    const user = ctx.dbUser!;
+
+    logger.info(`Pre-checkout query received from user ${user?.alias || "unknown"}`, {
+      userId: user?.id,
+      queryId: query.id,
+      currency: query.currency,
+      totalAmount: query.total_amount,
+    });
+
+    try {
+      const payload = JSON.parse(query.invoice_payload);
+
+      if (!payload.userId || !payload.purchaseType || !payload.timestamp) {
+        logger.error("Invalid invoice payload", { payload, userId: user?.id });
+        await ctx.answerPreCheckoutQuery(false, "Invalid payment data");
+        return;
+      }
+
+      if (payload.userId !== user?.id) {
+        logger.error("User ID mismatch in invoice payload", {
+          payloadUserId: payload.userId,
+          actualUserId: user?.id,
+        });
+        await ctx.answerPreCheckoutQuery(false, "Payment verification failed");
+        return;
+      }
+
+      const invoiceAge = Date.now() - payload.timestamp;
+      const MAX_INVOICE_AGE_MS = 60 * 60 * 1000;
+
+      if (invoiceAge > MAX_INVOICE_AGE_MS) {
+        logger.warn("Invoice expired", {
+          userId: user?.id,
+          invoiceAge,
+          timestamp: payload.timestamp,
+        });
+        await ctx.answerPreCheckoutQuery(
+          false,
+          "Invoice expired. Please create a new purchase."
+        );
+        return;
+      }
+
+      await ctx.answerPreCheckoutQuery(true);
+
+      logger.info(`Pre-checkout approved for user ${user?.alias}`, {
+        userId: user?.id,
+        queryId: query.id,
+      });
+    } catch (error) {
+      logger.error("Error in pre-checkout handler", {
+        error,
+        userId: user?.id,
+        queryId: query.id,
+      });
+      await ctx.answerPreCheckoutQuery(
+        false,
+        "Payment verification failed. Please try again."
+      );
+    }
+  });
+
+  // Payment handlers (Telegram Stars payments for archive purchases)
+  // Note: pre_checkout_query is now handled above directly
+  bot.use(paymentHandlers.middleware());
+
+  // Settings photo handler (for admin setting edits via photo upload)
+  // PRIORITY: Admin settings processed BEFORE relay to prevent accidental message relay
+  bot.use(deletedMessageImageHandler.middleware());
+
   // Settings text handler (for admin setting edits via text input)
   // PRIORITY: Admin settings processed BEFORE relay to prevent accidental message relay
   bot.use(settingsTextHandler.middleware());
@@ -126,6 +207,10 @@ function createBot() {
   // Admin ticket reply detector (for admin replies in ticket topics)
   // Detects admin messages in ticket forum topics and relays them to users
   bot.on("message", handleAdminTicketReply);
+
+  // Reaction handler (for message reactions)
+  // PRIORITY: Process reactions before relay to capture emoji reactions on relayed messages
+  bot.use(reactionHandler.middleware());
 
   // Relay middleware (for regular messages - requires alias)
   // LAST IN CHAIN: Only reached if no command/callback/special handler matched
@@ -872,10 +957,38 @@ async function main() {
     }
 
     // Start bot (don't await - it's a long-running promise)
+    const allowedUpdates = [
+      "message",
+      "edited_message",
+      "callback_query",
+      "poll",
+      "poll_answer",
+      "pre_checkout_query",
+      "message_reaction",
+    ] as const;
+
+    logger.info(`📋 Configuring allowed updates: ${allowedUpdates.join(", ")}`);
+
+    // Force Telegram to refresh allowed_updates by making an explicit getUpdates call
+    // This clears any cached configuration from previous sessions
+    try {
+      logger.info("🔄 Forcing Telegram to refresh allowed updates configuration...");
+      await bot.telegram.callApi("getUpdates", {
+        offset: -1,
+        limit: 1,
+        allowed_updates: allowedUpdates,
+      });
+      logger.info("✅ Telegram allowed updates refreshed successfully");
+    } catch (error) {
+      logger.warn("Failed to refresh allowed updates, continuing anyway", { error });
+    }
+
     bot.launch({
       dropPendingUpdates: config.skipPendingUpdatesOnRestart,
+      allowedUpdates: allowedUpdates as any,
     });
     logger.info("✅ Bot started successfully!");
+    logger.info("💳 Payment updates (pre_checkout_query) are now enabled");
     if (config.skipPendingUpdatesOnRestart) {
       logger.info(
         "⏭️  All pending updates from previous session have been deleted (SKIP_PENDING_UPDATES_ON_RESTART=true)"

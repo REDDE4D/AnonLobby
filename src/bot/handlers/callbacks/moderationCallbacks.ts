@@ -132,16 +132,19 @@ moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
-      `⚠️ <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(alias)}\n` +
-        `Action: Warning issued\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Warnings: ${warningCount.length}/3\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
+        `⚠️ <b>Action:</b> <i>Warning Issued</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `📊 <b>Warnings:</b> ${warningCount.length}/3\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}` +
         (result.autoBanned
-          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-          : ``)
+          ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
+          : ``),
+      user.id,
+      user.alias || "Moderator"
     );
 
     await safeAnswerCallback(
@@ -301,12 +304,15 @@ moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
-      `👢 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(alias)}\n` +
-        `Action: Kicked\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}`
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
+        `👢 <b>Action:</b> <i>Kicked</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      user.id,
+      user.alias || "Moderator"
     );
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been kicked`);
@@ -456,12 +462,15 @@ moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
-      `🚫 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(alias)}\n` +
-        `Action: Banned\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}`
+      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `⚖️ <b>MODERATION ACTION</b>\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
+        `🚫 <b>Action:</b> <i>Banned</i>\n` +
+        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      user.id,
+      user.alias || "Moderator"
     );
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
@@ -622,23 +631,19 @@ moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
       const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
       await sendLobbyNotification(
-        ctx.telegram,
-        `🔊 <b>Moderation Action</b>\n\n` +
-          `User: ${escapeHtml(alias)}\n` +
-          `Action: Unmuted\n` +
-          `User can now send messages again\n` +
-          `Moderator: ${escapeHtml(moderatorDisplayName)}`
+        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+          `⚖️ <b>MODERATION ACTION</b>\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
+          `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
+          `✅ <b>Status:</b> Can send messages again\n` +
+          `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+        user.id,
+        user.alias || "Moderator"
       );
 
       await safeAnswerCallback(ctx, `✅ ${alias} has been unmuted`);
       logModAction(user.telegram_id, targetUser.telegram_id, "unmute");
-      const { auditModAction } = await import("../../../utils/auditLog");
-      await auditModAction(
-        user.alias!,
-        alias,
-        "User Unmuted",
-        "Mute removed via callback"
-      );
     } else {
       await safeAnswerCallback(ctx, `❌ Failed to unmute ${alias}`);
     }

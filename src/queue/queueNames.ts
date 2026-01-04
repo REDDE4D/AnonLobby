@@ -3,35 +3,57 @@
  *
  * Centralized definition of all queue names used in the system.
  * Using constants ensures consistency and prevents typos.
+ *
+ * Queue names are prefixed with QUEUE_PREFIX from config to ensure
+ * complete isolation between multiple bot instances sharing the same Redis server.
  */
 
+import { config } from "../utils/config";
+
 /**
- * Queue names
+ * Helper function to create a prefixed queue name
+ * @param baseName - The base queue name (e.g., "relay")
+ * @returns Prefixed queue name (e.g., "bot1-relay" if QUEUE_PREFIX="bot1")
+ */
+function prefixedQueueName(baseName: string): string {
+  return config.queuePrefix ? `${config.queuePrefix}-${baseName}` : baseName;
+}
+
+/**
+ * Queue names with optional prefix for multi-instance deployments
+ *
+ * Examples with QUEUE_PREFIX="bot1":
+ *   RELAY -> "bot1-relay"
+ *   ADMIN_OPS -> "bot1-admin-ops"
+ *
+ * Without QUEUE_PREFIX (default):
+ *   RELAY -> "relay"
+ *   ADMIN_OPS -> "admin-ops"
  */
 export const QueueNames = {
   /**
    * Queue for single message relay jobs
    * Processes individual text messages and single media items
    */
-  RELAY: "relay",
+  RELAY: prefixedQueueName("relay"),
 
   /**
    * Queue for media group relay jobs
    * Processes albums (multiple photos/videos sent together)
    */
-  MEDIA_GROUP_RELAY: "media-group-relay",
+  MEDIA_GROUP_RELAY: prefixedQueueName("media-group-relay"),
 
   /**
    * Queue for admin operations
    * Processes long-running admin tasks like checking blocked users
    */
-  ADMIN_OPS: "admin-ops",
+  ADMIN_OPS: prefixedQueueName("admin-ops"),
 
   /**
    * Queue for approval operations
    * Processes approval notifications with Telegram info fetching
    */
-  APPROVAL_OPS: "approval-ops",
+  APPROVAL_OPS: prefixedQueueName("approval-ops"),
 } as const;
 
 /**

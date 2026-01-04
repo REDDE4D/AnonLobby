@@ -13,6 +13,9 @@ export {
   deleteUser,
   getActiveUsers,
   getAllUsers,
+  getAllAdmins,
+  getAllMods,
+  getAllWhitelistedUsers,
 } from "./userCrud";
 
 export {

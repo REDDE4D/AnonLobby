@@ -133,12 +133,12 @@ lastSendTimePerChat.startAutoCleanup();
 // - Strategy: Moderate concurrency + small delays = high throughput without 429 errors
 const MIN_DELAY_MS = 10; // Small delay to prevent overwhelming Telegram API gateway
 const MAX_DELAY_MS = 30; // Small jitter to appear more natural and prevent spike detection
-const PER_CHAT_MIN_DELAY_MS = 50; // Minimum 50ms between messages to same chat (prevents spam detection)
+const PER_CHAT_MIN_DELAY_MS = 30; // Reduced from 50ms - faster processing with self-hosted Bot API
 const MAX_RETRIES = 5; // Increased retries for better reliability during high load
 const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
 const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
 const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
-const CONCURRENT_SENDS = 25; // Reduced from 80 - process 25 users concurrently to prevent overwhelming Telegram API
+const CONCURRENT_SENDS = 50; // Increased from 25 - self-hosted Bot API can handle higher throughput
 
 /**
  * Get a random delay between min and max (in milliseconds)

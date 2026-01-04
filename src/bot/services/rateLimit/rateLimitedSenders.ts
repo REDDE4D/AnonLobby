@@ -153,6 +153,25 @@ export async function editMessageTextRateLimited(
 }
 
 /**
+ * Wrapper for editMessageCaption with rate limiting
+ */
+export async function editMessageCaptionRateLimited(
+  telegram: Telegram,
+  chatId: number | undefined,
+  messageId: number | undefined,
+  inlineMessageId: string | undefined,
+  caption: string | undefined,
+  extra?: Record<string, unknown>
+): Promise<true | (Message.CaptionableMessage & Message.CommonMessage)> {
+  // For inline message edits, use the inlineMessageId as the rate limit key
+  // For regular message edits, use the chatId
+  const rateLimitKey = chatId ?? 0;
+  return queueMessage(rateLimitKey, () =>
+    telegram.editMessageCaption(chatId, messageId, inlineMessageId, caption, extra)
+  );
+}
+
+/**
  * Wrapper for sendPoll with rate limiting
  */
 export async function sendPollRateLimited(

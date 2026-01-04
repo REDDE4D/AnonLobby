@@ -19,8 +19,9 @@ import {
   createProgressBar,
   shouldUpdateProgress,
 } from "../../utils/progressBar";
-import { escapeHtml } from "../../utils/telegram";
+import { escapeHtml, formatDeletedMessagePlaceholder } from "../../utils/telegram";
 import { Markup } from "telegraf";
+import { settingsManager } from "../../utils/settingsManager";
 
 /**
  * Process an admin operation job
@@ -692,9 +693,15 @@ async function processRecreateApprovalsOperation(
           sendOptions.message_thread_id = config.approvalTopicId;
         }
 
+        // IMPORTANT: Use admin group from job data if available, otherwise fall back to config
+        // This ensures multi-instance deployments work correctly
+        const targetAdminGroupId = data.data?.adminGroupChatId
+          ? Number(data.data.adminGroupChatId)
+          : Number(config.adminGroupChatId);
+
         const result = await sendMessageRateLimited(
           telegram,
-          Number(config.adminGroupChatId),
+          targetAdminGroupId,
           notificationMessage,
           sendOptions
         );
@@ -921,7 +928,10 @@ async function processLobbyNotificationOperation(
 
     logger.info(`Sending lobby notification to ${activeUsers.length} active users`);
 
-    // Import rate-limited sender
+    // Import batched processing utilities
+    const { processBatched, RELAY_BATCH_SIZE, PARALLEL_BATCHES } = await import(
+      "../../bot/middleware/relay/relayOrchestrator"
+    );
     const { sendMessageRateLimited } = await import(
       "../../bot/services/rateLimit"
     );
@@ -929,27 +939,35 @@ async function processLobbyNotificationOperation(
     let sentCount = 0;
     let failCount = 0;
 
-    // Send to each active user
-    for (const user of activeUsers) {
-      try {
+    // Use batched processing for efficient delivery
+    const results = await processBatched(
+      activeUsers,
+      RELAY_BATCH_SIZE,
+      async (user) => {
         await sendMessageRateLimited(telegram, user.telegram_id, message, {
           parse_mode: "HTML",
         });
-        sentCount++;
+      },
+      (batchNumber, totalBatches) => {
+        // Progress logging
+        logger.info(
+          `Lobby notification progress: batch ${batchNumber}/${totalBatches}`
+        );
+      },
+      PARALLEL_BATCHES
+    );
 
-        // Progress update every 50 users
-        if (sentCount % 50 === 0) {
-          logger.info(
-            `Lobby notification progress: ${sentCount}/${activeUsers.length} sent`
-          );
-        }
-      } catch (error) {
+    // Count successes and failures
+    results.forEach((result) => {
+      if (result.status === "fulfilled") {
+        sentCount++;
+      } else {
         failCount++;
-        logger.debug(`Failed to send lobby notification to user ${user.id}`, {
-          error,
+        logger.debug(`Failed to send lobby notification`, {
+          error: result.reason,
         });
       }
-    }
+    });
 
     logger.info(
       `Lobby notification complete: ${sentCount}/${activeUsers.length} successful, ${failCount} failed`
@@ -991,7 +1009,11 @@ async function processLobbyNotificationOperation(
 
 /**
  * Process delete message operation
- * Deletes a message from all recipients who received it
+ * Replaces or deletes a message from all recipients who received it
+ * - Text messages: replaced with deletion notice
+ * - Media messages: replaced with deleted placeholder image if configured
+ * - Non-editable media (stickers, voice, video notes): deleted
+ * - Fallback: delete if edit fails or no image configured
  */
 async function processDeleteMessageOperation(
   job: Job<AdminOpsJobData>
@@ -1005,61 +1027,149 @@ async function processDeleteMessageOperation(
 
   const messageDbId = data.data.messageDbId;
   const senderTelegramId = data.data.senderTelegramId;
+  const reason = data.data.reason;
 
   try {
     logger.info(
       `Processing delete message operation for message ${messageDbId} by admin ${data.adminAlias}`
     );
 
-    // Get all relayed message IDs from database
+    // Get settings and message info
     const { query } = await import("../../db");
+    const deletedImageFileId = settingsManager.getDeletedMessageImageFileId();
+
+    // Get message type from database
+    const messageResult = await query<{ type: string }>(
+      `SELECT type FROM messages WHERE id = $1`,
+      [messageDbId]
+    );
+
+    if (messageResult.rows.length === 0) {
+      throw new Error(`Message ${messageDbId} not found in database`);
+    }
+
+    const messageType = messageResult.rows[0].type;
+
+    // Determine strategy based on message type and configuration
+    const isText = messageType === "text";
+    const isNonEditable = ["sticker", "voice", "video_note"].includes(messageType);
+    const hasImage = deletedImageFileId !== null && deletedImageFileId !== 'null';
+
+    let strategy: "replace_text" | "replace_caption" | "delete";
+    if (!hasImage) {
+      strategy = "delete"; // No image configured, fall back to deletion
+    } else if (isText) {
+      strategy = "replace_text";
+    } else if (isNonEditable) {
+      strategy = "delete"; // Can't edit these message types
+    } else {
+      strategy = "replace_caption"; // Photo, video, document, audio, animation
+    }
+
+    logger.info(
+      `Using strategy "${strategy}" for message type "${messageType}" (has image: ${hasImage})`
+    );
+
+    // Format placeholder text
+    const placeholder = formatDeletedMessagePlaceholder(reason);
+
+    // Get all relayed message IDs from database
     const relayedMessages = await query<{
       recipient_telegram_id: number;
-      relayed_message_id: number;
+      telegram_message_id: number;
     }>(
-      `SELECT recipient_telegram_id, relayed_message_id
-       FROM relayed_messages
-       WHERE original_message_db_id = $1`,
+      `SELECT u.telegram_id as recipient_telegram_id, rm.telegram_message_id
+       FROM relayed_messages rm
+       JOIN users u ON u.id = rm.recipient_user_id
+       WHERE rm.message_id = $1`,
       [messageDbId]
     );
 
     logger.info(
-      `Found ${relayedMessages.rows.length} relayed messages to delete`
+      `Found ${relayedMessages.rows.length} relayed messages to process`
     );
 
+    let replacedCount = 0;
     let deletedCount = 0;
     let failedCount = 0;
 
-    // Delete from all recipients
+    // Process each recipient's message
     for (const relayed of relayedMessages.rows) {
       try {
-        await telegram.deleteMessage(
-          relayed.recipient_telegram_id,
-          relayed.relayed_message_id
-        );
-        deletedCount++;
+        if (strategy === "replace_text") {
+          // Edit text message
+          await telegram.editMessageText(
+            relayed.recipient_telegram_id,
+            relayed.telegram_message_id,
+            undefined,
+            placeholder,
+            { parse_mode: "HTML" }
+          );
+          replacedCount++;
+        } else if (strategy === "replace_caption") {
+          // Replace media with deleted placeholder image
+          await telegram.editMessageMedia(
+            relayed.recipient_telegram_id,
+            relayed.telegram_message_id,
+            undefined,
+            {
+              type: "photo",
+              media: deletedImageFileId!,
+              caption: placeholder,
+              parse_mode: "HTML",
+            }
+          );
+          replacedCount++;
+        } else {
+          // Delete message
+          await telegram.deleteMessage(
+            relayed.recipient_telegram_id,
+            relayed.telegram_message_id
+          );
+          deletedCount++;
+        }
 
-        // Small delay every 10 deletions to avoid rate limiting
-        if (deletedCount % 10 === 0) {
+        // Small delay every 10 operations to avoid rate limiting
+        if ((replacedCount + deletedCount) % 10 === 0) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
 
-        // Progress update every 50 deletions
-        if (deletedCount % 50 === 0) {
+        // Progress update every 50 operations
+        if ((replacedCount + deletedCount) % 50 === 0) {
           logger.info(
-            `Delete progress: ${deletedCount}/${relayedMessages.rows.length} deleted`
+            `Progress: ${replacedCount} replaced, ${deletedCount} deleted (${relayedMessages.rows.length} total)`
           );
         }
       } catch (error) {
-        failedCount++;
-        logger.debug(
-          `Failed to delete message from recipient ${relayed.recipient_telegram_id}`,
-          { error }
-        );
+        // Edit failed, try delete as fallback
+        if (strategy !== "delete") {
+          try {
+            await telegram.deleteMessage(
+              relayed.recipient_telegram_id,
+              relayed.telegram_message_id
+            );
+            deletedCount++;
+            logger.debug(
+              `Edit failed for recipient ${relayed.recipient_telegram_id}, deleted as fallback`
+            );
+          } catch (deleteError) {
+            failedCount++;
+            logger.debug(
+              `Both edit and delete failed for recipient ${relayed.recipient_telegram_id}`,
+              { error, deleteError }
+            );
+          }
+        } else {
+          failedCount++;
+          logger.debug(
+            `Failed to delete message from recipient ${relayed.recipient_telegram_id}`,
+            { error }
+          );
+        }
       }
     }
 
-    // Also delete from sender
+    // Also replace/delete sender's original message
     const senderMessage = await query<{ original_message_id: number }>(
       `SELECT original_message_id FROM messages WHERE id = $1`,
       [messageDbId]
@@ -1067,28 +1177,75 @@ async function processDeleteMessageOperation(
 
     if (senderMessage.rows.length > 0) {
       try {
-        await telegram.deleteMessage(
-          senderTelegramId,
-          senderMessage.rows[0].original_message_id
-        );
-        logger.info("Deleted original message from sender");
+        if (strategy === "replace_text") {
+          await telegram.editMessageText(
+            senderTelegramId,
+            senderMessage.rows[0].original_message_id,
+            undefined,
+            placeholder,
+            { parse_mode: "HTML" }
+          );
+          logger.info("Replaced original message for sender");
+        } else if (strategy === "replace_caption") {
+          await telegram.editMessageMedia(
+            senderTelegramId,
+            senderMessage.rows[0].original_message_id,
+            undefined,
+            {
+              type: "photo",
+              media: deletedImageFileId!,
+              caption: placeholder,
+              parse_mode: "HTML",
+            }
+          );
+          logger.info("Replaced original message media for sender");
+        } else {
+          await telegram.deleteMessage(
+            senderTelegramId,
+            senderMessage.rows[0].original_message_id
+          );
+          logger.info("Deleted original message from sender");
+        }
       } catch (error) {
-        logger.debug("Failed to delete message from sender", { error });
+        // Try delete as fallback
+        if (strategy !== "delete") {
+          try {
+            await telegram.deleteMessage(
+              senderTelegramId,
+              senderMessage.rows[0].original_message_id
+            );
+            logger.info("Edit failed for sender, deleted as fallback");
+          } catch (deleteError) {
+            logger.debug("Failed to replace/delete message from sender", { error, deleteError });
+          }
+        } else {
+          logger.debug("Failed to delete message from sender", { error });
+        }
       }
     }
 
     logger.info(
-      `Message deletion complete: ${deletedCount}/${relayedMessages.rows.length} deleted, ${failedCount} failed`
+      `Message deletion complete: ${replacedCount} replaced, ${deletedCount} deleted, ${failedCount} failed (${relayedMessages.rows.length} total)`
     );
 
     // Send completion notification to admin
     if (data.adminChatId) {
       try {
+        let statusMessage = `✅ <b>Message Deleted</b>\n\n`;
+
+        if (replacedCount > 0) {
+          statusMessage += `Replaced in ${replacedCount}/${relayedMessages.rows.length} chats\n`;
+        }
+        if (deletedCount > 0) {
+          statusMessage += `Deleted from ${deletedCount}/${relayedMessages.rows.length} chats\n`;
+        }
+        if (failedCount > 0) {
+          statusMessage += `Failed: ${failedCount} chats`;
+        }
+
         await telegram.sendMessage(
           data.adminChatId,
-          `✅ <b>Message Deleted</b>\n\n` +
-            `Successfully deleted from ${deletedCount}/${relayedMessages.rows.length} recipients.\n` +
-            (failedCount > 0 ? `Failed: ${failedCount} recipients` : ""),
+          statusMessage,
           { parse_mode: "HTML" }
         );
       } catch (error) {
@@ -1103,7 +1260,7 @@ async function processDeleteMessageOperation(
       try {
         await telegram.sendMessage(
           data.adminChatId,
-          "❌ An error occurred while deleting the message. Some messages may have been deleted.",
+          "❌ An error occurred while deleting the message. Some messages may have been processed.",
           { parse_mode: "HTML" }
         );
       } catch (sendError) {

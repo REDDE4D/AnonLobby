@@ -82,6 +82,83 @@ function getCharacterCount(str: string): number {
 }
 
 /**
+ * Generate regex pattern for a banned word that catches variations
+ * Handles leet-speak, case variations, and character separators
+ */
+function generateBannedWordPattern(word: string): RegExp {
+  // Leet-speak substitution map
+  const leetMap: Record<string, string> = {
+    'a': '[a4@]',
+    'e': '[e3]',
+    'i': '[i1l!]',
+    'o': '[o0]',
+    's': '[s5$]',
+    't': '[t7]',
+    'g': '[g9]',
+    'b': '[b8]',
+  };
+
+  // Build pattern with optional separators and leet-speak
+  let pattern = '';
+
+  for (const char of word.toLowerCase()) {
+    // Use leet map if available, otherwise just the character
+    const charPattern = leetMap[char] || char;
+
+    // Add the character pattern
+    pattern += charPattern;
+
+    // Add optional separators (space, dot, underscore, hyphen, etc.)
+    // But not after the last character
+    if (char !== word[word.length - 1]) {
+      pattern += '[\\s._\\-]*';
+    }
+  }
+
+  // Case-insensitive flag
+  return new RegExp(pattern, 'i');
+}
+
+/**
+ * Cache for compiled regex patterns
+ * Cleared when banned words list changes
+ */
+let bannedWordPatternsCache: RegExp[] | null = null;
+let bannedWordsCacheKey: string | null = null;
+
+/**
+ * Get compiled regex patterns for banned words (with caching)
+ */
+function getBannedWordPatterns(): RegExp[] {
+  const { settingsManager } = require('../../../utils/settingsManager');
+  const bannedWords = settingsManager.getAliasBannedWords();
+
+  // Generate cache key from banned words
+  const cacheKey = bannedWords.join(',');
+
+  // Return cached patterns if available and cache is still valid
+  if (bannedWordPatternsCache && bannedWordsCacheKey === cacheKey) {
+    return bannedWordPatternsCache;
+  }
+
+  // Generate new patterns
+  const newPatterns = bannedWords.map((word: string) => generateBannedWordPattern(word));
+  bannedWordPatternsCache = newPatterns;
+  bannedWordsCacheKey = cacheKey;
+
+  return newPatterns;
+}
+
+/**
+ * Clear the banned word patterns cache
+ * Called when settings are updated
+ */
+export function clearBannedWordPatternsCache(): void {
+  bannedWordPatternsCache = null;
+  bannedWordsCacheKey = null;
+}
+
+/**
  * Validate alias format and security requirements
  *
  * Checks for:
@@ -148,12 +225,14 @@ export function validateAlias(alias: string): {
 
   // Note: Emoji and spaces are now allowed!
 
-  // Basic profanity filter (extend as needed)
-  const bannedWords = ["admin", "mod", "moderator", "system", "bot"];
-  const lowerAlias = alias.toLowerCase();
-  for (const word of bannedWords) {
-    if (lowerAlias.includes(word)) {
-      return { valid: false, error: "This alias is not allowed" };
+  // Check against configurable banned words with regex patterns
+  const bannedPatterns = getBannedWordPatterns();
+  for (const pattern of bannedPatterns) {
+    if (pattern.test(alias)) {
+      return {
+        valid: false,
+        error: "This alias contains restricted words or patterns"
+      };
     }
   }
 

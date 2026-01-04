@@ -43,6 +43,7 @@ export interface User {
   language_code?: string | null; // Optional: only exists after migration 007
   has_submitted_intro?: boolean; // Optional: only exists after migration 034
   intro_submitted_at?: Date | null; // Optional: only exists after migration 034
+  needs_reapproval?: boolean; // Optional: only exists after migration 051
 }
 
 export interface Message {
@@ -56,6 +57,7 @@ export interface Message {
   reply_to_message_id: number | null;
   replied_to_alias: string | null;
   file_data: FileData | null;
+  file_id?: number | null; // Optional: only exists after migration 046
   is_deleted?: boolean; // Optional: only exists after migration 008
   deleted_at?: Date | null; // Optional: only exists after migration 008
   deleted_by_user_id?: number | null; // Optional: only exists after migration 008
@@ -85,6 +87,23 @@ export interface FileData {
   };
   mime_type?: string;
   file_name?: string;
+}
+
+export interface File {
+  id: number;
+  file_id: string;
+  file_unique_id: string;
+  file_size: number | null;
+  mime_type: string | null;
+  file_name: string | null;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  length: number | null;
+  thumbnail: any | null;
+  first_seen_at: Date;
+  last_seen_at: Date;
+  usage_count: number;
 }
 
 export interface Block {
@@ -207,6 +226,14 @@ export interface RelayedMessage {
   message_id: number;
   recipient_user_id: number;
   telegram_message_id: number;
+  created_at: Date;
+}
+
+export interface MessageReaction {
+  id: number;
+  message_id: number;
+  user_id: number;
+  reaction_emoji: string;
   created_at: Date;
 }
 

@@ -34,20 +34,22 @@ export async function getUserById(id: number): Promise<User | null> {
  */
 export async function getUserByAlias(alias: string): Promise<User | null> {
   // Import logger for debugging
-  const { logger } = await import('../../../utils/logger');
+  const { logger } = await import("../../../utils/logger");
 
   // Debug logging to investigate encoding issues
   logger.debug(`getUserByAlias - searching for: "${alias}"`, {
     aliasLength: alias.length,
-    aliasBytes: Buffer.from(alias).toString('hex'),
-    codePoints: Array.from(alias).map(c => c.codePointAt(0))
+    aliasBytes: Buffer.from(alias).toString("hex"),
+    codePoints: Array.from(alias).map((c) => c.codePointAt(0)),
   });
 
-  const result = await queryOne<User>("SELECT * FROM users WHERE alias = $1", [alias]);
+  const result = await queryOne<User>("SELECT * FROM users WHERE alias = $1", [
+    alias,
+  ]);
 
-  logger.debug(`getUserByAlias - result: ${result ? 'found' : 'not found'}`, {
+  logger.debug(`getUserByAlias - result: ${result ? "found" : "not found"}`, {
     searchedAlias: alias,
-    foundAlias: result?.alias
+    foundAlias: result?.alias,
   });
 
   return result;
@@ -212,4 +214,37 @@ export async function getActiveUsers(): Promise<User[]> {
  */
 export async function getAllUsers(): Promise<User[]> {
   return queryMany<User>("SELECT * FROM users ORDER BY created_at DESC");
+}
+
+/**
+ * Get all admin users
+ */
+export async function getAllAdmins(): Promise<User[]> {
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE role IN ('admin')
+     ORDER BY last_active_at DESC`
+  );
+}
+
+/**
+ * Get all moderators
+ */
+export async function getAllMods(): Promise<User[]> {
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE role IN ('mod')
+     ORDER BY last_active_at DESC`
+  );
+}
+
+/**
+ * Get all whitelisted users
+ */
+export async function getAllWhitelistedUsers(): Promise<User[]> {
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE is_whitelisted = TRUE
+     ORDER BY last_active_at DESC`
+  );
 }

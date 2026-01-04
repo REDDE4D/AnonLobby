@@ -57,6 +57,9 @@ class SettingsManager {
    */
   async refresh(): Promise<void> {
     try {
+      // Store old banned words for comparison
+      const oldBannedWords = this.cache.get('alias_banned_words');
+
       const settings = await getAllSettings();
 
       // Safety check: limit to 1000 settings to prevent memory exhaustion
@@ -82,6 +85,18 @@ class SettingsManager {
       for (const setting of settings.slice(0, MAX_SETTINGS)) {
         this.cache.set(setting.key, parseSettingValue(setting));
         parsedCount++;
+      }
+
+      // Clear alias validation pattern cache if banned words changed
+      const newBannedWords = this.cache.get('alias_banned_words');
+      if (JSON.stringify(oldBannedWords) !== JSON.stringify(newBannedWords)) {
+        try {
+          const { clearBannedWordPatternsCache } = require('../bot/services/user/aliasManagement');
+          clearBannedWordPatternsCache();
+          logger.info('[SettingsManager] Cleared banned word patterns cache due to settings change');
+        } catch (error) {
+          logger.warn('[SettingsManager] Failed to clear banned word patterns cache:', error);
+        }
       }
 
       this.lastRefresh = new Date();
@@ -412,6 +427,10 @@ class SettingsManager {
 
   getMediaRestricted(): boolean {
     return this.getOrDefault("media_restricted", false);
+  }
+
+  getDeletedMessageImageFileId(): string | null {
+    return this.getOrDefault("deleted_message_image_file_id", null);
   }
 
   // Approval Settings

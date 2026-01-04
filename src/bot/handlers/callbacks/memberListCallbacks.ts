@@ -23,6 +23,7 @@ import {
 } from "../../services/user";
 import { getUserInfoForMod } from "../../services/statsService";
 import { getPendingApproval } from "../../services/approvalService";
+import { getFileDataForMessage } from "../../services/mediaService";
 import {
   createUserInfoKeyboard,
   createMemberListKeyboard,
@@ -542,7 +543,11 @@ memberListCallbacks.action("search_members", async (ctx) => {
   await ctx.reply(
     `🔍 <b>Search Members</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-      `Send the alias or part of it to search.\n\n` +
+      `Send the alias, username, or Telegram ID to search.\n\n` +
+      `Examples:\n` +
+      `• <code>alice</code> (alias)\n` +
+      `• <code>@johndoe</code> (username)\n` +
+      `• <code>123456789</code> (Telegram ID)\n\n` +
       `Type /cancel to cancel.`,
     { parse_mode: "HTML" }
   );
@@ -650,15 +655,11 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
 
-          if (!message.file_data) {
-            logger.warn(`Message ${message.id} has no file_data`);
+          const fileData = await getFileDataForMessage(message);
+          if (!fileData) {
+            logger.warn(`Message ${message.id} has no file data`);
             continue;
           }
-
-          const fileData =
-            typeof message.file_data === "string"
-              ? JSON.parse(message.file_data)
-              : message.file_data;
 
           const fileId = fileData.file_id;
           if (!fileId) {
@@ -730,15 +731,11 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     // Send non-groupable media individually (audio, voice, animation, video_note)
     for (const message of otherMessages) {
-      if (!message.file_data) {
-        logger.warn(`Message ${message.id} has no file_data`);
+      const fileData = await getFileDataForMessage(message);
+      if (!fileData) {
+        logger.warn(`Message ${message.id} has no file data`);
         continue;
       }
-
-      const fileData =
-        typeof message.file_data === "string"
-          ? JSON.parse(message.file_data)
-          : message.file_data;
 
       const fileId = fileData.file_id;
       if (!fileId) {
@@ -906,13 +903,34 @@ memberListCallbacks.on("text", async (ctx, next) => {
     }
 
     const searchQuery = text.toLowerCase().trim();
+    // Remove @ prefix if searching by username
+    const searchQueryWithoutAt = searchQuery.startsWith("@")
+      ? searchQuery.slice(1)
+      : searchQuery;
+    // Check if search query is a number (for Telegram ID search)
+    const searchQueryAsNumber = parseInt(searchQuery, 10);
+    const isNumericSearch = !isNaN(searchQueryAsNumber);
 
     try {
       const allUsers = await getAllUsers();
       const users = allUsers
-        .filter(
-          (u) => u.alias !== null && u.alias.toLowerCase().includes(searchQuery)
-        )
+        .filter((u) => {
+          // Must have an alias to be shown in search results
+          if (u.alias === null) return false;
+
+          // Search by alias (partial match, case-insensitive)
+          if (u.alias.toLowerCase().includes(searchQuery)) return true;
+
+          // Search by username (partial match, case-insensitive)
+          if (u.username && u.username.toLowerCase().includes(searchQueryWithoutAt))
+            return true;
+
+          // Search by Telegram ID (exact match)
+          if (isNumericSearch && u.telegram_id === searchQueryAsNumber)
+            return true;
+
+          return false;
+        })
         .map((u) => ({ id: u.id, alias: u.alias! }));
 
       if (users.length === 0) {

@@ -84,6 +84,17 @@ export async function relayMediaGroupToRecipient(
               replyToAlias,
               role
             );
+
+            // Defensive: Log if caption is missing when it should be present
+            if (!caption || caption.trim() === "") {
+              logger.error("[MEDIA_GROUP] First item caption is empty", {
+                recipientTelegramId,
+                rankEmoji,
+                alias,
+                msgCaption,
+                albumNumber,
+              });
+            }
           } else if ("caption" in msg && msg.caption) {
             // For other items, include their original caption with HTML escaping
             caption = escapeHtml(msg.caption);

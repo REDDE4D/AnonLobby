@@ -53,7 +53,32 @@ export const SETTING_SCHEMAS: Record<string, SettingSchema> = {
         return typeof v === 'string' && v.trim().length > 0;
       });
     },
-    errorMessage: 'Must be an array of non-empty strings (e.g., ["admin", "mod", "moderator"])'
+    errorMessage: 'Enter words in one of these formats:\n• Add: +word or add word\n• Remove: -word or remove word\n• Replace: admin, mod (comma/space separated)\n• JSON: ["admin", "mod"]'
+  },
+
+  'deleted_message_image_file_id': {
+    type: 'string',
+    validator: (value) => {
+      // Allow null (not configured)
+      if (value === null || value === 'null') {
+        return true;
+      }
+
+      // Must be a string
+      if (typeof value !== 'string') {
+        return false;
+      }
+
+      // Must not be empty
+      if (value.trim().length === 0) {
+        return false;
+      }
+
+      // Telegram file_ids are alphanumeric with underscores, hyphens, and some special chars
+      // Relaxed pattern to accommodate various Telegram file_id formats
+      return /^[A-Za-z0-9_-]+$/.test(value);
+    },
+    errorMessage: 'Must be a valid Telegram file_id (alphanumeric with underscores/hyphens) or null. Upload a photo to set this value.'
   }
 };
 

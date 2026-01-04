@@ -17,8 +17,13 @@ SERVER_USER="redde4d"
 SERVER_HOST="10.25.25.245"
 INSTANCE1_DIR="/home/redde4d/lobbybot"
 INSTANCE2_DIR="/home/redde4d/lob"
+INSTANCE3_DIR="/home/redde4d/todlob"
 INSTANCE1_PM2_NAME="NutHouse"
+INSTANCE1_PM2_Worker_NAME="NutHouse-worker"  # Update this if instance 1 has a worker PM2 service name
 INSTANCE2_PM2_NAME="SilentLobby"  # Update this if instance 2 has a different PM2 service name
+INSTANCE2_PM2_Worker_NAME="SilentLobby-worker"  # Update this if instance 2 has a worker PM2 service name
+INSTANCE3_PM2_NAME="ToddLobby-bot"  # Update this if instance 3 has a different PM2 service name
+INSTANCE3_PM2_Worker_NAME="ToddLobby-worker"    # Update this if instance 3 has a worker PM2 service name
 
 echo -e "${BLUE}=== AnonLobby Bot - Interactive Deployment ===${NC}\n"
 
@@ -26,7 +31,8 @@ echo -e "${BLUE}=== AnonLobby Bot - Interactive Deployment ===${NC}\n"
 deploy_to_instance() {
     local instance_dir=$1
     local pm2_name=$2
-    local instance_label=$3
+    local pm2_name_Worker_NAME=$3
+    local instance_label=$4
 
     echo -e "${YELLOW}Deploying to ${instance_label}...${NC}"
 
@@ -50,13 +56,7 @@ deploy_to_instance() {
         --exclude node_modules \
         --exclude .env \
         --exclude .git \
-        package.json ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/
-
-    # Sync ecosystem.config.js if it exists
-    if [ -f "ecosystem.config.cjs" ]; then
-        echo "  → Syncing ecosystem.config.cjs..."
-        rsync -avz ecosystem.config.cjs ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/
-    fi
+        package.json ${SERVER_USER}@${SERVER_HOST}:${instance_dir}
 
     # Run migrations
     echo "  → Running database migrations..."
@@ -64,7 +64,7 @@ deploy_to_instance() {
 
     # Restart PM2 service
     echo "  → Restarting PM2 service (${pm2_name})..."
-    ssh ${SERVER_USER}@${SERVER_HOST} "cd ${instance_dir} && pm2 restart ${pm2_name}"
+    ssh ${SERVER_USER}@${SERVER_HOST} "cd ${instance_dir} && pm2 restart ecosystem.config.cjs"
 
     echo -e "${GREEN}  ✓ Successfully deployed to ${instance_label}${NC}\n"
 }
@@ -73,13 +73,14 @@ deploy_to_instance() {
 echo "Select deployment target:"
 echo "  1) Instance 1 - Primary (/home/redde4d/lobbybot)"
 echo "  2) Instance 2 - Secondary (/home/redde4d/lob)"
-echo "  3) Both instances"
-echo "  4) Cancel"
+echo "  3) Instance 3 - ToddLobby (/home/redde4d/todlob)"
+echo "  4) All Instances"
+echo "  5) Cancel"
 echo ""
-read -p "Enter your choice (1-4): " choice
+read -p "Enter your choice (1-5): " choice
 
 case $choice in
-    1|2|3)
+    1|2|3|4)
         # Clean and build
         echo -e "\n${YELLOW}Step 1: Cleaning dist/ directory...${NC}"
         rm -rf dist
@@ -93,12 +94,15 @@ case $choice in
 
         # Deploy based on choice
         if [ "$choice" == "1" ]; then
-            deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "Instance 1 (Primary)"
+            deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "$INSTANCE1_PM2_WORKER_NAME" "Instance 1 (NutHouse)"
         elif [ "$choice" == "2" ]; then
-            deploy_to_instance "$INSTANCE2_DIR" "$INSTANCE2_PM2_NAME" "Instance 2 (Secondary)"
+            deploy_to_instance "$INSTANCE2_DIR" "$INSTANCE2_PM2_NAME" "$INSTANCE2_PM2_WORKER_NAME" "Instance 2 (SilentLobby)"
         elif [ "$choice" == "3" ]; then
-            deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "Instance 1 (Primary)"
-            deploy_to_instance "$INSTANCE2_DIR" "$INSTANCE2_PM2_NAME" "Instance 2 (Secondary)"
+            deploy_to_instance "$INSTANCE3_DIR" "$INSTANCE3_PM2_NAME" "$INSTANCE3_PM2_WORKER_NAME" "Instance 3 (ToddLobby)"
+        elif [ "$choice" == "4" ]; then
+        deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "$INSTANCE1_PM2_WORKER_NAME" "Instance 1 (NutHouse)"
+            deploy_to_instance "$INSTANCE2_DIR" "$INSTANCE2_PM2_NAME" "$INSTANCE2_PM2_WORKER_NAME" "Instance 2 (SilentLobby)"
+            deploy_to_instance "$INSTANCE3_DIR" "$INSTANCE3_PM2_NAME" "$INSTANCE3_PM2_WORKER_NAME" "Instance 3 (ToddLobby)"
         fi
 
         echo -e "${GREEN}=== Deployment Complete! ===${NC}"
@@ -110,7 +114,7 @@ case $choice in
             echo -e "  ${BLUE}ssh ${SERVER_USER}@${SERVER_HOST} \"pm2 logs ${INSTANCE2_PM2_NAME}\"${NC}"
         fi
         ;;
-    4)
+    5)
         echo -e "${RED}Deployment cancelled.${NC}"
         exit 0
         ;;

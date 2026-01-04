@@ -113,14 +113,30 @@ contentManagementHandler.command("delete", async (ctx) => {
   // getOriginalMessageId now queries database as fallback
   logger.info(`[DELETE] Looking up message mapping: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}, adminAlias=${user.alias}`);
 
-  const dbMessageId = await getOriginalMessageId(
+  let dbMessageId = await getOriginalMessageId(
     user.telegram_id,
     replyMsg.message_id,
     user.id
   );
 
+  // Retry once if not found (race condition with relay job)
   if (!dbMessageId) {
-    logger.warn(`[DELETE] Message mapping NOT FOUND: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}`);
+    logger.info(`[DELETE] First lookup failed, waiting 2s for relay to complete...`);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+
+    dbMessageId = await getOriginalMessageId(
+      user.telegram_id,
+      replyMsg.message_id,
+      user.id
+    );
+
+    if (dbMessageId) {
+      logger.info(`[DELETE] Found after retry - relay completed during wait`);
+    }
+  }
+
+  if (!dbMessageId) {
+    logger.warn(`[DELETE] Message mapping NOT FOUND after retry: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}`);
     await ctx.reply(
       "❌ <b>Cannot Delete This Message</b>\n\n" +
         "This may happen if:\n" +

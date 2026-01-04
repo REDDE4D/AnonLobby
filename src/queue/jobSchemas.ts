@@ -117,6 +117,9 @@ export interface AdminOpsJobData {
 
   /** Operation-specific data */
   data?: {
+    /** For multi-instance deployments: override admin group chat ID */
+    adminGroupChatId?: string;
+
     /** For announce operation: the announcement message */
     announcement?: string;
 
@@ -134,6 +137,9 @@ export interface AdminOpsJobData {
 
     /** For deleteMessage operation: the sender's Telegram ID */
     senderTelegramId?: number;
+
+    /** For deleteMessage operation: optional deletion reason */
+    reason?: string;
 
     /** For sendPoll operation: the poll question */
     pollQuestion?: string;

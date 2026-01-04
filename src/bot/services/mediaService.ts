@@ -2,6 +2,7 @@ import { queryOne, queryMany } from "../../db";
 import { Message, MessageType, FileData } from "../../types/database";
 import { BotContext } from "../middleware/auth";
 import { Message as TelegramMessage } from "telegraf/types";
+import { getOrCreateFile, getFileById, fileToFileData } from "./fileService";
 
 // Re-export for backward compatibility
 export type { Message, MessageType, FileData };
@@ -33,6 +34,15 @@ export async function storeMessage(
   repliedToAlias?: string,
   fileData?: FileData | null
 ): Promise<Message> {
+  // Get or create file record if this is a media message
+  let fileId: number | null = null;
+  if (fileData) {
+    const file = await getOrCreateFile(fileData);
+    if (file) {
+      fileId = file.id;
+    }
+  }
+
   const message = await queryOne<Message>(
     `INSERT INTO messages (
       sender_user_id,
@@ -42,8 +52,9 @@ export async function storeMessage(
       media_group_id,
       reply_to_message_id,
       replied_to_alias,
-      file_data
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      file_data,
+      file_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     RETURNING *`,
     [
       senderUserId,
@@ -53,7 +64,8 @@ export async function storeMessage(
       mediaGroupId || null,
       replyToMessageId || null,
       repliedToAlias || null,
-      fileData ? JSON.stringify(fileData) : null,
+      fileData ? JSON.stringify(fileData) : null,  // Keep for backward compat
+      fileId,  // New column
     ]
   );
 
@@ -341,13 +353,15 @@ export async function checkDuplicateFile(
 ): Promise<Message | null> {
   const timeThreshold = new Date(Date.now() - minutesBack * 60 * 1000);
 
+  // Use JOIN with files table for better performance
   return queryOne<Message>(
-    `SELECT * FROM messages
-     WHERE sender_user_id = $1
-     AND file_data->>'file_unique_id' = $2
-     AND created_at >= $3
-     AND (is_deleted IS NULL OR is_deleted = FALSE)
-     ORDER BY created_at DESC
+    `SELECT m.* FROM messages m
+     JOIN files f ON m.file_id = f.id
+     WHERE m.sender_user_id = $1
+       AND f.file_unique_id = $2
+       AND m.created_at >= $3
+       AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
+     ORDER BY m.created_at DESC
      LIMIT 1`,
     [userId, fileUniqueId, timeThreshold]
   );
@@ -393,4 +407,32 @@ export async function deleteMediaGroup(
   );
 
   return result.rowCount || 0;
+}
+
+/**
+ * Get file data for a message
+ * Fetches from files table if file_id exists, falls back to file_data column
+ *
+ * @param message - Message record from database
+ * @returns FileData object or null if no file data exists
+ */
+export async function getFileDataForMessage(
+  message: Message
+): Promise<FileData | null> {
+  // If message has file_id, fetch from files table
+  if (message.file_id) {
+    const file = await getFileById(message.file_id);
+    if (file) {
+      return fileToFileData(file);
+    }
+  }
+
+  // Fallback to file_data column for backward compatibility
+  if (message.file_data) {
+    return typeof message.file_data === "string"
+      ? JSON.parse(message.file_data)
+      : message.file_data;
+  }
+
+  return null;
 }

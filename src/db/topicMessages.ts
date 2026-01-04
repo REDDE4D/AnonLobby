@@ -8,7 +8,7 @@ export async function saveTopicMessage(
   messageId: number,
   chatId: number,
   topicId: number,
-  topicType: "bot_log" | "approval" | "audit" | "flag",
+  topicType: "bot_log" | "approval" | "audit" | "flag" | "purchase_log",
   options?: {
     approvalId?: number;
     flagId?: number;

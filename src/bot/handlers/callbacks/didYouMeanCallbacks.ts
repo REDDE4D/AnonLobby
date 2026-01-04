@@ -116,7 +116,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           }
 
           await setUserRole(targetUser.id, role);
-          await ctx.reply(`✅ ${alias} is now a ${role}.`);
+          await ctx.reply(`✅ ${escapeHtml(alias)} is now a ${role}.`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -136,7 +136,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
       case "whitelist":
         {
           await setWhitelist(targetUser.id, true);
-          await ctx.reply(`✅ ${alias} has been added to whitelist.`);
+          await ctx.reply(`✅ ${escapeHtml(alias)} has been added to whitelist.`);
 
           await auditAdminAction(
             user.alias!,
@@ -149,7 +149,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
       case "unwhitelist":
         {
           await setWhitelist(targetUser.id, false);
-          await ctx.reply(`✅ ${alias} has been removed from whitelist.`);
+          await ctx.reply(`✅ ${escapeHtml(alias)} has been removed from whitelist.`);
 
           await auditAdminAction(
             user.alias!,
@@ -167,7 +167,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           const warningCount = await getActiveWarningsCount(targetUser.id);
 
           await ctx.reply(
-            `⚠️ ${alias} has been warned.\nReason: ${reason}\nTotal warnings: ${warningCount}`
+            `⚠️ ${escapeHtml(alias)} has been warned.\nReason: ${escapeHtml(reason)}\nTotal warnings: ${warningCount}`
           );
 
           await sendMessageRateLimited(
@@ -190,7 +190,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           const reason = additionalArgs || "No reason provided";
           await issueKick(targetUser.id, user.id, reason);
 
-          await ctx.reply(`👢 ${alias} has been kicked.\nReason: ${reason}`);
+          await ctx.reply(`👢 ${escapeHtml(alias)} has been kicked.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -212,7 +212,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           const reason = additionalArgs || "No reason provided";
           await issueBan(targetUser.id, user.id, reason);
 
-          await ctx.reply(`🚫 ${alias} has been permanently banned.\nReason: ${reason}`);
+          await ctx.reply(`🚫 ${escapeHtml(alias)} has been permanently banned.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -233,7 +233,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           await unbanUser(targetUser.id);
 
-          await ctx.reply(`✅ ${alias} has been unbanned.`);
+          await ctx.reply(`✅ ${escapeHtml(alias)} has been unbanned.`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -263,7 +263,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
 
           await issueMute(targetUser.id, user.id, reason, durationMinutes);
 
-          await ctx.reply(`🔇 ${alias} has been muted for ${durationStr}.\nReason: ${reason}`);
+          await ctx.reply(`🔇 ${escapeHtml(alias)} has been muted for ${escapeHtml(durationStr)}.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -284,7 +284,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           await unmuteUser(targetUser.id);
 
-          await ctx.reply(`🔊 ${alias} has been unmuted.`);
+          await ctx.reply(`🔊 ${escapeHtml(alias)} has been unmuted.`);
 
           await sendMessageRateLimited(
             ctx.telegram,
@@ -305,7 +305,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           await deleteLastWarning(targetUser.id);
 
-          await ctx.reply(`✅ Last warning deleted for ${alias}.`);
+          await ctx.reply(`✅ Last warning deleted for ${escapeHtml(alias)}.`);
 
           await auditAdminAction(
             user.alias!,
@@ -319,7 +319,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           await deleteLastKick(targetUser.id);
 
-          await ctx.reply(`✅ Last kick deleted for ${alias}.`);
+          await ctx.reply(`✅ Last kick deleted for ${escapeHtml(alias)}.`);
 
           await auditAdminAction(
             user.alias!,
@@ -333,7 +333,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           await deleteLastBan(targetUser.id);
 
-          await ctx.reply(`✅ Last ban deleted for ${alias}.`);
+          await ctx.reply(`✅ Last ban deleted for ${escapeHtml(alias)}.`);
 
           await auditAdminAction(
             user.alias!,
@@ -347,12 +347,12 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
         {
           // Get user info and display - just show basic info, suggest full command
           await ctx.reply(
-            `👤 <b>User Information: ${alias}</b>\n\n` +
+            `👤 <b>User Information: ${escapeHtml(alias)}</b>\n\n` +
             `ID: <code>${targetUser.telegram_id}</code>\n` +
-            `Alias: ${alias}\n` +
+            `Alias: ${escapeHtml(alias)}\n` +
             `Role: ${targetUser.role}\n` +
             `Reputation: ${targetUser.reputation}\n\n` +
-            `Use <code>/user ${alias}</code> for full details.`,
+            `Use <code>/user ${escapeHtml(alias)}</code> for full details.`,
             { parse_mode: "HTML" }
           );
         }

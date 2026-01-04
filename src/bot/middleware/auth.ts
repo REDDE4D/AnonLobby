@@ -250,6 +250,12 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
   const { config } = await import("../../utils/config");
   const chatId = ctx.chat?.id.toString();
 
+  // Allow payment-related updates (pre_checkout_query, successful_payment)
+  if (ctx.updateType === "pre_checkout_query") {
+    logger.info("✅ Allowing pre_checkout_query update through privateOnlyMiddleware");
+    return next();
+  }
+
   // Allow callback queries from admin/mod groups (for approval buttons, etc.)
   if (ctx.callbackQuery) {
     if (

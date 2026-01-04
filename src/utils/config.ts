@@ -22,6 +22,7 @@ interface Config {
   auditLogTopicId?: number;
   botLogTopicId?: number;
   flagTopicId?: number;
+  purchaseTopicId?: number;
   // Telegram API configuration
   telegramApiRoot: string;
   // Cache configuration
@@ -49,6 +50,7 @@ interface Config {
   redisPort: number;
   redisPassword?: string;
   redisDb: number;
+  queuePrefix: string;
   // Queue worker configuration
   queueWorkerConcurrency: number;
   queueMaxJobsPerSecond: number;
@@ -58,6 +60,8 @@ interface Config {
   bullBoardPort: number;
   // Queue feature flag (for gradual rollout)
   queueEnabled: boolean;
+  // Archive payments feature flag (Telegram Stars)
+  archivePaymentsEnabled: boolean;
 }
 
 /**
@@ -198,6 +202,10 @@ function parseConfig(): Config {
       "BOT_LOG_TOPIC_ID"
     ),
     flagTopicId: parseOptionalInt(process.env.FLAG_TOPIC_ID, "FLAG_TOPIC_ID"),
+    purchaseTopicId: parseOptionalInt(
+      process.env.PURCHASE_TOPIC_ID,
+      "PURCHASE_TOPIC_ID"
+    ),
     // Telegram API root - defaults to official API, can override with self-hosted
     telegramApiRoot:
       process.env.TELEGRAM_API_ROOT || "https://api.telegram.org",
@@ -264,6 +272,7 @@ function parseConfig(): Config {
     ),
     redisPassword: process.env.REDIS_PASSWORD || undefined,
     redisDb: parseIntWithValidation(process.env.REDIS_DB, "0", "REDIS_DB"),
+    queuePrefix: process.env.QUEUE_PREFIX || "",
     // Queue worker configuration
     queueWorkerConcurrency: parseIntWithValidation(
       process.env.QUEUE_WORKER_CONCURRENCY,
@@ -289,6 +298,8 @@ function parseConfig(): Config {
     ),
     // Queue feature flag (for gradual rollout)
     queueEnabled: process.env.QUEUE_ENABLED === "true",
+    // Archive payments feature flag (defaults to true for backward compatibility)
+    archivePaymentsEnabled: process.env.ARCHIVE_PAYMENTS_ENABLED !== "false",
   };
 }
 

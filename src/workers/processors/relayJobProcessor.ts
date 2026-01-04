@@ -19,7 +19,10 @@ import {
   getUserById,
 } from "../../bot/services/user";
 import { getRankEmoji } from "../../bot/services/rankService";
-import { getMessageById } from "../../bot/services/mediaService";
+import {
+  getMessageById,
+  getFileDataForMessage,
+} from "../../bot/services/mediaService";
 import {
   getRelayedMessageIdsBatch,
   storeMessageMapping,
@@ -58,6 +61,14 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     const user = await getUserById(data.userId);
     if (!user) {
       throw new Error(`User ${data.userId} not found in database`);
+    }
+
+    // Check if user is banned (prevents relay if user was banned after job was enqueued)
+    if (user.is_banned) {
+      logger.info(
+        `[WORKER] User ${data.userId} (${user.alias}) is banned, skipping relay job ${job.id}`
+      );
+      return;
     }
 
     // Get message from database
@@ -103,13 +114,20 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       }
     }
 
+    // Get file data - prefer from job data, fallback to database
+    let fileData = data.fileData;
+    if (!fileData && data.messageType !== "text") {
+      // Fetch from files table if not in job data
+      fileData = (await getFileDataForMessage(dbMessage)) || undefined;
+    }
+
     // Reconstruct message object from database file_data
     // The worker doesn't have the original Telegram update, so we create a minimal message object
     const reconstructedMessage = reconstructMessageFromDb(
       dbMessage,
       data.messageType,
       data.caption,
-      data.fileData
+      fileData
     );
 
     // Track deactivated users for removal

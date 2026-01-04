@@ -46,29 +46,31 @@ export function isOwnerPermission(user: User): boolean {
 
 /**
  * Send a moderation notification to all lobby members
+ * Uses the job queue system for efficient background processing
  */
 export async function sendLobbyNotification(
-  telegram: Telegram,
-  message: string
+  message: string,
+  moderatorUserId: number,
+  moderatorAlias: string
 ): Promise<void> {
   try {
-    const allUsers = await getAllUsers();
-    const activeUsers = allUsers.filter((u) => u.alias && !u.is_banned);
+    const { enqueueAdminOpsJob } = await import("../../../../queue");
 
-    for (const recipient of activeUsers) {
-      try {
-        await sendMessageRateLimited(telegram, recipient.telegram_id, message, {
-          parse_mode: "HTML",
-        });
-      } catch (error) {
-        logger.error("Failed to send lobby notification", {
-          error,
-          recipientId: recipient.id,
-        });
-      }
-    }
+    await enqueueAdminOpsJob({
+      adminUserId: moderatorUserId,
+      adminChatId: 0, // No completion message needed for moderation actions
+      adminAlias: moderatorAlias,
+      operation: "lobbyNotification",
+      data: {
+        lobbyMessage: message,
+      },
+      createdAt: Date.now(),
+    });
+
+    logger.info(`[LOBBY_NOTIFICATION] Enqueued lobby notification job from ${moderatorAlias}`);
   } catch (error) {
-    logger.error("Failed to send lobby notifications", { error });
+    logger.error("Failed to enqueue lobby notification job", { error });
+    throw error;
   }
 }
 

@@ -121,6 +121,92 @@ userCommands.command("start", async (ctx) => {
     }
   }
 
+  // Check if user needs re-approval (e.g., after being kicked)
+  if (user.needs_reapproval) {
+    const approvalMode = settingsManager.getApprovalMode();
+    const { query } = await import("../../../db");
+    const { createPendingApprovalEnhanced } = await import(
+      "../../services/approvalService"
+    );
+
+    // Reset the flag
+    await query(`UPDATE users SET needs_reapproval = FALSE WHERE id = $1`, [
+      user.id,
+    ]);
+
+    if (approvalMode === "instant") {
+      // Instant approval - create and auto-approve
+      const pending = await createPendingApprovalEnhanced({
+        userId: user.id,
+        messageIds: [],
+        approvalMode: "instant",
+      });
+
+      if (pending) {
+        const { updateApprovalStatus } = await import(
+          "../../services/approvalService"
+        );
+        await updateApprovalStatus(pending.id, "approved");
+      }
+
+      const rankEmoji = getRankEmoji(user.reputation);
+      await ctx.reply(
+        `✅ <b>Welcome back to ${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(
+          user.alias!
+        )}!\n\n` +
+          `You have been re-approved and can now send messages to the lobby.`,
+        { parse_mode: "HTML" }
+      );
+    } else if (approvalMode === "media") {
+      // Set initial window for media submission
+      const initialWindowMinutes = settingsManager.getInitialMediaWindowMinutes();
+      await query(
+        `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+        [user.id]
+      );
+
+      const rankEmoji = getRankEmoji(user.reputation);
+      const initialRequirement = settingsManager.getInitialMediaRequirement();
+      await ctx.reply(
+        `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
+          `📸 <b>Re-Approval Required</b>\n\n` +
+          `Please submit <b>${initialRequirement} media items</b> within the next <b>${initialWindowMinutes} minutes</b> to request re-approval.\n\n` +
+          `Once submitted, the admins will review your request.`,
+        { parse_mode: "HTML" }
+      );
+    } else if (approvalMode === "text") {
+      const rankEmoji = getRankEmoji(user.reputation);
+      await ctx.reply(
+        `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
+          `📝 <b>Re-Approval Required</b>\n\n` +
+          `Please send a text introduction to request re-approval.\n\n` +
+          `Tell us a bit about yourself or why you'd like to rejoin the lobby.`,
+        { parse_mode: "HTML" }
+      );
+    } else {
+      // hybrid mode
+      const initialWindowMinutes = settingsManager.getInitialMediaWindowMinutes();
+      await query(
+        `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+        [user.id]
+      );
+
+      const rankEmoji = getRankEmoji(user.reputation);
+      const initialRequirement = settingsManager.getInitialMediaRequirement();
+      await ctx.reply(
+        `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
+          `📋 <b>Re-Approval Required</b>\n\n` +
+          `Please submit:\n` +
+          `• <b>${initialRequirement} media items</b> within <b>${initialWindowMinutes} minutes</b>\n` +
+          `• <b>A text introduction</b> about yourself\n\n` +
+          `Once you've submitted both, the admins will review your request.`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    return;
+  }
+
   if (user.alias) {
     // User already has an alias
     const rankEmoji = getRankEmoji(user.reputation);
@@ -477,4 +563,247 @@ userCommands.command("alias", async (ctx) => {
       `• Must be unique`,
     { parse_mode: "HTML" }
   );
+});
+
+/**
+ * /purchases command - View purchase history
+ */
+userCommands.command("purchases", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  try {
+    const { queryMany } = await import("../../../db");
+
+    // Get all purchases for this user
+    const purchases = await queryMany<any>(
+      `SELECT * FROM archive_purchases
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 20`,
+      [user.id]
+    );
+
+    if (purchases.length === 0) {
+      await ctx.reply(
+        "📁 <b>Purchase History</b>\n\n" +
+          "You haven't made any archive purchases yet.\n\n" +
+          "Use /archive to view available files and pricing.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Build message
+    let message = "📁 <b>Purchase History</b>\n\n";
+    message += `Total purchases: ${purchases.length}\n\n`;
+
+    for (const purchase of purchases.slice(0, 10)) {
+      const purchaseDate = new Date(purchase.created_at);
+      const fileCounts = JSON.parse(purchase.file_counts);
+      const totalFiles = Object.values(fileCounts).reduce(
+        (a: any, b: any) => a + b,
+        0
+      );
+
+      // Status emoji
+      const statusEmoji =
+        purchase.delivery_status === "completed"
+          ? "✅"
+          : purchase.delivery_status === "failed"
+            ? "❌"
+            : purchase.delivery_status === "delivering"
+              ? "⏳"
+              : "⏸️";
+
+      // Purchase type
+      const typeLabel =
+        purchase.purchase_type === "full" ? "Full Archive" : "Incremental";
+
+      message += `${statusEmoji} <b>${typeLabel}</b>\n`;
+      message += `📅 ${purchaseDate.toLocaleDateString()} ${purchaseDate.toLocaleTimeString()}\n`;
+      message += `💰 ${purchase.total_stars} ⭐ | 📦 ${totalFiles} files\n`;
+
+      if (purchase.delivery_status === "failed" && purchase.delivery_error) {
+        message += `⚠️ Error: ${purchase.delivery_error}\n`;
+      }
+
+      message += `\n`;
+    }
+
+    if (purchases.length > 10) {
+      message += `<i>Showing 10 of ${purchases.length} purchases</i>\n\n`;
+    }
+
+    message += `\n<i>💡 Use /archive to purchase more files</i>`;
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`User ${user.alias} viewed purchase history`, {
+      userId: user.id,
+      totalPurchases: purchases.length,
+    });
+  } catch (error) {
+    logger.error("Error in /purchases command", { error, userId: user.id });
+    await ctx.reply(
+      "❌ An error occurred while retrieving your purchase history. Please try again later."
+    );
+  }
+});
+
+/**
+ * /archive command - Purchase and download lobby archive (user version)
+ */
+userCommands.command("archive", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Check if archive payments feature is enabled
+  if (!config.archivePaymentsEnabled) {
+    await ctx.reply(
+      "❌ The archive purchase feature is currently disabled.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  try {
+    const { getArchiveFileCounts } = await import("../../services/archiveService");
+    const {
+      calculateArchivePrice,
+      getLastArchivePurchase,
+      getArchiveFileCountsSince,
+    } = await import("../../services/paymentService");
+    const { Markup } = await import("telegraf");
+
+    // Get total file counts
+    const allCounts = await getArchiveFileCounts();
+    const totalFiles = Object.values(allCounts).reduce((a, b) => a + b, 0);
+
+    if (totalFiles === 0) {
+      await ctx.reply(
+        "📁 <b>Archive Empty</b>\n\n" +
+          "No media files have been sent to the lobby yet.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Check for previous purchase
+    const lastPurchase = await getLastArchivePurchase(user.id);
+
+    // Calculate full archive price
+    const fullPrice = calculateArchivePrice(allCounts);
+
+    // Build message
+    let message = "📁 <b>Lobby Archive</b>\n\n";
+    message += "<b>📊 Available Files:</b>\n\n";
+    message += `📸 Photos: ${allCounts.photo || 0}\n`;
+    message += `🎥 Videos: ${allCounts.video || 0}\n`;
+    message += `📄 Documents: ${allCounts.document || 0}\n`;
+    message += `🎵 Audio: ${allCounts.audio || 0}\n`;
+    message += `🎙️ Voice: ${allCounts.voice || 0}\n`;
+    message += `🎬 GIFs: ${allCounts.animation || 0}\n`;
+    message += `📹 Video Notes: ${allCounts.video_note || 0}\n`;
+    message += `🎨 Stickers: ${allCounts.sticker || 0}\n\n`;
+    message += `━━━━━━━━━━━━━━━━━━━━\n`;
+    message += `<b>Total Files:</b> ${totalFiles}\n\n`;
+
+    // Pricing breakdown
+    message += "<b>💰 Full Archive Price:</b>\n";
+    for (const [type, price] of Object.entries(fullPrice.breakdown)) {
+      message += `  • ${type}: ${price} ⭐\n`;
+    }
+    message += `\n<b>Total:</b> ${fullPrice.total} ⭐ Telegram Stars\n\n`;
+
+    // Buttons array
+    const buttons: any[][] = [];
+
+    // Full archive button
+    buttons.push([
+      Markup.button.callback(
+        `💎 Buy Full Archive (${fullPrice.total} ⭐)`,
+        `buy_archive:full`
+      ),
+    ]);
+
+    // Category buttons - show each category with files
+    const categoryButtons: any[][] = [];
+    const categoryLabels: Record<string, string> = {
+      photo: "📸 Photos",
+      video: "🎥 Videos",
+      document: "📄 Documents",
+      audio: "🎵 Audio",
+      voice: "🎙️ Voice",
+      animation: "🎬 GIFs",
+      video_note: "📹 Video Notes",
+      sticker: "🎨 Stickers",
+    };
+
+    for (const [type, count] of Object.entries(allCounts)) {
+      if (count > 0) {
+        const categoryPrice = calculateArchivePrice({ [type]: count });
+        const label = categoryLabels[type] || type;
+        categoryButtons.push([
+          Markup.button.callback(
+            `${label} (${count}) - ${categoryPrice.total} ⭐`,
+            `buy_archive:category:${type}`
+          ),
+        ]);
+      }
+    }
+
+    buttons.push(...categoryButtons);
+
+    // Incremental option if user has previous purchase
+    if (lastPurchase) {
+      const lastPurchaseDate = new Date(lastPurchase.created_at);
+      const newCounts = await getArchiveFileCountsSince(lastPurchaseDate);
+      const newTotal = Object.values(newCounts).reduce((a, b) => a + b, 0);
+
+      if (newTotal > 0) {
+        const incrementalPrice = calculateArchivePrice(newCounts);
+
+        message += `\n<b>🔄 New Since Last Purchase:</b>\n`;
+        message += `Last purchase: ${lastPurchaseDate.toLocaleDateString()}\n`;
+        message += `New files: ${newTotal}\n`;
+        message += `Price: ${incrementalPrice.total} ⭐\n\n`;
+
+        buttons.push([
+          Markup.button.callback(
+            `📥 Buy Incremental (${incrementalPrice.total} ⭐)`,
+            `buy_archive:incremental`
+          ),
+        ]);
+      } else {
+        message += `\n<i>ℹ️ No new files since your last purchase (${lastPurchaseDate.toLocaleDateString()})</i>\n\n`;
+      }
+    }
+
+    message += `\n<i>💡 One-time download. Each purchase requires a new payment.</i>`;
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    });
+
+    logger.info(`User ${user.alias} viewed archive pricing`, {
+      userId: user.id,
+      totalFiles,
+      fullPrice: fullPrice.total,
+    });
+  } catch (error) {
+    logger.error("Error in /archive command", { error, userId: user.id });
+    await ctx.reply(
+      "❌ An error occurred while retrieving archive information. Please try again later."
+    );
+  }
 });

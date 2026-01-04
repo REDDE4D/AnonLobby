@@ -5,6 +5,7 @@ import { escapeHtml } from "../../../utils/telegram";
 import { config } from "../../../utils/config";
 import { getUserById } from "../../services/user";
 import { issueWarning, getUserWarnings } from "../../services/moderationService";
+import { getFileDataForMessage } from "../../services/mediaService";
 import {
   safeAnswerCallback,
   safeEditMessageText,
@@ -82,12 +83,8 @@ flagCallbacks.action(/^view_flag:(\d+)$/, async (ctx) => {
     }
 
     // For media messages, send the actual media file
-    if (message.file_data) {
-      const fileData =
-        typeof message.file_data === "string"
-          ? JSON.parse(message.file_data)
-          : message.file_data;
-
+    const fileData = await getFileDataForMessage(message);
+    if (fileData) {
       const fileId = fileData.file_id;
       if (!fileId) {
         await ctx.telegram.sendMessage(
@@ -347,7 +344,6 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
     const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `⚠️ <b>Moderation Action</b>\n\n` +
         `User: ${escapeHtml(alias)}\n` +
         `Action: Warning issued\n` +
@@ -356,7 +352,9 @@ flagCallbacks.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
         `Moderator: ${escapeHtml(moderatorDisplayName)}` +
         (result.autoBanned
           ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-          : ``)
+          : ``),
+      user.id,
+      user.alias || "Moderator"
     );
 
     // Update the notification message instead of deleting it

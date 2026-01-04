@@ -180,7 +180,6 @@ async function processWarning(
   const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
   await sendLobbyNotification(
-    ctx.telegram,
     `⚠️ <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Warning issued\n` +
@@ -189,7 +188,9 @@ async function processWarning(
       `Moderator: ${escapeHtml(moderatorDisplayName)}` +
       (result.autoBanned
         ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-        : ``)
+        : ``),
+    moderator.id,
+    moderator.alias || "Moderator"
   );
 
   await ctx.reply(
@@ -238,12 +239,13 @@ async function processKick(
   const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
   await sendLobbyNotification(
-    ctx.telegram,
     `👢 <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Kicked\n` +
       `Reason: ${escapeHtml(reason)}\n` +
-      `Moderator: ${escapeHtml(moderatorDisplayName)}`
+      `Moderator: ${escapeHtml(moderatorDisplayName)}`,
+    moderator.id,
+    moderator.alias || "Moderator"
   );
 
   await ctx.reply(
@@ -290,12 +292,13 @@ async function processBan(
   const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
   await sendLobbyNotification(
-    ctx.telegram,
     `🚫 <b>Moderation Action</b>\n\n` +
       `User: ${escapeHtml(alias)}\n` +
       `Action: Banned\n` +
       `Reason: ${escapeHtml(reason)}\n` +
-      `Moderator: ${escapeHtml(moderatorDisplayName)}`
+      `Moderator: ${escapeHtml(moderatorDisplayName)}`,
+    moderator.id,
+    moderator.alias || "Moderator"
   );
 
   await ctx.reply(
@@ -672,7 +675,6 @@ async function handleFlagWarningSession(
     const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `⚠️ <b>Moderation Action</b>\n\n` +
         `User: ${escapeHtml(session.alias)}\n` +
         `Action: Warning issued\n` +
@@ -681,7 +683,9 @@ async function handleFlagWarningSession(
         `Moderator: ${escapeHtml(moderatorDisplayName)}` +
         (result.autoBanned
           ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-          : ``)
+          : ``),
+      moderator.id,
+      moderator.alias || "Moderator"
     );
 
     // Update the notification message if we have the message ID
@@ -814,12 +818,13 @@ async function handleFlagBanSession(
     const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
     await sendLobbyNotification(
-      ctx.telegram,
       `🚫 <b>Moderation Action</b>\n\n` +
         `User: ${escapeHtml(session.alias)}\n` +
         `Action: Banned\n` +
         `Reason: ${escapeHtml(reason)}\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}`
+        `Moderator: ${escapeHtml(moderatorDisplayName)}`,
+      moderator.id,
+      moderator.alias || "Moderator"
     );
 
     // Update the notification message if we have the message ID

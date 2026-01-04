@@ -11,6 +11,7 @@ import {
 } from "telegraf/types";
 import { logger } from "../../../../utils/logger";
 import { User } from "../../../../types/database";
+import { getFileDataForMessage } from "../../../services/mediaService";
 
 interface Message {
   id: number;
@@ -72,12 +73,9 @@ export async function relayInitialMediaToLobby(
 
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
-          if (!message.file_data) continue;
 
-          const fileData =
-            typeof message.file_data === "string"
-              ? JSON.parse(message.file_data)
-              : message.file_data;
+          const fileData = await getFileDataForMessage(message as any);
+          if (!fileData) continue;
 
           const fileId = fileData.file_id;
           if (!fileId) continue;
@@ -132,12 +130,9 @@ export async function relayInitialMediaToLobby(
 
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
-          if (!message.file_data) continue;
 
-          const fileData =
-            typeof message.file_data === "string"
-              ? JSON.parse(message.file_data)
-              : message.file_data;
+          const fileData = await getFileDataForMessage(message as any);
+          if (!fileData) continue;
 
           const fileId = fileData.file_id;
           if (!fileId) continue;
@@ -175,12 +170,8 @@ export async function relayInitialMediaToLobby(
 
     // Send non-groupable media individually
     for (const message of otherMessages) {
-      if (!message.file_data) continue;
-
-      const fileData =
-        typeof message.file_data === "string"
-          ? JSON.parse(message.file_data)
-          : message.file_data;
+      const fileData = await getFileDataForMessage(message as any);
+      if (!fileData) continue;
 
       const fileId = fileData.file_id;
       if (!fileId) continue;

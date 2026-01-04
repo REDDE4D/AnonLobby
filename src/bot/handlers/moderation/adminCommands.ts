@@ -556,6 +556,123 @@ adminCommandsHandler.command("incompleteusers", async (ctx) => {
 });
 
 /**
+ * /viewadmins command - list all bot admins (admin only)
+ */
+adminCommandsHandler.command("viewadmins", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getAllAdmins } = await import("../../services/user");
+
+    const admins = await getAllAdmins();
+
+    if (admins.length === 0) {
+      await ctx.reply("❌ No admins found in the system.");
+      return;
+    }
+
+    let message = `👑 <b>Bot Administrators</b>\n\n`;
+    message += `Total Admins: ${admins.length}\n\n`;
+
+    for (const admin of admins) {
+      message += `• ${escapeHtml(admin.alias || "Unknown")} (ID: ${
+        admin.telegram_id
+      })\n`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Admins list viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing admins", { error });
+    await ctx.reply("❌ An error occurred while fetching admins.");
+  }
+});
+
+/**
+ * /viewmoderators command - list all bot moderators (admin only)
+ */
+adminCommandsHandler.command("viewmoderators", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getAllMods } = await import("../../services/user");
+
+    const moderators = await getAllMods();
+
+    if (moderators.length === 0) {
+      await ctx.reply("❌ No moderators found in the system.");
+      return;
+    }
+
+    let message = `👥 <b>Bot Moderators</b>\n\n`;
+    message += `Total Moderators: ${moderators.length}\n\n`;
+
+    for (const moderator of moderators) {
+      message += `• ${escapeHtml(moderator.alias || "Unknown")} (ID: ${
+        moderator.telegram_id
+      })\n`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Moderators list viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing moderators", { error });
+    await ctx.reply("❌ An error occurred while fetching moderators.");
+  }
+});
+
+/**
+ * Get all whitelisted users (admin only)
+ */
+adminCommandsHandler.command("viewwhitelist", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getAllWhitelistedUsers } = await import("../../services/user");
+
+    const whitelistedUsers = await getAllWhitelistedUsers();
+
+    if (whitelistedUsers.length === 0) {
+      await ctx.reply("✅ No whitelisted users found.");
+      return;
+    }
+
+    let message = `🛡️ <b>Whitelisted Users</b>\n\n`;
+    message += `Total Whitelisted Users: ${whitelistedUsers.length}\n\n`;
+
+    for (const whitelistedUser of whitelistedUsers) {
+      message += `• ${escapeHtml(whitelistedUser.alias || "Unknown")} (ID: ${
+        whitelistedUser.telegram_id
+      })\n`;
+    }
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Whitelisted users list viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error listing whitelisted users", { error });
+    await ctx.reply("❌ An error occurred while fetching whitelisted users.");
+  }
+});
+
+/**
  * Helper function to format time ago
  */
 function getTimeAgo(date: Date): string {
@@ -586,11 +703,17 @@ adminCommandsHandler.command("recreateapprovals", async (ctx) => {
     // Enqueue the admin operation job
     const { enqueueAdminOpsJob } = await import("../../../queue");
 
+    const { config } = await import("../../../utils/config");
+
     const result = await enqueueAdminOpsJob({
       adminUserId: user.id,
       adminChatId: ctx.chat!.id,
       adminAlias: user.alias!,
       operation: "recreateApprovals",
+      data: {
+        // Pass admin group chat ID so worker uses the correct group
+        adminGroupChatId: config.adminGroupChatId,
+      },
       createdAt: Date.now(),
     });
 
@@ -765,7 +888,9 @@ adminCommandsHandler.command("pollhistory", async (ctx) => {
         });
 
         message += `<b>ID ${poll.id}</b> • ${pollType} ${votingType} ${multipleChoice}\n`;
-        message += `<b>Q:</b> ${escapeHtml(poll.question.substring(0, 60))}${poll.question.length > 60 ? "..." : ""}\n`;
+        message += `<b>Q:</b> ${escapeHtml(poll.question.substring(0, 60))}${
+          poll.question.length > 60 ? "..." : ""
+        }\n`;
         message += `<b>Options:</b> ${poll.options.length} • `;
         message += `<b>Sent to:</b> ${poll.sent_to_count}`;
         if (poll.failed_count > 0) {
@@ -950,7 +1075,9 @@ adminCommandsHandler.command("searchpolls", async (ctx) => {
     }
 
     let message = `🔍 <b>Search Results</b>\n\n`;
-    message += `Found ${results.length} poll${results.length !== 1 ? "s" : ""} matching: <b>${escapeHtml(searchTerm)}</b>\n\n`;
+    message += `Found ${results.length} poll${
+      results.length !== 1 ? "s" : ""
+    } matching: <b>${escapeHtml(searchTerm)}</b>\n\n`;
 
     for (const poll of results) {
       const pollType = poll.poll_type === "quiz" ? "🎓" : "📊";
@@ -960,7 +1087,9 @@ adminCommandsHandler.command("searchpolls", async (ctx) => {
       });
 
       message += `<b>ID ${poll.id}</b> ${pollType} • `;
-      message += `${escapeHtml(poll.question.substring(0, 50))}${poll.question.length > 50 ? "..." : ""}\n`;
+      message += `${escapeHtml(poll.question.substring(0, 50))}${
+        poll.question.length > 50 ? "..." : ""
+      }\n`;
       message += `By ${escapeHtml(poll.created_by_alias)} • ${createdAt} • `;
       message += `Sent to ${poll.sent_to_count}\n\n`;
     }
@@ -1037,14 +1166,18 @@ adminCommandsHandler.command("pollresults", async (ctx) => {
       // Visual progress bar
       const barLength = 10;
       const filledBars = Math.round((percentage / 100) * barLength);
-      const progressBar = "▰".repeat(filledBars) + "▱".repeat(barLength - filledBars);
+      const progressBar =
+        "▰".repeat(filledBars) + "▱".repeat(barLength - filledBars);
 
       // Mark correct answer for quiz polls
-      const isCorrectAnswer = poll.poll_type === "quiz" && poll.correct_option_id === index;
+      const isCorrectAnswer =
+        poll.poll_type === "quiz" && poll.correct_option_id === index;
       const correctMark = isCorrectAnswer ? " ✅" : "";
 
       message += `${index + 1}. ${escapeHtml(option)}${correctMark}\n`;
-      message += `   ${progressBar} ${percentage.toFixed(1)}% (${voteCount} vote${voteCount !== 1 ? "s" : ""})\n\n`;
+      message += `   ${progressBar} ${percentage.toFixed(
+        1
+      )}% (${voteCount} vote${voteCount !== 1 ? "s" : ""})\n\n`;
     });
 
     message += `━━━━━━━━━━━━━━━━━━━━\n\n`;
@@ -1054,13 +1187,22 @@ adminCommandsHandler.command("pollresults", async (ctx) => {
     message += `  • Unique voters: ${results.unique_voters}\n`;
     message += `  • Total votes: ${results.total_votes}\n`;
     message += `  • Sent to: ${poll.sent_to_count} users\n`;
-    message += `  • Participation: ${((results.unique_voters / poll.sent_to_count) * 100).toFixed(1)}%\n\n`;
+    message += `  • Participation: ${(
+      (results.unique_voters / poll.sent_to_count) *
+      100
+    ).toFixed(1)}%\n\n`;
 
     // Show voting type
     message += `<b>Settings:</b>\n`;
-    message += `  • Type: ${poll.poll_type === "quiz" ? "Quiz 📝" : "Regular 📊"}\n`;
-    message += `  • Voting: ${poll.is_anonymous ? "Anonymous 🎭" : "Public 🔓"}\n`;
-    message += `  • Mode: ${poll.allows_multiple_answers ? "Multiple choice ☑️" : "Single choice ⚪"}\n`;
+    message += `  • Type: ${
+      poll.poll_type === "quiz" ? "Quiz 📝" : "Regular 📊"
+    }\n`;
+    message += `  • Voting: ${
+      poll.is_anonymous ? "Anonymous 🎭" : "Public 🔓"
+    }\n`;
+    message += `  • Mode: ${
+      poll.allows_multiple_answers ? "Multiple choice ☑️" : "Single choice ⚪"
+    }\n`;
     message += `  • Status: ${poll.is_closed ? "Closed 🔒" : "Active ✅"}\n\n`;
 
     // Show recent voters
@@ -1126,8 +1268,7 @@ adminCommandsHandler.command("repostpoll", async (ctx) => {
 
   if (args.length !== 1) {
     await ctx.reply(
-      "❌ Usage: /repostpoll <poll_id>\n\n" +
-        "Example: /repostpoll 123",
+      "❌ Usage: /repostpoll <poll_id>\n\n" + "Example: /repostpoll 123",
       { parse_mode: "HTML" }
     );
     return;
@@ -1163,10 +1304,13 @@ adminCommandsHandler.command("repostpoll", async (ctx) => {
         { parse_mode: "HTML" }
       );
 
-      logger.info(`Admin ${user.alias} manually triggered repost of poll ${pollId}`, {
-        pollId,
-        jobId: result.jobId,
-      });
+      logger.info(
+        `Admin ${user.alias} manually triggered repost of poll ${pollId}`,
+        {
+          pollId,
+          jobId: result.jobId,
+        }
+      );
     } else {
       await ctx.reply(
         `❌ Failed to queue poll repost\n\n` + `Reason: ${result.error}`,
@@ -1213,8 +1357,12 @@ adminCommandsHandler.command("listtickets", async (ctx) => {
       for (const ticket of openTickets.slice(0, 10)) {
         const category = TICKET_CATEGORIES[ticket.category];
         const ticketUser = await getUserById(ticket.user_id);
-        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(ticketUser?.alias || "Unknown")}\n`;
-        message += `   Created: ${new Date(ticket.created_at).toLocaleDateString()}\n`;
+        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(
+          ticketUser?.alias || "Unknown"
+        )}\n`;
+        message += `   Created: ${new Date(
+          ticket.created_at
+        ).toLocaleDateString()}\n`;
       }
       if (openTickets.length > 10) {
         message += `\n<i>...and ${openTickets.length - 10} more</i>\n`;
@@ -1229,8 +1377,12 @@ adminCommandsHandler.command("listtickets", async (ctx) => {
         const assignedUser = ticket.assigned_to_user_id
           ? await getUserById(ticket.assigned_to_user_id)
           : null;
-        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(ticketUser?.alias || "Unknown")}\n`;
-        message += `   Assigned to: ${escapeHtml(assignedUser?.alias || "Unknown")}\n`;
+        message += `${category.icon} #${ticket.ticket_number} - ${escapeHtml(
+          ticketUser?.alias || "Unknown"
+        )}\n`;
+        message += `   Assigned to: ${escapeHtml(
+          assignedUser?.alias || "Unknown"
+        )}\n`;
       }
       if (assignedTickets.length > 5) {
         message += `\n<i>...and ${assignedTickets.length - 5} more</i>\n`;
@@ -1253,6 +1405,78 @@ adminCommandsHandler.command("listtickets", async (ctx) => {
       adminId: ctx.dbUser!.id,
     });
     await ctx.reply("❌ Failed to retrieve tickets. Please try again later.");
+  }
+});
+
+/**
+ * /archive command - retrieve all lobby files with filtering (admin only)
+ */
+adminCommandsHandler.command("archive", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getArchiveFileCounts } = await import(
+      "../../services/archiveService"
+    );
+    const { Markup } = await import("telegraf");
+
+    // Get file counts by type
+    const counts = await getArchiveFileCounts();
+
+    // Calculate total
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+
+    if (total === 0) {
+      await ctx.reply(
+        "📁 <b>Archive Empty</b>\n\n" +
+          "No media files have been sent to the lobby yet.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Build message with counts
+    let message = "📁 <b>Media Archive</b>\n\n";
+    message += "<b>File Counts by Type:</b>\n\n";
+    message += `📸 Photos: ${counts.photo || 0}\n`;
+    message += `🎥 Videos: ${counts.video || 0}\n`;
+    message += `📄 Documents: ${counts.document || 0}\n`;
+    message += `🎵 Audio: ${counts.audio || 0}\n`;
+    message += `🎙️ Voice: ${counts.voice || 0}\n`;
+    message += `🎬 GIFs: ${counts.animation || 0}\n`;
+    message += `📹 Video Notes: ${counts.video_note || 0}\n`;
+    message += `🎨 Stickers: ${counts.sticker || 0}\n\n`;
+    message += `━━━━━━━━━━━━━━━━━━━━\n`;
+    message += `<b>Total Files:</b> ${total}\n\n`;
+    message += `<i>Select a filter to download files:</i>`;
+
+    // Create inline keyboard with filter buttons
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback("📸 Images Only", "archive:photo")],
+      [Markup.button.callback("🎥 Videos Only", "archive:video")],
+      [Markup.button.callback("📄 Documents Only", "archive:document")],
+      [Markup.button.callback("📁 All Media", "archive:all")],
+    ]);
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: keyboard.reply_markup,
+    });
+
+    logger.info(`Archive command used by ${user.alias}`, {
+      adminId: user.id,
+      totalFiles: total,
+    });
+  } catch (error) {
+    logger.error("Error in /archive command", { error, adminId: user.id });
+    await ctx.reply(
+      "❌ An error occurred while retrieving archive statistics. Check the logs for details."
+    );
   }
 });
 

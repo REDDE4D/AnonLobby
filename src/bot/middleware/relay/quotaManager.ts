@@ -216,6 +216,21 @@ export async function checkUserMessagePermission(
     );
   }
 
+  // Check if user needs re-approval (e.g., after being kicked)
+  const { queryOne } = await import("../../../db");
+  const needsReapproval = await queryOne<{ needs_reapproval: boolean }>(
+    `SELECT needs_reapproval FROM users WHERE id = $1`,
+    [userId]
+  );
+
+  if (needsReapproval?.needs_reapproval) {
+    return (
+      `⚠️ <b>Re-Approval Required</b>\n\n` +
+      `You need to be re-approved to send messages.\n` +
+      `Please send /start to begin the re-approval process.`
+    );
+  }
+
   // Check if user was rejected
   if (await hasBeenRejected(userId)) {
     return (

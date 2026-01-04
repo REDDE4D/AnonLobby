@@ -5,6 +5,36 @@ import { logger } from "./logger";
 let botInstance: Telegraf | null = null;
 
 /**
+ * Get the project root directory (working directory)
+ */
+const projectRoot = process.cwd();
+
+/**
+ * Replace absolute paths with relative paths in a string
+ */
+function stripAbsolutePaths(str: string): string {
+  if (typeof str !== "string") return str;
+  return str.replace(new RegExp(projectRoot, "g"), ".");
+}
+
+/**
+ * Recursively strip absolute paths from an object
+ */
+function stripAbsolutePathsFromObject(obj: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (typeof value === "string") {
+      result[key] = stripAbsolutePaths(value);
+    } else if (value && typeof value === "object" && !Array.isArray(value)) {
+      result[key] = stripAbsolutePathsFromObject(value as Record<string, unknown>);
+    } else {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+/**
  * Set the bot instance for audit logging
  */
 export function setAuditBotInstance(bot: Telegraf): void {
@@ -222,14 +252,19 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
     const timestamp =
       now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
 
+    // Strip absolute paths from message
+    const cleanedMessage = stripAbsolutePaths(message);
+
     let logMessage =
       `🤖 <b>BOT LOG</b>\n` +
       `⏰ ${timestamp}\n\n` +
-      message;
+      cleanedMessage;
 
     if (context && Object.keys(context).length > 0) {
+      // Strip absolute paths from context
+      const cleanedContext = stripAbsolutePathsFromObject(context);
       logMessage += `\n\n<b>📋 Details</b>`;
-      for (const [key, value] of Object.entries(context)) {
+      for (const [key, value] of Object.entries(cleanedContext)) {
         logMessage += `\n• ${key}: <code>${value}</code>`;
       }
     }
@@ -362,9 +397,146 @@ export async function logQuotaEnforcement(
  * Log critical errors to bot log topic
  */
 export async function logCriticalError(errorMessage: string, context?: Record<string, unknown>) {
+  // Strip absolute paths from error message
+  const cleanedErrorMessage = stripAbsolutePaths(errorMessage);
+
   const message =
     `🚨 <b>CRITICAL ERROR</b>\n\n` +
-    `<i>${errorMessage}</i>`;
+    `<i>${cleanedErrorMessage}</i>`;
 
   await sendBotLog(message, context);
+}
+
+/**
+ * Send purchase log to admin group (purchase topic)
+ * Used for tracking archive purchases and transactions
+ */
+export async function sendPurchaseLog(message: string, context?: Record<string, unknown>) {
+  try {
+    if (!botInstance) {
+      logger.warn("Purchase log: Bot instance not set, logging to console only");
+      logger.info(`PURCHASE_LOG: ${message}`, context);
+      return;
+    }
+
+    // Only send to Telegram if PURCHASE_TOPIC_ID is configured
+    if (!config.purchaseTopicId) {
+      logger.debug(
+        "Purchase topic not configured, skipping Telegram notification"
+      );
+      logger.info(`PURCHASE_LOG: ${message}`, context);
+      return;
+    }
+
+    const now = new Date();
+    const timestamp =
+      now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
+
+    let logMessage =
+      `💰 <b>PURCHASE LOG</b>\n` +
+      `⏰ ${timestamp}\n\n` +
+      message;
+
+    if (context && Object.keys(context).length > 0) {
+      logMessage += `\n\n<b>📋 Details</b>`;
+      for (const [key, value] of Object.entries(context)) {
+        logMessage += `\n• ${key}: <code>${value}</code>`;
+      }
+    }
+
+    const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
+      parse_mode: "HTML",
+      message_thread_id: config.purchaseTopicId,
+    };
+
+    const sentMessage = await botInstance.telegram.sendMessage(
+      config.adminGroupChatId,
+      logMessage,
+      sendOptions
+    );
+
+    // Track the message for cleanup
+    if (config.purchaseTopicId) {
+      const { saveTopicMessage } = await import("../db/index");
+      await saveTopicMessage(
+        sentMessage.message_id,
+        parseInt(config.adminGroupChatId, 10),
+        config.purchaseTopicId,
+        "purchase_log"
+      );
+    }
+
+    logger.info(`PURCHASE_LOG: ${message}`, context);
+  } catch (error) {
+    logger.error("Failed to send purchase log", { error, message, context });
+  }
+}
+
+/**
+ * Log when an invoice is created and sent
+ */
+export async function logPurchaseInvoice(
+  userAlias: string,
+  userId: number,
+  purchaseType: string,
+  totalStars: number,
+  fileCounts?: Record<string, number>
+) {
+  let message =
+    `📄 <b>INVOICE CREATED</b>\n\n` +
+    `<b>User:</b> ${userAlias} <code>(ID: ${userId})</code>\n` +
+    `<b>Type:</b> ${purchaseType}\n` +
+    `<b>Amount:</b> ${totalStars} ⭐`;
+
+  if (fileCounts && Object.keys(fileCounts).length > 0) {
+    message += `\n\n<b>📦 Files:</b>`;
+    for (const [type, count] of Object.entries(fileCounts)) {
+      message += `\n• ${type}: ${count}`;
+    }
+  }
+
+  await sendPurchaseLog(message);
+}
+
+/**
+ * Log when a payment is successfully completed
+ */
+export async function logPurchaseComplete(
+  userAlias: string,
+  userId: number,
+  purchaseType: string,
+  totalStars: number,
+  chargeId: string,
+  filesDelivered: number,
+  failedFiles: number
+) {
+  const message =
+    `✅ <b>PURCHASE COMPLETED</b>\n\n` +
+    `<b>User:</b> ${userAlias} <code>(ID: ${userId})</code>\n` +
+    `<b>Type:</b> ${purchaseType}\n` +
+    `<b>Amount:</b> ${totalStars} ⭐\n` +
+    `<b>Charge ID:</b> <code>${chargeId}</code>\n\n` +
+    `<b>📦 Delivery:</b>\n` +
+    `• Successful: ${filesDelivered}\n` +
+    `• Failed: ${failedFiles}`;
+
+  await sendPurchaseLog(message);
+}
+
+/**
+ * Log when a payment fails or is rejected
+ */
+export async function logPurchaseFailure(
+  userAlias: string,
+  userId: number,
+  purchaseType: string,
+  reason: string
+) {
+  const message =
+    `❌ <b>PURCHASE FAILED</b>\n\n` +
+    `<b>User:</b> ${userAlias} <code>(ID: ${userId})</code>\n` +
+    `<b>Type:</b> ${purchaseType}\n` +
+    `<b>Reason:</b> <i>${reason}</i>`;
+
+  await sendPurchaseLog(message);
 }

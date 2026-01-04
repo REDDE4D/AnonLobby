@@ -24,7 +24,7 @@ export const pool = new Pool({
   connectionString: config.databaseUrl,
   max: config.dbPoolMaxConnections, // Configurable, auto-detects PgBouncer
   idleTimeoutMillis: 30000, // 30s - balanced between reuse and cleanup (increased from 10s for better performance)
-  connectionTimeoutMillis: 10000, // 10s - fail faster to prevent cascading failures (reduced from 15s)
+  connectionTimeoutMillis: 30000, // 30s - increased to handle network latency with remote DB server
   // Additional safeguards for connection management
   allowExitOnIdle: true, // Allow pool to close idle connections to prevent leaks
   maxUses: 10000, // Recycle connections after 10k queries (increased from 7.5k for better reuse)

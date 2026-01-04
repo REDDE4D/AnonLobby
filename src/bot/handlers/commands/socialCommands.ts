@@ -92,10 +92,10 @@ socialCommands.command("block", async (ctx) => {
 
   if (nowBlocked) {
     await ctx.reply(
-      `🚷 You have blocked ${targetAlias}. You will no longer see their messages.`
+      `🚷 You have blocked ${escapeHtml(targetAlias)}. You will no longer see their messages.`
     );
   } else {
-    await ctx.reply(`✅ You have unblocked ${targetAlias}.`);
+    await ctx.reply(`✅ You have unblocked ${escapeHtml(targetAlias)}.`);
   }
 });
 
