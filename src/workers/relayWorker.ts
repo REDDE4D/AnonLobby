@@ -14,7 +14,7 @@ import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobDa
 import { defaultWorkerOptions } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
-import { processAdminOpsJob } from "./processors/adminOpsJobProcessor";
+import { processAdminOpsJob } from "./processors/admin";
 import { processApprovalOpsJob } from "./processors/approvalOpsJobProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";

@@ -1,4 +1,4 @@
-import { query, queryOne } from "../../db";
+import { query, queryOne, queryCount } from "../../db";
 import { User } from "./user";
 import { settingsManager } from "../../utils/settingsManager";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
@@ -64,13 +64,13 @@ export function hasMetInitialQuota(user: User): boolean {
  * Check if user is in initial approval pending state
  */
 export async function isAwaitingApproval(userId: number): Promise<boolean> {
-  const result = await queryOne<{ count: string }>(
-    `SELECT COUNT(*) as count FROM pending_approvals 
+  const count = await queryCount(
+    `SELECT COUNT(*) as count FROM pending_approvals
      WHERE user_id = $1 AND status = 'pending'`,
     [userId]
   );
 
-  return parseInt(result?.count || "0") > 0;
+  return count > 0;
 }
 
 /**

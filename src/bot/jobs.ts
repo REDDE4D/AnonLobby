@@ -1,0 +1,503 @@
+/**
+ * Scheduled Jobs
+ * Cron job definitions for quota enforcement, weekly resets, and maintenance
+ */
+
+import cron from "node-cron";
+import { settingsManager } from "../utils/settingsManager";
+import { logger } from "../utils/logger";
+import {
+  logScheduledJob,
+  logQuotaEnforcement,
+  logCriticalError,
+} from "../utils/auditLog";
+import { delay } from "../utils/time";
+import {
+  getUsersFailingWeeklyQuota,
+  getUsersFailingInitialQuota,
+  resetWeeklyQuota,
+  needsWeeklyReset,
+} from "./services/quotaService";
+import { deleteUser } from "./services/user";
+import { User } from "../types/database";
+
+// Timing constants for cron jobs
+const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to prevent rate limiting
+
+/**
+ * Mutex flags to prevent concurrent cron job execution
+ * Prevents data corruption and resource exhaustion from overlapping jobs
+ */
+let quotaEnforcementRunning = false;
+let weeklyResetRunning = false;
+let topicCleanupRunning = false;
+let pollMaintenanceRunning = false;
+let messageMappingCleanupRunning = false;
+
+/**
+ * Timestamps for cron job start times (for stuck detection)
+ * If a job hasn't completed in MAX_JOB_DURATION_MS, force reset the flag
+ */
+let quotaEnforcementStartTime = 0;
+let weeklyResetStartTime = 0;
+let topicCleanupStartTime = 0;
+let pollMaintenanceStartTime = 0;
+let messageMappingCleanupStartTime = 0;
+
+/**
+ * Maximum duration for cron jobs before considering them stuck (2 hours)
+ */
+const MAX_JOB_DURATION_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Check and reset stuck cron job flags
+ * Prevents permanent deadlock if a job crashes without clearing its flag
+ */
+function checkStuckJobs(): void {
+  const now = Date.now();
+
+  if (quotaEnforcementRunning && quotaEnforcementStartTime > 0) {
+    if (now - quotaEnforcementStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Remove Inactive Users job is stuck", {
+        duration: Math.round((now - quotaEnforcementStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      quotaEnforcementRunning = false;
+      quotaEnforcementStartTime = 0;
+    }
+  }
+
+  if (weeklyResetRunning && weeklyResetStartTime > 0) {
+    if (now - weeklyResetStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Weekly Activity Reset job is stuck", {
+        duration: Math.round((now - weeklyResetStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      weeklyResetRunning = false;
+      weeklyResetStartTime = 0;
+    }
+  }
+
+  if (topicCleanupRunning && topicCleanupStartTime > 0) {
+    if (now - topicCleanupStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Database Maintenance job is stuck", {
+        duration: Math.round((now - topicCleanupStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      topicCleanupRunning = false;
+      topicCleanupStartTime = 0;
+    }
+  }
+
+  if (pollMaintenanceRunning && pollMaintenanceStartTime > 0) {
+    if (now - pollMaintenanceStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Poll Maintenance job is stuck", {
+        duration: Math.round((now - pollMaintenanceStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      pollMaintenanceRunning = false;
+      pollMaintenanceStartTime = 0;
+    }
+  }
+
+  if (messageMappingCleanupRunning && messageMappingCleanupStartTime > 0) {
+    if (now - messageMappingCleanupStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Message Mapping Cleanup job is stuck", {
+        duration: Math.round((now - messageMappingCleanupStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      messageMappingCleanupRunning = false;
+      messageMappingCleanupStartTime = 0;
+    }
+  }
+}
+
+/**
+ * Setup all scheduled jobs
+ * Call this function once during bot initialization
+ */
+export function setupScheduledJobs(): void {
+  // Check for stuck jobs every 30 minutes
+  setInterval(checkStuckJobs, 30 * 60 * 1000);
+
+  // Run daily at midnight - Remove inactive users
+  cron.schedule("0 0 * * *", async () => {
+    // Check if quota enforcement is enabled
+    if (!settingsManager.getQuotaEnforcementEnabled()) {
+      logger.info("⏭️ Quota enforcement is disabled, skipping user removal");
+      await logScheduledJob(
+        "🧹 Remove Inactive Users (Daily Activity Check)",
+        "completed",
+        "Quota enforcement is disabled - no users removed"
+      );
+      return;
+    }
+
+    // Prevent concurrent execution
+    if (quotaEnforcementRunning) {
+      logger.warn("⚠️ Remove Inactive Users job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    quotaEnforcementRunning = true;
+    quotaEnforcementStartTime = Date.now();
+    const startTime = quotaEnforcementStartTime;
+
+    logger.info("Running Remove Inactive Users job (daily activity check)");
+    await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "started");
+
+    try {
+      // Check weekly quota failures
+      const weeklyFailures = await getUsersFailingWeeklyQuota();
+      const failedWeeklyDeletes: typeof weeklyFailures = [];
+
+      for (const user of weeklyFailures) {
+        try {
+          await deleteUser(user.id);
+          logger.info(`Deleted user ${user.alias} for failing weekly quota`);
+          await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+        } catch (error) {
+          logger.error(`Error deleting user ${user.id}`, { error });
+          failedWeeklyDeletes.push(user);
+          await logCriticalError(
+            `Failed to delete user ${user.alias} (ID: ${user.id}) for weekly quota failure`,
+            { error: error instanceof Error ? error.message : String(error) }
+          ).catch(() => {});
+        }
+      }
+
+      // Retry failed deletions once after a delay
+      if (failedWeeklyDeletes.length > 0) {
+        logger.warn(`Retrying ${failedWeeklyDeletes.length} failed weekly quota deletions after delay`);
+        await delay(5000);
+
+        for (const user of failedWeeklyDeletes) {
+          try {
+            await deleteUser(user.id);
+            logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing weekly quota`);
+            await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+          } catch (error) {
+            logger.error(`[RETRY] Still failed to delete user ${user.id} after retry`, { error });
+          }
+        }
+      }
+
+      // Check initial quota failures
+      const initialFailures = await getUsersFailingInitialQuota();
+      const failedInitialDeletes: typeof initialFailures = [];
+
+      for (const user of initialFailures) {
+        try {
+          await deleteUser(user.id);
+          logger.info(`Deleted user ${user.alias} for failing initial quota`);
+          await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+        } catch (error) {
+          logger.error(`Error deleting user ${user.id}`, { error });
+          failedInitialDeletes.push(user);
+          await logCriticalError(
+            `Failed to delete user ${user.alias} (ID: ${user.id}) for initial quota failure`,
+            { error: error instanceof Error ? error.message : String(error) }
+          ).catch(() => {});
+        }
+      }
+
+      // Retry failed deletions once after a delay
+      if (failedInitialDeletes.length > 0) {
+        logger.warn(`Retrying ${failedInitialDeletes.length} failed initial quota deletions after delay`);
+        await delay(5000);
+
+        for (const user of failedInitialDeletes) {
+          try {
+            await deleteUser(user.id);
+            logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing initial quota`);
+            await delay(QUOTA_ENFORCEMENT_DELAY_MS);
+          } catch (error) {
+            logger.error(`[RETRY] Still failed to delete user ${user.id} after retry`, { error });
+          }
+        }
+      }
+
+      // Remove incomplete users (null alias AND null joined_at)
+      const { query } = await import("../db");
+      const incompleteResult = await query(
+        `DELETE FROM users
+         WHERE alias IS NULL
+         AND joined_at IS NULL
+         RETURNING id, telegram_id`
+      );
+      const incompleteDeleted = incompleteResult.rowCount || 0;
+
+      if (incompleteDeleted > 0) {
+        logger.info(`Deleted ${incompleteDeleted} incomplete users who never started approval flow`);
+      }
+
+      const totalDeleted = weeklyFailures.length + initialFailures.length + incompleteDeleted;
+      logger.info(
+        `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}, Incomplete users: ${incompleteDeleted}`
+      );
+      await logScheduledJob(
+        "🧹 Remove Inactive Users (Daily Activity Check)",
+        "completed",
+        `Removed ${totalDeleted} inactive users: ${weeklyFailures.length} didn't meet weekly activity, ${initialFailures.length} didn't complete onboarding, ${incompleteDeleted} never started`
+      );
+      await logQuotaEnforcement(totalDeleted, weeklyFailures, initialFailures, incompleteDeleted);
+    } catch (error) {
+      logger.error("Error in quota enforcement job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "failed", errorMsg);
+      await logCriticalError(`Quota enforcement job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      quotaEnforcementRunning = false;
+      quotaEnforcementStartTime = 0;
+      logger.info(`Remove Inactive Users job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Reset weekly quotas for users who need it (run every hour)
+  cron.schedule("0 * * * *", async () => {
+    if (weeklyResetRunning) {
+      logger.warn("⚠️ Weekly Activity Reset job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    weeklyResetRunning = true;
+    weeklyResetStartTime = Date.now();
+    const startTime = weeklyResetStartTime;
+
+    logger.info("Running Weekly Activity Reset check (hourly)");
+
+    try {
+      const { queryMany } = await import("../db");
+      const users = await queryMany<User>("SELECT * FROM users WHERE weekly_period_start IS NOT NULL");
+
+      let resetCount = 0;
+      for (const user of users) {
+        try {
+          if (needsWeeklyReset(user)) {
+            await resetWeeklyQuota(user.id);
+            resetCount++;
+            await delay(50);
+          }
+        } catch (error) {
+          logger.error(`Failed to reset quota for user ${user.id}`, { error });
+        }
+      }
+
+      if (resetCount > 0) {
+        logger.info(`Reset weekly quota for ${resetCount} users`);
+        await logScheduledJob(
+          "🔄 Renew Weekly Activity Requirements (Hourly Check)",
+          "completed",
+          `Renewed activity period for ${resetCount} users (resets their 7-day activity counter)`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in weekly quota reset job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🔄 Renew Weekly Activity Requirements (Hourly Check)", "failed", errorMsg);
+      await logCriticalError(`Weekly quota reset job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      weeklyResetRunning = false;
+      weeklyResetStartTime = 0;
+      logger.info(`Weekly Activity Reset job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Clean up old topic messages from database (run every 6 hours)
+  cron.schedule("0 */6 * * *", async () => {
+    if (topicCleanupRunning) {
+      logger.warn("⚠️ Database Maintenance job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    topicCleanupRunning = true;
+    topicCleanupStartTime = Date.now();
+    const startTime = topicCleanupStartTime;
+
+    logger.info("Running Database Maintenance job (clean old admin messages)");
+    await logScheduledJob("🗄️ Database Maintenance (Clean Old Admin Messages)", "started");
+
+    try {
+      const { cleanupOldTopicMessages } = await import("../db");
+      const deletedCount = await cleanupOldTopicMessages();
+
+      if (deletedCount > 0) {
+        logger.info(`Cleaned up ${deletedCount} old topic message records from database`);
+      }
+      await logScheduledJob(
+        "🗄️ Database Maintenance (Clean Old Admin Messages)",
+        "completed",
+        `Removed ${deletedCount} old message records to keep database clean and fast`
+      );
+    } catch (error) {
+      logger.error("Error in topic message cleanup job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🗄️ Database Maintenance (Clean Old Admin Messages)", "failed", errorMsg);
+      await logCriticalError(`Topic message cleanup job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      topicCleanupRunning = false;
+      topicCleanupStartTime = 0;
+      logger.info(`Database Maintenance job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Poll maintenance: auto-close expired polls and auto-repost active polls (run every 5 minutes)
+  cron.schedule("*/5 * * * *", async () => {
+    if (pollMaintenanceRunning) {
+      logger.warn("⚠️ Poll Maintenance job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    pollMaintenanceRunning = true;
+    pollMaintenanceStartTime = Date.now();
+    const startTime = pollMaintenanceStartTime;
+
+    logger.info("Running Poll Maintenance check (every 5 minutes)");
+
+    try {
+      const { getExpiredActivePolls, closePoll, getPollsDueForRepost } = await import("./services/pollService");
+      const { enqueueAdminOpsJob } = await import("../queue");
+
+      // Check for expired polls to close
+      const expiredPolls = await getExpiredActivePolls();
+      let closedCount = 0;
+
+      if (expiredPolls.length > 0) {
+        logger.info(`Found ${expiredPolls.length} expired polls to close`);
+
+        for (const poll of expiredPolls) {
+          try {
+            await closePoll(poll.id);
+            closedCount++;
+            logger.info(`Auto-closed poll ${poll.id}: "${poll.question}"`);
+          } catch (error) {
+            logger.error(`Failed to auto-close poll ${poll.id}`, { error });
+          }
+        }
+      }
+
+      // Check for polls due for repost
+      const duePolls = await getPollsDueForRepost();
+      let repostedCount = 0;
+
+      if (duePolls.length > 0) {
+        logger.info(`Found ${duePolls.length} polls due for automatic repost`);
+
+        for (const poll of duePolls) {
+          try {
+            const result = await enqueueAdminOpsJob({
+              adminUserId: poll.created_by_user_id,
+              adminChatId: 0,
+              adminAlias: poll.created_by_alias,
+              operation: "repostPoll",
+              data: {
+                pollId: poll.id,
+                isManualRepost: false,
+              },
+              createdAt: Date.now(),
+            });
+
+            if (result.success) {
+              repostedCount++;
+              logger.info(`Queued auto-repost for poll ${poll.id}: "${poll.question}" (job: ${result.jobId})`);
+            } else {
+              logger.warn(`Failed to queue auto-repost for poll ${poll.id}: ${result.error}`);
+            }
+          } catch (error) {
+            logger.error(`Failed to auto-repost poll ${poll.id}`, { error });
+          }
+        }
+      }
+
+      // Only log to bot log topic if there was actual work done
+      if (closedCount > 0 || repostedCount > 0) {
+        const actions = [];
+        if (closedCount > 0) {
+          actions.push(`closed ${closedCount} expired poll${closedCount !== 1 ? "s" : ""}`);
+        }
+        if (repostedCount > 0) {
+          actions.push(`reposted ${repostedCount} active poll${repostedCount !== 1 ? "s" : ""}`);
+        }
+
+        await logScheduledJob(
+          "📊 Poll Maintenance (Every 5 Minutes)",
+          "completed",
+          `${actions.join(" and ").charAt(0).toUpperCase() + actions.join(" and ").slice(1)}`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in poll maintenance job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("📊 Poll Maintenance (Every 5 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Poll maintenance job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      pollMaintenanceRunning = false;
+      pollMaintenanceStartTime = 0;
+      logger.info(`Poll Maintenance job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Clean up old message mappings (run every 6 hours)
+  // Messages older than 48 hours can't be deleted via Telegram API anyway
+  cron.schedule("0 */6 * * *", async () => {
+    if (messageMappingCleanupRunning) {
+      logger.warn("⚠️ Message Mapping Cleanup job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    messageMappingCleanupRunning = true;
+    messageMappingCleanupStartTime = Date.now();
+    const startTime = messageMappingCleanupStartTime;
+
+    logger.info("Running Message Mapping Cleanup job (clean old relayed_messages)");
+    await logScheduledJob("🗄️ Message Mapping Cleanup (Clean Old Message Mappings)", "started");
+
+    try {
+      const { query } = await import("../db");
+
+      // Delete message mappings older than 48 hours (Telegram's deletion limit)
+      const result = await query(
+        `DELETE FROM relayed_messages
+         WHERE created_at < NOW() - INTERVAL '48 hours'
+         RETURNING id`
+      );
+      const deletedCount = result.rowCount || 0;
+
+      if (deletedCount > 0) {
+        logger.info(`Cleaned up ${deletedCount} old message mapping records (>48 hours old)`);
+      }
+
+      await logScheduledJob(
+        "🗄️ Message Mapping Cleanup (Clean Old Message Mappings)",
+        "completed",
+        `Removed ${deletedCount} old message mappings (messages older than 48 hours cannot be deleted via Telegram API)`
+      );
+    } catch (error) {
+      logger.error("Error in message mapping cleanup job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🗄️ Message Mapping Cleanup (Clean Old Message Mappings)", "failed", errorMsg);
+      await logCriticalError(`Message mapping cleanup job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      messageMappingCleanupRunning = false;
+      messageMappingCleanupStartTime = 0;
+      logger.info(`Message Mapping Cleanup job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  logger.info("✅ All automated maintenance jobs scheduled successfully");
+}

@@ -4,7 +4,7 @@ import { BotContext } from "../../middleware/auth";
 // Import all callback modules
 import { userCallbacks } from "./userCallbacks";
 import { moderationCallbacks } from "./moderationCallbacks";
-import { approvalCallbacks } from "./approvalCallbacks";
+import { approvalCallbacks } from "./approval";
 import { memberListCallbacks } from "./memberListCallbacks";
 import { flagCallbacks } from "./flagCallbacks";
 import { rulesCallbacks } from "./rulesCallbacks";

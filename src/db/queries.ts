@@ -293,3 +293,25 @@ export async function queryMany<T extends QueryResultRow = QueryResultRow>(
   const result = await query<T>(text, params);
   return result.rows;
 }
+
+/**
+ * Execute a COUNT query and return the count as a number
+ * Helper function to eliminate repeated count query pattern across services
+ *
+ * @param text - SQL query that returns a 'count' column
+ * @param params - Query parameters
+ * @returns The count as a number (0 if query returns null/undefined)
+ *
+ * @example
+ * const count = await queryCount(
+ *   'SELECT COUNT(*) as count FROM users WHERE is_active = $1',
+ *   [true]
+ * );
+ */
+export async function queryCount(
+  text: string,
+  params?: unknown[]
+): Promise<number> {
+  const result = await queryOne<{ count: string }>(text, params);
+  return parseInt(result?.count || "0", 10);
+}

@@ -3,7 +3,7 @@ import { BotContext } from "../../middleware/auth";
 import { userModerationHandler } from "./userModeration";
 import { moderationHistoryHandler } from "./moderationHistory";
 import { memberManagementHandler } from "./memberManagement";
-import { adminCommandsHandler } from "./adminCommands";
+import { adminCommandsHandler } from "./admin";
 import { contentManagementHandler } from "./contentManagement";
 import { lobbyConfigurationHandler } from "./lobbyConfiguration";
 import { topicCleanupHandler } from "./topicCleanup";

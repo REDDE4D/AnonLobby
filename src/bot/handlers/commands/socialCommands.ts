@@ -147,7 +147,50 @@ socialCommands.command("flag", async (ctx) => {
   );
 
   if (!dbMessageId) {
-    await ctx.reply("❌ Cannot flag this message (too old or not from lobby).");
+    // Try to get more specific error information
+    const { query } = await import("../../../db");
+
+    // Check if there's ANY message with this telegram message ID (regardless of recipient)
+    const result = await query<{ created_at: Date }>(
+      `SELECT m.created_at
+       FROM messages m
+       JOIN relayed_messages rm ON m.id = rm.message_id
+       WHERE rm.telegram_message_id = $1
+       LIMIT 1`,
+      [replyMsg.message_id]
+    );
+
+    if (result.rows.length === 0) {
+      // Message not found at all - not from lobby
+      await ctx.reply(
+        "❌ <b>Cannot Flag Message</b>\n\n" +
+          "This message is not from the lobby or could not be found.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Message exists, check if it's too old
+    const messageAge = Date.now() - new Date(result.rows[0].created_at).getTime();
+    const maxAge = 24 * 60 * 60 * 1000; // 24 hours
+
+    if (messageAge > maxAge) {
+      const hoursOld = Math.round(messageAge / (60 * 60 * 1000));
+      await ctx.reply(
+        "❌ <b>Cannot Flag Message</b>\n\n" +
+          `This message is ${hoursOld} hours old. Only messages from the past 24 hours can be flagged.\n\n` +
+          `If you have serious concerns about older content, please contact an administrator.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Message exists and not too old, but mapping not found (shouldn't happen)
+    await ctx.reply(
+      "❌ <b>Cannot Flag Message</b>\n\n" +
+        "Could not identify this message. Please try again or contact an administrator.",
+      { parse_mode: "HTML" }
+    );
     return;
   }
 

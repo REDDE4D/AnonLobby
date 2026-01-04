@@ -132,8 +132,11 @@ export interface AdminOpsJobData {
     /** For lobbyNotification operation: the message to send to all users */
     lobbyMessage?: string;
 
-    /** For deleteMessage operation: the database message ID to delete */
+    /** For deleteMessage operation: the database message ID to delete (single message) */
     messageDbId?: number;
+
+    /** For deleteMessage operation: array of message IDs to delete (for media groups) */
+    messageDbIds?: number[];
 
     /** For deleteMessage operation: the sender's Telegram ID */
     senderTelegramId?: number;

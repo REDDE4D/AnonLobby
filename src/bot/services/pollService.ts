@@ -3,7 +3,7 @@
  * Handles database operations for poll tracking and history
  */
 
-import { query, queryOne, queryMany } from "../../db";
+import { query, queryOne, queryMany, queryCount } from "../../db";
 
 /**
  * Poll record from database
@@ -230,10 +230,7 @@ export async function deletePoll(pollId: number): Promise<void> {
  * Get total poll count
  */
 export async function getTotalPollCount(): Promise<number> {
-  const result = await queryOne<{ count: string }>(
-    `SELECT COUNT(*) as count FROM polls`
-  );
-  return parseInt(result?.count || "0");
+  return await queryCount(`SELECT COUNT(*) as count FROM polls`);
 }
 
 /**

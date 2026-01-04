@@ -122,7 +122,7 @@ export async function getAliasFromReply(
   // === END DIAGNOSTIC LOGGING ===
 
   // getOriginalMessageId now queries database as fallback
-  const dbMessageId = await getOriginalMessageId(
+  let dbMessageId = await getOriginalMessageId(
     user.telegram_id,
     replyMsg.message_id,
     user.id
@@ -130,8 +130,25 @@ export async function getAliasFromReply(
 
   logger.info(`[MODERATION] getOriginalMessageId returned: ${dbMessageId || 'undefined'}`);
 
+  // Retry once if not found (race condition with relay job)
+  // Worker may still be processing the relay and storing mappings
   if (!dbMessageId) {
-    logger.debug("Could not find message mapping for reply", {
+    logger.info(`[MODERATION] First lookup failed, waiting 2s for relay to complete...`);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+
+    dbMessageId = await getOriginalMessageId(
+      user.telegram_id,
+      replyMsg.message_id,
+      user.id
+    );
+
+    if (dbMessageId) {
+      logger.info(`[MODERATION] Found after retry - relay completed during wait`);
+    }
+  }
+
+  if (!dbMessageId) {
+    logger.warn(`[MODERATION] Message mapping NOT FOUND after retry`, {
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
     });

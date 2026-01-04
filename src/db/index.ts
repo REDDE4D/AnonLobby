@@ -13,7 +13,7 @@ export {
 } from "./pool";
 
 // Query helpers
-export { query, queryOne, queryMany } from "./queries";
+export { query, queryOne, queryMany, queryCount } from "./queries";
 
 // Transaction support
 export { transaction } from "./transactions";

@@ -23,10 +23,42 @@ userCommands.command("start", async (ctx) => {
     // Handle message link deep link
     try {
       const encodedData = startPayload.substring(4); // Remove "msg_" prefix
-      const linkData = Buffer.from(encodedData, "base64url").toString();
-      const [messageIdStr, userIdStr] = linkData.split(":");
-      const messageId = parseInt(messageIdStr, 10);
-      const userId = parseInt(userIdStr, 10);
+
+      // Validate base64url format and length
+      if (!encodedData || encodedData.length > 100 || !/^[A-Za-z0-9_-]+$/.test(encodedData)) {
+        logger.warn("Invalid deep link format", { encodedData, userId: user.id });
+        await ctx.reply(
+          "❌ Invalid message link format. Please ask an admin for a new link.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      const linkData = Buffer.from(encodedData, "base64url").toString("utf-8");
+      const parts = linkData.split(":");
+
+      // Validate structure
+      if (parts.length !== 2) {
+        logger.warn("Invalid deep link structure", { linkData, userId: user.id });
+        await ctx.reply(
+          "❌ Invalid message link structure. Please ask an admin for a new link.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      const messageId = parseInt(parts[0], 10);
+      const userId = parseInt(parts[1], 10);
+
+      // Validate parsed values
+      if (isNaN(messageId) || isNaN(userId) || messageId <= 0 || userId <= 0) {
+        logger.warn("Invalid deep link values", { messageId, userId: user.id, linkData });
+        await ctx.reply(
+          "❌ Invalid message link data. Please ask an admin for a new link.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
 
       // Verify this link is for this user
       if (userId !== user.id) {
@@ -327,39 +359,36 @@ userCommands.command("help", async (ctx) => {
   const helpText =
     `📚 <b>${config.lobbyName} Help</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `<b>💬 How It Works</b>\n` +
-    `  • Messages relayed anonymously to all members\n` +
-    `  • Your alias and rank shown with each message\n` +
-    `  • Quotas keep the lobby active\n\n` +
-    `<b>⚡ Commands</b>\n` +
-    `  /start - Start or restart onboarding\n` +
-    `  /help - Show this help message\n` +
-    `  /stats - View your statistics\n` +
-    `  /alias - Change your alias\n` +
-    `  /ticket - Create a support ticket\n` +
-    `  /mytickets - View your support tickets\n` +
-    `  /block &lt;alias&gt; - Block/unblock user\n` +
-    `  /flag - Flag inappropriate content\n` +
-    `  /rules - View lobby rules\n` +
-    `  /welcome - View welcome message\n` +
-    `  /leave - Leave the lobby permanently\n` +
-    `  /version - Show bot version\n\n` +
-    `<b>📊 Quotas</b>\n` +
-    `  • Initial: ${settingsManager.getInitialMediaRequirement()} media in ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
-    `  • Weekly: ${settingsManager.getWeeklyMediaRequirement()} media per week\n\n` +
-    `<b>🏆 Ranks (20 Levels)</b>\n` +
-    `  🔰 Newcomer (0-9) → 📗 Beginner (10-24) → 📘 Novice (25-49)\n` +
-    `  🥉 Bronze (50-149) → 🥈 Silver (150-399) → 🥇 Gold (400-799)\n` +
-    `  🏆 Platinum (800-1249) → 💎 Diamond (1250-1999)\n` +
-    `  👑 Master (2000-2999) → ⭐ Legend (3000-4999)\n` +
-    `  🌟 Mythic (5000-7499) → 💫 Divine (7500+)\n\n` +
-    `<b>✨ Features</b>\n` +
-    `  • Reply to messages for threads\n` +
-    `  • Send media albums/groups\n` +
-    `  • Block unwanted users\n` +
-    `  • Flag inappropriate content\n` +
-    `  • Create support tickets for help\n\n` +
-    `<i>Earn reputation by sending media and rise through the ranks!</i>`;
+    `💬 <b>HOW IT WORKS</b>\n` +
+    `• Messages are relayed anonymously to all members\n` +
+    `• Your alias and rank emoji are shown instead of your name\n` +
+    `• Weekly media quotas keep the lobby active\n\n` +
+    `⚡ <b>BASIC COMMANDS</b>\n` +
+    `/start - Start or restart the bot\n` +
+    `/help - Show this help message\n` +
+    `/stats - View your statistics\n` +
+    `/alias - Change your display name\n` +
+    `/welcome - View welcome message\n` +
+    `/version - Show bot version\n\n` +
+    `👥 <b>SOCIAL COMMANDS</b>\n` +
+    `/block &lt;alias&gt; - Block/unblock a user\n` +
+    `/flag - Report content (reply to message)\n\n` +
+    `🎫 <b>SUPPORT</b>\n` +
+    `/ticket - Open a support ticket\n` +
+    `/mytickets - View your tickets\n\n` +
+    `📋 <b>RULES & INFO</b>\n` +
+    `/rules - View lobby rules\n` +
+    `/leave - Leave the lobby permanently\n\n` +
+    `📊 <b>QUOTAS</b>\n` +
+    `• Initial: ${settingsManager.getInitialMediaRequirement()} media in ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
+    `• Weekly: ${settingsManager.getWeeklyMediaRequirement()} media per week\n\n` +
+    `🏆 <b>RANKS (20 LEVELS)</b>\n` +
+    `🔰 Newcomer (0-9) → 📗 Beginner (10-24) → 📘 Novice (25-49)\n` +
+    `🥉 Bronze (50-149) → 🥈 Silver (150-399) → 🥇 Gold (400-799)\n` +
+    `🏆 Platinum (800-1249) → 💎 Diamond (1250-1999)\n` +
+    `👑 Master (2000-2999) → ⭐ Legend (3000-4999)\n` +
+    `🌟 Mythic (5000-7499) → 💫 Divine (7500+)\n\n` +
+    `<i>💡 Earn reputation by sending media and rise through the ranks!</i>`;
 
   const { Markup } = await import("telegraf");
   if (isAdmin) {
@@ -537,15 +566,25 @@ userCommands.command("alias", async (ctx) => {
   // but we handle it defensively by treating null as recent change
   const cooldownCheck = canChangeAlias(user);
   if (!cooldownCheck.canChange) {
+    // Calculate days remaining and available date
+    const lastChanged = user.alias_changed_at
+      ? new Date(user.alias_changed_at)
+      : new Date();
+    const availableAt = new Date(
+      lastChanged.getTime() + 7 * 24 * 60 * 60 * 1000
+    );
+    const daysRemaining = Math.ceil(
+      (availableAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000)
+    );
+
     await ctx.reply(
       `⏳ <b>Alias Change Cooldown</b>\n\n` +
-        `${cooldownCheck.reason}\n\n` +
-        `Last changed: ${
-          user.alias_changed_at
-            ? new Date(user.alias_changed_at).toLocaleDateString()
-            : "Unknown"
-        }\n` +
-        `Current alias: ${escapeHtml(user.alias)}`,
+        `You can only change your alias every 7 days.\n\n` +
+        `<b>Current alias:</b> ${escapeHtml(user.alias)}\n` +
+        `<b>Last changed:</b> ${lastChanged.toLocaleDateString()}\n` +
+        `<b>Available on:</b> ${availableAt.toLocaleDateString()} (${daysRemaining} day${
+          daysRemaining === 1 ? "" : "s"
+        } remaining)`,
       { parse_mode: "HTML" }
     );
     return;

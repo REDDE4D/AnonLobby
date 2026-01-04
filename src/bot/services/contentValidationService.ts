@@ -154,7 +154,7 @@ function calculateSpamScore(text: string): {
   // Check obvious spam patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.obvious) {
     if (checkTimeout()) {
-      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+      return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
     }
     if (pattern.test(text)) {
       addPoints("OBVIOUS_SPAM_PATTERN", SPAM_WEIGHTS.OBVIOUS_SPAM_PATTERN);
@@ -165,7 +165,7 @@ function calculateSpamScore(text: string): {
   // Check commercial patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.commercial) {
     if (checkTimeout()) {
-      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+      return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
     }
     if (pattern.test(text)) {
       addPoints("COMMERCIAL_PATTERN", SPAM_WEIGHTS.COMMERCIAL_PATTERN);
@@ -176,7 +176,7 @@ function calculateSpamScore(text: string): {
   // Check urgency patterns
   for (const pattern of VALIDATION_CONFIG.spamPatterns.urgency) {
     if (checkTimeout()) {
-      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+      return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
     }
     if (pattern.test(text)) {
       addPoints("URGENCY_PATTERN", SPAM_WEIGHTS.URGENCY_PATTERN);
@@ -187,7 +187,7 @@ function calculateSpamScore(text: string): {
   // Check suspicious link text
   for (const pattern of VALIDATION_CONFIG.spamPatterns.suspiciousLinkText) {
     if (checkTimeout()) {
-      return { score: 0, indicators: ["TIMEOUT"], details: [] };
+      return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
     }
     if (pattern.test(text)) {
       addPoints("SUSPICIOUS_LINK_TEXT", SPAM_WEIGHTS.SUSPICIOUS_LINK_TEXT);
@@ -215,7 +215,7 @@ function calculateSpamScore(text: string): {
   // Phone numbers (exclude emergency context)
   // Fixed ReDoS vulnerability by using atomic grouping pattern
   if (checkTimeout()) {
-    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
   }
   const phonePattern =
     /(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}/g;
@@ -230,7 +230,7 @@ function calculateSpamScore(text: string): {
 
   // Crypto addresses (BTC, ETH)
   if (checkTimeout()) {
-    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
   }
   const cryptoPattern = /\b(bc1|0x)[a-zA-Z0-9]{26,42}\b/i;
   if (cryptoPattern.test(text)) {
@@ -239,7 +239,7 @@ function calculateSpamScore(text: string): {
 
   // Excessive emoji (>30% of message)
   if (checkTimeout()) {
-    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
   }
   const emojiPattern =
     /[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}]/gu;
@@ -251,7 +251,7 @@ function calculateSpamScore(text: string): {
 
   // Excessive repeated characters (>15 chars by default, configurable)
   if (checkTimeout()) {
-    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
   }
   const maxRepeatedChars = settingsManager.getMaxRepeatedChars();
   const longRepeats = text.match(new RegExp(`(.)\\1{${maxRepeatedChars},}`));
@@ -262,7 +262,7 @@ function calculateSpamScore(text: string): {
   // Repeated words (same word 4+ times in a row)
   // Fixed ReDoS vulnerability by limiting word length to 20 characters
   if (checkTimeout()) {
-    return { score: 0, indicators: ["TIMEOUT"], details: [] };
+    return { score: 80, indicators: ["TIMEOUT_REJECT"], details: [{ indicator: "TIMEOUT", points: 80 }] };
   }
   const repeatedWords = /\b(\w{1,20})(?:\s+\1){3,}\b/i;
   if (repeatedWords.test(text)) {
@@ -294,6 +294,7 @@ function formatIndicatorName(indicator: string): string {
     EXCESSIVE_EMOJI: "Excessive emoji usage",
     EXCESSIVE_REPEATED_CHARS: "Excessive repeated characters",
     REPEATED_WORDS: "Repeated words",
+    TIMEOUT: "Content analysis timeout (potential security risk)",
   };
   return names[indicator] || indicator;
 }

@@ -129,6 +129,46 @@ Two cron jobs run automatically (src/bot/index.ts):
   - `messageMapping` (Map) - Maps relayed message IDs to original DB message IDs for reply tracking
   - These are ephemeral and lost on restart (acceptable trade-off)
 
+## File Organization Guidelines
+
+### Large Files Should Be Split
+
+Files exceeding these thresholds should be refactored:
+- **500 lines**: Consider splitting if logical separation exists
+- **1000 lines**: Mandatory split into logical modules
+
+### Directory Structure Best Practices
+
+**Handlers**: Group by feature domain
+```
+src/bot/handlers/
+├── commands/          (user-facing commands)
+├── moderation/        (mod/admin commands)
+├── callbacks/         (inline keyboard callbacks)
+│   ├── admin/        (admin-only callbacks)
+│   ├── moderation/   (mod callbacks)
+│   ├── approval/     (approval workflow)
+│   ├── user/         (user-facing callbacks)
+│   └── shared/       (helpers)
+└── textInput/         (text input sessions)
+```
+
+**Services**: Group by business domain
+```
+src/bot/services/
+├── user/              (user management)
+├── media/             (media handling)
+├── moderation/        (moderation actions)
+├── polls/             (poll system)
+└── messaging/         (tickets, reactions)
+```
+
+### Code Duplication
+
+- Extract common patterns into shared utilities
+- Use helper functions for repeated database query patterns
+- Consider middleware/decorators for cross-cutting concerns (error handling, logging)
+
 ## Important Implementation Details
 
 ### Alias System
@@ -265,6 +305,45 @@ Production deployment details including server specifications, SSH access, and d
 - Users receive generic error messages on failure
 - Non-critical errors (like message deletion failures) are silently ignored
 
+#### Error Handling Best Practices
+
+**Telegram API Errors**: Always check error codes for acceptable failures
+```typescript
+try {
+  await ctx.telegram.deleteMessage(chatId, messageId);
+} catch (error) {
+  const errorCode = (error as any)?.response?.error_code;
+
+  // Message already deleted is acceptable
+  if (errorCode === 400 && (error as any)?.response?.description?.includes('message to delete not found')) {
+    return; // Not an error
+  }
+
+  // Other errors should be logged
+  logger.error('Failed to delete message', { error, messageId });
+}
+```
+
+**Database Operations**: Use transactions for multi-step operations
+```typescript
+import { withTransaction } from '../db/transactions';
+
+await withTransaction(async (client) => {
+  await client.query('UPDATE users SET...');
+  await client.query('INSERT INTO audit_log...');
+  // Both succeed or both rollback
+});
+```
+
+**Fail-Safe Defaults**: Security-critical operations should fail closed
+```typescript
+// BAD: Returns permissive default on timeout
+if (timeout) return { allowed: true };
+
+// GOOD: Returns restrictive default on timeout
+if (timeout) return { allowed: false, reason: 'timeout' };
+```
+
 ### Logging
 
 Winston logger configured in `src/utils/logger.ts`:
@@ -296,6 +375,36 @@ Telegram HTML formatting helpers in `src/utils/telegram.ts`:
   - Minor version (x.1.x): New features that are backwards compatible
   - Major version (1.x.x): Breaking changes
 - Always update the version before deploying to production
+
+## Known Issues & Gotchas
+
+### Race Conditions
+
+- **Recipient Cache Invalidation**: Cache in `recipientFilter.ts` has 60s TTL. If a user blocks someone or changes alias, cache must be explicitly invalidated via `invalidateRecipientCache()`. Ensure all user state-changing operations call this function.
+
+- **Mute Expiry Checks**: Always use SQL-based expiry checks (`WHERE muted_until > NOW()`) instead of JavaScript date comparisons to avoid race conditions. The `getUserActiveMute()` function implements this correctly.
+
+### Performance Considerations
+
+- **Poll Search**: Uses ILIKE which is slow without pg_trgm extension. Consider adding `CREATE EXTENSION pg_trgm` for production deployments with heavy poll usage.
+
+- **Large File Operations**: Files >500 lines should be split for maintainability. Migration 054 adds performance indexes for high-traffic queries.
+
+### Security
+
+- **Spam Detection Timeout**: Regex timeout protection returns fail-safe high score (80) to prevent ReDoS bypass attacks. This ensures malicious inputs that cause timeouts are rejected rather than allowed through.
+
+- **Deep Link Validation**: All deep link parameters are validated for length, format, and value ranges before processing to prevent injection attacks.
+
+### Database
+
+- **Migration Order**: Migrations must be run in numerical order. Never edit existing migrations - create new ones. Migration 054 adds performance indexes, migration 055 adds data integrity constraints.
+
+- **Timestamp Handling**: All timestamps use `TIMESTAMP WITH TIME ZONE` stored in UTC. JavaScript Date objects handle conversion automatically.
+
+- **Connection Pooling**: Production uses PgBouncer for connection pooling. Direct connections bypass the pool.
+
+- **Unique Constraints**: The `blockUser()` function uses INSERT...ON CONFLICT to prevent race conditions from concurrent block attempts. This pattern should be used for other user-initiated duplicate-prevention scenarios.
 
 ## Common Tasks
 

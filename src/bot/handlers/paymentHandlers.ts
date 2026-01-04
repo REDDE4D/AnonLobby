@@ -80,6 +80,31 @@ paymentHandlers.on("pre_checkout_query", async (ctx) => {
       return;
     }
 
+    // CRITICAL: Validate user state before allowing purchase
+    if (!user.alias) {
+      logger.warn("Payment blocked: user has not completed onboarding", {
+        userId: user.id,
+        telegramId: user.telegram_id,
+      });
+      await ctx.answerPreCheckoutQuery(
+        false,
+        "Please complete onboarding by setting an alias first."
+      );
+      return;
+    }
+
+    if (user.is_banned) {
+      logger.warn("Payment blocked: user is banned", {
+        userId: user.id,
+        telegramId: user.telegram_id,
+      });
+      await ctx.answerPreCheckoutQuery(
+        false,
+        "Banned users cannot make purchases."
+      );
+      return;
+    }
+
     // Approve payment
     await ctx.answerPreCheckoutQuery(true);
 

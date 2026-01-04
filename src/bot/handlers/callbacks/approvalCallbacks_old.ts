@@ -85,13 +85,26 @@ async function cleanupApprovalMedia(
         totalDeleted++;
         logger.info(`[CLEANUP] ✅ Successfully deleted preview media message ${messageId} from approval ${approvalId}`);
       } catch (error) {
+        const errorCode = (error as any)?.response?.error_code;
+        const errorDescription = (error as any)?.response?.description || '';
+
+        // Message already deleted is not a failure - it's acceptable
+        if (errorCode === 400 && errorDescription.toLowerCase().includes('message to delete not found')) {
+          logger.debug(
+            `[CLEANUP] Message ${messageId} already deleted (acceptable)`,
+            { messageId, chatId, approvalId }
+          );
+          continue; // Don't increment totalFailed for this case
+        }
+
+        // Other errors are critical failures
         totalFailed++;
-        // Log at WARNING level instead of debug to surface deletion issues
         logger.warn(
           `[CLEANUP] ❌ Failed to delete preview message ${messageId} from chat ${chatId}`,
           {
             error: error instanceof Error ? error.message : String(error),
-            errorCode: (error as any)?.response?.error_code,
+            errorCode,
+            errorDescription,
             messageId,
             chatId,
             approvalId,

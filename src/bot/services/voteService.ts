@@ -3,7 +3,7 @@
  * Handles poll vote tracking and aggregation for custom poll system
  */
 
-import { query, queryOne, queryMany } from "../../db";
+import { query, queryOne, queryMany, queryCount } from "../../db";
 import { logger } from "../../utils/logger";
 
 export interface PollVote {
@@ -255,14 +255,12 @@ export async function removeVote(
 async function updatePollVoteCounts(pollId: number): Promise<void> {
   try {
     // Count unique voters
-    const uniqueVotersResult = await queryOne<{ count: string }>(
+    const uniqueVoters = await queryCount(
       `SELECT COUNT(DISTINCT user_id) as count
        FROM poll_votes
        WHERE poll_id = $1`,
       [pollId]
     );
-
-    const uniqueVoters = parseInt(uniqueVotersResult?.count || "0", 10);
 
     // Count total votes (sum of all selected options)
     const totalVotesResult = await queryOne<{ sum: string }>(

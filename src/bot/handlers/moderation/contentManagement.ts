@@ -225,7 +225,9 @@ contentManagementHandler.command("delete", async (ctx) => {
       operation: "deleteMessage",
       data: {
         messageDbId: dbMessageId,
+        messageDbIds: messageIdsToDelete,
         senderTelegramId: sender!.telegram_id,
+        reason: reason,
       },
       createdAt: Date.now(),
     });

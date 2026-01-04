@@ -11,7 +11,7 @@
 
 import { getQueueStats } from "../../services/rateLimit/telegramRateLimit";
 import { getAllSenderQueueStats } from "./senderThrottle";
-import { mediaGroupBuffers, processingMediaGroups } from "./mediaGroupProcessor";
+import { mediaGroupBuffers, processingMediaGroups } from "./mediaGroup";
 import { processingMessages } from "./relayOrchestrator";
 
 /**

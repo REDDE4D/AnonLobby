@@ -28,7 +28,7 @@ import { containsUsernames, canPostUsernames } from "./usernameFilter";
 import {
   handleMediaGroupItem,
   clearMediaGroupState,
-} from "./mediaGroupProcessor";
+} from "./mediaGroup";
 import { handleSingleMessage } from "./singleMessageProcessor";
 import { isForwardedFromBot } from "./duplicateDetector";
 import { checkForDuplicateMedia } from "./duplicateDetector";
@@ -264,10 +264,13 @@ async function relayMessageWithHandling(
       try {
         const feedbackMsg = await ctx.telegram.sendMessage(
           ctx.chat!.id,
-          `📬 Message queued (${stats.queueLength} in queue)`
+          `📬 <b>Message Queued</b>\n\n` +
+          `Position in queue: ${stats.queueLength}\n` +
+          `Estimated relay time: ${Math.round(stats.queueLength * 0.5)} seconds`,
+          { parse_mode: "HTML" }
         );
 
-        // Delete feedback after 3 seconds
+        // Delete feedback after 10 seconds (increased from 3s for better visibility)
         setTimeout(async () => {
           try {
             await ctx.telegram.deleteMessage(
@@ -277,7 +280,7 @@ async function relayMessageWithHandling(
           } catch (e) {
             // Ignore deletion errors
           }
-        }, 3000);
+        }, 10000);
       } catch (e) {
         logger.warn("Failed to send queue feedback", { error: e });
       }

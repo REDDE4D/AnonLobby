@@ -249,21 +249,18 @@ export async function unmuteUser(userId: number): Promise<boolean> {
 
 /**
  * Get the active mute for a user
+ * Uses SQL-based expiry check to prevent race conditions
  */
 export async function getUserActiveMute(userId: number): Promise<Mute | null> {
+  // Query checks muted_until > NOW() in SQL to avoid race conditions
+  // No need for additional JavaScript-based expiry check
   const mute = await queryOne<Mute>(
-    `SELECT * FROM mutes 
+    `SELECT * FROM mutes
      WHERE user_id = $1 AND is_active = TRUE AND muted_until > NOW()
-     ORDER BY created_at DESC 
+     ORDER BY created_at DESC
      LIMIT 1`,
     [userId]
   );
-
-  // If mute has expired, deactivate it
-  if (mute && new Date(mute.muted_until) <= new Date()) {
-    await query(`UPDATE mutes SET is_active = FALSE WHERE id = $1`, [mute.id]);
-    return null;
-  }
 
   return mute;
 }

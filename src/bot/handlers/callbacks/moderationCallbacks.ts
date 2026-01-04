@@ -284,14 +284,33 @@ moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
   try {
     await issueKick(targetUser.id, user.id, reason);
 
-    // Notify target
+    // Get kick count for warning message
+    const { getUserKicks } = await import("../../services/moderationService");
+    const kicks = await getUserKicks(targetUser.id);
+    const kickCount = kicks.length;
+
+    // Notify target with enhanced information
     try {
+      const moderatorAlias = user.alias || "Moderator";
+      const ordinalSuffix = (n: number) => {
+        const s = ["th", "st", "nd", "rd"];
+        const v = n % 100;
+        return n + (s[(v - 20) % 10] || s[v] || s[0]);
+      };
+
       await sendMessageRateLimited(
         ctx.telegram,
         targetUser.telegram_id,
         `👢 <b>You Have Been Kicked</b>\n\n` +
-          `Reason: ${reason}\n\n` +
-          `You can rejoin by sending /start`,
+          `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
+          `<b>Reason:</b> ${escapeHtml(reason)}\n` +
+          `<b>Date:</b> ${new Date().toLocaleString()}\n` +
+          (kickCount > 1
+            ? `\n⚠️ <b>Warning:</b> This is your ${ordinalSuffix(
+                kickCount
+              )} kick. Repeated violations may result in a permanent ban.\n`
+            : "") +
+          `\nYou can rejoin by sending /start`,
         { parse_mode: "HTML" }
       );
     } catch (e) {
@@ -444,12 +463,18 @@ moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
   try {
     await issueBan(targetUser.id, user.id, reason);
 
-    // Notify target
+    // Notify target with enhanced information
     try {
+      const moderatorAlias = user.alias || "Moderator";
+
       await sendMessageRateLimited(
         ctx.telegram,
         targetUser.telegram_id,
-        `🚫 <b>You Have Been Banned</b>\n\n` + `Reason: ${reason}`,
+        `🚫 <b>You Have Been Banned</b>\n\n` +
+          `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
+          `<b>Reason:</b> ${escapeHtml(reason)}\n` +
+          `<b>Date:</b> ${new Date().toLocaleString()}\n\n` +
+          `This ban is permanent. Please contact an administrator if you believe this was a mistake.`,
         { parse_mode: "HTML" }
       );
     } catch (e) {
