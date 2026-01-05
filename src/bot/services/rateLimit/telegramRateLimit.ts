@@ -126,19 +126,27 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 lastSendTimePerChat.startAutoCleanup();
 
 // Configuration
-// SELF-HOSTED Bot API with Telegram Global Rate Limits
-// - Self-hosted removes Cloud API limits (30 msg/sec per bot, 1 msg/sec per chat)
-// - BUT: Telegram still enforces global rate limits at the API gateway level
-// - Hardware: 32GB RAM, 8 cores - can handle high throughput with proper pacing
-// - Strategy: Moderate concurrency + small delays = high throughput without 429 errors
-const MIN_DELAY_MS = 10; // Small delay to prevent overwhelming Telegram API gateway
-const MAX_DELAY_MS = 30; // Small jitter to appear more natural and prevent spike detection
-const PER_CHAT_MIN_DELAY_MS = 30; // Reduced from 50ms - faster processing with self-hosted Bot API
+// TELEGRAM HARD RATE LIMIT: 30 messages per second (even with self-hosted Bot API)
+// - Self-hosted Bot API does NOT bypass Telegram's global 30 msg/s rate limit
+// - With 3 workers, each worker must stay under 10 msg/s (30 ÷ 3 = 10)
+// - Strategy: Sequential processing with enforced delays to guarantee compliance
+//
+// CALCULATION:
+// - Target: 30 msg/s globally across all 3 workers
+// - Per worker: 10 msg/s = 1 message every 100ms
+// - CONCURRENT_SENDS = 1 ensures sequential processing per worker
+// - PER_CHAT_MIN_DELAY_MS = 100ms guarantees we don't exceed 10 msg/s per worker
+// - Result: 3 workers × 10 msg/s = 30 msg/s total (at the hard limit)
+//
+// This is slower than before, but prevents 429 errors completely
+const MIN_DELAY_MS = 20; // Small base delay
+const MAX_DELAY_MS = 30; // Small jitter for natural appearance
+const PER_CHAT_MIN_DELAY_MS = 100; // 100ms = 10 msg/s per worker (critical for 30 msg/s limit)
 const MAX_RETRIES = 5; // Increased retries for better reliability during high load
 const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
 const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
 const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
-const CONCURRENT_SENDS = 50; // Increased from 25 - self-hosted Bot API can handle higher throughput
+const CONCURRENT_SENDS = 1; // CRITICAL: Only 1 concurrent send per worker to guarantee sequential processing
 
 /**
  * Get a random delay between min and max (in milliseconds)

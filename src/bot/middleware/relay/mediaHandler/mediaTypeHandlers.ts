@@ -34,6 +34,7 @@ export async function sendTextToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.TextMessage> {
   let formattedText = formatTextMessage(
@@ -41,7 +42,8 @@ export async function sendTextToRecipient(
     alias,
     msg.text,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -71,6 +73,7 @@ export async function sendPhotoToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.PhotoMessage> {
   let caption = formatMediaCaption(
@@ -78,7 +81,8 @@ export async function sendPhotoToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -114,6 +118,7 @@ export async function sendVideoToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.VideoMessage> {
   let caption = formatMediaCaption(
@@ -121,7 +126,8 @@ export async function sendVideoToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -157,6 +163,7 @@ export async function sendDocumentToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.DocumentMessage> {
   let caption = formatMediaCaption(
@@ -164,7 +171,8 @@ export async function sendDocumentToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -200,6 +208,7 @@ export async function sendAudioToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.AudioMessage> {
   let caption = formatMediaCaption(
@@ -207,7 +216,8 @@ export async function sendAudioToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -243,6 +253,7 @@ export async function sendVoiceToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.VoiceMessage> {
   let caption = formatMediaCaption(
@@ -250,7 +261,8 @@ export async function sendVoiceToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -286,6 +298,7 @@ export async function sendAnimationToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.AnimationMessage> {
   let caption = formatMediaCaption(
@@ -293,7 +306,8 @@ export async function sendAnimationToRecipient(
     alias,
     msg.caption,
     replyToAlias,
-    role
+    role,
+    isWhitelisted
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -329,11 +343,12 @@ export async function sendStickerToRecipient(
   alias: string,
   replyToAlias?: string,
   replyToMessageId?: number,
-  _role?: UserRole,
+  role?: UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
-  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias);
+  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, role, isWhitelisted);
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {

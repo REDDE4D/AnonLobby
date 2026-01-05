@@ -256,13 +256,18 @@ async function main(): Promise<void> {
     // Start health check server
     startHealthCheckServer(config.healthCheckPort);
 
-    // Start Bull Board dashboard (if enabled)
+    // Warn if legacy Bull Board is enabled
     if (config.bullBoardEnabled) {
+      logger.warn(
+        "[DEPRECATED] Per-instance Bull Board is deprecated. " +
+          "Use standalone Bull Board (BULL_BOARD_STANDALONE_ENABLED=true) instead. " +
+          "Start standalone Bull Board with: npm run start:bullboard or pm2 start ecosystem.config.cjs --only NutHouse-bullboard"
+      );
       try {
         await startBullBoard();
       } catch (error) {
         logger.error(
-          `Failed to start Bull Board dashboard: ${
+          `Failed to start legacy Bull Board dashboard: ${
             error instanceof Error ? error.message : String(error)
           }`,
           { error }

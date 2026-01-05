@@ -32,7 +32,7 @@ module.exports = {
     {
       name: "NutHouse-worker",
       script: "./dist/workers/relayWorker.js",
-      instances: 6, // Run 3 workers for load balancing (BullMQ handles job locking)
+      instances: 6, // Run 6 workers for load balancing (BullMQ handles job locking)
       exec_mode: "fork",
       max_memory_restart: "500M",
       env: {
@@ -40,6 +40,20 @@ module.exports = {
       },
       error_file: "./logs/worker-error.log",
       out_file: "./logs/worker-out.log",
+      log_date_format: "YYYY-MM-DD HH:mm:ss",
+      merge_logs: true,
+    },
+    {
+      name: "NutHouse-bullboard",
+      script: "./dist/scripts/startBullBoard.js",
+      instances: 1, // Always 1 - standalone dashboard
+      exec_mode: "fork",
+      max_memory_restart: "200M",
+      env: {
+        NODE_ENV: "production",
+      },
+      error_file: "./logs/bullboard-error.log",
+      out_file: "./logs/bullboard-out.log",
       log_date_format: "YYYY-MM-DD HH:mm:ss",
       merge_logs: true,
     },

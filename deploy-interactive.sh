@@ -18,12 +18,15 @@ SERVER_HOST="10.25.25.245"
 INSTANCE1_DIR="/home/redde4d/lobbybot"
 INSTANCE2_DIR="/home/redde4d/lob"
 INSTANCE3_DIR="/home/redde4d/todlob"
+INSTANCE4_DIR="/home/redde4d/lobby3"  # Update this if there's a fourth instance
 INSTANCE1_PM2_NAME="NutHouse"
 INSTANCE1_PM2_Worker_NAME="NutHouse-worker"  # Update this if instance 1 has a worker PM2 service name
 INSTANCE2_PM2_NAME="SilentLobby"  # Update this if instance 2 has a different PM2 service name
 INSTANCE2_PM2_Worker_NAME="SilentLobby-worker"  # Update this if instance 2 has a worker PM2 service name
 INSTANCE3_PM2_NAME="ToddLobby-bot"  # Update this if instance 3 has a different PM2 service name
 INSTANCE3_PM2_Worker_NAME="ToddLobby-worker"    # Update this if instance 3 has a worker PM2 service name
+INSTANCE4_PM2_NAME="NoRules"  # Update this if instance 4 has a different PM2 service name
+INSTANCE4_PM2_Worker_NAME="NoRules-worker"  # Update this if instance 4 has a worker PM2 service name
 
 echo -e "${BLUE}=== AnonLobby Bot - Interactive Deployment ===${NC}\n"
 
@@ -74,13 +77,13 @@ echo "Select deployment target:"
 echo "  1) Instance 1 - Primary (/home/redde4d/lobbybot)"
 echo "  2) Instance 2 - Secondary (/home/redde4d/lob)"
 echo "  3) Instance 3 - ToddLobby (/home/redde4d/todlob)"
-echo "  4) All Instances"
-echo "  5) Cancel"
+echo "  4) Instance 4 - NoRules (/home/redde4d/lobby3)"
+echo "  5) All Instances"
+echo "  6) Cancel"
 echo ""
-read -p "Enter your choice (1-5): " choice
-
+read -p "Enter your choice (1-6): " choice
 case $choice in
-    1|2|3|4)
+    1|2|3|4|5)
         # Clean and build
         echo -e "\n${YELLOW}Step 1: Cleaning dist/ directory...${NC}"
         rm -rf dist
@@ -100,9 +103,12 @@ case $choice in
         elif [ "$choice" == "3" ]; then
             deploy_to_instance "$INSTANCE3_DIR" "$INSTANCE3_PM2_NAME" "$INSTANCE3_PM2_WORKER_NAME" "Instance 3 (ToddLobby)"
         elif [ "$choice" == "4" ]; then
-        deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "$INSTANCE1_PM2_WORKER_NAME" "Instance 1 (NutHouse)"
+            deploy_to_instance "$INSTANCE4_DIR" "$INSTANCE4_PM2_NAME" "$INSTANCE4_PM2_WORKER_NAME" "Instance 4 (NoRules)"
+        elif [ "$choice" == "5" ]; then
+            deploy_to_instance "$INSTANCE1_DIR" "$INSTANCE1_PM2_NAME" "$INSTANCE1_PM2_WORKER_NAME" "Instance 1 (NutHouse)"
             deploy_to_instance "$INSTANCE2_DIR" "$INSTANCE2_PM2_NAME" "$INSTANCE2_PM2_WORKER_NAME" "Instance 2 (SilentLobby)"
             deploy_to_instance "$INSTANCE3_DIR" "$INSTANCE3_PM2_NAME" "$INSTANCE3_PM2_WORKER_NAME" "Instance 3 (ToddLobby)"
+            deploy_to_instance "$INSTANCE4_DIR" "$INSTANCE4_PM2_NAME" "$INSTANCE4_PM2_WORKER_NAME" "Instance 4 (NoRules)"
         fi
 
         echo -e "${GREEN}=== Deployment Complete! ===${NC}"
@@ -114,7 +120,7 @@ case $choice in
             echo -e "  ${BLUE}ssh ${SERVER_USER}@${SERVER_HOST} \"pm2 logs ${INSTANCE2_PM2_NAME}\"${NC}"
         fi
         ;;
-    5)
+    6)
         echo -e "${RED}Deployment cancelled.${NC}"
         exit 0
         ;;

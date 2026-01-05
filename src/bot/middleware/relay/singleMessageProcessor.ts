@@ -324,6 +324,7 @@ export async function handleSingleMessage(
           quotedMessagePrefix,
           senderAlias: user.alias!,
           senderRole: user.role,
+          senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
           createdAt: Date.now(),
         });
@@ -456,6 +457,7 @@ export async function handleSingleMessage(
             recipientReplyToMessageId,
             undefined, // use default retries
             user.role,
+            user.is_whitelisted,
             quotedPrefixForRecipient // NEW: Pass quoted fallback for recipients missing original
           );
 
@@ -607,6 +609,7 @@ export async function handleSingleMessage(
       repliedToAlias,
       senderReplyToMessageId,
       user.role,
+      user.is_whitelisted,
       senderQuotedPrefix // NEW: Pass quoted fallback if sender doesn't have reply link
     );
     if (senderMsg && senderMsg.message_id) {

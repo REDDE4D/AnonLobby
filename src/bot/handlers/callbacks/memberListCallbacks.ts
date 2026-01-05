@@ -124,7 +124,7 @@ async function getMembersByTabForCallbacks(
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ id: u.id, alias: u.alias! }))
+    .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }))
     .sort((a, b) => a.alias.localeCompare(b.alias));
 }
 
@@ -931,7 +931,7 @@ memberListCallbacks.on("text", async (ctx, next) => {
 
           return false;
         })
-        .map((u) => ({ id: u.id, alias: u.alias! }));
+        .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }));
 
       if (users.length === 0) {
         await ctx.reply(

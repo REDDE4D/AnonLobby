@@ -638,6 +638,7 @@ async function processMediaGroupInternal(
           messageIds: dbMessageIds,
           senderAlias: user.alias!,
           senderRole: user.role,
+          senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
           createdAt: Date.now(),
         });

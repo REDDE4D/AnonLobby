@@ -367,6 +367,7 @@ userCommands.command("help", async (ctx) => {
     `/start - Start or restart the bot\n` +
     `/help - Show this help message\n` +
     `/stats - View your statistics\n` +
+    `/leaderboard - View top contributors\n` +
     `/alias - Change your display name\n` +
     `/welcome - View welcome message\n` +
     `/version - Show bot version\n\n` +
@@ -426,6 +427,49 @@ userCommands.command("stats", async (ctx) => {
   }
 
   await ctx.reply(formatStats(stats), { parse_mode: "HTML" });
+});
+
+/**
+ * /leaderboard command - View leaderboard with filters
+ */
+userCommands.command("leaderboard", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  try {
+    const {
+      getLeaderboardWithCache,
+      formatLeaderboardMessage,
+      createLeaderboardKeyboard,
+    } = await import("../../services/leaderboardService");
+
+    // Default: Daily All Media, page 0
+    const result = await getLeaderboardWithCache("daily", "all_media", 100);
+    const message = formatLeaderboardMessage(
+      result.entries,
+      "daily",
+      "all_media",
+      0
+    );
+    const keyboard = createLeaderboardKeyboard(
+      "daily",
+      "all_media",
+      0,
+      result.totalUsers
+    );
+
+    await ctx.reply(message, {
+      parse_mode: "HTML",
+      reply_markup: keyboard.reply_markup,
+    });
+  } catch (error) {
+    logger.error("Error in /leaderboard command", { error, userId: user.id });
+    await ctx.reply("❌ Could not load leaderboard. Please try again later.");
+  }
 });
 
 /**

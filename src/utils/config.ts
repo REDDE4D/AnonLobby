@@ -55,9 +55,16 @@ interface Config {
   queueWorkerConcurrency: number;
   queueMaxJobsPerSecond: number;
   queueJobTimeout: number;
-  // Bull Board dashboard
+  // Bull Board dashboard (legacy - per-instance)
   bullBoardEnabled: boolean;
   bullBoardPort: number;
+  // Standalone Bull Board dashboard
+  bullBoardStandaloneEnabled: boolean;
+  bullBoardStandalonePort: number;
+  bullBoardQueuePattern: string;
+  bullBoardRefreshInterval: number;
+  bullBoardUsername?: string;
+  bullBoardPassword?: string;
   // Queue feature flag (for gradual rollout)
   queueEnabled: boolean;
   // Archive payments feature flag (Telegram Stars)
@@ -289,13 +296,28 @@ function parseConfig(): Config {
       "300000", // 5 minutes
       "QUEUE_JOB_TIMEOUT"
     ),
-    // Bull Board dashboard
+    // Bull Board dashboard (legacy - per-instance)
     bullBoardEnabled: process.env.BULL_BOARD_ENABLED === "true",
     bullBoardPort: parseIntWithValidation(
       process.env.BULL_BOARD_PORT,
       "3001",
       "BULL_BOARD_PORT"
     ),
+    // Standalone Bull Board dashboard
+    bullBoardStandaloneEnabled: process.env.BULL_BOARD_STANDALONE_ENABLED === "true",
+    bullBoardStandalonePort: parseIntWithValidation(
+      process.env.BULL_BOARD_STANDALONE_PORT,
+      "3005",
+      "BULL_BOARD_STANDALONE_PORT"
+    ),
+    bullBoardQueuePattern: process.env.BULL_BOARD_QUEUE_PATTERN || "*",
+    bullBoardRefreshInterval: parseIntWithValidation(
+      process.env.BULL_BOARD_REFRESH_INTERVAL,
+      "60000", // 1 minute
+      "BULL_BOARD_REFRESH_INTERVAL"
+    ),
+    bullBoardUsername: process.env.BULL_BOARD_USERNAME,
+    bullBoardPassword: process.env.BULL_BOARD_PASSWORD,
     // Queue feature flag (for gradual rollout)
     queueEnabled: process.env.QUEUE_ENABLED === "true",
     // Archive payments feature flag (defaults to true for backward compatibility)

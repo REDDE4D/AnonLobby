@@ -51,6 +51,9 @@ export interface RelayJobData {
   /** Sender's role (user, mod, admin) */
   senderRole: UserRole;
 
+  /** Sender's whitelisted status */
+  senderIsWhitelisted: boolean;
+
   /** Sender's reputation points (for rank calculation) */
   senderReputation: number;
 
@@ -83,6 +86,9 @@ export interface MediaGroupRelayJobData {
 
   /** Sender's role (user, mod, admin) */
   senderRole: UserRole;
+
+  /** Sender's whitelisted status */
+  senderIsWhitelisted: boolean;
 
   /** Sender's reputation points (for rank calculation) */
   senderReputation: number;

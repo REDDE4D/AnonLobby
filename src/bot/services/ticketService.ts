@@ -1,4 +1,4 @@
-import { query, queryOne, queryMany } from "../../db";
+import { queryOne, queryMany } from "../../db";
 import {
   SupportTicket,
   TicketMessage,
@@ -23,11 +23,16 @@ export function setTicketBotInstance(bot: Telegraf): void {
 
 /**
  * Create a new support ticket
+ * @param userId - User creating the ticket
+ * @param category - Ticket category
+ * @param initialMessage - Optional initial message
+ * @param createTopic - Whether to create the forum topic immediately (default: false)
  */
 export async function createTicket(
   userId: number,
   category: TicketCategory,
-  initialMessage?: string
+  initialMessage?: string,
+  createTopic: boolean = false
 ): Promise<SupportTicket> {
   const { getUserById } = await import("./user");
   const user = await getUserById(userId);
@@ -43,30 +48,53 @@ export async function createTicket(
 
   if (!ticket) throw new Error("Failed to create ticket");
 
-  // Create forum topic in admin group
+  logger.info(`Created ticket #${ticket.ticket_number} for user ${user.alias}`, {
+    ticketId: ticket.id,
+    userId: user.id,
+    category,
+    topicCreated: createTopic,
+  });
+
+  // Create forum topic if requested
+  if (createTopic) {
+    return await createTicketTopic(ticket, user);
+  }
+
+  return ticket;
+}
+
+/**
+ * Create forum topic for an existing ticket
+ * This is called lazily when the user sends their first message
+ */
+export async function createTicketTopic(
+  ticket: SupportTicket,
+  user?: User
+): Promise<SupportTicket> {
+  // Get user if not provided
+  if (!user) {
+    const { getUserById } = await import("./user");
+    user = (await getUserById(ticket.user_id)) || undefined;
+    if (!user) throw new Error("User not found");
+  }
+
+  const { config } = await import("../../utils/config");
+
+  if (!botInstance) {
+    throw new Error("Bot instance not set. Call setTicketBotInstance first.");
+  }
+
+  const chatId = parseInt(config.adminGroupChatId);
+
+  // Get category info
+  const categoryInfo = TICKET_CATEGORIES[ticket.category];
+  const topicName = formatTopicName(ticket.ticket_number, user, categoryInfo.icon);
+
   try {
-    const { config } = await import("../../utils/config");
-
-    if (!botInstance) {
-      throw new Error("Bot instance not set. Call setTicketBotInstance first.");
-    }
-
-    const chatId = parseInt(config.adminGroupChatId);
-
-    // Get category info
-    const categoryInfo = TICKET_CATEGORIES[category];
-    const topicName = formatTopicName(ticket.ticket_number, user, categoryInfo.icon);
-
     // Create topic
     const forumTopic = await botInstance.telegram.createForumTopic(
       chatId,
       topicName
-    );
-
-    // Update ticket with topic ID
-    await query(
-      `UPDATE support_tickets SET topic_id = $1 WHERE id = $2`,
-      [forumTopic.message_thread_id, ticket.id]
     );
 
     // Send initial message to topic
@@ -79,40 +107,26 @@ export async function createTicket(
       }
     );
 
-    // Update ticket with topic message ID
-    await query(
-      `UPDATE support_tickets SET topic_message_id = $1 WHERE id = $2`,
-      [initialTopicMessage.message_id, ticket.id]
+    // Update ticket with topic ID and message ID
+    const updatedTicket = await queryOne<SupportTicket>(
+      `UPDATE support_tickets
+       SET topic_id = $1, topic_message_id = $2
+       WHERE id = $3
+       RETURNING *`,
+      [forumTopic.message_thread_id, initialTopicMessage.message_id, ticket.id]
     );
 
-    // If user provided initial message, relay it to topic
-    if (initialMessage) {
-      await botInstance.telegram.sendMessage(
-        chatId,
-        `💬 <b>${escapeHtml(user.alias!)}</b>:\n\n${escapeHtml(initialMessage)}`,
-        {
-          message_thread_id: forumTopic.message_thread_id,
-          parse_mode: "HTML",
-        }
-      );
-    }
-
-    logger.info(`Created ticket #${ticket.ticket_number} for user ${user.alias}`, {
+    logger.info(`Created forum topic for ticket #${ticket.ticket_number}`, {
       ticketId: ticket.id,
-      userId: user.id,
-      category,
+      topicId: forumTopic.message_thread_id,
     });
 
-    return {
-      ...ticket,
-      topic_id: forumTopic.message_thread_id,
-      topic_message_id: initialTopicMessage.message_id,
-    };
+    return updatedTicket || ticket;
   } catch (error) {
     logger.error("Failed to create forum topic for ticket", {
       error,
       ticketId: ticket.id,
-      userId,
+      userId: ticket.user_id,
     });
     throw error;
   }
@@ -318,6 +332,7 @@ export async function getTicketMessages(
 
 /**
  * Relay user message to admin topic
+ * Creates the topic if it doesn't exist yet (lazy creation)
  */
 export async function relayUserMessageToTopic(
   ctx: BotContext,
@@ -326,10 +341,23 @@ export async function relayUserMessageToTopic(
   messageText: string
 ): Promise<void> {
   const { config } = await import("../../utils/config");
-  const ticket = await getTicketById(ticketId);
+  let ticket = await getTicketById(ticketId);
 
-  if (!ticket || !ticket.topic_id) {
-    throw new Error("Ticket or topic not found");
+  if (!ticket) {
+    throw new Error("Ticket not found");
+  }
+
+  // Create topic if it doesn't exist yet (lazy creation on first message)
+  if (!ticket.topic_id) {
+    logger.info(`Creating topic for ticket #${ticket.ticket_number} on first message`, {
+      ticketId: ticket.id,
+      userId: user.id,
+    });
+    ticket = await createTicketTopic(ticket, user);
+  }
+
+  if (!ticket.topic_id) {
+    throw new Error("Failed to create ticket topic");
   }
 
   // Send to admin topic

@@ -21,6 +21,7 @@ export async function relaySenderSingleMessage(
   replyToAlias?: string,
   replyToMessageId?: number,
   role?: import("../../../../types/database").UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<any> {
   return relaySingleMessageToRecipient(
@@ -34,6 +35,7 @@ export async function relaySenderSingleMessage(
     replyToMessageId,
     RELAY_CONFIG.MAX_RETRIES,
     role,
+    isWhitelisted,
     quotedMessagePrefix
   );
 }

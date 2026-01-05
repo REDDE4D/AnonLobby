@@ -9,11 +9,13 @@ import { logger } from "./logger";
 /**
  * Add role suffix to alias (helper function to avoid duplication)
  */
-function addRoleSuffix(alias: string, role?: UserRole): string {
+function addRoleSuffix(alias: string, role?: UserRole, isWhitelisted?: boolean): string {
   if (role === "admin") {
     return `${alias} - ADMIN`;
   } else if (role === "mod") {
     return `${alias} - MOD`;
+  } else if (isWhitelisted) {
+    return `${alias} - VIP`;
   }
   return alias;
 }
@@ -24,9 +26,10 @@ function addRoleSuffix(alias: string, role?: UserRole): string {
 export function formatAlias(
   rankEmoji: string,
   alias: string,
-  role?: UserRole
+  role?: UserRole,
+  isWhitelisted?: boolean
 ): string {
-  const displayAlias = addRoleSuffix(alias, role);
+  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
   return `${rankEmoji} ${displayAlias}`;
 }
 
@@ -38,9 +41,10 @@ export function formatTextMessage(
   alias: string,
   text: string,
   replyToAlias?: string,
-  role?: UserRole
+  role?: UserRole,
+  isWhitelisted?: boolean
 ): string {
-  const displayAlias = addRoleSuffix(alias, role);
+  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
   const escapedAlias = escapeHtml(displayAlias);
   let header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
@@ -61,7 +65,8 @@ export function formatMediaCaption(
   alias: string,
   originalCaption?: string,
   replyToAlias?: string,
-  role?: UserRole
+  role?: UserRole,
+  isWhitelisted?: boolean
 ): string {
   // Defensive: Ensure rankEmoji and alias are never empty
   if (!rankEmoji || !alias) {
@@ -75,7 +80,7 @@ export function formatMediaCaption(
     return originalCaption || "";
   }
 
-  const displayAlias = addRoleSuffix(alias, role);
+  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
   const escapedAlias = escapeHtml(displayAlias);
   let header = `${rankEmoji} <b>${escapedAlias}</b>`;
 
@@ -160,7 +165,7 @@ export function createUserInfoKeyboard(
  * Shows 1 user per row for cleaner display
  */
 export function createMemberListKeyboard(
-  members: Array<{ id: number; alias: string }>,
+  members: Array<{ id: number; alias: string; role?: UserRole; is_whitelisted?: boolean }>,
   page: number,
   totalPages: number,
   currentTab: "active" | "inactive" | "banned" = "active"
@@ -172,10 +177,22 @@ export function createMemberListKeyboard(
   const endIdx = Math.min(startIdx + 10, members.length);
 
   for (let i = startIdx; i < endIdx; i++) {
+    const member = members[i];
+    let displayAlias = member.alias;
+
+    // Add role suffix
+    if (member.role === "admin") {
+      displayAlias += " - ADMIN";
+    } else if (member.role === "mod") {
+      displayAlias += " - MOD";
+    } else if (member.is_whitelisted) {
+      displayAlias += " - VIP";
+    }
+
     buttons.push([
       Markup.button.callback(
-        `👤 ${members[i].alias}`,
-        `userinfo_from_list:${members[i].id}:${page}:${currentTab}`
+        `👤 ${displayAlias}`,
+        `userinfo_from_list:${member.id}:${page}:${currentTab}`
       ),
     ]);
   }

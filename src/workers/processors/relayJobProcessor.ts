@@ -171,6 +171,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             recipientReplyToMessageId,
             undefined, // use default retries
             data.senderRole,
+            data.senderIsWhitelisted,
             quotedPrefixForRecipient
           );
 
@@ -295,6 +296,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       data.repliedToAlias,
       senderReplyToMessageId,
       data.senderRole,
+      data.senderIsWhitelisted,
       senderQuotedPrefix
     );
 

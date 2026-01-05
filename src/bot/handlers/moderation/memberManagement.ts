@@ -45,7 +45,7 @@ async function getMemberCounts(): Promise<{
  */
 async function getMembersByTab(
   tab: "active" | "inactive" | "banned"
-): Promise<Array<{ id: number; alias: string }>> {
+): Promise<Array<{ id: number; alias: string; role: import("../../../types/database").UserRole; is_whitelisted: boolean }>> {
   let members;
   switch (tab) {
     case "active":
@@ -61,7 +61,7 @@ async function getMembersByTab(
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ id: u.id, alias: u.alias! }))
+    .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }))
     .sort((a, b) => a.alias.localeCompare(b.alias)); // Sort alphabetically
 }
 

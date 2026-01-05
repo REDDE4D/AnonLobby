@@ -57,6 +57,7 @@ export async function relaySingleMessageToRecipient(
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
   role?: import("../../../../types/database").UserRole,
+  isWhitelisted?: boolean,
   quotedMessagePrefix?: string
 ): Promise<RelayResult> {
   const maxRetries = retries;
@@ -77,6 +78,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "photo" && "photo" in msg) {
@@ -89,6 +91,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "video" && "video" in msg) {
@@ -101,6 +104,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "document" && "document" in msg) {
@@ -113,6 +117,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "audio" && "audio" in msg) {
@@ -125,6 +130,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "voice" && "voice" in msg) {
@@ -137,6 +143,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "animation" && "animation" in msg) {
@@ -149,6 +156,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
@@ -161,6 +169,7 @@ export async function relaySingleMessageToRecipient(
           replyToAlias,
           replyToMessageId,
           role,
+          isWhitelisted,
           quotedMessagePrefix
         );
       }

@@ -22,11 +22,12 @@ import { logger } from "../../../utils/logger";
  * - Telegram global rate limits apply even to self-hosted Bot API
  * - Strategy: Moderate parallelism + rate limiter delays = reliable high throughput
  * - Previous: 8 parallel batches × 200 batch size = 1600 concurrent operations (too aggressive)
- * - Current: 2 parallel batches × 200 batch size × 25 concurrent sends = ~400 operations (sustainable)
+ * - Current: 2 parallel batches × 200 batch size × 50 concurrent sends = ~400 operations (sustainable)
+ * - With 3 workers: 3 × 2 × 50 = ~300 concurrent operations (stays under Telegram limits)
  */
 export const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-export const RELAY_BATCH_DELAY_MS = 25; // Reduced from 100ms - faster batch processing with improved Telegram throughput
-export const PARALLEL_BATCHES = 4; // Increased from 2 - better parallelization with faster Telegram rate limiter
+export const RELAY_BATCH_DELAY_MS = 25; // Small delay between batch groups
+export const PARALLEL_BATCHES = 2; // Conservative parallelism to prevent 429 errors
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system
