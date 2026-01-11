@@ -216,6 +216,46 @@ export async function checkUserMessagePermission(
     );
   }
 
+  // Check if user has pending warning
+  const { getUserPendingWarning } = await import(
+    "../../services/moderationService"
+  );
+  const pendingWarning = await getUserPendingWarning(userId);
+
+  if (pendingWarning) {
+    if (pendingWarning.status === 'accepted' && pendingWarning.unblock_at) {
+      // User accepted, show time remaining
+      const timeRemaining = new Date(pendingWarning.unblock_at).getTime() - Date.now();
+
+      if (timeRemaining > 0) {
+        const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+
+        let timeDisplay: string;
+        if (minutesRemaining < 60) {
+          timeDisplay = `${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''}`;
+        } else {
+          const hours = Math.ceil(minutesRemaining / 60);
+          timeDisplay = `${hours} hour${hours !== 1 ? 's' : ''}`;
+        }
+
+        return (
+          `⏳ <b>Warning Timeout Active</b>\n\n` +
+          `You accepted a warning and are temporarily blocked.\n\n` +
+          `Time remaining: ${timeDisplay}\n` +
+          `You'll be able to send messages again at ${new Date(pendingWarning.unblock_at).toLocaleString()}`
+        );
+      }
+      // If timeRemaining <= 0, let it through (cron will clean up shortly)
+    } else if (pendingWarning.status === 'pending') {
+      // User hasn't responded yet
+      return (
+        `⚠️ <b>Warning Response Required</b>\n\n` +
+        `You have received a warning and must respond before sending messages.\n\n` +
+        `Please check your messages and click Accept or Reject.`
+      );
+    }
+  }
+
   // Check if user needs re-approval (e.g., after being kicked)
   const { queryOne } = await import("../../../db");
   const needsReapproval = await queryOne<{ needs_reapproval: boolean }>(

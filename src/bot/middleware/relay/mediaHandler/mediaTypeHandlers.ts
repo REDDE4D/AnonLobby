@@ -21,6 +21,9 @@ import {
   sendStickerRateLimited,
 } from "../../../services/rateLimit";
 import { UserRole } from "../../../../types/database";
+import { settingsManager } from "../../../../utils/settingsManager";
+import { getRatingCounts, buildRatingKeyboard } from "../../../services/ratingService";
+import { logger } from "../../../../utils/logger";
 
 /**
  * Send text message to recipient
@@ -35,7 +38,8 @@ export async function sendTextToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number
 ): Promise<Message.TextMessage> {
   let formattedText = formatTextMessage(
     rankEmoji,
@@ -43,7 +47,8 @@ export async function sendTextToRecipient(
     msg.text,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -74,20 +79,58 @@ export async function sendPhotoToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.PhotoMessage> {
+  // Log function entry to verify it's being called
+  logger.info("[RATING] sendPhotoToRecipient called", {
+    messageId: messageId ?? null,
+    recipientTelegramId,
+    hasMessageId: messageId !== undefined,
+  });
+
   let caption = formatMediaCaption(
     rankEmoji,
     alias,
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+  logger.info("[RATING] Photo relay - checking rating keyboard", {
+    messageId: messageId ?? null,
+    ratingsEnabled,
+    recipientTelegramId,
+    settingsManagerHasValue: settingsManager.getOrDefault("media_ratings_enabled", "DEFAULT") !== "DEFAULT",
+  });
+
+  if (messageId) {
+    if (ratingsEnabled) {
+      logger.info("[RATING] Adding rating keyboard to photo", {
+        messageId,
+        recipientTelegramId,
+      });
+      const counts = await getRatingCounts(messageId);
+      logger.info("[RATING] Got rating counts", { messageId, counts });
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      logger.info("[RATING] Built keyboard", { messageId, hasReplyMarkup: !!reply_markup });
+    } else {
+      logger.info("[RATING] Ratings disabled, skipping keyboard", { messageId });
+    }
+  } else {
+    logger.warn("[RATING] No messageId provided, cannot add rating keyboard");
   }
 
   return await sendPhotoRateLimited(
@@ -102,6 +145,7 @@ export async function sendPhotoToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -119,7 +163,9 @@ export async function sendVideoToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.VideoMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -127,12 +173,25 @@ export async function sendVideoToRecipient(
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  if (messageId) {
+    const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+
+    if (ratingsEnabled) {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+    }
   }
 
   return await sendVideoRateLimited(
@@ -147,6 +206,7 @@ export async function sendVideoToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -164,7 +224,9 @@ export async function sendDocumentToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.DocumentMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -172,12 +234,25 @@ export async function sendDocumentToRecipient(
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  if (messageId) {
+    const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+
+    if (ratingsEnabled) {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+    }
   }
 
   return await sendDocumentRateLimited(
@@ -192,6 +267,7 @@ export async function sendDocumentToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -209,7 +285,9 @@ export async function sendAudioToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.AudioMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -217,12 +295,25 @@ export async function sendAudioToRecipient(
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  if (messageId) {
+    const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+
+    if (ratingsEnabled) {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+    }
   }
 
   return await sendAudioRateLimited(
@@ -237,6 +328,7 @@ export async function sendAudioToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -254,7 +346,9 @@ export async function sendVoiceToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.VoiceMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -262,12 +356,25 @@ export async function sendVoiceToRecipient(
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  if (messageId) {
+    const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+
+    if (ratingsEnabled) {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+    }
   }
 
   return await sendVoiceRateLimited(
@@ -282,6 +389,7 @@ export async function sendVoiceToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -299,7 +407,9 @@ export async function sendAnimationToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<Message.AnimationMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -307,12 +417,25 @@ export async function sendAnimationToRecipient(
     msg.caption,
     replyToAlias,
     role,
-    isWhitelisted
+    isWhitelisted,
+    reputation
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
     caption = quotedMessagePrefix + caption;
+  }
+
+  // Build rating keyboard if enabled and messageId provided
+  let reply_markup: any = undefined;
+
+  if (messageId) {
+    const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+
+    if (ratingsEnabled) {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+    }
   }
 
   return await sendAnimationRateLimited(
@@ -327,6 +450,7 @@ export async function sendAnimationToRecipient(
             message_id: replyToMessageId,
           }
         : undefined,
+      reply_markup,
     }
   );
 }
@@ -345,10 +469,11 @@ export async function sendStickerToRecipient(
   replyToMessageId?: number,
   role?: UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
-  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, role, isWhitelisted);
+  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, role, isWhitelisted, reputation);
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {

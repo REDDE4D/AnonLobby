@@ -81,9 +81,23 @@ export async function storeMessage(
 }
 
 /**
- * Get message by ID
+ * Get message by ID (excludes deleted messages)
+ * For admin operations that need to see deleted messages, use getMessageByIdIncludingDeleted
  */
 export async function getMessageById(
+  messageId: number
+): Promise<Message | null> {
+  return queryOne<Message>(
+    "SELECT * FROM messages WHERE id = $1 AND (is_deleted IS NULL OR is_deleted = FALSE)",
+    [messageId]
+  );
+}
+
+/**
+ * Get message by ID including deleted messages
+ * Use this for admin operations that need to access deleted messages (e.g., deletion worker)
+ */
+export async function getMessageByIdIncludingDeleted(
   messageId: number
 ): Promise<Message | null> {
   return queryOne<Message>("SELECT * FROM messages WHERE id = $1", [messageId]);
@@ -343,15 +357,42 @@ export async function getInitialMediaMessages(
 }
 
 /**
- * Check if a file with the same file_unique_id was sent by this user within the last N minutes
+ * Check if a file with the same file_unique_id was sent by this user within the given time window
  * Returns the previous message if found (duplicate), null otherwise
+ *
+ * @param userId - User ID to check
+ * @param fileUniqueId - Telegram's permanent file identifier
+ * @param minutesBack - Time window in minutes (default: 30)
+ * @param daysBack - Time window in days (0 = unlimited/permanent check)
  */
 export async function checkDuplicateFile(
   userId: number,
   fileUniqueId: string,
-  minutesBack: number = 30
+  minutesBack: number = 30,
+  daysBack?: number
 ): Promise<Message | null> {
-  const timeThreshold = new Date(Date.now() - minutesBack * 60 * 1000);
+  // Special case: 0 days = unlimited/permanent window
+  if (daysBack === 0) {
+    return queryOne<Message>(
+      `SELECT m.* FROM messages m
+       JOIN files f ON m.file_id = f.id
+       WHERE m.sender_user_id = $1
+         AND f.file_unique_id = $2
+         AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
+       ORDER BY m.created_at DESC
+       LIMIT 1`,
+      [userId, fileUniqueId]
+    );
+  }
+
+  // Calculate effective window: use the longer of minutes or days
+  let effectiveMinutes = minutesBack;
+  if (daysBack !== undefined && daysBack > 0) {
+    const daysInMinutes = daysBack * 24 * 60;
+    effectiveMinutes = Math.max(minutesBack, daysInMinutes);
+  }
+
+  const timeThreshold = new Date(Date.now() - effectiveMinutes * 60 * 1000);
 
   // Use JOIN with files table for better performance
   return queryOne<Message>(

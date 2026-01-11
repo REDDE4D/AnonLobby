@@ -3,6 +3,7 @@ import { addMinutes } from "../../../utils/time";
 import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
 import { User } from "../../../types/database";
+import { archiveUser, type DeletionReason } from "../userArchiveService";
 
 /**
  * Get user by Telegram ID
@@ -187,11 +188,39 @@ export async function updateLastMediaAt(userId: number): Promise<void> {
 /**
  * Delete a user from the database (permanent)
  * This will cascade delete all related records (messages, blocks, warnings, etc.)
+ * Archives the user record before deletion with reason='other' (use deleteUserWithReason for better tracking)
  * @param userId - The user's database ID
  * @returns Promise resolving to true if user was deleted, false if user not found
  * @throws Error on database query failure
  */
 export async function deleteUser(userId: number): Promise<boolean> {
+  // Archive before deletion (default to 'other' if reason not specified)
+  // This is a fallback - callers should use deleteUserWithReason() for better tracking
+  await archiveUser(userId, 'other');
+
+  const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Delete a user with explicit archiving reason (preferred method)
+ * Archives the user record before deletion with specified reason for better audit trail
+ * @param userId - The user's database ID
+ * @param reason - Deletion reason (quota_weekly, quota_initial, incomplete, admin_manual, other)
+ * @param deletedByAdminId - Admin ID who deleted the user (null for automated deletions)
+ * @returns Promise resolving to true if user was deleted, false if user not found
+ * @throws Error on database query failure
+ */
+export async function deleteUserWithReason(
+  userId: number,
+  reason: DeletionReason,
+  deletedByAdminId: number | null = null
+): Promise<boolean> {
+  // Archive first
+  await archiveUser(userId, reason, deletedByAdminId);
+
+  // Then delete
   const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
 
   return (result.rowCount ?? 0) > 0;

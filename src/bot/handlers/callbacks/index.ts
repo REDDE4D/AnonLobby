@@ -24,6 +24,9 @@ import { warningManagementCallbacks } from "./admin/warningManagement";
 import { ticketCallbacks } from "./ticketCallbacks";
 import { archiveCallbacks } from "./archiveCallbacks";
 import { paymentCallbacks } from "./paymentCallbacks";
+import { voucherCallbacks } from "./voucherCallbacks";
+import { ratingCallbacks } from "./ratingCallbacks";
+import { warningCallbacks } from "./warningCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -48,6 +51,8 @@ import { paymentCallbacks } from "./paymentCallbacks";
  * - User management callbacks (promote, whitelist, unwhitelist with interactive flows)
  * - Warning management callbacks (view warnings, clear warnings with breadcrumbs)
  * - Ticket callbacks (create, continue, assign, resolve, close support tickets)
+ * - Rating callbacks (like, dislike, flag buttons on media messages)
+ * - Warning callbacks (accept, reject interactive warnings)
  */
 export const callbacksHandler = new Composer<BotContext>();
 
@@ -74,3 +79,6 @@ callbacksHandler.use(warningManagementCallbacks);
 callbacksHandler.use(ticketCallbacks);
 callbacksHandler.use(archiveCallbacks);
 callbacksHandler.use(paymentCallbacks);
+callbacksHandler.use(voucherCallbacks);
+callbacksHandler.use(ratingCallbacks);
+callbacksHandler.use(warningCallbacks);

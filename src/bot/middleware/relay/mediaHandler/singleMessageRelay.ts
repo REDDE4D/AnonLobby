@@ -58,10 +58,19 @@ export async function relaySingleMessageToRecipient(
   retries: number = RELAY_CONFIG.MAX_RETRIES,
   role?: import("../../../../types/database").UserRole,
   isWhitelisted?: boolean,
-  quotedMessagePrefix?: string
+  quotedMessagePrefix?: string,
+  reputation?: number,
+  messageId?: number
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
+
+  logger.info("[RATING] relaySingleMessageToRecipient called", {
+    messageId: messageId ?? null,
+    messageType,
+    recipientTelegramId,
+    hasMessageId: messageId !== undefined,
+  });
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
@@ -79,7 +88,8 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation
         );
       } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
@@ -92,7 +102,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -105,7 +117,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -118,7 +132,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -131,7 +147,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -144,7 +162,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -157,7 +177,9 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation,
+          messageId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -170,7 +192,8 @@ export async function relaySingleMessageToRecipient(
           replyToMessageId,
           role,
           isWhitelisted,
-          quotedMessagePrefix
+          quotedMessagePrefix,
+          reputation
         );
       }
 
@@ -243,7 +266,9 @@ export async function relaySingleMediaGroupMessage(
   albumNumber: number,
   replyToAlias?: string,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
-  role?: import("../../../../types/database").UserRole
+  role?: import("../../../../types/database").UserRole,
+  reputation?: number,
+  messageId?: number
 ): Promise<SupportedMessageTypes | null> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -262,7 +287,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -273,7 +302,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -284,7 +317,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -295,7 +332,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -306,7 +347,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -317,7 +362,11 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation,
+          messageId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -328,7 +377,10 @@ export async function relaySingleMediaGroupMessage(
           alias,
           replyToAlias,
           undefined,
-          role
+          role,
+          undefined,
+          undefined,
+          reputation
         );
       }
 

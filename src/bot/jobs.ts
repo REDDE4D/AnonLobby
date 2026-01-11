@@ -6,6 +6,7 @@
 import cron from "node-cron";
 import { settingsManager } from "../utils/settingsManager";
 import { logger } from "../utils/logger";
+import { config } from "../utils/config";
 import {
   logScheduledJob,
   logQuotaEnforcement,
@@ -18,8 +19,21 @@ import {
   resetWeeklyQuota,
   needsWeeklyReset,
 } from "./services/quotaService";
-import { deleteUser } from "./services/user";
+import { deleteUserWithReason } from "./services/user";
+import { archiveUser } from "./services/userArchiveService";
 import { User } from "../types/database";
+import type { Telegraf } from "telegraf";
+import type { BotContext } from "./middleware/auth";
+
+// Bot instance for sending notifications
+let botInstance: Telegraf<BotContext> | null = null;
+
+/**
+ * Set the bot instance for scheduled job operations
+ */
+export function setJobsBotInstance(bot: Telegraf<BotContext>): void {
+  botInstance = bot;
+}
 
 // Timing constants for cron jobs
 const QUOTA_ENFORCEMENT_DELAY_MS = 100; // Delay between user deletions to prevent rate limiting
@@ -33,6 +47,7 @@ let weeklyResetRunning = false;
 let topicCleanupRunning = false;
 let pollMaintenanceRunning = false;
 let messageMappingCleanupRunning = false;
+let warningUnblockRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -43,6 +58,7 @@ let weeklyResetStartTime = 0;
 let topicCleanupStartTime = 0;
 let pollMaintenanceStartTime = 0;
 let messageMappingCleanupStartTime = 0;
+let warningUnblockStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -110,6 +126,17 @@ function checkStuckJobs(): void {
       messageMappingCleanupStartTime = 0;
     }
   }
+
+  if (warningUnblockRunning && warningUnblockStartTime > 0) {
+    if (now - warningUnblockStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Warning Auto-Unblock job is stuck", {
+        duration: Math.round((now - warningUnblockStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      warningUnblockRunning = false;
+      warningUnblockStartTime = 0;
+    }
+  }
 }
 
 /**
@@ -153,7 +180,7 @@ export function setupScheduledJobs(): void {
 
       for (const user of weeklyFailures) {
         try {
-          await deleteUser(user.id);
+          await deleteUserWithReason(user.id, 'quota_weekly');
           logger.info(`Deleted user ${user.alias} for failing weekly quota`);
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
@@ -173,7 +200,7 @@ export function setupScheduledJobs(): void {
 
         for (const user of failedWeeklyDeletes) {
           try {
-            await deleteUser(user.id);
+            await deleteUserWithReason(user.id, 'quota_weekly');
             logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing weekly quota`);
             await delay(QUOTA_ENFORCEMENT_DELAY_MS);
           } catch (error) {
@@ -188,7 +215,7 @@ export function setupScheduledJobs(): void {
 
       for (const user of initialFailures) {
         try {
-          await deleteUser(user.id);
+          await deleteUserWithReason(user.id, 'quota_initial');
           logger.info(`Deleted user ${user.alias} for failing initial quota`);
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
@@ -208,7 +235,7 @@ export function setupScheduledJobs(): void {
 
         for (const user of failedInitialDeletes) {
           try {
-            await deleteUser(user.id);
+            await deleteUserWithReason(user.id, 'quota_initial');
             logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing initial quota`);
             await delay(QUOTA_ENFORCEMENT_DELAY_MS);
           } catch (error) {
@@ -218,7 +245,19 @@ export function setupScheduledJobs(): void {
       }
 
       // Remove incomplete users (null alias AND null joined_at)
-      const { query } = await import("../db");
+      const { query, queryMany } = await import("../db");
+
+      // First, fetch incomplete users to archive them
+      const incompleteUsers = await queryMany<User>(
+        `SELECT * FROM users WHERE alias IS NULL AND joined_at IS NULL`
+      );
+
+      // Archive incomplete users before deletion
+      for (const user of incompleteUsers) {
+        await archiveUser(user.id, 'incomplete');
+      }
+
+      // Then delete them
       const incompleteResult = await query(
         `DELETE FROM users
          WHERE alias IS NULL
@@ -228,7 +267,7 @@ export function setupScheduledJobs(): void {
       const incompleteDeleted = incompleteResult.rowCount || 0;
 
       if (incompleteDeleted > 0) {
-        logger.info(`Deleted ${incompleteDeleted} incomplete users who never started approval flow`);
+        logger.info(`Archived and deleted ${incompleteDeleted} incomplete users who never started approval flow`);
       }
 
       const totalDeleted = weeklyFailures.length + initialFailures.length + incompleteDeleted;
@@ -450,7 +489,8 @@ export function setupScheduledJobs(): void {
   });
 
   // Clean up old message mappings (run every 6 hours)
-  // Messages older than 48 hours can't be deleted via Telegram API anyway
+  // Configurable retention period balances DB size with reaction functionality
+  // Older mappings are cleaned up to prevent unbounded table growth
   cron.schedule("0 */6 * * *", async () => {
     if (messageMappingCleanupRunning) {
       logger.warn("⚠️ Message Mapping Cleanup job already running, skipping this execution to prevent conflicts");
@@ -466,23 +506,24 @@ export function setupScheduledJobs(): void {
 
     try {
       const { query } = await import("../db");
+      const retentionDays = config.messageMappingRetentionDays;
 
-      // Delete message mappings older than 48 hours (Telegram's deletion limit)
+      // Delete message mappings older than the configured retention period
       const result = await query(
         `DELETE FROM relayed_messages
-         WHERE created_at < NOW() - INTERVAL '48 hours'
+         WHERE created_at < NOW() - INTERVAL '${retentionDays} days'
          RETURNING id`
       );
       const deletedCount = result.rowCount || 0;
 
       if (deletedCount > 0) {
-        logger.info(`Cleaned up ${deletedCount} old message mapping records (>48 hours old)`);
+        logger.info(`Cleaned up ${deletedCount} old message mapping records (>${retentionDays} days old)`);
       }
 
       await logScheduledJob(
         "🗄️ Message Mapping Cleanup (Clean Old Message Mappings)",
         "completed",
-        `Removed ${deletedCount} old message mappings (messages older than 48 hours cannot be deleted via Telegram API)`
+        `Removed ${deletedCount} old message mappings (older than ${retentionDays} days)`
       );
     } catch (error) {
       logger.error("Error in message mapping cleanup job", { error });
@@ -496,6 +537,87 @@ export function setupScheduledJobs(): void {
       messageMappingCleanupRunning = false;
       messageMappingCleanupStartTime = 0;
       logger.info(`Message Mapping Cleanup job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Auto-unblock users after 30-minute warning timeout (run every 5 minutes)
+  cron.schedule("*/5 * * * *", async () => {
+    if (warningUnblockRunning) {
+      logger.warn("⚠️ Warning Auto-Unblock job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    warningUnblockRunning = true;
+    warningUnblockStartTime = Date.now();
+    const startTime = warningUnblockStartTime;
+
+    logger.info("Running Warning Auto-Unblock check (every 5 minutes)");
+
+    try {
+      const { getUsersWithExpiredWarningBlock, clearExpiredPendingWarning } =
+        await import("./services/moderationService");
+      const { invalidateRecipientCache } =
+        await import("./services/user/recipientFilter");
+      const { getUserById } = await import("./services/user");
+      const { sendMessageRateLimited } = await import("./services/rateLimit");
+
+      if (!botInstance) {
+        logger.warn("Bot instance not set, skipping warning unblock job");
+        return;
+      }
+
+      const expiredWarnings = await getUsersWithExpiredWarningBlock();
+      let unblockedCount = 0;
+
+      for (const pendingWarning of expiredWarnings) {
+        try {
+          await clearExpiredPendingWarning(pendingWarning.id);
+          unblockedCount++;
+
+          // Notify user they're unblocked
+          const user = await getUserById(pendingWarning.user_id);
+
+          if (user) {
+            await sendMessageRateLimited(
+              botInstance.telegram,
+              user.telegram_id,
+              `✅ <b>You Are Unblocked</b>\n\n` +
+              `Your 30-minute warning timeout has expired.\n` +
+              `You can now send and receive messages again.\n\n` +
+              `Please remember to follow the lobby rules.`,
+              { parse_mode: "HTML" }
+            );
+          }
+
+          logger.info(`Auto-unblocked user ${pendingWarning.user_id} after warning timeout`);
+        } catch (error) {
+          logger.error(`Failed to unblock user ${pendingWarning.user_id}`, { error });
+        }
+      }
+
+      // Invalidate recipient cache if any users were unblocked
+      if (unblockedCount > 0) {
+        invalidateRecipientCache();
+        logger.info(`Auto-unblocked ${unblockedCount} users after warning timeout`);
+
+        await logScheduledJob(
+          "🔓 Warning Auto-Unblock (Every 5 Minutes)",
+          "completed",
+          `Unblocked ${unblockedCount} user${unblockedCount !== 1 ? 's' : ''} after warning acceptance timeout`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in warning unblock job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🔓 Warning Auto-Unblock (Every 5 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Warning auto-unblock job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      warningUnblockRunning = false;
+      warningUnblockStartTime = 0;
+      logger.info(`Warning Auto-Unblock job completed in ${Date.now() - startTime}ms`);
     }
   });
 

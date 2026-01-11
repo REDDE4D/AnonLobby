@@ -1,6 +1,7 @@
 import { queryOne, queryMany } from "../../../db";
 import { User } from "../../../types/database";
 import { getUserById } from "./userCrud";
+import { getAliasCooldownHours } from "../rankService";
 
 /**
  * Set or update a user's alias
@@ -242,30 +243,54 @@ export function validateAlias(alias: string): {
 /**
  * Check if user can change alias (7-day cooldown)
  */
+/**
+ * Check if user can change their alias based on rank-based cooldown
+ * Now uses rank-based cooldowns: 7 days for Newcomers → instant for Immortals
+ */
 export function canChangeAlias(user: User): {
   canChange: boolean;
   reason?: string;
   daysRemaining?: number;
+  hoursRemaining?: number;
 } {
   if (!user.alias_changed_at) {
     // First time setting alias or old user without tracking
     return { canChange: true };
   }
 
+  // Get rank-based cooldown in hours
+  const cooldownHours = getAliasCooldownHours(user.reputation);
+
+  // If cooldown is 0 (Immortal rank), always allow
+  if (cooldownHours === 0) {
+    return { canChange: true };
+  }
+
   const now = new Date();
   const lastChanged = new Date(user.alias_changed_at);
-  const daysSinceChange =
-    (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60 * 24);
-  const cooldownDays = 7;
+  const hoursSinceChange = (now.getTime() - lastChanged.getTime()) / (1000 * 60 * 60);
 
-  if (daysSinceChange < cooldownDays) {
-    const daysRemaining = Math.ceil(cooldownDays - daysSinceChange);
+  if (hoursSinceChange < cooldownHours) {
+    const hoursRemaining = Math.ceil(cooldownHours - hoursSinceChange);
+
+    // Format message based on duration
+    let reason: string;
+    if (hoursRemaining < 24) {
+      reason = `You can change your alias again in ${hoursRemaining} hour${
+        hoursRemaining !== 1 ? "s" : ""
+      }`;
+    } else {
+      const daysRemaining = Math.ceil(hoursRemaining / 24);
+      reason = `You can change your alias again in ${daysRemaining} day${
+        daysRemaining !== 1 ? "s" : ""
+      }`;
+    }
+
     return {
       canChange: false,
-      reason: `You can change your alias again in ${daysRemaining} day${
-        daysRemaining !== 1 ? "s" : ""
-      }`,
-      daysRemaining,
+      reason,
+      hoursRemaining,
+      daysRemaining: Math.ceil(hoursRemaining / 24),
     };
   }
 

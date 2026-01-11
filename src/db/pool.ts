@@ -51,12 +51,16 @@ const POOL_CRITICAL_THRESHOLD = 0.95; // Critical alert when 95% utilized
  * Prevents cascading failures by failing fast when pool is exhausted
  * Opens after CIRCUIT_BREAKER_THRESHOLD consecutive failures
  * Attempts to recover after CIRCUIT_BREAKER_RESET_MS milliseconds
+ *
+ * TUNED FOR PRODUCTION SCALE (1000+ users):
+ * - Higher threshold to tolerate burst traffic without tripping
+ * - Longer reset time to ensure system stability before recovery
  */
 let circuitBreakerOpen = false;
 let circuitBreakerOpenTime = 0;
 let circuitBreakerRecovering = false; // Prevents concurrent recovery attempts
-const CIRCUIT_BREAKER_THRESHOLD = 10; // Open after 10 consecutive failures
-const CIRCUIT_BREAKER_RESET_MS = 30000; // Try to reset after 30 seconds
+const CIRCUIT_BREAKER_THRESHOLD = 20; // Open after 20 consecutive failures (increased from 10 for production scale)
+const CIRCUIT_BREAKER_RESET_MS = 60000; // Try to reset after 60 seconds (increased from 30s for safer recovery)
 let consecutiveFailures = 0;
 
 /**

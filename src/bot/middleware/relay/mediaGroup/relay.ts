@@ -132,6 +132,9 @@ export async function relayMediaGroupToUsers(
   // Wrap relay operations with timeout protection (3 minutes)
   // Track deactivated users for removal
   const deactivatedUserTelegramIds: number[] = [];
+  // CHANGED: Accumulate mappings for progressive storage
+  const allMappings: any[] = [];
+  const chunkSize = 50;
 
   const relayResults = await withTimeout(
     processBatched(
@@ -162,7 +165,9 @@ export async function relayMediaGroupToUsers(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            user.role
+            user.role,
+            user.reputation,
+            dbMessageIds // Pass message IDs for rating buttons
           );
 
           // Check if user is deactivated
@@ -177,8 +182,7 @@ export async function relayMediaGroupToUsers(
             Array.isArray(relayedMessages) &&
             relayedMessages.length > 0
           ) {
-            // Collect mappings for batch insert
-            const mappings = [];
+            // Collect mappings for progressive batch insert
             for (
               let i = 0;
               i < relayedMessages.length && i < dbMessageIds.length;
@@ -186,12 +190,21 @@ export async function relayMediaGroupToUsers(
             ) {
               // Validate message_id before storing to prevent null constraint violation
               if (relayedMessages[i]?.message_id) {
-                mappings.push({
+                allMappings.push({
                   recipientTelegramId: recipient.telegram_id,
                   relayedMessageId: relayedMessages[i].message_id,
                   originalMessageDbId: dbMessageIds[i],
                   recipientUserId: recipient.id,
                 });
+
+                // CHANGED: Store in chunks to make mappings available sooner
+                if (allMappings.length >= chunkSize) {
+                  await storeMessageMappingBatch(allMappings);
+                  logger.debug(
+                    `Progressively stored ${allMappings.length} media group mappings`
+                  );
+                  allMappings.length = 0; // Clear array
+                }
               } else {
                 logger.warn(
                   `[MEDIA_GROUP] Skipping message mapping - invalid message_id`,
@@ -204,9 +217,26 @@ export async function relayMediaGroupToUsers(
               }
             }
 
-            // Batch store all mappings for this recipient
-            if (mappings.length > 0) {
-              await storeMessageMappingBatch(mappings);
+            // Store button message mapping if present (will be last item in array)
+            // Button message is mapped to first DB message ID (represents the album)
+            if (relayedMessages.length > dbMessageIds.length) {
+              const buttonMessage = relayedMessages[relayedMessages.length - 1];
+              if (buttonMessage?.message_id) {
+                allMappings.push({
+                  recipientTelegramId: recipient.telegram_id,
+                  relayedMessageId: buttonMessage.message_id,
+                  originalMessageDbId: dbMessageIds[0], // Map to first message (album)
+                  recipientUserId: recipient.id,
+                });
+                logger.debug(
+                  `[MEDIA_GROUP] Stored button message mapping for album`,
+                  {
+                    recipientId: recipient.id,
+                    buttonMessageId: buttonMessage.message_id,
+                    albumMessageId: dbMessageIds[0],
+                  }
+                );
+              }
             }
 
             return { success: true, isDeactivated: false };
@@ -234,6 +264,14 @@ export async function relayMediaGroupToUsers(
     180000, // 3 minute timeout
     `Media group relay to recipients timed out for ${mediaGroupId}`
   );
+
+  // CHANGED: Store remaining mappings after processing completes
+  if (allMappings.length > 0) {
+    await storeMessageMappingBatch(allMappings);
+    logger.debug(
+      `Stored ${allMappings.length} remaining media group mappings after relay`
+    );
+  }
 
   // Separate deactivated users from actual failures
   const deactivatedRelays = countDeactivatedRelays(relayResults as any);
@@ -296,7 +334,9 @@ export async function relayMediaGroupToUsers(
     repliedToAlias,
     senderReplyToMessageId,
     undefined, // use default retries
-    user.role
+    user.role,
+    user.reputation,
+    dbMessageIds // Pass message IDs for rating buttons
   );
 
   const senderMessages = senderResult.message;
@@ -327,6 +367,28 @@ export async function relayMediaGroupToUsers(
             userId: user.id,
             index: i,
             senderMessage: senderMessages[i],
+          }
+        );
+      }
+    }
+
+    // Store button message mapping if present (will be last item in array)
+    // Button message is mapped to first DB message ID (represents the album)
+    if (senderMessages.length > dbMessageIds.length) {
+      const buttonMessage = senderMessages[senderMessages.length - 1];
+      if (buttonMessage?.message_id) {
+        senderMappings.push({
+          recipientTelegramId: user.telegram_id,
+          relayedMessageId: buttonMessage.message_id,
+          originalMessageDbId: dbMessageIds[0], // Map to first message (album)
+          recipientUserId: user.id,
+        });
+        logger.debug(
+          `[MEDIA_GROUP] Stored sender button message mapping for album`,
+          {
+            userId: user.id,
+            buttonMessageId: buttonMessage.message_id,
+            albumMessageId: dbMessageIds[0],
           }
         );
       }

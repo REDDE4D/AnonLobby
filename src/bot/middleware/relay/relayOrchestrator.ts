@@ -16,18 +16,18 @@ import { logger } from "../../../utils/logger";
  * - After: 2-3 queries total regardless of recipient count
  * - This allows aggressive parallelization without overwhelming the database
  *
- * RELIABILITY TUNING (2025-12-14 Rate Limit Fix):
+ * AGGRESSIVE TUNING (accepts occasional 429s for higher throughput):
  * - Database optimizations (NOT EXISTS, selective columns) reduced query time from 2-3s to 4ms
- * - Reduced parallelism to prevent Telegram API rate limit (429 errors)
+ * - Increased parallelism for faster relay with 429 retry handling
  * - Telegram global rate limits apply even to self-hosted Bot API
- * - Strategy: Moderate parallelism + rate limiter delays = reliable high throughput
- * - Previous: 8 parallel batches × 200 batch size = 1600 concurrent operations (too aggressive)
- * - Current: 2 parallel batches × 200 batch size × 50 concurrent sends = ~400 operations (sustainable)
- * - With 3 workers: 3 × 2 × 50 = ~300 concurrent operations (stays under Telegram limits)
+ * - Strategy: High parallelism + rate limiter with automatic 429 retries
+ * - Previous conservative: 2 parallel batches (too slow)
+ * - Current aggressive: 4 parallel batches × 200 batch size
+ * - With 3 workers + 5 concurrent sends: Higher throughput with retry safety net
  */
 export const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-export const RELAY_BATCH_DELAY_MS = 25; // Small delay between batch groups
-export const PARALLEL_BATCHES = 2; // Conservative parallelism to prevent 429 errors
+export const RELAY_BATCH_DELAY_MS = 10; // Minimal delay between batch groups
+export const PARALLEL_BATCHES = 4; // Aggressive parallelism for higher throughput
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system

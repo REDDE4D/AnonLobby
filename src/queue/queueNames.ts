@@ -54,6 +54,12 @@ export const QueueNames = {
    * Processes approval notifications with Telegram info fetching
    */
   APPROVAL_OPS: prefixedQueueName("approval-ops"),
+
+  /**
+   * Queue for rating update operations
+   * Processes rating keyboard updates across all relayed message copies
+   */
+  RATING_UPDATE: prefixedQueueName("rating-update"),
 } as const;
 
 /**

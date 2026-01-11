@@ -32,12 +32,16 @@ const RETRY_CONFIG = {
  * Query-Level Circuit Breaker
  * Prevents retry storms at scale (1000+ users × 3 retries = 3000 queries hammering DB)
  * Opens faster than pool-level circuit breaker to protect database
+ *
+ * TUNED FOR PRODUCTION SCALE (1000+ users):
+ * - Higher threshold to tolerate temporary slowdowns during high load
+ * - Longer reset time to allow system to fully recover before attempting retry
  */
 let queryCircuitBreakerOpen = false;
 let queryCircuitBreakerOpenTime = 0;
 let queryConsecutiveFailures = 0;
-const QUERY_CIRCUIT_BREAKER_THRESHOLD = 5; // Open after 5 consecutive query failures (faster than pool's 10)
-const QUERY_CIRCUIT_BREAKER_RESET_MS = 15000; // Try to reset after 15 seconds (faster than pool's 30s)
+const QUERY_CIRCUIT_BREAKER_THRESHOLD = 15; // Open after 15 consecutive query failures (increased from 5 for more tolerance)
+const QUERY_CIRCUIT_BREAKER_RESET_MS = 30000; // Try to reset after 30 seconds (increased from 15s to allow full recovery)
 
 /**
  * Check if query-level circuit breaker is open

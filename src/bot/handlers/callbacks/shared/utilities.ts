@@ -121,6 +121,107 @@ export function formatQueueStatsMessage(stats: {
 }
 
 /**
+ * Format BullMQ queue stats message for display in admin menu
+ */
+export function formatBullMQStatsMessage(stats: {
+  timestamp: Date;
+  overallHealth: string;
+  relay: {
+    waiting: number;
+    active: number;
+    failed: number;
+    health: string;
+    utilizationPercent?: number;
+  };
+  mediaGroup: {
+    waiting: number;
+    active: number;
+    failed: number;
+    health: string;
+    utilizationPercent?: number;
+  };
+  adminOps: {
+    waiting: number;
+    active: number;
+    failed: number;
+    health: string;
+    utilizationPercent?: number;
+  };
+  approvalOps: {
+    waiting: number;
+    active: number;
+    failed: number;
+    health: string;
+    utilizationPercent?: number;
+  };
+}): string {
+  // Helper to get health emoji
+  const getHealthEmoji = (health: string): string => {
+    switch (health) {
+      case "healthy":
+        return "✅";
+      case "warning":
+        return "⚠️";
+      case "critical":
+        return "🚨";
+      default:
+        return "❓";
+    }
+  };
+
+  const healthEmoji = getHealthEmoji(stats.overallHealth);
+  const healthText = stats.overallHealth.toUpperCase();
+
+  const timestamp = stats.timestamp.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+
+  return (
+    `📊 <b>BullMQ Queue Statistics</b>\n\n` +
+    `<b>🔄 Relay Queue</b>\n` +
+    `• Waiting: ${stats.relay.waiting} jobs\n` +
+    `• Active: ${stats.relay.active} jobs\n` +
+    `• Failed: ${stats.relay.failed} jobs\n` +
+    `• Status: ${getHealthEmoji(stats.relay.health)} ${
+      stats.relay.utilizationPercent !== undefined
+        ? `(${Math.round(stats.relay.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>📸 Media Group Queue</b>\n` +
+    `• Waiting: ${stats.mediaGroup.waiting} jobs\n` +
+    `• Active: ${stats.mediaGroup.active} jobs\n` +
+    `• Failed: ${stats.mediaGroup.failed} jobs\n` +
+    `• Status: ${getHealthEmoji(stats.mediaGroup.health)} ${
+      stats.mediaGroup.utilizationPercent !== undefined
+        ? `(${Math.round(stats.mediaGroup.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>🔧 Admin Ops Queue</b>\n` +
+    `• Waiting: ${stats.adminOps.waiting} jobs\n` +
+    `• Active: ${stats.adminOps.active} jobs\n` +
+    `• Failed: ${stats.adminOps.failed} jobs\n` +
+    `• Status: ${getHealthEmoji(stats.adminOps.health)} ${
+      stats.adminOps.utilizationPercent !== undefined
+        ? `(${Math.round(stats.adminOps.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>✅ Approval Ops Queue</b>\n` +
+    `• Waiting: ${stats.approvalOps.waiting} jobs\n` +
+    `• Active: ${stats.approvalOps.active} jobs\n` +
+    `• Failed: ${stats.approvalOps.failed} jobs\n` +
+    `• Status: ${getHealthEmoji(stats.approvalOps.health)} ${
+      stats.approvalOps.utilizationPercent !== undefined
+        ? `(${Math.round(stats.approvalOps.utilizationPercent * 100)}% capacity)`
+        : "Healthy"
+    }\n\n` +
+    `<b>Overall Status:</b> ${healthEmoji} ${healthText}\n` +
+    `<i>Last updated: ${timestamp}</i>`
+  );
+}
+
+/**
  * Create common back/close button markup
  * Reduces repetitive Markup.inlineKeyboard definitions
  */

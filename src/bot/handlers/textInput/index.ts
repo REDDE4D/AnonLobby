@@ -9,6 +9,18 @@ import { handleFlagWarningSession, handleFlagBanSession } from "./flagSessions";
 import { handlePendingModerationAction } from "./moderationSessions";
 import { handlePendingRejection, handleRejectionReasonEdit } from "./rejectionSessions";
 import { handleQuickModModerationAction, handleQuickModCustomDuration } from "./quickModSessions";
+import { voucherEntrySessionsMap } from "../callbacks/voucherCallbacks";
+import { handleVoucherCodeEntry } from "./voucherSessions";
+import {
+  voucherGenerationSessions,
+  voucherRevokeSessions,
+  voucherInfoSessions,
+} from "../moderation/admin/voucherMenu";
+import {
+  handleVoucherInfoLookup,
+  handleVoucherRevocation,
+  handleVoucherGenerationNotes,
+} from "./voucherMenuSessions";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -18,11 +30,13 @@ export const moderationTextHandler = new Composer<BotContext>();
  * Priority order (matches original implementation):
  * 1. Flag warning session (highest priority)
  * 2. Flag ban session
- * 3. Quick Mod moderation action session
- * 4. Quick Mod custom duration session
- * 5. Rejection reason edit session
- * 6. Pending moderation action (warn/kick/ban reason input)
- * 7. Pending rejection action (approval rejection reason input)
+ * 3. Voucher entry session
+ * 4. Voucher menu sessions (info lookup, revocation, notes input)
+ * 5. Quick Mod moderation action session
+ * 6. Quick Mod custom duration session
+ * 7. Rejection reason edit session
+ * 8. Pending moderation action (warn/kick/ban reason input)
+ * 9. Pending rejection action (approval rejection reason input)
  */
 moderationTextHandler.on("text", async (ctx, next) => {
   const user = ctx.dbUser!;
@@ -40,7 +54,30 @@ moderationTextHandler.on("text", async (ctx, next) => {
     return;
   }
 
-  // Check for Quick Mod moderation action session (third priority)
+  // Check for voucher entry session (third priority)
+  if (userId && voucherEntrySessionsMap.has(userId)) {
+    await handleVoucherCodeEntry(ctx, user, userId);
+    return;
+  }
+
+  // Check for voucher menu sessions (fourth priority)
+  if (userId && voucherInfoSessions.has(userId)) {
+    await handleVoucherInfoLookup(ctx, user, userId);
+    return;
+  }
+
+  if (userId && voucherRevokeSessions.has(userId)) {
+    await handleVoucherRevocation(ctx, user, userId);
+    return;
+  }
+
+  const genSession = voucherGenerationSessions.get(userId);
+  if (genSession && genSession.step === 'notes') {
+    await handleVoucherGenerationNotes(ctx, user, userId);
+    return;
+  }
+
+  // Check for Quick Mod moderation action session (fifth priority)
   const {
     getModerationActionSession,
     getDurationSelectorSession,
@@ -60,7 +97,7 @@ moderationTextHandler.on("text", async (ctx, next) => {
     }
   }
 
-  // Check for rejection reason edit session (fourth priority)
+  // Check for rejection reason edit session (seventh priority)
   const { getRejectionReasonEditSession } = await import(
     "../callbacks/admin/rejectionReasonsMenu"
   );

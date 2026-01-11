@@ -124,7 +124,12 @@ async function getMembersByTabForCallbacks(
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }))
+    .map((u) => ({
+      id: u.id,
+      alias: u.alias!,
+      role: u.role,
+      is_whitelisted: u.is_whitelisted,
+    }))
     .sort((a, b) => a.alias.localeCompare(b.alias));
 }
 
@@ -268,7 +273,7 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
     await safeEditMessageText(
       ctx,
       `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
         `Quick jump by letter or click an alias:`,
       {
@@ -505,7 +510,7 @@ memberListCallbacks.action(
       await safeEditMessageText(
         ctx,
         `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
           `Quick jump by letter or click an alias:`,
         {
@@ -542,7 +547,7 @@ memberListCallbacks.action("search_members", async (ctx) => {
   await safeAnswerCallback(ctx, "🔍 Enter search term");
   await ctx.reply(
     `🔍 <b>Search Members</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
       `Send the alias, username, or Telegram ID to search.\n\n` +
       `Examples:\n` +
       `• <code>alice</code> (alias)\n` +
@@ -820,8 +825,8 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     logger.info(
       `[VIEW MEDIA] Stored ${sentMessageIds.length} message IDs in cache for approval ${approvalId}. ` +
-      `Total cached: ${allMessageIds.length} (${existingMessages.length} existing + ${sentMessageIds.length} new). ` +
-      `Message IDs: [${sentMessageIds.join(', ')}]`
+        `Total cached: ${allMessageIds.length} (${existingMessages.length} existing + ${sentMessageIds.length} new). ` +
+        `Message IDs: [${sentMessageIds.join(", ")}]`
     );
 
     // Always save to topic_messages table for cleanup fallback
@@ -846,7 +851,10 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         savedCount++;
       } catch (error) {
         failedCount++;
-        logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, { error, approvalId });
+        logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, {
+          error,
+          approvalId,
+        });
       }
     }
     logger.info(
@@ -859,9 +867,10 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     // Send summary message if there were failures
     if (failedMediaCount > 0) {
-      const summaryOptions: { parse_mode: "HTML"; message_thread_id?: number } = {
-        parse_mode: "HTML",
-      };
+      const summaryOptions: { parse_mode: "HTML"; message_thread_id?: number } =
+        {
+          parse_mode: "HTML",
+        };
       if (threadId) {
         summaryOptions.message_thread_id = threadId;
       }
@@ -869,7 +878,9 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       await ctx.telegram.sendMessage(
         ctx.chat!.id,
         `⚠️ <b>Media Display Summary</b>\n\n` +
-          `✅ Successfully sent: ${messages.length - failedMediaCount}/${messages.length} media items\n` +
+          `✅ Successfully sent: ${messages.length - failedMediaCount}/${
+            messages.length
+          } media items\n` +
           `❌ Failed to send: ${failedMediaCount} media items\n\n` +
           `Failed types: ${failedMediaTypes.join(", ")}\n\n` +
           `<i>Failed media may have been deleted or corrupted. Check logs for details.</i>`,
@@ -922,7 +933,10 @@ memberListCallbacks.on("text", async (ctx, next) => {
           if (u.alias.toLowerCase().includes(searchQuery)) return true;
 
           // Search by username (partial match, case-insensitive)
-          if (u.username && u.username.toLowerCase().includes(searchQueryWithoutAt))
+          if (
+            u.username &&
+            u.username.toLowerCase().includes(searchQueryWithoutAt)
+          )
             return true;
 
           // Search by Telegram ID (exact match)
@@ -931,7 +945,12 @@ memberListCallbacks.on("text", async (ctx, next) => {
 
           return false;
         })
-        .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }));
+        .map((u) => ({
+          id: u.id,
+          alias: u.alias!,
+          role: u.role,
+          is_whitelisted: u.is_whitelisted,
+        }));
 
       if (users.length === 0) {
         await ctx.reply(
@@ -955,7 +974,7 @@ memberListCallbacks.on("text", async (ctx, next) => {
 
       await ctx.reply(
         `🔍 <b>Search Results</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `Found <b>${users.length}</b> member${
             users.length !== 1 ? "s" : ""
           } matching "<code>${text}</code>"\n\n` +

@@ -100,7 +100,7 @@ userCallbacks.action("admin_help", async (ctx) => {
 
   const adminHelpText =
     `🔧 <b>Admin & Moderator Commands</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `<b>👥 User Management</b>\n` +
     `  /user &lt;alias&gt; - View user info + mod actions\n` +
     `  /warn &lt;alias&gt; [reason] - Issue warning\n` +
@@ -139,7 +139,13 @@ userCallbacks.action("admin_help", async (ctx) => {
           "  /clearflag - Clear flag topic\n\n" +
           "<b>📊 Poll Management (Admin Only)</b>\n" +
           "  /createpoll - Create interactive poll with options\n" +
-          "  /repostpoll &lt;id&gt; - Manually repost a poll"
+          "  /repostpoll &lt;id&gt; - Manually repost a poll\n\n" +
+          "<b>💳 Voucher Management (Admin Only)</b>\n" +
+          "  /generatevoucher [count] [days] [notes] - Generate archive vouchers\n" +
+          "  /listvouchers [status] - View all vouchers\n" +
+          "  /voucherinfo &lt;code&gt; - View voucher details\n" +
+          "  /revokevoucher &lt;code&gt; - Revoke unused voucher\n" +
+          "  /voucherhistory [limit] - View redemption history"
         : ""
     }\n\n` +
     `<b>💡 Tips</b>\n` +

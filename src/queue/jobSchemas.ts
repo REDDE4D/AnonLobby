@@ -118,6 +118,9 @@ export interface AdminOpsJobData {
   /** Admin user's alias (for audit logging) */
   adminAlias: string;
 
+  /** Message ID to edit with operation results (optional, for status updates) */
+  statusMessageId?: number;
+
   /** Type of admin operation */
   operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll";
 
@@ -146,6 +149,9 @@ export interface AdminOpsJobData {
 
     /** For deleteMessage operation: the sender's Telegram ID */
     senderTelegramId?: number;
+
+    /** For deleteMessage operation: the sender's alias (for display in completion message) */
+    senderAlias?: string;
 
     /** For deleteMessage operation: optional deletion reason */
     reason?: string;
@@ -225,10 +231,38 @@ export interface ApprovalOpsJobData {
 }
 
 /**
+ * Data for rating update jobs
+ *
+ * When a user rates a message, all relayed copies need to have their
+ * keyboards updated with the new counts. This job handles the batch update.
+ */
+export interface RatingUpdateJobData {
+  /** Original message database ID */
+  messageId: number;
+
+  /** User who triggered the rating (for logging) */
+  raterUserId: number;
+
+  /** Rating type that triggered update (like/dislike) */
+  ratingType: "like" | "dislike";
+
+  /** Current rating counts */
+  counts: {
+    likes: number;
+    dislikes: number;
+    netRating: number;
+  };
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
  * Union type of all job data types
  */
 export type JobData =
   | RelayJobData
   | MediaGroupRelayJobData
   | AdminOpsJobData
-  | ApprovalOpsJobData;
+  | ApprovalOpsJobData
+  | RatingUpdateJobData;

@@ -1,5 +1,4 @@
 import { query, queryOne, queryMany } from "../../db";
-import { tempBanUser } from "./user";
 import { Warning, Ban, Kick, Mute } from "../../types/database";
 
 /**
@@ -31,10 +30,16 @@ export async function issueWarning(
   let autoBanned = false;
 
   if (warningCount >= 3) {
-    // Auto-ban user for 24 hours for accumulating 3 warnings
-    const banReason = "Automatic 24h ban: 3 warnings accumulated";
+    // Permanent ban for accumulating 3 warnings
+    const banReason = "Permanent ban: 3 warnings accumulated";
     await issueBan(userId, issuedBy, banReason);
-    await tempBanUser(userId, 24, banReason);
+
+    // Permanent ban - set is_banned = TRUE without banned_until
+    await query(
+      `UPDATE users SET is_banned = TRUE WHERE id = $1`,
+      [userId]
+    );
+
     autoBanned = true;
   }
 
@@ -278,9 +283,92 @@ export async function isUserMuted(userId: number): Promise<boolean> {
  */
 export async function getUserMutes(userId: number): Promise<Mute[]> {
   return queryMany<Mute>(
-    `SELECT * FROM mutes 
-     WHERE user_id = $1 
+    `SELECT * FROM mutes
+     WHERE user_id = $1
      ORDER BY created_at DESC`,
     [userId]
+  );
+}
+
+/**
+ * Create a pending warning (interactive warning system)
+ */
+export async function createPendingWarning(
+  warningId: number,
+  userId: number
+): Promise<any> {
+  const pending = await queryOne(
+    `INSERT INTO pending_warnings (warning_id, user_id)
+     VALUES ($1, $2)
+     RETURNING *`,
+    [warningId, userId]
+  );
+
+  if (!pending) {
+    throw new Error(`Failed to create pending warning for user ${userId}`);
+  }
+
+  return pending;
+}
+
+/**
+ * Get active pending warning for a user
+ */
+export async function getUserPendingWarning(userId: number): Promise<any | null> {
+  return queryOne(
+    `SELECT * FROM pending_warnings
+     WHERE user_id = $1 AND status IN ('pending', 'accepted')
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [userId]
+  );
+}
+
+/**
+ * User accepts warning - sets 30-minute block
+ */
+export async function acceptWarning(pendingWarningId: number): Promise<void> {
+  const unblockAt = new Date(Date.now() + 30 * 60 * 1000);
+
+  await query(
+    `UPDATE pending_warnings
+     SET status = 'accepted', responded_at = NOW(), unblock_at = $1
+     WHERE id = $2`,
+    [unblockAt, pendingWarningId]
+  );
+}
+
+/**
+ * User rejects warning - marks as rejected (caller handles ban)
+ */
+export async function rejectWarning(pendingWarningId: number): Promise<void> {
+  await query(
+    `UPDATE pending_warnings
+     SET status = 'rejected', responded_at = NOW()
+     WHERE id = $1`,
+    [pendingWarningId]
+  );
+}
+
+/**
+ * Get users whose warning accept timeout has expired
+ */
+export async function getUsersWithExpiredWarningBlock(): Promise<any[]> {
+  return queryMany(
+    `SELECT * FROM pending_warnings
+     WHERE status = 'accepted'
+       AND unblock_at IS NOT NULL
+       AND unblock_at <= NOW()`,
+    []
+  );
+}
+
+/**
+ * Clear expired pending warning
+ */
+export async function clearExpiredPendingWarning(pendingWarningId: number): Promise<void> {
+  await query(
+    `DELETE FROM pending_warnings WHERE id = $1`,
+    [pendingWarningId]
   );
 }

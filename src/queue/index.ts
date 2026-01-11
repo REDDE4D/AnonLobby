@@ -7,7 +7,7 @@
 
 import { Queue } from "bullmq";
 import { QueueNames } from "./queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "./jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "./jobSchemas";
 import { defaultQueueOptions } from "./queueConfig";
 import {
   canEnqueueJob,
@@ -48,6 +48,14 @@ export const approvalOpsQueue = new Queue<ApprovalOpsJobData>(
 );
 
 /**
+ * BullMQ queue for rating update operations
+ */
+export const ratingUpdateQueue = new Queue<RatingUpdateJobData>(
+  QueueNames.RATING_UPDATE,
+  defaultQueueOptions
+);
+
+/**
  * Queue statistics
  */
 export interface QueueStats {
@@ -70,6 +78,12 @@ export interface QueueStats {
     failed: number;
   };
   approvalOps: {
+    waiting: number;
+    active: number;
+    completed: number;
+    failed: number;
+  };
+  ratingUpdate: {
     waiting: number;
     active: number;
     completed: number;
@@ -116,12 +130,14 @@ export async function enqueueRelayJob(
   }
 
   try {
-    // Enqueue job with unique ID (deduplication)
+    // CHANGED: Add timestamp + nonce to prevent job ID reuse after cleanup
+    // BullMQ cleans up completed jobs after 1 hour, so same dbMessageId could be reused
+    const nonce = Math.random().toString(36).slice(2, 10); // 8-char random string
     const job = await relayQueue.add(
       "relay-message", // Job name
       data,
       {
-        jobId: `relay-${data.dbMessageId}`, // Unique ID prevents duplicates
+        jobId: `relay-${data.dbMessageId}-${Date.now()}-${nonce}`, // Unique ID prevents duplicates
       }
     );
 
@@ -172,12 +188,14 @@ export async function enqueueMediaGroupRelayJob(
   }
 
   try {
-    // Enqueue job with unique ID (deduplication)
+    // CHANGED: Add timestamp + nonce to prevent job ID reuse after cleanup
+    // BullMQ cleans up completed jobs after 1 hour, so same mediaGroupId could be reused
+    const nonce = Math.random().toString(36).slice(2, 10); // 8-char random string
     const job = await mediaGroupRelayQueue.add(
       "relay-media-group", // Job name
       data,
       {
-        jobId: `media-group-${data.mediaGroupId}`, // Unique ID prevents duplicates
+        jobId: `media-group-${data.mediaGroupId}-${Date.now()}-${nonce}`, // Unique ID prevents duplicates
       }
     );
 
@@ -291,6 +309,48 @@ export async function enqueueApprovalOpsJob(
 }
 
 /**
+ * Enqueue a rating update job
+ *
+ * @param data - Rating update job data
+ * @returns EnqueueResult with success status (no rate limiting for rating updates)
+ */
+export async function enqueueRatingUpdateJob(
+  data: RatingUpdateJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  try {
+    // Enqueue job with unique ID (deduplication by messageId + timestamp)
+    const job = await ratingUpdateQueue.add(
+      "update-ratings", // Job name
+      data,
+      {
+        jobId: `rating-${data.messageId}-${data.createdAt}`, // Unique ID prevents duplicates
+      }
+    );
+
+    logger.info(
+      `[QUEUE] Enqueued rating update job ${job.id} for message ${data.messageId} (${data.ratingType} by user ${data.raterUserId})`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue rating update job for message ${data.messageId}:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
  * Get queue statistics
  *
  * @returns QueueStats with counts for all queues
@@ -341,6 +401,18 @@ export async function getQueueStats(): Promise<QueueStats> {
       approvalOpsQueue.getFailedCount(),
     ]);
 
+    const [
+      ratingUpdateWaiting,
+      ratingUpdateActive,
+      ratingUpdateCompleted,
+      ratingUpdateFailed,
+    ] = await Promise.all([
+      ratingUpdateQueue.getWaitingCount(),
+      ratingUpdateQueue.getActiveCount(),
+      ratingUpdateQueue.getCompletedCount(),
+      ratingUpdateQueue.getFailedCount(),
+    ]);
+
     return {
       relay: {
         waiting: relayWaiting,
@@ -366,6 +438,12 @@ export async function getQueueStats(): Promise<QueueStats> {
         completed: approvalOpsCompleted,
         failed: approvalOpsFailed,
       },
+      ratingUpdate: {
+        waiting: ratingUpdateWaiting,
+        active: ratingUpdateActive,
+        completed: ratingUpdateCompleted,
+        failed: ratingUpdateFailed,
+      },
     };
   } catch (error) {
     logger.error("[QUEUE] Failed to get queue stats:", error);
@@ -375,6 +453,7 @@ export async function getQueueStats(): Promise<QueueStats> {
       mediaGroup: { waiting: 0, active: 0, completed: 0, failed: 0 },
       adminOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
       approvalOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
+      ratingUpdate: { waiting: 0, active: 0, completed: 0, failed: 0 },
     };
   }
 }
@@ -393,10 +472,72 @@ export async function cleanupQueues(): Promise<void> {
       mediaGroupRelayQueue.obliterate({ force: true }),
       adminOpsQueue.obliterate({ force: true }),
       approvalOpsQueue.obliterate({ force: true }),
+      ratingUpdateQueue.obliterate({ force: true }),
     ]);
     logger.info("[QUEUE] All queues obliterated successfully");
   } catch (error) {
     logger.error("[QUEUE] Failed to obliterate queues:", error);
+    throw error;
+  }
+}
+
+/**
+ * Cancel all pending jobs for a specific user
+ * Used when a user blocks the bot or deactivates their account
+ *
+ * @param userId - Database user ID
+ * @returns Number of jobs canceled
+ */
+export async function cancelAllJobsForUser(userId: number): Promise<number> {
+  logger.info(`[QUEUE] Canceling all jobs for user ${userId}`);
+
+  let totalCanceled = 0;
+
+  try {
+    // Cancel relay jobs
+    const relayJobs = await relayQueue.getJobs(['waiting', 'active', 'delayed']);
+    for (const job of relayJobs) {
+      if (job.data.userId === userId) {
+        await job.remove();
+        totalCanceled++;
+        logger.debug(`[QUEUE] Canceled relay job ${job.id} for user ${userId}`);
+      }
+    }
+
+    // Cancel media group jobs
+    const mediaGroupJobs = await mediaGroupRelayQueue.getJobs(['waiting', 'active', 'delayed']);
+    for (const job of mediaGroupJobs) {
+      if (job.data.userId === userId) {
+        await job.remove();
+        totalCanceled++;
+        logger.debug(`[QUEUE] Canceled media group job ${job.id} for user ${userId}`);
+      }
+    }
+
+    // Cancel approval ops jobs
+    const approvalJobs = await approvalOpsQueue.getJobs(['waiting', 'active', 'delayed']);
+    for (const job of approvalJobs) {
+      if (job.data.userId === userId) {
+        await job.remove();
+        totalCanceled++;
+        logger.debug(`[QUEUE] Canceled approval job ${job.id} for user ${userId}`);
+      }
+    }
+
+    // Cancel admin ops jobs initiated by this user
+    const adminJobs = await adminOpsQueue.getJobs(['waiting', 'active', 'delayed']);
+    for (const job of adminJobs) {
+      if (job.data.adminUserId === userId) {
+        await job.remove();
+        totalCanceled++;
+        logger.debug(`[QUEUE] Canceled admin ops job ${job.id} for user ${userId}`);
+      }
+    }
+
+    logger.info(`[QUEUE] Canceled ${totalCanceled} jobs for user ${userId}`);
+    return totalCanceled;
+  } catch (error) {
+    logger.error(`[QUEUE] Error canceling jobs for user ${userId}:`, error);
     throw error;
   }
 }
@@ -414,6 +555,7 @@ export async function closeQueues(): Promise<void> {
       mediaGroupRelayQueue.close(),
       adminOpsQueue.close(),
       approvalOpsQueue.close(),
+      ratingUpdateQueue.close(),
     ]);
     logger.info("[QUEUE] All queues closed successfully");
   } catch (error) {
@@ -422,6 +564,6 @@ export async function closeQueues(): Promise<void> {
 }
 
 // Re-export types and utilities
-export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "./jobSchemas";
+export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "./jobSchemas";
 export { QueueNames } from "./queueNames";
 export { RateLimitResult } from "./rateLimiter";

@@ -31,6 +31,7 @@ recipientCache.startAutoCleanup(30 * 1000);
  * - Users with pending approval status
  * - Users who were rejected from the lobby
  * - Users still in initial onboarding (unless whitelisted)
+ * - Users with pending warnings (must respond before receiving messages)
  *
  * Results are sorted by last_active_at DESC for optimal relay order.
  *
@@ -66,6 +67,10 @@ export async function getRecipientsForRelay(
        AND NOT EXISTS (
          SELECT 1 FROM pending_approvals pa
          WHERE pa.user_id = u.id AND pa.status IN ('pending', 'rejected')
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM pending_warnings pw
+         WHERE pw.user_id = u.id AND pw.status IN ('pending', 'accepted')
        )
      ORDER BY u.last_active_at DESC`,
     [senderUserId, settingsManager.getInitialMediaRequirement()]

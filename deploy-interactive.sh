@@ -14,7 +14,7 @@ NC='\033[0m' # No Color
 
 # Server configuration
 SERVER_USER="redde4d"
-SERVER_HOST="10.25.25.245"
+SERVER_HOST="10.25.25.21"
 INSTANCE1_DIR="/home/redde4d/lobbybot"
 INSTANCE2_DIR="/home/redde4d/lob"
 INSTANCE3_DIR="/home/redde4d/todlob"
@@ -53,6 +53,15 @@ deploy_to_instance() {
     rsync -avz --delete \
         db/migrations/ ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/db/migrations/
 
+    # Sync scripts directory
+    echo "  → Syncing scripts/ directory..."
+    rsync -avz --delete \
+        --exclude node_modules \
+        --exclude coverage \
+        --exclude .env \
+        --exclude .git \
+        scripts/ ${SERVER_USER}@${SERVER_HOST}:${instance_dir}/scripts/
+
     # Sync package.json
     echo "  → Syncing package.json..."
     rsync -avz \
@@ -63,7 +72,7 @@ deploy_to_instance() {
 
     # Run migrations
     echo "  → Running database migrations..."
-    ssh ${SERVER_USER}@${SERVER_HOST} "cd ${instance_dir} && npm run migrate"
+    ssh ${SERVER_USER}@${SERVER_HOST} "cd ${instance_dir} && npm i && npm run migrate"
 
     # Restart PM2 service
     echo "  → Restarting PM2 service (${pm2_name})..."

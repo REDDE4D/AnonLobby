@@ -128,25 +128,24 @@ lastSendTimePerChat.startAutoCleanup();
 // Configuration
 // TELEGRAM HARD RATE LIMIT: 30 messages per second (even with self-hosted Bot API)
 // - Self-hosted Bot API does NOT bypass Telegram's global 30 msg/s rate limit
-// - With 3 workers, each worker must stay under 10 msg/s (30 ÷ 3 = 10)
-// - Strategy: Sequential processing with enforced delays to guarantee compliance
+// - With 3 workers, strategy: Push throughput higher and handle 429s with retries
 //
-// CALCULATION:
-// - Target: 30 msg/s globally across all 3 workers
-// - Per worker: 10 msg/s = 1 message every 100ms
-// - CONCURRENT_SENDS = 1 ensures sequential processing per worker
-// - PER_CHAT_MIN_DELAY_MS = 100ms guarantees we don't exceed 10 msg/s per worker
-// - Result: 3 workers × 10 msg/s = 30 msg/s total (at the hard limit)
+// AGGRESSIVE TUNING (accepts occasional 429s for higher throughput):
+// - Target: ~45-60 msg/s attempt rate (intentionally exceeds limit)
+// - Per worker: ~15-20 msg/s target
+// - CONCURRENT_SENDS = 5 allows parallel processing per worker
+// - PER_CHAT_MIN_DELAY_MS = 40ms (25 msg/s theoretical, but concurrent processing)
+// - Result: Higher throughput with automatic 429 retry handling
 //
-// This is slower than before, but prevents 429 errors completely
-const MIN_DELAY_MS = 20; // Small base delay
-const MAX_DELAY_MS = 30; // Small jitter for natural appearance
-const PER_CHAT_MIN_DELAY_MS = 100; // 100ms = 10 msg/s per worker (critical for 30 msg/s limit)
+// This is faster but will hit 429s occasionally - retries handle them gracefully
+const MIN_DELAY_MS = 10; // Minimal base delay
+const MAX_DELAY_MS = 15; // Minimal jitter
+const PER_CHAT_MIN_DELAY_MS = 40; // 40ms = ~25 msg/s theoretical per chat
 const MAX_RETRIES = 5; // Increased retries for better reliability during high load
 const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
 const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
 const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
-const CONCURRENT_SENDS = 1; // CRITICAL: Only 1 concurrent send per worker to guarantee sequential processing
+const CONCURRENT_SENDS = 5; // Parallel sends per worker for higher throughput
 
 /**
  * Get a random delay between min and max (in milliseconds)

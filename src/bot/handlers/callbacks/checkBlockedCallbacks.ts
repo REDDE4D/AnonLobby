@@ -2,10 +2,12 @@ import { Composer, Markup } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
-import { query } from "../../../db";
+import { query, queryMany } from "../../../db";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { escapeHtml } from "../../../utils/telegram";
 import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
+import { batchArchiveUsers } from "../../services/userArchiveService";
+import { User } from "../../../types/database";
 
 export const checkBlockedCallbacks = new Composer<BotContext>();
 
@@ -200,6 +202,21 @@ checkBlockedCallbacks.action(
 
       // Delete users from database
       const telegramIds = usersToDelete.map((u) => u.telegramId);
+
+      // First, fetch all users to be deleted for archiving
+      const usersToDeleteFromDb = await queryMany<User>(
+        `SELECT * FROM users WHERE telegram_id = ANY($1)`,
+        [telegramIds]
+      );
+
+      // Batch archive users before deletion
+      const archivedCount = await batchArchiveUsers(
+        usersToDeleteFromDb.map((u) => u.id),
+        'admin_manual',
+        user.id
+      );
+
+      logger.info(`Archived ${archivedCount}/${usersToDeleteFromDb.length} users before deletion`);
 
       // Delete in batches to avoid query size limits
       const batchSize = 50;

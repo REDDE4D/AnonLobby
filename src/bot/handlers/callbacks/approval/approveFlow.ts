@@ -59,19 +59,9 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
       return;
     }
 
-    // Get user
-    const user = await getUserById(approval.user_id);
-    if (!user) {
-      logger.warn(
-        `User ${approval.user_id} not found for approval ${approvalId}`
-      );
-      await safeAnswerCallback(ctx, "❌ User not found");
-      return;
-    }
-
-    logger.info(`Processing approval for user ${user.id} (${user.alias})`);
-
-    // Update approval status with optimistic locking (race condition protection)
+    // Update approval status with optimistic locking FIRST (race condition protection)
+    // This must be done before getting the user to handle cases where the user
+    // was deleted by another admin action (e.g., reject or block flow)
     const updatedApproval = await updateApprovalStatus(approvalId, "approved");
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
@@ -82,6 +72,18 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
       return;
     }
     logger.debug(`Updated approval ${approvalId} status to approved`);
+
+    // Get user AFTER locking the approval
+    const user = await getUserById(approval.user_id);
+    if (!user) {
+      logger.warn(
+        `User ${approval.user_id} not found for approval ${approvalId}`
+      );
+      await safeAnswerCallback(ctx, "❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing approval for user ${user.id} (${user.alias})`);
 
     // Log audit
     const adminAlias =

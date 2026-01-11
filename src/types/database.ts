@@ -44,6 +44,11 @@ export interface User {
   has_submitted_intro?: boolean; // Optional: only exists after migration 034
   intro_submitted_at?: Date | null; // Optional: only exists after migration 034
   needs_reapproval?: boolean; // Optional: only exists after migration 051
+  last_archive_purchase_at?: Date | null; // Optional: only exists after migration 048
+  profile_bio?: string | null; // Optional: only exists after migration 062 (rank perks)
+  custom_reactions?: string[] | null; // Optional: only exists after migration 062 (rank perks)
+  pinned_messages_used_this_week?: number; // Optional: only exists after migration 062 (rank perks)
+  pinned_messages_reset_at?: Date | null; // Optional: only exists after migration 062 (rank perks)
 }
 
 export interface Message {
@@ -120,6 +125,16 @@ export interface Warning {
   reason: string;
   created_at: Date;
   is_deleted: boolean;
+}
+
+export interface PendingWarning {
+  id: number;
+  warning_id: number;
+  user_id: number;
+  status: 'pending' | 'accepted' | 'rejected';
+  responded_at: Date | null;
+  unblock_at: Date | null;
+  created_at: Date;
 }
 
 export interface Ban {
@@ -309,4 +324,27 @@ export interface TicketMessage {
   user_telegram_message_id: number | null;
   admin_telegram_message_id: number | null;
   created_at: Date;
+}
+
+/**
+ * User follower relationship (added in migration 062)
+ * Unlocks at Platinum rank - allows users to follow others
+ */
+export interface UserFollower {
+  id: number;
+  follower_user_id: number;
+  followed_user_id: number;
+  created_at: Date;
+}
+
+/**
+ * Pinned message in the lobby (added in migration 062)
+ * Unlocks at Silver rank with weekly limits based on rank tier
+ */
+export interface PinnedMessage {
+  id: number;
+  message_id: number;
+  pinned_by_user_id: number;
+  pinned_at: Date;
+  expires_at: Date;
 }

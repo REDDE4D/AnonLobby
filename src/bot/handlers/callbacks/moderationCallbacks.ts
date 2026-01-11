@@ -105,52 +105,45 @@ moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
 
   try {
     const result = await issueWarning(targetUser.id, user.id, reason);
-    const { getUserWarnings } = await import("../../services/moderationService");
+    const { getUserWarnings } = await import(
+      "../../services/moderationService"
+    );
     const warningCount = await getUserWarnings(targetUser.id);
 
-    // Notify target
-    try {
-      await sendMessageRateLimited(
-        ctx.telegram,
-        targetUser.telegram_id,
-        `⚠️ <b>Warning Issued</b>\n\n` +
-          `Reason: ${reason}\n\n` +
-          `Warnings: ${warningCount.length}/3\n\n` +
-          (result.autoBanned
-            ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
-            : ``) +
-          `Please review the rules with /rules`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // User may have blocked bot
-    }
+    // Send unified warning notification to target user
+    const { sendWarningNotification, sendWarningLobbyNotification } =
+      await import("../../services/moderationNotificationService");
 
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+    await sendWarningNotification(
+      ctx.telegram,
+      targetUser,
+      user,
+      reason,
+      result.warning.id,
+      result.autoBanned
+    );
 
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
-        `⚠️ <b>Action:</b> <i>Warning Issued</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `📊 <b>Warnings:</b> ${warningCount.length}/3\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}` +
-        (result.autoBanned
-          ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
-          : ``),
-      user.id,
-      user.alias || "Moderator"
+    // Invalidate cache so user stops receiving messages immediately
+    const { invalidateRecipientCache } = await import(
+      "../../services/user/recipientFilter"
+    );
+    invalidateRecipientCache();
+
+    // Send unified lobby notification
+    await sendWarningLobbyNotification(
+      alias,
+      user,
+      reason,
+      warningCount.length,
+      result.autoBanned
     );
 
     await safeAnswerCallback(
       ctx,
       `✅ Warning issued to ${alias}` +
-        (result.autoBanned ? `. User was auto-banned for 24h for 3 warnings.` : ``)
+        (result.autoBanned
+          ? `. User was auto-banned permanently for 3 warnings.`
+          : ``)
     );
 
     // Edit the message to show completion
@@ -162,7 +155,7 @@ moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
         `Reason: ${escapeHtml(reason)}\n` +
         `Warnings: ${warningCount.length}/3` +
         (result.autoBanned
-          ? `\n\n🚫 User was auto-banned for 24 hours for accumulating 3 warnings.`
+          ? `\n\n🚫 User was auto-banned permanently for accumulating 3 warnings.`
           : ``),
       { parse_mode: "HTML" }
     );
@@ -193,9 +186,13 @@ moderationCallbacks.action(/^warn_cancel:(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "❌ Warning cancelled");
 
   const { safeEditMessageText } = await import("./shared/helpers");
-  await safeEditMessageText(ctx, `❌ <b>Warning Cancelled</b>\n\nNo action taken.`, {
-    parse_mode: "HTML",
-  });
+  await safeEditMessageText(
+    ctx,
+    `❌ <b>Warning Cancelled</b>\n\nNo action taken.`,
+    {
+      parse_mode: "HTML",
+    }
+  );
 
   // Clear pending action
   const { clearPendingModerationAction } = await import("./shared/utilities");
@@ -289,50 +286,21 @@ moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
     const kicks = await getUserKicks(targetUser.id);
     const kickCount = kicks.length;
 
-    // Notify target with enhanced information
-    try {
-      const moderatorAlias = user.alias || "Moderator";
-      const ordinalSuffix = (n: number) => {
-        const s = ["th", "st", "nd", "rd"];
-        const v = n % 100;
-        return n + (s[(v - 20) % 10] || s[v] || s[0]);
-      };
-
-      await sendMessageRateLimited(
-        ctx.telegram,
-        targetUser.telegram_id,
-        `👢 <b>You Have Been Kicked</b>\n\n` +
-          `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
-          `<b>Reason:</b> ${escapeHtml(reason)}\n` +
-          `<b>Date:</b> ${new Date().toLocaleString()}\n` +
-          (kickCount > 1
-            ? `\n⚠️ <b>Warning:</b> This is your ${ordinalSuffix(
-                kickCount
-              )} kick. Repeated violations may result in a permanent ban.\n`
-            : "") +
-          `\nYou can rejoin by sending /start`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // Ignore
-    }
-
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
-
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
-        `👢 <b>Action:</b> <i>Kicked</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
-      user.id,
-      user.alias || "Moderator"
+    // Send unified kick notification to target user
+    const { sendKickNotification, sendKickLobbyNotification } = await import(
+      "../../services/moderationNotificationService"
     );
+
+    await sendKickNotification(
+      ctx.telegram,
+      targetUser,
+      user,
+      reason,
+      kickCount
+    );
+
+    // Send unified lobby notification
+    await sendKickLobbyNotification(alias, user, reason);
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been kicked`);
 
@@ -372,9 +340,13 @@ moderationCallbacks.action(/^kick_cancel:(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "❌ Kick cancelled");
 
   const { safeEditMessageText } = await import("./shared/helpers");
-  await safeEditMessageText(ctx, `❌ <b>Kick Cancelled</b>\n\nNo action taken.`, {
-    parse_mode: "HTML",
-  });
+  await safeEditMessageText(
+    ctx,
+    `❌ <b>Kick Cancelled</b>\n\nNo action taken.`,
+    {
+      parse_mode: "HTML",
+    }
+  );
 
   // Clear pending action
   const { clearPendingModerationAction } = await import("./shared/utilities");
@@ -463,40 +435,19 @@ moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
   try {
     await issueBan(targetUser.id, user.id, reason);
 
-    // Notify target with enhanced information
-    try {
-      const moderatorAlias = user.alias || "Moderator";
+    // IMPORTANT: Also call banUser to set is_banned flag
+    const { banUser } = await import("../../services/user");
+    await banUser(targetUser.id, reason);
 
-      await sendMessageRateLimited(
-        ctx.telegram,
-        targetUser.telegram_id,
-        `🚫 <b>You Have Been Banned</b>\n\n` +
-          `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
-          `<b>Reason:</b> ${escapeHtml(reason)}\n` +
-          `<b>Date:</b> ${new Date().toLocaleString()}\n\n` +
-          `This ban is permanent. Please contact an administrator if you believe this was a mistake.`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // Ignore
-    }
-
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
-
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
-        `🚫 <b>Action:</b> <i>Banned</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
-      user.id,
-      user.alias || "Moderator"
+    // Send unified ban notification to target user
+    const { sendBanNotification, sendBanLobbyNotification } = await import(
+      "../../services/moderationNotificationService"
     );
+
+    await sendBanNotification(ctx.telegram, targetUser, user, reason);
+
+    // Send unified lobby notification
+    await sendBanLobbyNotification(alias, user, reason);
 
     await safeAnswerCallback(ctx, `✅ ${alias} has been banned`);
 
@@ -536,9 +487,13 @@ moderationCallbacks.action(/^ban_cancel:(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "❌ Ban cancelled");
 
   const { safeEditMessageText } = await import("./shared/helpers");
-  await safeEditMessageText(ctx, `❌ <b>Ban Cancelled</b>\n\nNo action taken.`, {
-    parse_mode: "HTML",
-  });
+  await safeEditMessageText(
+    ctx,
+    `❌ <b>Ban Cancelled</b>\n\nNo action taken.`,
+    {
+      parse_mode: "HTML",
+    }
+  );
 
   // Clear pending action
   const { clearPendingModerationAction } = await import("./shared/utilities");
@@ -653,12 +608,14 @@ moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
       // Send notification to lobby
       const { getRankEmoji } = await import("../../services/rankService");
       const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-      const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+      const moderatorDisplayName = `${moderatorRankEmoji} ${
+        user.alias || "Moderator"
+      }`;
 
       await sendLobbyNotification(
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n` +
           `⚖️ <b>MODERATION ACTION</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+          `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
           `👤 <b>User:</b> <code>${escapeHtml(alias)}</code>\n` +
           `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
           `✅ <b>Status:</b> Can send messages again\n` +

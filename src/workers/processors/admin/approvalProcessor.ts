@@ -10,7 +10,6 @@ import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { escapeHtml, createApprovalKeyboard } from "../../../utils/telegram";
 import { config } from "../../../utils/config";
-import { settingsManager } from "../../../utils/settingsManager";
 import { sendMessageRateLimited } from "../../../bot/services/rateLimit";
 import {
   getAllPendingApprovals,
@@ -18,6 +17,13 @@ import {
 } from "../../../bot/services/approvalService";
 import { getUserById } from "../../../bot/services/user";
 import { saveTopicMessage } from "../../../db";
+import {
+  formatNotificationHeader,
+  formatFooter,
+  formatTimestamp,
+  NotificationTypes,
+  FieldEmojis,
+} from "../../../utils/notificationFormatting";
 
 /**
  * Process recreate approvals operation
@@ -70,15 +76,16 @@ export async function processRecreateApprovalsOperation(
         }
 
         const messageIds = JSON.parse(approval.message_ids);
+        const timestamp = formatTimestamp(new Date());
 
         const notificationMessage =
-          `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n` +
-          `<b>User:</b> ${approvalUser.alias || "Not set"}\n` +
-          `<b>User ID:</b> <code>${approvalUser.id}</code>\n` +
-          `<b>Telegram ID:</b> <code>${approvalUser.telegram_id}</code>\n\n` +
-          `<b>Status:</b> ✅ Requirements Met (${messageIds.length}/${settingsManager.getInitialMediaRequirement()} media)\n` +
+          `${formatNotificationHeader(NotificationTypes.APPROVAL_REQUEST.emoji, NotificationTypes.APPROVAL_REQUEST.title)}\n\n` +
+          `${FieldEmojis.user} <b>User:</b> ${approvalUser.alias || "Not set"} <code>(ID: ${approvalUser.id})</code>\n` +
+          `${FieldEmojis.alias} <b>Telegram ID:</b> <code>${approvalUser.telegram_id}</code>\n` +
+          `${FieldEmojis.statistics} <b>Media submitted:</b> ${messageIds.length} items\n` +
+          `${FieldEmojis.timestamp} <b>Submitted:</b> ${timestamp}\n` +
           `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
-          `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>\n\n` +
+          `${formatFooter(FieldEmojis.review, 'Review submissions and approve or reject below.')}\n\n` +
           `⚠️ <i>Recreated by worker</i>`;
 
         const keyboard = createApprovalKeyboard(

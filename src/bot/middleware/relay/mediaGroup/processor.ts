@@ -72,6 +72,116 @@ async function deleteMessagesWithBatchedLogging(
 }
 
 /**
+ * Send or update progress message showing upload count
+ * @returns message_id of the progress message, or undefined if failed
+ */
+async function sendOrUpdateProgressMessage(
+  telegram: Telegram,
+  chatId: number,
+  itemCount: number,
+  existingMessageId?: number
+): Promise<number | undefined> {
+  const progressText = `📤 Uploading media... (${itemCount} item${
+    itemCount !== 1 ? "s" : ""
+  })`;
+
+  try {
+    if (existingMessageId) {
+      // Edit existing message
+      await (telegram as any).editMessageText(
+        chatId,
+        existingMessageId,
+        undefined,
+        progressText
+      );
+      return existingMessageId;
+    } else {
+      // Send new message
+      const msg = await (telegram as any).sendMessage(chatId, progressText);
+      return msg.message_id;
+    }
+  } catch (error) {
+    const err = error as any;
+
+    // Handle "message is not modified" error (content is identical)
+    if (
+      err?.response?.description?.includes("message is not modified") ||
+      err?.response?.description?.includes("not modified")
+    ) {
+      return existingMessageId;
+    }
+
+    // Handle "message to edit not found" error
+    if (
+      err?.response?.description?.includes("message to edit not found") ||
+      err?.response?.description?.includes("message not found")
+    ) {
+      logger.warn(
+        `Progress message ${existingMessageId} not found, sending new one`
+      );
+      try {
+        const msg = await (telegram as any).sendMessage(chatId, progressText);
+        return msg.message_id;
+      } catch (fallbackError) {
+        logger.error("Failed to send fallback progress message", {
+          fallbackError,
+        });
+        return undefined;
+      }
+    }
+
+    logger.error("Failed to update progress message", { error, existingMessageId });
+    return existingMessageId;
+  }
+}
+
+/**
+ * Send final "PROCESSING" message with job ID
+ */
+async function sendProcessingMessage(
+  telegram: Telegram,
+  chatId: number,
+  itemCount: number,
+  jobId?: string,
+  progressMessageId?: number
+): Promise<void> {
+  const queueInfo = jobId ? `\nQueue: #${jobId}` : "";
+  const mediaText = itemCount === 1 ? "Media" : `${itemCount} Media`;
+  const finalText = `✅ ${mediaText} received - PROCESSING please wait${queueInfo}`;
+
+  try {
+    if (progressMessageId) {
+      // Try to edit the existing progress message
+      await (telegram as any).editMessageText(
+        chatId,
+        progressMessageId,
+        undefined,
+        finalText
+      );
+    } else {
+      // Send new message if no progress message exists
+      await (telegram as any).sendMessage(chatId, finalText);
+    }
+  } catch (error) {
+    const err = error as any;
+    // If edit fails, send a new message
+    if (
+      err?.response?.description?.includes("message to edit not found") ||
+      err?.response?.description?.includes("message not found")
+    ) {
+      logger.warn("Progress message not found, sending new processing message");
+      try {
+        await (telegram as any).sendMessage(chatId, finalText);
+      } catch (fallbackError) {
+        logger.error("Failed to send processing message", { fallbackError });
+      }
+    } else {
+      logger.error("Failed to send processing message", { error });
+    }
+  }
+}
+
+/**
  * Handle media group item - buffer items and send as group
  */
 export async function handleMediaGroupItem(
@@ -106,9 +216,9 @@ export async function handleMediaGroupItem(
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
       // Retry logic to handle race condition with batch storage
-      // (same as in singleMessageProcessor.ts)
-      const maxRetries = 3;
-      const retryDelays = [100, 200, 500]; // Total 800ms max
+      // CHANGED: Match single message retry timing for consistency
+      const maxRetries = 5; // Increased from 3
+      const retryDelays = [200, 500, 1000, 2000, 3000]; // Total 6.7 seconds (was 800ms)
       let originalDbMessageId: number | undefined;
 
       for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -202,6 +312,8 @@ export async function handleMediaGroupItem(
         chatId: ctx.chat!.id,
         isProcessing: false,
         cancelled: false,
+        itemCount: 0,
+        progressMessageId: undefined,
         timeout: setTimeout(() => {
           // Check cancellation flag to prevent memory leak from stale promise chains
           const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -272,6 +384,8 @@ export async function handleMediaGroupItem(
           chatId: ctx.chat!.id,
           isProcessing: false,
           cancelled: false,
+          itemCount: 0,
+          progressMessageId: undefined,
           timeout: setTimeout(() => {
             // Check cancellation flag to prevent memory leak from stale promise chains
             const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -417,23 +531,23 @@ export async function handleMediaGroupItem(
       } items)`
     );
 
-    // Send immediate confirmation with count for each item in group (direct, not rate limited)
-    try {
-      const confirmMsg = await ctx.telegram.sendMessage(
-        ctx.chat!.id,
-        `✅ Media ${buffer!.messages.length} received`
-      );
-      // Delete confirmation after 5 seconds
-      setTimeout(async () => {
-        try {
-          await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
-        } catch (e) {
-          // Ignore deletion errors
-        }
-      }, 5000);
-    } catch (e) {
-      logger.warn(`Failed to send media receive confirmation: ${e}`);
+    // Update or send progress message showing item count
+    buffer!.itemCount = buffer!.messages.length;
+    const updatedMessageId = await sendOrUpdateProgressMessage(
+      ctx.telegram as any,
+      ctx.chat!.id,
+      buffer!.itemCount,
+      buffer!.progressMessageId
+    );
+
+    // Store the message ID for future updates
+    if (updatedMessageId) {
+      buffer!.progressMessageId = updatedMessageId;
     }
+
+    logger.debug(
+      `[MEDIA_GROUP] Updated progress: ${buffer!.itemCount} items for ${mediaGroupId}`
+    );
   } finally {
     // Always release the lock
     resolveLock!();
@@ -456,6 +570,7 @@ export async function processMediaGroup(mediaGroupId: string) {
   // Rate limiting is now checked per-item during buffering (see handleMediaGroupItem)
   // No need to check again here
 
+  // CHANGED: Make media group check atomic with verification
   // Check if already processing (race condition protection)
   if (buffer.isProcessing || processingMediaGroups.has(mediaGroupId)) {
     logger.warn(
@@ -464,9 +579,24 @@ export async function processMediaGroup(mediaGroupId: string) {
     return;
   }
 
-  // Mark as processing
+  // Double-check after first check (paranoid verification)
+  if (processingMediaGroups.has(mediaGroupId)) {
+    logger.warn(`[MEDIA_GROUP] Race detected for ${mediaGroupId}, skipping`);
+    return;
+  }
+
+  // Mark as processing atomically
   buffer.isProcessing = true;
   processingMediaGroups.add(mediaGroupId);
+
+  // Verify after set (paranoid verification)
+  if (!processingMediaGroups.has(mediaGroupId)) {
+    logger.error(
+      `[MEDIA_GROUP] Race condition: media group not in set after add for ${mediaGroupId}`
+    );
+    buffer.isProcessing = false;
+    return;
+  }
 
   // Remove from buffers
   mediaGroupBuffers.delete(mediaGroupId);
@@ -498,7 +628,9 @@ export async function processMediaGroup(mediaGroupId: string) {
         dbMessageIds,
         telegram,
         chatId,
-        mediaGroupId
+        mediaGroupId,
+        buffer.itemCount,
+        buffer.progressMessageId
       ),
       120000, // 2 minute timeout
       `Media group processing timed out for ${mediaGroupId}`
@@ -541,7 +673,9 @@ async function processMediaGroupInternal(
   dbMessageIds: number[],
   telegram: Telegram,
   chatId: number,
-  mediaGroupId: string
+  mediaGroupId: string,
+  itemCount: number,
+  progressMessageId?: number
 ) {
   try {
     // Create minimal context object for functions that need it
@@ -665,6 +799,15 @@ async function processMediaGroupInternal(
           `[QUEUE] Successfully enqueued media group job ${enqueueResult.jobId} for user ${userId}`
         );
 
+        // Show processing message with queue ID
+        await sendProcessingMessage(
+          telegram as any,
+          chatId,
+          itemCount,
+          enqueueResult.jobId,
+          progressMessageId
+        );
+
         // Done - relay will happen in background via worker
         return;
       } catch (error) {
@@ -682,6 +825,15 @@ async function processMediaGroupInternal(
     }
 
     // LEGACY: Direct relay (if queue disabled or queue failed)
+    // Show processing message without queue ID
+    await sendProcessingMessage(
+      telegram as any,
+      chatId,
+      itemCount,
+      undefined, // No job ID in legacy mode
+      progressMessageId
+    );
+
     await relayMediaGroupToUsers(
       minimalCtx,
       messages,

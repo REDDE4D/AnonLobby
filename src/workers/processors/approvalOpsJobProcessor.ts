@@ -16,6 +16,13 @@ import { logger, logError } from "../../utils/logger";
 import { logCriticalError } from "../../utils/auditLog";
 import { escapeHtml } from "../../utils/telegram";
 import { config } from "../../utils/config";
+import {
+  formatNotificationHeader,
+  formatFooter,
+  formatTimestamp,
+  NotificationTypes,
+  FieldEmojis,
+} from "../../utils/notificationFormatting";
 
 /**
  * Process an approval operation job
@@ -138,10 +145,10 @@ async function processSendApprovalNotificationOperation(
     logger.info(`Created approval record #${approval.id} for user ${data.userId}`);
 
     // Build notification message
-    let notificationMessage = `🔔 <b>NEW USER APPROVAL REQUEST</b>\n\n`;
-    notificationMessage += `<b>User:</b> ${escapeHtml(data.userAlias)}\n`;
-    notificationMessage += `<b>User ID:</b> <code>${data.userId}</code>\n`;
-    notificationMessage += `<b>Telegram ID:</b> <code>${data.userTelegramId}</code>\n`;
+    const timestamp = formatTimestamp(new Date());
+    let notificationMessage = `${formatNotificationHeader(NotificationTypes.APPROVAL_REQUEST.emoji, NotificationTypes.APPROVAL_REQUEST.title)}\n\n`;
+    notificationMessage += `${FieldEmojis.user} <b>User:</b> ${escapeHtml(data.userAlias)} <code>(ID: ${data.userId})</code>\n`;
+    notificationMessage += `${FieldEmojis.alias} <b>Telegram ID:</b> <code>${data.userTelegramId}</code>\n`;
 
     // Telegram account info section
     if (telegramInfo.username || telegramInfo.isPremium || telegramInfo.accountAgeDays !== undefined || telegramInfo.languageCode) {
@@ -180,7 +187,8 @@ async function processSendApprovalNotificationOperation(
       notificationMessage += ` (${data.messageIds.length} media items)`;
     }
 
-    notificationMessage += `\n<b>Approval ID:</b> <code>#${approval.id}</code>\n`;
+    notificationMessage += `\n${FieldEmojis.timestamp} <b>Submitted:</b> ${timestamp}\n`;
+    notificationMessage += `<b>Approval ID:</b> <code>#${approval.id}</code>\n`;
 
     // Introduction preview for text/hybrid modes
     if (introText) {
@@ -191,7 +199,7 @@ async function processSendApprovalNotificationOperation(
       notificationMessage += `\n<b>Introduction:</b>\n<i>${escapeHtml(preview)}</i>\n`;
     }
 
-    notificationMessage += `\n<i>👁️ Click "View" to review • ⚖️ Approve or reject below</i>`;
+    notificationMessage += `\n${formatFooter(FieldEmojis.review, 'Review submissions and approve or reject below.')}`;
 
     // Create keyboard
     const { createApprovalKeyboard } = await import("../../utils/telegram");

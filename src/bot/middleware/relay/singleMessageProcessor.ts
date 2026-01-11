@@ -54,6 +54,107 @@ import { config } from "../../../utils/config";
 import { enqueueRelayJob } from "../../../queue";
 
 /**
+ * User progress tracker for batching rapid single media sends
+ */
+interface UserProgressTracker {
+  progressMessageId: number;
+  itemCount: number;
+  lastUpdateTime: number;
+  timeout: NodeJS.Timeout;
+  jobIds: string[];
+}
+
+/**
+ * Map of userId to their active progress tracker
+ * Used to reuse progress messages when users send multiple single media items rapidly
+ */
+const userProgressTrackers = new Map<number, UserProgressTracker>();
+
+/**
+ * Timeout window for batching single media items (3 seconds)
+ * If another media arrives within this window, it reuses the same progress message
+ */
+const SINGLE_MEDIA_BATCH_WINDOW_MS = 3000;
+
+/**
+ * Cleanup stale progress trackers periodically
+ */
+setInterval(() => {
+  const now = Date.now();
+  const staleThreshold = 30000; // 30 seconds
+  let cleanedCount = 0;
+
+  for (const [userId, tracker] of userProgressTrackers.entries()) {
+    if (now - tracker.lastUpdateTime > staleThreshold) {
+      clearTimeout(tracker.timeout);
+      userProgressTrackers.delete(userId);
+      cleanedCount++;
+    }
+  }
+
+  if (cleanedCount > 0) {
+    logger.debug(
+      `[USER_PROGRESS] Cleaned up ${cleanedCount} stale progress trackers`
+    );
+  }
+}, 30000); // Check every 30 seconds
+
+/**
+ * Finalize user progress by showing the final processing message
+ */
+async function finalizeUserProgress(
+  userId: number,
+  chatId: number,
+  telegram: any
+): Promise<void> {
+  const tracker = userProgressTrackers.get(userId);
+  if (!tracker) {
+    return;
+  }
+
+  // Build final message
+  const itemText =
+    tracker.itemCount === 1 ? "Media" : `${tracker.itemCount} Media`;
+  let queueInfo = "";
+  if (tracker.jobIds.length > 0) {
+    if (tracker.jobIds.length === 1) {
+      queueInfo = `\nQueue: #${tracker.jobIds[0]}`;
+    } else {
+      // Show first and last job IDs if multiple
+      queueInfo = `\nQueues: #${tracker.jobIds[0]}...#${
+        tracker.jobIds[tracker.jobIds.length - 1]
+      }`;
+    }
+  }
+  const finalText = `✅ ${itemText} received - PROCESSING please wait${queueInfo}`;
+
+  try {
+    await telegram.editMessageText(
+      chatId,
+      tracker.progressMessageId,
+      undefined,
+      finalText
+    );
+  } catch (error) {
+    logger.debug("Failed to finalize progress message", { error });
+    // If edit fails, try sending new message
+    try {
+      await telegram.sendMessage(chatId, finalText);
+    } catch (e2) {
+      logger.error("Failed to send final progress message", { e2 });
+    }
+  }
+
+  // Clean up tracker
+  clearTimeout(tracker.timeout);
+  userProgressTrackers.delete(userId);
+
+  logger.debug(
+    `[USER_PROGRESS] Finalized progress for user ${userId}: ${tracker.itemCount} items`
+  );
+}
+
+/**
  * Handle single message (text or single media, including media group items)
  */
 export async function handleSingleMessage(
@@ -77,8 +178,9 @@ export async function handleSingleMessage(
       // Retry logic to handle race condition with batch storage
       // When messages are relayed, mappings are batch-stored AFTER relay completes
       // This creates a timing window where fast replies might not find the mapping yet
-      const maxRetries = 3;
-      const retryDelays = [100, 200, 500]; // Total 800ms max
+      // CHANGED: More aggressive retry delays for large relays (can take 30-60 seconds)
+      const maxRetries = 5; // Increased from 3
+      const retryDelays = [200, 500, 1000, 2000, 3000]; // Total 6.7 seconds (was 800ms)
       let originalDbMessageId: number | undefined;
 
       for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -206,27 +308,102 @@ export async function handleSingleMessage(
       );
     }
 
-    // Send immediate confirmation so user knows message was received
-    // For text: brief confirmation, For media: more prominent
-    const confirmationText = messageType === "text" ? "✓" : "✅ Media received";
-    const confirmationTimeout = messageType === "text" ? 2000 : 5000; // Text: 2s, Media: 5s
+    // Send immediate confirmation or update existing progress tracker
+    let confirmationMessageId: number | undefined;
+    let existingTracker = userProgressTrackers.get(user.id);
 
-    try {
-      // Send directly without rate limiting to provide instant feedback
-      const confirmMsg = await ctx.telegram.sendMessage(
-        ctx.chat!.id,
-        confirmationText
-      );
-      // Delete confirmation after timeout
-      setTimeout(async () => {
+    if (messageType !== "text") {
+      // For media: check if we have an active progress tracker (within 3s window)
+      const now = Date.now();
+      const hasActiveTracker =
+        existingTracker &&
+        now - existingTracker.lastUpdateTime < SINGLE_MEDIA_BATCH_WINDOW_MS;
+
+      if (hasActiveTracker) {
+        // Reuse existing progress message
+        existingTracker.itemCount++;
+        existingTracker.lastUpdateTime = now;
+        confirmationMessageId = existingTracker.progressMessageId;
+
+        // Update the progress message
         try {
-          await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+          await ctx.telegram.editMessageText(
+            ctx.chat!.id,
+            confirmationMessageId,
+            undefined,
+            `📤 Uploading ${existingTracker.itemCount} media items...`
+          );
         } catch (e) {
-          // Ignore deletion errors
+          logger.warn(`Failed to update progress message: ${e}`);
+          // If edit fails, send new message
+          try {
+            const confirmMsg = await ctx.telegram.sendMessage(
+              ctx.chat!.id,
+              "📤 Uploading media..."
+            );
+            confirmationMessageId = confirmMsg.message_id;
+          } catch (e2) {
+            logger.warn(`Failed to send new progress message: ${e2}`);
+          }
         }
-      }, confirmationTimeout);
-    } catch (e) {
-      logger.warn(`Failed to send immediate confirmation: ${e}`);
+
+        // Clear and reset timeout
+        clearTimeout(existingTracker.timeout);
+        existingTracker.timeout = setTimeout(() => {
+          // Timeout fired - finalize the message
+          finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+        }, SINGLE_MEDIA_BATCH_WINDOW_MS);
+
+        logger.debug(
+          `[USER_PROGRESS] Updated progress for user ${user.id}: ${existingTracker.itemCount} items`
+        );
+      } else {
+        // No active tracker - create new progress message
+        try {
+          const confirmMsg = await ctx.telegram.sendMessage(
+            ctx.chat!.id,
+            "📤 Uploading media..."
+          );
+          confirmationMessageId = confirmMsg.message_id;
+
+          // Clear any stale tracker
+          if (existingTracker) {
+            clearTimeout(existingTracker.timeout);
+          }
+
+          // Create new tracker
+          const tracker: UserProgressTracker = {
+            progressMessageId: confirmMsg.message_id,
+            itemCount: 1,
+            lastUpdateTime: now,
+            jobIds: [],
+            timeout: setTimeout(() => {
+              finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+            }, SINGLE_MEDIA_BATCH_WINDOW_MS),
+          };
+          userProgressTrackers.set(user.id, tracker);
+
+          logger.debug(
+            `[USER_PROGRESS] Created new progress tracker for user ${user.id}`
+          );
+        } catch (e) {
+          logger.warn(`Failed to send media upload confirmation: ${e}`);
+        }
+      }
+    } else {
+      // For text: brief checkmark that auto-deletes
+      try {
+        const confirmMsg = await ctx.telegram.sendMessage(ctx.chat!.id, "✓");
+        setTimeout(async () => {
+          try {
+            await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+          } catch (e) {
+            // Ignore deletion errors
+          }
+        }, 2000);
+      } catch (e) {
+        logger.warn(`Failed to send text confirmation: ${e}`);
+      }
     }
 
     // Update quotas and check for approval
@@ -351,7 +528,19 @@ export async function handleSingleMessage(
           `[QUEUE] Successfully enqueued job ${enqueueResult.jobId} for user ${user.id}`
         );
 
+        // Add job ID to tracker for batch display
+        if (confirmationMessageId && messageType !== "text") {
+          const tracker = userProgressTrackers.get(user.id);
+          if (tracker && enqueueResult.jobId) {
+            tracker.jobIds.push(enqueueResult.jobId);
+            logger.debug(
+              `[USER_PROGRESS] Added job ${enqueueResult.jobId} to tracker for user ${user.id}`
+            );
+          }
+        }
+
         // Done - relay will happen in background via worker
+        // The timeout will finalize the progress message when no more items arrive
         return;
       } catch (error) {
         logger.error(
@@ -368,6 +557,30 @@ export async function handleSingleMessage(
     }
 
     // LEGACY: Direct relay (if queue disabled or queue failed)
+    // In legacy mode, finalize progress immediately since relay is synchronous
+    if (confirmationMessageId && messageType !== "text") {
+      const tracker = userProgressTrackers.get(user.id);
+      if (tracker) {
+        // Finalize immediately for legacy relay
+        clearTimeout(tracker.timeout);
+        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+      } else {
+        // Fallback if no tracker exists
+        try {
+          await ctx.telegram.editMessageText(
+            ctx.chat!.id,
+            confirmationMessageId,
+            undefined,
+            "✅ Media received - PROCESSING please wait"
+          );
+        } catch (error) {
+          logger.debug("Failed to update confirmation for legacy relay", {
+            error,
+          });
+        }
+      }
+    }
+
     // Get recipients
     const recipients = await getRecipientsForRelay(user.id);
     const rankEmoji = getRankEmoji(user.reputation);
@@ -446,6 +659,13 @@ export async function handleSingleMessage(
             );
           }
 
+          logger.info("[RATING] About to relay message to recipient", {
+            messageId: dbMessage.id,
+            recipientId: recipient.id,
+            recipientTelegramId: recipient.telegram_id,
+            messageType,
+          });
+
           const relayResult = await relaySingleMessageToRecipient(
             ctx,
             recipient.telegram_id,
@@ -458,7 +678,9 @@ export async function handleSingleMessage(
             undefined, // use default retries
             user.role,
             user.is_whitelisted,
-            quotedPrefixForRecipient // NEW: Pass quoted fallback for recipients missing original
+            quotedPrefixForRecipient, // Pass quoted fallback for recipients missing original
+            user.reputation, // Pass reputation for cosmetic perks
+            dbMessage.id // Pass database message ID for rating buttons
           );
 
           // Check if user is deactivated
@@ -511,18 +733,34 @@ export async function handleSingleMessage(
       PARALLEL_BATCHES
     );
 
-    // Batch store all message mappings at once (50x faster than individual stores)
+    // CHANGED: Store mappings progressively in chunks to make them available sooner
+    // This reduces the race window for fast replies
     const mappingsToStore = [];
+    const chunkSize = 50; // Store every 50 mappings
+    let totalStored = 0;
+
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
         mappingsToStore.push(result.value.mapping);
+
+        // Store in chunks to make mappings available sooner
+        if (mappingsToStore.length >= chunkSize) {
+          await storeMessageMappingBatch(mappingsToStore);
+          totalStored += mappingsToStore.length;
+          logger.debug(
+            `Progressively stored ${mappingsToStore.length} message mappings (total: ${totalStored})`
+          );
+          mappingsToStore.length = 0; // Clear array
+        }
       }
     }
 
+    // Store remaining mappings
     if (mappingsToStore.length > 0) {
       await storeMessageMappingBatch(mappingsToStore);
+      totalStored += mappingsToStore.length;
       logger.debug(
-        `Batch stored ${mappingsToStore.length} message mappings for single message relay`
+        `Batch stored ${mappingsToStore.length} remaining message mappings (total: ${totalStored})`
       );
     }
 
@@ -610,7 +848,9 @@ export async function handleSingleMessage(
       senderReplyToMessageId,
       user.role,
       user.is_whitelisted,
-      senderQuotedPrefix // NEW: Pass quoted fallback if sender doesn't have reply link
+      senderQuotedPrefix, // NEW: Pass quoted fallback if sender doesn't have reply link
+      user.reputation, // Pass reputation for cosmetic perks
+      dbMessage.id // Pass database message ID for rating buttons
     );
     if (senderMsg && senderMsg.message_id) {
       await storeMessageMapping(

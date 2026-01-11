@@ -116,17 +116,21 @@ Services are stateless modules that encapsulate business logic:
 
 ### Scheduled Jobs
 
-Two cron jobs run automatically (src/bot/index.ts):
+Multiple cron jobs run automatically (src/bot/jobs.ts):
 
 1. **Daily quota enforcement** (midnight): Bans users who failed weekly/initial quotas
 2. **Hourly quota reset**: Resets weekly counters for users after 7 days
+3. **Message mapping cleanup** (every 6 hours): Removes old relayed_messages records older than `MESSAGE_MAPPING_RETENTION_DAYS` to prevent unbounded table growth
 
 ### State Management
 
 - **Database**: Persistent state (users, messages, blocks, moderation records)
+  - `relayed_messages` table - Stores message mappings for reply tracking and reactions
+  - Cleaned up periodically (every 6 hours) to remove records older than `MESSAGE_MAPPING_RETENTION_DAYS` (default: 30 days)
+  - This cleanup balances database size with reaction functionality (reactions only work while mappings exist)
 - **In-memory**:
   - `mediaGroupBuffer` (Map) - Buffers album messages for 1 second
-  - `messageMapping` (Map) - Maps relayed message IDs to original DB message IDs for reply tracking
+  - `messageMapping` (Map) - LRU cache of recent message mappings for faster lookups
   - These are ephemeral and lost on restart (acceptable trade-off)
 
 ## File Organization Guidelines
@@ -270,6 +274,7 @@ Environment variables (see .env.example):
 - `SKIP_PENDING_UPDATES_ON_RESTART` - Optional: When "true", ignores all pending updates after restart (default: false)
 - `CLEAR_QUEUES_ON_RESTART` - Optional: When "true", clears all message queues and resets bot state on restart (default: false)
 - `MAINTENANCE_MODE` - Optional: When "true", blocks media processing and only accepts text messages (default: false)
+- `MESSAGE_MAPPING_RETENTION_DAYS` - Optional: Days to keep relayed_messages records before cleanup (default: 30). Longer retention allows reactions on older messages but increases DB size. Cleanup runs every 6 hours.
 
 Configuration is parsed and validated in `src/utils/config.ts` - missing required vars throw errors on startup.
 

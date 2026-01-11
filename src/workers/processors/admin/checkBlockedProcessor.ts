@@ -157,7 +157,7 @@ export async function processCheckBlockedOperation(
 
     // Generate report
     let report = `🔍 <b>Blocked/Deleted Users Report</b>\n`;
-    report += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    report += `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
     report += `Checked: ${allUsers.length} users\n`;
     report += `Found: ${blockedOrDeleted.length} inaccessible\n\n`;
 

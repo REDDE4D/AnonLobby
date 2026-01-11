@@ -7,6 +7,7 @@
 
 import { Job } from "bullmq";
 import { MediaGroupRelayJobData } from "../../queue/jobSchemas";
+import { query } from "../../db";
 import { getWorkerBotClient } from "../shared/botClient";
 import {
   getRecipientsForRelay,
@@ -63,6 +64,19 @@ export async function processMediaGroupJob(
       throw new Error(
         `No valid messages found for media group ${data.mediaGroupId}`
       );
+    }
+
+    // CHANGED: Check if media group already relayed to prevent duplicate relay
+    // This prevents duplicate relay if job is retried or duplicate jobs enqueued
+    const existingMappings = await query(
+      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1)`,
+      [data.messageIds]
+    );
+    if (existingMappings.rows[0].count > 0) {
+      logger.info(
+        `[WORKER] Media group ${data.mediaGroupId} already relayed (${existingMappings.rows[0].count} mappings), skipping job ${job.id}`
+      );
+      return; // Job succeeds but does nothing
     }
 
     if (validMessages.length !== data.messageIds.length) {
@@ -164,7 +178,9 @@ export async function processMediaGroupJob(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            data.senderRole
+            data.senderRole,
+            data.senderReputation,
+            data.messageIds // Pass message IDs for rating buttons
           );
 
           // Check if user is deactivated
@@ -317,7 +333,9 @@ export async function processMediaGroupJob(
         undefined, // no reply alias
         undefined, // no reply message ID
         undefined, // use default retries
-        data.senderRole
+        data.senderRole,
+        data.senderReputation,
+        data.messageIds // Pass message IDs for rating buttons
       );
 
       // Store sender message mappings

@@ -162,6 +162,46 @@ export async function processDeleteMessageOperation(
 
     const messageType = messageResult.rows[0].type;
 
+    // Verify message is still marked as deleted before processing
+    const verifyDeleted = await query<{ is_deleted: boolean }>(
+      `SELECT is_deleted FROM messages WHERE id = $1`,
+      [messageDbIds[0]]
+    );
+
+    if (verifyDeleted.rows.length === 0) {
+      throw new Error(`Message ${messageDbIds[0]} not found during deletion verification`);
+    }
+
+    if (!verifyDeleted.rows[0].is_deleted) {
+      logger.warn(
+        `Message ${messageDbIds[0]} is no longer marked as deleted, skipping Telegram deletion`,
+        { jobId: job.id, messageDbIds }
+      );
+
+      // Send notification to admin that deletion was skipped
+      if (data.adminChatId && data.statusMessageId) {
+        await telegram.editMessageText(
+          data.adminChatId,
+          data.statusMessageId,
+          undefined,
+          `⚠️ <b>Deletion Skipped</b>\n\nMessage ${messageDbIds[0]} is no longer marked as deleted. The deletion job was cancelled.`,
+          { parse_mode: "HTML" }
+        );
+      } else if (data.adminChatId) {
+        await telegram.sendMessage(
+          data.adminChatId,
+          `⚠️ <b>Deletion Skipped</b>\n\nMessage ${messageDbIds[0]} is no longer marked as deleted. The deletion job was cancelled.`,
+          { parse_mode: "HTML" }
+        );
+      }
+
+      return; // Job succeeds but doesn't delete from Telegram
+    }
+
+    logger.info(
+      `Verified message ${messageDbIds[0]} is marked as deleted, proceeding with Telegram deletion`
+    );
+
     // Determine strategy based on message type and configuration
     const isText = messageType === "text";
     const isNonEditable = ["sticker", "voice", "video_note"].includes(messageType);
@@ -186,6 +226,7 @@ export async function processDeleteMessageOperation(
     const placeholder = formatDeletedMessagePlaceholder(reason);
 
     // Get all relayed message IDs from database (handles both single and media group)
+    // CHANGED: Added JOIN to verify messages are actually deleted
     const relayedMessages = await query<{
       recipient_telegram_id: number;
       telegram_message_id: number;
@@ -193,7 +234,9 @@ export async function processDeleteMessageOperation(
       `SELECT u.telegram_id as recipient_telegram_id, rm.telegram_message_id
        FROM relayed_messages rm
        JOIN users u ON u.id = rm.recipient_user_id
-       WHERE rm.message_id = ANY($1)`,
+       JOIN messages m ON m.id = rm.message_id
+       WHERE rm.message_id = ANY($1)
+         AND m.is_deleted = TRUE`,
       [messageDbIds]
     );
 
@@ -339,24 +382,78 @@ export async function processDeleteMessageOperation(
       `Message deletion complete: ${replacedCount} replaced, ${deletedCount} deleted, ${failedCount} failed (${relayedMessages.rows.length} total)`
     );
 
-    // Send completion notification to admin
-    if (data.adminChatId) {
+    // Update the status message with completion results
+    if (data.adminChatId && data.statusMessageId) {
       try {
-        let statusMessage = `✅ <b>Message Deleted</b>\n\n`;
+        // Calculate processing duration
+        const duration = Date.now() - job.timestamp;
+        const durationSeconds = Math.round(duration / 1000);
+        const durationDisplay = durationSeconds < 60
+          ? `${durationSeconds}s`
+          : `${Math.floor(durationSeconds / 60)}m ${durationSeconds % 60}s`;
 
+        const totalRecipients = relayedMessages.rows.length;
+        const successCount = replacedCount + deletedCount;
+
+        // Build completion message
+        let statusMessage = `✅ <b>Message Deletion Complete</b>\n\n`;
+        statusMessage += `📤 From: ${data.data?.senderAlias || "Unknown"}\n`;
+        statusMessage += `⏱️ Completed in ${durationDisplay}\n\n`;
+
+        // Show breakdown
         if (replacedCount > 0) {
-          statusMessage += `Replaced in ${replacedCount}/${relayedMessages.rows.length} chats\n`;
+          statusMessage += `✏️ Replaced: ${replacedCount}/${totalRecipients} chats\n`;
         }
         if (deletedCount > 0) {
-          statusMessage += `Deleted from ${deletedCount}/${relayedMessages.rows.length} chats\n`;
+          statusMessage += `🗑️ Deleted: ${deletedCount}/${totalRecipients} chats\n`;
         }
         if (failedCount > 0) {
-          statusMessage += `Failed: ${failedCount} chats`;
+          statusMessage += `⚠️ Failed: ${failedCount}/${totalRecipients} chats\n\n`;
+          statusMessage += `<i>Note: Failures often occur for messages older than 48 hours or users who blocked the bot.</i>`;
         }
 
+        // Summary line - shows actual success count
+        if (failedCount === 0) {
+          statusMessage += `\n✨ <b>${successCount}/${totalRecipients} messages successfully deleted</b>`;
+        } else {
+          statusMessage += `\n📊 <b>${successCount}/${totalRecipients} messages deleted (${failedCount} failed)</b>`;
+        }
+
+        // EDIT the original message instead of sending a new one
+        await telegram.editMessageText(
+          data.adminChatId,
+          data.statusMessageId,
+          undefined,
+          statusMessage,
+          { parse_mode: "HTML" }
+        );
+
+        logger.info(
+          `Updated admin status message with deletion results: ${successCount}/${totalRecipients} successful`
+        );
+      } catch (error) {
+        logger.error("Failed to update status message", { error });
+
+        // Fallback: Send a new message if editing fails
+        try {
+          await telegram.sendMessage(
+            data.adminChatId,
+            `✅ Deletion complete: ${replacedCount + deletedCount}/${relayedMessages.rows.length} successful, ${failedCount} failed`,
+            { parse_mode: "HTML" }
+          );
+        } catch (sendError) {
+          logger.error("Failed to send fallback completion message", { sendError });
+        }
+      }
+    } else if (data.adminChatId) {
+      // Legacy support: If no statusMessageId, send new message (backwards compatibility)
+      logger.warn("No statusMessageId provided, sending new completion message instead of editing");
+
+      const successCount = replacedCount + deletedCount;
+      try {
         await telegram.sendMessage(
           data.adminChatId,
-          statusMessage,
+          `✅ <b>Deletion Complete</b>\n\n${successCount}/${relayedMessages.rows.length} messages deleted, ${failedCount} failed`,
           { parse_mode: "HTML" }
         );
       } catch (error) {

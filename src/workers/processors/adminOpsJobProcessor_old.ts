@@ -19,7 +19,10 @@ import {
   createProgressBar,
   shouldUpdateProgress,
 } from "../../utils/progressBar";
-import { escapeHtml, formatDeletedMessagePlaceholder } from "../../utils/telegram";
+import {
+  escapeHtml,
+  formatDeletedMessagePlaceholder,
+} from "../../utils/telegram";
 import { Markup } from "telegraf";
 import { settingsManager } from "../../utils/settingsManager";
 
@@ -240,7 +243,7 @@ async function processCheckBlockedOperation(
 
     // Generate report
     let report = `🔍 <b>Blocked/Deleted Users Report</b>\n`;
-    report += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+    report += `━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
     report += `Checked: ${allUsers.length} users\n`;
     report += `Found: ${blockedOrDeleted.length} inaccessible\n\n`;
 
@@ -497,9 +500,9 @@ async function processAnnounceOperation(
       `   🔔 <b>ANNOUNCEMENT</b> 🔔\n` +
       `╚════════════════════════╝\n\n` +
       `<b>📣 From: ${config.lobbyName}</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
       `${announcement}\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `<i>📌 This message has been pinned for your attention</i>`;
 
     let lastUpdate = 0;
@@ -674,7 +677,9 @@ async function processRecreateApprovalsOperation(
           `<b>User:</b> ${approvalUser.alias || "Not set"}\n` +
           `<b>User ID:</b> <code>${approvalUser.id}</code>\n` +
           `<b>Telegram ID:</b> <code>${approvalUser.telegram_id}</code>\n\n` +
-          `<b>Status:</b> ✅ Requirements Met (${messageIds.length}/${settingsManager.getInitialMediaRequirement()} media)\n` +
+          `<b>Status:</b> ✅ Requirements Met (${
+            messageIds.length
+          }/${settingsManager.getInitialMediaRequirement()} media)\n` +
           `<b>Approval ID:</b> <code>#${approval.id}</code>\n\n` +
           `<i>👁️ Click "View Media" to review • ⚖️ Approve or reject below</i>\n\n` +
           `⚠️ <i>Recreated by worker</i>`;
@@ -706,7 +711,10 @@ async function processRecreateApprovalsOperation(
           sendOptions
         );
 
-        await updateApprovalNotificationMessageId(approval.id, result.message_id);
+        await updateApprovalNotificationMessageId(
+          approval.id,
+          result.message_id
+        );
 
         // Track in topic messages
         if (config.approvalTopicId) {
@@ -926,7 +934,9 @@ async function processLobbyNotificationOperation(
     // Filter to active users (have alias, not banned)
     const activeUsers = users.filter((u) => u.alias && !u.is_banned);
 
-    logger.info(`Sending lobby notification to ${activeUsers.length} active users`);
+    logger.info(
+      `Sending lobby notification to ${activeUsers.length} active users`
+    );
 
     // Import batched processing utilities
     const { processBatched, RELAY_BATCH_SIZE, PARALLEL_BATCHES } = await import(
@@ -1052,8 +1062,11 @@ async function processDeleteMessageOperation(
 
     // Determine strategy based on message type and configuration
     const isText = messageType === "text";
-    const isNonEditable = ["sticker", "voice", "video_note"].includes(messageType);
-    const hasImage = deletedImageFileId !== null && deletedImageFileId !== 'null';
+    const isNonEditable = ["sticker", "voice", "video_note"].includes(
+      messageType
+    );
+    const hasImage =
+      deletedImageFileId !== null && deletedImageFileId !== "null";
 
     let strategy: "replace_text" | "replace_caption" | "delete";
     if (!hasImage) {
@@ -1216,7 +1229,10 @@ async function processDeleteMessageOperation(
             );
             logger.info("Edit failed for sender, deleted as fallback");
           } catch (deleteError) {
-            logger.debug("Failed to replace/delete message from sender", { error, deleteError });
+            logger.debug("Failed to replace/delete message from sender", {
+              error,
+              deleteError,
+            });
           }
         } else {
           logger.debug("Failed to delete message from sender", { error });
@@ -1243,11 +1259,9 @@ async function processDeleteMessageOperation(
           statusMessage += `Failed: ${failedCount} chats`;
         }
 
-        await telegram.sendMessage(
-          data.adminChatId,
-          statusMessage,
-          { parse_mode: "HTML" }
-        );
+        await telegram.sendMessage(data.adminChatId, statusMessage, {
+          parse_mode: "HTML",
+        });
       } catch (error) {
         logger.error("Failed to send completion message to admin", { error });
       }
@@ -1359,15 +1373,10 @@ async function processSendPollOperation(
     // Send poll to each active user
     for (const u of activeUsers) {
       try {
-        await sendMessageRateLimited(
-          telegram,
-          u.telegram_id,
-          pollMessage,
-          {
-            parse_mode: "HTML",
-            reply_markup: pollKeyboard.reply_markup,
-          }
-        );
+        await sendMessageRateLimited(telegram, u.telegram_id, pollMessage, {
+          parse_mode: "HTML",
+          reply_markup: pollKeyboard.reply_markup,
+        });
 
         sentCount++;
 
@@ -1424,7 +1433,9 @@ async function processSendPollOperation(
     await auditAdminAction(
       data.adminAlias,
       "Poll Sent",
-      `"${pollQuestion.substring(0, 50)}${pollQuestion.length > 50 ? "..." : ""}" with ${pollOptions.length} options (Poll ID: ${pollRecord.id})`
+      `"${pollQuestion.substring(0, 50)}${
+        pollQuestion.length > 50 ? "..." : ""
+      }" with ${pollOptions.length} options (Poll ID: ${pollRecord.id})`
     );
 
     logger.info(`Poll sent by admin ${data.adminAlias}`, {
@@ -1611,16 +1622,21 @@ async function processRepostPollOperation(
     await auditAdminAction(
       data.adminAlias,
       `${repostType} Poll Repost`,
-      `Poll #${pollId} - "${poll.question.substring(0, 50)}${poll.question.length > 50 ? "..." : ""}" (${poll.repost_count + 1}/${poll.max_reposts})`
+      `Poll #${pollId} - "${poll.question.substring(0, 50)}${
+        poll.question.length > 50 ? "..." : ""
+      }" (${poll.repost_count + 1}/${poll.max_reposts})`
     );
 
-    logger.info(`${repostType} repost of poll ${pollId} by ${data.adminAlias}`, {
-      pollId,
-      sentCount,
-      failCount,
-      activeUsers: activeUsers.length,
-      repostCount: poll.repost_count + 1,
-    });
+    logger.info(
+      `${repostType} repost of poll ${pollId} by ${data.adminAlias}`,
+      {
+        pollId,
+        sentCount,
+        failCount,
+        activeUsers: activeUsers.length,
+        repostCount: poll.repost_count + 1,
+      }
+    );
   } catch (error) {
     logger.error("Error reposting poll", { error, pollId });
 
@@ -1640,4 +1656,3 @@ async function processRepostPollOperation(
     throw error;
   }
 }
-

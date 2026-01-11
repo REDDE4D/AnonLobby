@@ -110,7 +110,10 @@ export async function relayInitialMediaToLobby(
         }
 
         if (mediaGroup.length > 0) {
-          await telegram.sendMediaGroup(recipient.telegram_id, mediaGroup as any);
+          await telegram.sendMediaGroup(
+            recipient.telegram_id,
+            mediaGroup as any
+          );
         }
       } catch (error) {
         logger.error(
@@ -158,7 +161,10 @@ export async function relayInitialMediaToLobby(
         }
 
         if (mediaGroup.length > 0) {
-          await telegram.sendMediaGroup(recipient.telegram_id, mediaGroup as any);
+          await telegram.sendMediaGroup(
+            recipient.telegram_id,
+            mediaGroup as any
+          );
         }
       } catch (error) {
         logger.error(
@@ -245,9 +251,9 @@ export async function sendApprovalWelcomeMessage(
       `✅ <b>Welcome to the Lobby!</b>\n\n` +
         `Your initial media submissions have been approved.\n\n` +
         `Your initial media is being relayed to the lobby now!\n\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         welcomeText +
-        `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+        `\n\n━━━━━━━━━━━━━━━━━━━━━━\n\n` +
         rulesText,
       { parse_mode: "HTML" }
     );

@@ -13,6 +13,7 @@
 
 import { Job } from "bullmq";
 import { RelayJobData } from "../../queue/jobSchemas";
+import { query } from "../../db";
 import { getWorkerBotClient } from "../shared/botClient";
 import {
   getRecipientsForRelay,
@@ -77,11 +78,39 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       throw new Error(`Message ${data.dbMessageId} not found in database`);
     }
 
+    // Check if message is marked as deleted (prevents relay of deleted messages)
+    if (dbMessage.is_deleted) {
+      logger.info(
+        `[WORKER] Message ${data.dbMessageId} is marked as deleted, skipping relay job ${job.id}`
+      );
+      return; // Job succeeds but doesn't relay
+    }
+
+    // CHANGED: Check if message already relayed to prevent duplicate relay
+    // This prevents duplicate relay if job is retried or duplicate jobs enqueued
+    const existingMappings = await query(
+      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
+      [data.dbMessageId]
+    );
+    if (existingMappings.rows[0].count > 0) {
+      logger.info(
+        `[WORKER] Message ${data.dbMessageId} already relayed (${existingMappings.rows[0].count} mappings), skipping job ${job.id}`
+      );
+      return; // Job succeeds but does nothing
+    }
+
     // Get Telegram API client
     const telegram = getWorkerBotClient();
 
     // Get recipients (applies current block list, not stale)
     const recipients = await getRecipientsForRelay(data.userId);
+
+    // Update job progress to prevent stalling during long operations
+    await job.updateProgress({
+      stage: 'recipients_loaded',
+      recipientCount: recipients.length,
+      progress: 10,
+    });
 
     if (recipients.length === 0) {
       logger.info(
@@ -114,6 +143,13 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       }
     }
 
+    // Update progress before starting relay
+    await job.updateProgress({
+      stage: 'starting_relay',
+      recipientCount: recipients.length,
+      progress: 20,
+    });
+
     // Get file data - prefer from job data, fallback to database
     let fileData = data.fileData;
     if (!fileData && data.messageType !== "text") {
@@ -132,6 +168,9 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
     // Track deactivated users for removal
     const deactivatedUserTelegramIds: number[] = [];
+
+    // Track completed batches for progress updates
+    let completedBatches = 0;
 
     // Relay to all recipients using batched processing
     const relayResults = await processBatched(
@@ -172,7 +211,9 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             undefined, // use default retries
             data.senderRole,
             data.senderIsWhitelisted,
-            quotedPrefixForRecipient
+            quotedPrefixForRecipient,
+            data.senderReputation, // Pass reputation for cosmetic perks
+            data.dbMessageId // Pass database message ID for rating buttons
           );
 
           // Check if user is deactivated
@@ -215,10 +256,26 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         }
       },
       (batchNum, totalBatches) => {
+        completedBatches++;
+
+        // Update job progress to prevent stalling during long relay operations
+        // Progress goes from 20% (start) to 80% (relay complete)
+        const relayProgress = 20 + Math.floor((completedBatches / totalBatches) * 60);
+
+        // Fire-and-forget progress update (non-blocking to avoid slowing down relay)
+        job.updateProgress({
+          stage: 'relaying',
+          completedBatches,
+          totalBatches,
+          progress: relayProgress,
+        }).catch((err) => {
+          logger.error('[WORKER] Failed to update job progress', { err });
+        });
+
         // Log progress for large relays
         if (totalBatches > 5) {
           logger.info(
-            `[WORKER] Progress: batch ${batchNum}/${totalBatches} completed for user ${data.userId}`
+            `[WORKER] Progress: batch ${batchNum}/${totalBatches} completed for user ${data.userId} (${relayProgress}%)`
           );
         }
       },
@@ -239,6 +296,12 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         `[WORKER] Batch stored ${mappingsToStore.length} message mappings`
       );
     }
+
+    // Update progress after storing mappings
+    await job.updateProgress({
+      stage: 'mappings_stored',
+      progress: 85,
+    });
 
     // Remove deactivated users from database
     await removeDeactivatedUsers(deactivatedUserTelegramIds);
@@ -297,7 +360,9 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       senderReplyToMessageId,
       data.senderRole,
       data.senderIsWhitelisted,
-      senderQuotedPrefix
+      senderQuotedPrefix,
+      data.senderReputation,
+      data.dbMessageId // Pass message ID for rating buttons
     );
 
     if (senderMsg && senderMsg.message_id) {
@@ -308,6 +373,12 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         data.userId
       );
     }
+
+    // Final progress update before completion
+    await job.updateProgress({
+      stage: 'completed',
+      progress: 100,
+    });
 
     logger.info(
       `[WORKER] Successfully completed relay job ${job.id} for user ${data.userId}`

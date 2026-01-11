@@ -11,6 +11,7 @@ export {
   updateTelegramInfo,
   updateLastMediaAt,
   deleteUser,
+  deleteUserWithReason,
   getActiveUsers,
   getAllUsers,
   getAllAdmins,

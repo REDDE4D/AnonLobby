@@ -17,6 +17,7 @@ import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
 import { settingsManager } from "../../../utils/settingsManager";
+import { isMediaBlocked } from "../../services/blockedMediaService";
 
 /**
  * Store for tracking album count per user (resets after 5 minutes)
@@ -133,12 +134,35 @@ export async function checkForDuplicateMedia(
   const fileData = extractFileData(msg);
   if (fileData && fileData.file_unique_id) {
     const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
+    const windowDays = settingsManager.getDuplicateDetectionWindowDays();
     const duplicate = await checkDuplicateFile(
       userId,
       fileData.file_unique_id,
-      windowMinutes
+      windowMinutes,
+      windowDays
     );
     return duplicate !== null;
+  }
+
+  return false;
+}
+
+/**
+ * Check if media is blocked globally by admin
+ * Returns true if blocked, false otherwise
+ */
+export async function checkForBlockedMedia(
+  msg: TelegramMessage,
+  messageType: MessageType
+): Promise<boolean> {
+  if (!isMediaType(messageType)) {
+    return false; // Not media, can't be blocked
+  }
+
+  const fileData = extractFileData(msg);
+  if (fileData && fileData.file_unique_id) {
+    const blocked = await isMediaBlocked(fileData.file_unique_id);
+    return blocked !== null;
   }
 
   return false;

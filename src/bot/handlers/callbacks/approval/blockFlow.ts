@@ -18,9 +18,9 @@ export const blockFlow = new Composer<BotContext>();
 
 /**
  * Handle block user callback - permanently bans user
- * Format: block:approvalId
+ * Format: block_approval:approvalId
  */
-blockFlow.action(/^block:(\d+)$/, async (ctx) => {
+blockFlow.action(/^block_approval:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -54,19 +54,9 @@ blockFlow.action(/^block:(\d+)$/, async (ctx) => {
       return;
     }
 
-    // Get user
-    const targetUser = await getUserById(approval.user_id);
-    if (!targetUser) {
-      logger.warn(
-        `User ${approval.user_id} not found for approval ${approvalId}`
-      );
-      await safeAnswerCallback(ctx, "❌ User not found");
-      return;
-    }
-
-    logger.info(`Processing block for user ${targetUser.id} (${targetUser.alias})`);
-
-    // Update approval status with optimistic locking (race condition protection)
+    // Update approval status with optimistic locking FIRST (race condition protection)
+    // This must be done before getting the user to handle cases where the user
+    // was deleted by another admin action (e.g., reject flow)
     const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
@@ -77,6 +67,18 @@ blockFlow.action(/^block:(\d+)$/, async (ctx) => {
       return;
     }
     logger.debug(`Updated approval ${approvalId} status to rejected (blocked)`);
+
+    // Get user AFTER locking the approval
+    const targetUser = await getUserById(approval.user_id);
+    if (!targetUser) {
+      logger.warn(
+        `User ${approval.user_id} not found for approval ${approvalId}`
+      );
+      await safeAnswerCallback(ctx, "❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing block for user ${targetUser.id} (${targetUser.alias})`);
 
     // Ban the user (instead of deleting like reject does)
     const { banUser } = await import("../../../services/user");

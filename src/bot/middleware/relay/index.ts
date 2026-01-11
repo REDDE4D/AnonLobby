@@ -31,7 +31,7 @@ import {
 } from "./mediaGroup";
 import { handleSingleMessage } from "./singleMessageProcessor";
 import { isForwardedFromBot } from "./duplicateDetector";
-import { checkForDuplicateMedia } from "./duplicateDetector";
+import { checkForDuplicateMedia, checkForBlockedMedia } from "./duplicateDetector";
 import {
   queueSenderMessage,
   shouldThrottleSender,
@@ -89,6 +89,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   // Create unique message identifier
   const messageKey = `${ctx.dbUser.telegram_id}:${msg.message_id}`;
 
+  // CHANGED: Make check-and-set atomic with verification
   // Check if we're already processing this exact message (race condition protection)
   if (processingMessages.has(messageKey)) {
     logger.warn(
@@ -101,7 +102,23 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   enforceProcessingMessagesLimit();
 
   // Mark message as being processed with timestamp
-  processingMessages.set(messageKey, Date.now());
+  const timestamp = Date.now();
+  const existingTimestamp = processingMessages.get(messageKey);
+  if (existingTimestamp) {
+    // Another process set it between our check and now
+    logger.warn(`[RELAY] Race detected for ${messageKey}, skipping duplicate`);
+    return;
+  }
+
+  // Mark as processing atomically
+  processingMessages.set(messageKey, timestamp);
+
+  // Double-check after set (paranoid verification)
+  const verifyTimestamp = processingMessages.get(messageKey);
+  if (verifyTimestamp !== timestamp) {
+    logger.warn(`[RELAY] Race detected after set for ${messageKey}, skipping`);
+    return;
+  }
 
   try {
     // Wrap the entire relay process with timeout protection
@@ -347,6 +364,25 @@ async function relayMessageWithHandling(
         "You cannot forward messages from this bot back to the lobby.",
       { parse_mode: "HTML" }
     );
+    return;
+  }
+
+  // Check if media is globally blocked by admin
+  const isBlocked = await checkForBlockedMedia(msg, messageType);
+  if (isBlocked) {
+    await sendMessageRateLimited(
+      ctx.telegram,
+      ctx.chat!.id,
+      "❌ This media has been blocked by moderators.",
+      { parse_mode: "HTML" }
+    );
+
+    logger.info("User attempted to send blocked media", {
+      userId: ctx.dbUser!.id,
+      alias: ctx.dbUser!.alias,
+      messageType,
+    });
+
     return;
   }
 

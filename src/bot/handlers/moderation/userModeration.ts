@@ -18,8 +18,7 @@ import {
 import { markUserForReapproval } from "../../services/approvalService";
 import { escapeHtml } from "../../../utils/telegram";
 import { logModAction, logger } from "../../../utils/logger";
-import { logCriticalError } from "../../../utils/auditLog";
-import { config } from "../../../utils/config";
+import { logCriticalError, auditModAction } from "../../../utils/auditLog";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import {
   sendLobbyNotification,
@@ -27,6 +26,16 @@ import {
   extractAliasAndArgs,
   getAliasFromReply,
 } from "./shared";
+import {
+  formatNotificationHeader,
+  formatModerator,
+  formatUserRef,
+  formatFooter,
+  formatTimestamp,
+  NotificationTypes,
+  ActionEmojis,
+  FieldEmojis,
+} from "../../../utils/notificationFormatting";
 
 export const userModerationHandler = new Composer<BotContext>();
 
@@ -124,50 +133,51 @@ userModerationHandler.command("warn", async (ctx) => {
     const result = await issueWarning(targetUser.id, user.id, reason);
     const warningCount = await getUserWarnings(targetUser.id);
 
-    // Notify target user
-    await sendMessageRateLimited(
+    // Send unified warning notification to target user
+    const {
+      sendWarningNotification,
+      sendWarningLobbyNotification,
+    } = await import("../../services/moderationNotificationService");
+
+    await sendWarningNotification(
       ctx.telegram,
-      targetUser.telegram_id,
-      `⚠️ <b>WARNING ISSUED</b>\n\n` +
-        `<b>Reason:</b> <i>${reason}</i>\n` +
-        `<b>Total Warnings:</b> ${warningCount.length}/3\n` +
-        (result.autoBanned
-          ? `\n🚫 <b>AUTO-BAN TRIGGERED</b>\n` +
-            `You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n`
-          : ``) +
-        `\n<i>📖 Please review the rules with /rules</i>`,
-      { parse_mode: "HTML" }
+      targetUser,
+      user,
+      reason,
+      result.warning.id,
+      result.autoBanned
     );
 
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+    // Invalidate cache so user stops receiving messages immediately
+    const { invalidateRecipientCache } = await import("../../services/user/recipientFilter");
+    invalidateRecipientCache();
 
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
-        `⚠️ <b>Action:</b> <i>Warning Issued</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `📊 <b>Warnings:</b> ${warningCount.length}/3\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}` +
-        (result.autoBanned
-          ? `\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚫 <b>Auto-banned for 24 hours</b>`
-          : ``),
-      user.id,
-      user.alias || "Moderator"
+    // Send unified lobby notification
+    await sendWarningLobbyNotification(
+      targetAlias,
+      user,
+      reason,
+      warningCount.length,
+      result.autoBanned
     );
 
     await ctx.reply(
       `✅ Warning issued to ${targetAlias}.` +
         (result.autoBanned
-          ? ` User was automatically banned for 24 hours for accumulating 3 warnings.`
+          ? ` User was automatically permanently banned for accumulating 3 warnings.`
           : ``)
     );
 
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
+
+    // Send audit log to admin group
+    await auditModAction(
+      user.alias || "Moderator",
+      targetAlias,
+      result.autoBanned ? "Warning issued (auto-banned)" : "Warning issued",
+      reason,
+      targetUser.id
+    );
   } catch (error) {
     logger.error("Error issuing warning", { error });
     await logCriticalError(`Failed to issue warning to ${targetAlias}`, {
@@ -276,37 +286,34 @@ userModerationHandler.command("kick", async (ctx) => {
     // Mark user as needing re-approval
     await markUserForReapproval(targetUser.id);
 
-    // Notify target user
-    await sendMessageRateLimited(
-      ctx.telegram,
-      targetUser.telegram_id,
-      `👢 <b>YOU HAVE BEEN KICKED</b>\n\n` +
-        `<b>Reason:</b> <i>${reason}</i>\n\n` +
-        `⚠️ <i>You must be re-approved to access the lobby.</i>\n` +
-        `<i>Send /start to begin the re-approval process.</i>`,
-      { parse_mode: "HTML" }
-    );
+    // Get kick count for notification
+    const { getUserKicks } = await import("../../services/moderationService");
+    const kicks = await getUserKicks(targetUser.id);
+    const kickCount = kicks.length;
 
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
+    // Send unified kick notification to target user
+    const {
+      sendKickNotification,
+      sendKickLobbyNotification,
+    } = await import("../../services/moderationNotificationService");
 
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
-        `👢 <b>Action:</b> <i>Kicked</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
-      user.id,
-      user.alias || "Moderator"
-    );
+    await sendKickNotification(ctx.telegram, targetUser, user, reason, kickCount);
+
+    // Send unified lobby notification
+    await sendKickLobbyNotification(targetAlias, user, reason);
 
     await ctx.reply(`✅ ${targetAlias} has been kicked.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "kick", reason);
+
+    // Send audit log to admin group
+    await auditModAction(
+      user.alias || "Moderator",
+      targetAlias,
+      "Kicked from lobby",
+      reason,
+      targetUser.id
+    );
   } catch (error) {
     logger.error("Error kicking user", { error });
     await logCriticalError(`Failed to kick user ${targetAlias}`, {
@@ -337,7 +344,9 @@ userModerationHandler.command("ban", async (ctx) => {
   // Check if this is a reply to a message
   const replyResult = await getAliasFromReply(ctx);
   let targetAlias: string | null = null;
+  let targetUser: any = null;
   let reason: string;
+  let isPreemptiveBan = false;
 
   if (replyResult.alias) {
     // Reply-based: all parts after command are the reason
@@ -352,24 +361,92 @@ userModerationHandler.command("ban", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Ban User</b>\n\n" +
-          "Usage: `/ban <alias> [reason]` or reply to a message with `/ban [reason]`\n\n" +
-          "Permanently bans a user from the lobby.",
+          "Usage: `/ban <alias|telegram_id> [reason]` or reply to a message with `/ban [reason]`\n\n" +
+          "Permanently bans a user from the lobby.\n\n" +
+          "You can ban by:\n" +
+          "• Alias: `/ban JohnDoe spamming`\n" +
+          "• Telegram ID: `/ban 123456789 preemptive ban`",
         { parse_mode: "HTML" }
       );
       return;
     }
 
-    const {
-      alias: extractedAlias,
-      remainingArgs,
-      searchedAlias,
-    } = await extractAliasAndArgs(parts.slice(1));
+    const identifier = parts[1];
 
-    if (!extractedAlias) {
-      const suggestions = searchedAlias
-        ? await findSimilarAliases(searchedAlias)
-        : [];
-      let message = `❌ User not found. Make sure the alias is correct.`;
+    // Check if it's a numeric Telegram ID (preemptive ban)
+    if (/^\d+$/.test(identifier)) {
+      const telegramId = parseInt(identifier);
+      reason = parts.slice(2).join(" ") || "No reason provided";
+
+      // Import getUserByTelegramId and createUser
+      const { getUserByTelegramId, createUser } = await import("../../services/user");
+
+      // Check if user exists by Telegram ID
+      targetUser = await getUserByTelegramId(telegramId);
+
+      if (!targetUser) {
+        // User doesn't exist yet - create a minimal user record for preemptive ban
+        try {
+          // Generate a temporary alias for the prebanned user
+          const tempAlias = `PreBanned_${telegramId}`;
+
+          // Create the user record
+          targetUser = await createUser(telegramId);
+
+          // Set the temporary alias
+          const { setUserAlias } = await import("../../services/user");
+          targetUser = await setUserAlias(targetUser.id, tempAlias);
+
+          isPreemptiveBan = true;
+          targetAlias = tempAlias;
+
+          logger.info(`Created preemptive ban record for Telegram ID ${telegramId}`);
+        } catch (error) {
+          logger.error("Error creating preemptive ban record", { error, telegramId });
+          await ctx.reply(
+            `❌ Failed to create preemptive ban record for Telegram ID ${telegramId}.`
+          );
+          return;
+        }
+      } else {
+        targetAlias = targetUser.alias || `TelegramID_${telegramId}`;
+      }
+    } else {
+      // Standard alias-based ban
+      const {
+        alias: extractedAlias,
+        remainingArgs,
+        searchedAlias,
+      } = await extractAliasAndArgs(parts.slice(1));
+
+      if (!extractedAlias) {
+        const suggestions = searchedAlias
+          ? await findSimilarAliases(searchedAlias)
+          : [];
+        let message = `❌ User not found. Make sure the alias is correct or use a numeric Telegram ID.`;
+
+        if (suggestions.length > 0) {
+          message += `\n\n<b>Did you mean:</b>\n`;
+          suggestions.forEach((alias) => {
+            message += `• ${escapeHtml(alias)}\n`;
+          });
+        }
+
+        await ctx.reply(message, { parse_mode: "HTML" });
+        return;
+      }
+
+      targetAlias = extractedAlias;
+      reason = remainingArgs.join(" ") || "No reason provided";
+    }
+  }
+
+  // Get target user if not already loaded (for alias-based bans)
+  if (!targetUser && targetAlias) {
+    targetUser = await getUserByAlias(targetAlias);
+    if (!targetUser) {
+      const suggestions = await findSimilarAliases(targetAlias);
+      let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
 
       if (suggestions.length > 0) {
         message += `\n\n<b>Did you mean:</b>\n`;
@@ -381,24 +458,11 @@ userModerationHandler.command("ban", async (ctx) => {
       await ctx.reply(message, { parse_mode: "HTML" });
       return;
     }
-
-    targetAlias = extractedAlias;
-    reason = remainingArgs.join(" ") || "No reason provided";
   }
 
-  const targetUser = await getUserByAlias(targetAlias);
-  if (!targetUser) {
-    const suggestions = await findSimilarAliases(targetAlias);
-    let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
-    }
-
-    await ctx.reply(message, { parse_mode: "HTML" });
+  // Safety check - targetAlias and targetUser should always be set by this point
+  if (!targetAlias || !targetUser) {
+    await ctx.reply("❌ Failed to identify target user.");
     return;
   }
 
@@ -413,37 +477,37 @@ userModerationHandler.command("ban", async (ctx) => {
     await issueBan(targetUser.id, user.id, reason);
     await banUser(targetUser.id, reason);
 
-    // Notify target user
-    await sendMessageRateLimited(
-      ctx.telegram,
-      targetUser.telegram_id,
-      `🚫 <b>YOU HAVE BEEN BANNED</b>\n\n` +
-        `<b>Reason:</b> <i>${reason}</i>\n` +
-        `<b>Lobby:</b> ${config.lobbyName}\n\n` +
-        `<i>⛔ You can no longer access this lobby</i>`,
-      { parse_mode: "HTML" }
+    // Send unified ban notification to target user (skip if preemptive ban)
+    const {
+      sendBanNotification,
+      sendBanLobbyNotification,
+    } = await import("../../services/moderationNotificationService");
+
+    if (!isPreemptiveBan) {
+      await sendBanNotification(ctx.telegram, targetUser, user, reason);
+    }
+
+    // Send unified lobby notification
+    await sendBanLobbyNotification(targetAlias, user, reason);
+
+    await ctx.reply(
+      `✅ ${targetAlias} has been banned.${
+        isPreemptiveBan
+          ? ` (Preemptive ban for Telegram ID ${targetUser.telegram_id})`
+          : ""
+      }`
     );
-
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
-
-    await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
-        `🚫 <b>Action:</b> <i>Banned</i>\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
-      user.id,
-      user.alias || "Moderator"
-    );
-
-    await ctx.reply(`✅ ${targetAlias} has been banned.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
+
+    // Send audit log to admin group
+    await auditModAction(
+      user.alias || "Moderator",
+      targetAlias,
+      isPreemptiveBan ? "Preemptively banned" : "Permanently banned",
+      reason,
+      targetUser.id
+    );
   } catch (error) {
     logger.error("Error banning user", { error });
     await logCriticalError(`Failed to ban user ${targetAlias}`, {
@@ -503,6 +567,15 @@ userModerationHandler.command("unban", async (ctx) => {
     await ctx.reply(`✅ ${targetAlias} has been unbanned.`);
 
     logModAction(user.telegram_id, targetUser.telegram_id, "unban");
+
+    // Send audit log to admin group
+    await auditModAction(
+      user.alias || "Moderator",
+      targetAlias,
+      "Unbanned",
+      undefined,
+      targetUser.id
+    );
   } catch (error) {
     logger.error("Error unbanning user", { error });
     await logCriticalError(`Failed to unban user ${targetAlias}`, {
@@ -745,32 +818,32 @@ userModerationHandler.command("mute", async (ctx) => {
     }
 
     // Notify target user
+    const moderatorDisplay = formatModerator(user.alias || "Moderator", user.reputation || 0);
+    const timestamp = formatTimestamp(new Date());
+    const expiresAt = formatTimestamp(new Date(mute.muted_until));
+
     await sendMessageRateLimited(
       ctx.telegram,
       targetUser.telegram_id,
-      `🔇 <b>You Have Been Muted</b>\n\n` +
-        `Duration: ${durationDisplay}\n` +
-        `Reason: ${reason}\n\n` +
-        `You will not be able to send messages until ${new Date(
-          mute.muted_until
-        ).toLocaleString()}.`,
+      `${NotificationTypes.MUTE.emoji} <b>${NotificationTypes.MUTE.title}</b>\n\n` +
+        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
+        `${FieldEmojis.duration} <b>Duration:</b> ${durationDisplay}\n` +
+        `<b>Expires:</b> ${expiresAt}\n` +
+        `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n\n` +
+        `<i>You cannot send messages until the mute expires.</i>`,
       { parse_mode: "HTML" }
     );
 
     // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
-
     await sendLobbyNotification(
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `⚖️ <b>MODERATION ACTION</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-        `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
-        `🔇 <b>Action:</b> <i>Muted</i>\n` +
-        `⏱️ <b>Duration:</b> ${durationDisplay}\n` +
-        `📝 <b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+      `${formatNotificationHeader(NotificationTypes.MODERATION_ACTION.emoji, NotificationTypes.MODERATION_ACTION.title)}\n\n` +
+        `${FieldEmojis.user} <b>User:</b> ${formatUserRef(targetAlias)}\n` +
+        `${ActionEmojis.mute} <b>Action:</b> <i>Muted</i>\n` +
+        `${FieldEmojis.duration} <b>Duration:</b> ${durationDisplay}\n` +
+        `${FieldEmojis.reason} <b>Reason:</b> ${escapeHtml(reason)}\n` +
+        `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
+        `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
+        `${formatFooter(FieldEmojis.help, 'Moderation actions are taken to maintain community standards.')}`,
       user.id,
       user.alias || "Moderator"
     );
@@ -782,6 +855,15 @@ userModerationHandler.command("mute", async (ctx) => {
     );
 
     logModAction(user.telegram_id, targetUser.telegram_id, "mute", reason);
+
+    // Send audit log to admin group
+    await auditModAction(
+      user.alias || "Moderator",
+      targetAlias,
+      `Muted for ${durationDisplay}`,
+      reason,
+      targetUser.id
+    );
   } catch (error) {
     logger.error("Error muting user", { error });
     await logCriticalError(`Failed to mute user ${targetAlias}`, {
@@ -847,27 +929,27 @@ userModerationHandler.command("unmute", async (ctx) => {
 
     if (success) {
       // Notify target user
+      const moderatorDisplay = formatModerator(user.alias || "Moderator", user.reputation || 0);
+      const timestamp = formatTimestamp(new Date());
+
       await sendMessageRateLimited(
         ctx.telegram,
         targetUser.telegram_id,
-        `🔊 <b>You Have Been Unmuted</b>\n\n` +
-          `You can now send messages to the lobby again.`,
+        `${NotificationTypes.UNMUTE.emoji} <b>${NotificationTypes.UNMUTE.title}</b>\n\n` +
+          `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
+          `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
+          `<i>You can now send messages to the lobby again.</i>`,
         { parse_mode: "HTML" }
       );
 
       // Send notification to lobby
-      const { getRankEmoji } = await import("../../services/rankService");
-      const moderatorRankEmoji = getRankEmoji(user.reputation || 0);
-      const moderatorDisplayName = `${moderatorRankEmoji} ${user.alias || "Moderator"}`;
-
       await sendLobbyNotification(
-        `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `⚖️ <b>MODERATION ACTION</b>\n` +
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-          `👤 <b>User:</b> <code>${escapeHtml(targetAlias)}</code>\n` +
-          `🔊 <b>Action:</b> <i>Unmuted</i>\n` +
-          `✅ <b>Status:</b> Can send messages again\n` +
-          `👮 <b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}`,
+        `${formatNotificationHeader(NotificationTypes.MODERATION_ACTION.emoji, NotificationTypes.MODERATION_ACTION.title)}\n\n` +
+          `${FieldEmojis.user} <b>User:</b> ${formatUserRef(targetAlias)}\n` +
+          `${ActionEmojis.unmute} <b>Action:</b> <i>Unmuted</i>\n` +
+          `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
+          `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
+          `${formatFooter(FieldEmojis.help, 'Moderation actions are taken to maintain community standards.')}`,
         user.id,
         user.alias || "Moderator"
       );
@@ -875,6 +957,15 @@ userModerationHandler.command("unmute", async (ctx) => {
       await ctx.reply(`✅ ${targetAlias} has been unmuted.`);
 
       logModAction(user.telegram_id, targetUser.telegram_id, "unmute");
+
+      // Send audit log to admin group
+      await auditModAction(
+        user.alias || "Moderator",
+        targetAlias,
+        "Unmuted",
+        undefined,
+        targetUser.id
+      );
     } else {
       await ctx.reply(`❌ Failed to unmute ${targetAlias}.`);
     }

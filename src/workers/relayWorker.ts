@@ -10,12 +10,13 @@
 
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData } from "../queue/jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "../queue/jobSchemas";
 import { defaultWorkerOptions } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
 import { processAdminOpsJob } from "./processors/admin";
 import { processApprovalOpsJob } from "./processors/approvalOpsJobProcessor";
+import { processRatingUpdateJob } from "./processors/ratingUpdateJobProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
@@ -28,6 +29,7 @@ let relayWorker: Worker<RelayJobData> | null = null;
 let mediaGroupWorker: Worker<MediaGroupRelayJobData> | null = null;
 let adminOpsWorker: Worker<AdminOpsJobData> | null = null;
 let approvalOpsWorker: Worker<ApprovalOpsJobData> | null = null;
+let ratingUpdateWorker: Worker<RatingUpdateJobData> | null = null;
 
 /**
  * Graceful shutdown flag
@@ -82,6 +84,15 @@ async function startWorker() {
       QueueNames.APPROVAL_OPS,
       async (job) => {
         await processApprovalOpsJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for rating update operations queue
+    ratingUpdateWorker = new Worker<RatingUpdateJobData>(
+      QueueNames.RATING_UPDATE,
+      async (job) => {
+        await processRatingUpdateJob(job);
       },
       defaultWorkerOptions
     );
@@ -214,6 +225,38 @@ async function startWorker() {
       logger.warn(`[APPROVAL_OPS_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    // Set up event handlers for rating update worker
+    ratingUpdateWorker.on("completed", (job) => {
+      logger.info(
+        `[RATING_UPDATE_WORKER] Job ${job.id} completed successfully (message ${job.data.messageId}, ${job.data.ratingType} by user ${job.data.raterUserId})`
+      );
+    });
+
+    ratingUpdateWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[RATING_UPDATE_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (message ${job.data.messageId}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[RATING_UPDATE_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    ratingUpdateWorker.on("error", (error) => {
+      logger.error(`[RATING_UPDATE_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    ratingUpdateWorker.on("active", (job) => {
+      logger.debug(
+        `[RATING_UPDATE_WORKER] Processing job ${job.id} (message ${job.data.messageId}, ${job.data.ratingType}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    ratingUpdateWorker.on("stalled", (jobId) => {
+      logger.warn(`[RATING_UPDATE_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -271,6 +314,12 @@ async function shutdown(signal: string) {
       logger.info("[APPROVAL_OPS_WORKER] Closing approval ops worker (waiting for active jobs)...");
       await approvalOpsWorker.close();
       logger.info("[APPROVAL_OPS_WORKER] Approval ops worker closed");
+    }
+
+    if (ratingUpdateWorker) {
+      logger.info("[RATING_UPDATE_WORKER] Closing rating update worker (waiting for active jobs)...");
+      await ratingUpdateWorker.close();
+      logger.info("[RATING_UPDATE_WORKER] Rating update worker closed");
     }
 
     // Close bot client

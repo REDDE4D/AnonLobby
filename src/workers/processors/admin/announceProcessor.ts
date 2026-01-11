@@ -15,6 +15,13 @@ import {
 } from "../../../utils/progressBar";
 import { config } from "../../../utils/config";
 import { sendMessageRateLimited } from "../../../bot/services/rateLimit";
+import {
+  formatNotificationHeader,
+  formatFooter,
+  formatTimestamp,
+  NotificationTypes,
+  FieldEmojis,
+} from "../../../utils/notificationFormatting";
 
 /**
  * Process announce operation
@@ -50,15 +57,13 @@ export async function processAnnounceOperation(
     );
 
     // Create formatted announcement
+    const timestamp = formatTimestamp(new Date());
     const formattedAnnouncement =
-      `╔════════════════════════╗\n` +
-      `   🔔 <b>ANNOUNCEMENT</b> 🔔\n` +
-      `╚════════════════════════╝\n\n` +
-      `<b>📣 From: ${config.lobbyName}</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `${formatNotificationHeader(NotificationTypes.ANNOUNCEMENT.emoji, NotificationTypes.ANNOUNCEMENT.title)}\n\n` +
+      `${FieldEmojis.announcement_from} <b>From:</b> ${config.lobbyName}\n\n` +
       `${announcement}\n\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `<i>📌 This message has been pinned for your attention</i>`;
+      `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
+      `${formatFooter(FieldEmojis.pinned, 'This message has been pinned for your attention.')}`;
 
     let lastUpdate = 0;
     const startTime = Date.now();

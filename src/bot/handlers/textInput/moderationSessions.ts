@@ -1,7 +1,6 @@
 import { BotContext } from "../../middleware/auth";
 import { logger, logModAction } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
-import { sendMessageRateLimited } from "../../services/rateLimit";
 import {
   getPendingModerationAction,
   clearPendingModerationAction,
@@ -13,8 +12,6 @@ import {
   getUserWarnings,
 } from "../../services/moderationService";
 import { getUserById, banUser } from "../../services/user";
-import { config } from "../../../utils/config";
-import { sendLobbyNotification } from "../moderation/shared";
 
 /**
  * Handle pending moderation action (warn/kick/ban reason input)
@@ -94,41 +91,32 @@ async function processWarning(
   const result = await issueWarning(targetUser.id, moderator.id, reason);
   const warningCount = await getUserWarnings(targetUser.id);
 
-  // Notify target
-  try {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      targetUser.telegram_id,
-      `⚠️ <b>Warning Issued</b>\n\n` +
-        `Reason: ${escapeHtml(reason)}\n\n` +
-        `Warnings: ${warningCount.length}/3\n\n` +
-        (result.autoBanned
-          ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
-          : ``) +
-        `Please review the rules with /rules`,
-      { parse_mode: "HTML" }
-    );
-  } catch (e) {
-    // User may have blocked bot
-  }
+  // Send unified warning notification to target user
+  const {
+    sendWarningNotification,
+    sendWarningLobbyNotification,
+  } = await import("../../services/moderationNotificationService");
 
-  // Send notification to lobby
-  const { getRankEmoji } = await import("../../services/rankService");
-  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+  await sendWarningNotification(
+    ctx.telegram,
+    targetUser,
+    moderator,
+    reason,
+    result.warning.id,
+    result.autoBanned
+  );
 
-  await sendLobbyNotification(
-    `⚠️ <b>Moderation Action</b>\n\n` +
-      `User: ${escapeHtml(alias)}\n` +
-      `Action: Warning issued\n` +
-      `Reason: ${escapeHtml(reason)}\n` +
-      `Warnings: ${warningCount.length}/3\n` +
-      `Moderator: ${escapeHtml(moderatorDisplayName)}` +
-      (result.autoBanned
-        ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-        : ``),
-    moderator.id,
-    moderator.alias || "Moderator"
+  // Invalidate cache so user stops receiving messages immediately
+  const { invalidateRecipientCache } = await import("../../services/user/recipientFilter");
+  invalidateRecipientCache();
+
+  // Send unified lobby notification
+  await sendWarningLobbyNotification(
+    alias,
+    moderator,
+    reason,
+    warningCount.length,
+    result.autoBanned
   );
 
   await ctx.reply(
@@ -137,7 +125,7 @@ async function processWarning(
       `Reason: ${escapeHtml(reason)}\n` +
       `Warnings: ${warningCount.length}/3` +
       (result.autoBanned
-        ? `\n\n🚫 User was auto-banned for 24 hours for accumulating 3 warnings.`
+        ? `\n\n🚫 User was auto-banned permanently for accumulating 3 warnings.`
         : ``),
     { parse_mode: "HTML" }
   );
@@ -162,48 +150,16 @@ async function processKick(
   const kicks = await getUserKicks(targetUser.id);
   const kickCount = kicks.length;
 
-  // Notify target with enhanced information
-  try {
-    const moderatorAlias = moderator.alias || "Moderator";
-    const ordinalSuffix = (n: number) => {
-      const s = ["th", "st", "nd", "rd"];
-      const v = n % 100;
-      return n + (s[(v - 20) % 10] || s[v] || s[0]);
-    };
+  // Send unified kick notification to target user
+  const {
+    sendKickNotification,
+    sendKickLobbyNotification,
+  } = await import("../../services/moderationNotificationService");
 
-    await sendMessageRateLimited(
-      ctx.telegram,
-      targetUser.telegram_id,
-      `👢 <b>You Have Been Kicked</b>\n\n` +
-        `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
-        `<b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `<b>Date:</b> ${new Date().toLocaleString()}\n` +
-        (kickCount > 1
-          ? `\n⚠️ <b>Warning:</b> This is your ${ordinalSuffix(
-              kickCount
-            )} kick. Repeated violations may result in a permanent ban.\n`
-          : "") +
-        `\nYou can rejoin by sending /start`,
-      { parse_mode: "HTML" }
-    );
-  } catch (e) {
-    // Ignore
-  }
+  await sendKickNotification(ctx.telegram, targetUser, moderator, reason, kickCount);
 
-  // Send notification to lobby
-  const { getRankEmoji } = await import("../../services/rankService");
-  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
-  await sendLobbyNotification(
-    `👢 <b>Moderation Action</b>\n\n` +
-      `User: ${escapeHtml(alias)}\n` +
-      `Action: Kicked\n` +
-      `Reason: ${escapeHtml(reason)}\n` +
-      `Moderator: ${escapeHtml(moderatorDisplayName)}`,
-    moderator.id,
-    moderator.alias || "Moderator"
-  );
+  // Send unified lobby notification
+  await sendKickLobbyNotification(alias, moderator, reason);
 
   await ctx.reply(
     `✅ <b>User Kicked</b>\n\n` +
@@ -228,39 +184,16 @@ async function processBan(
   await issueBan(targetUser.id, moderator.id, reason);
   await banUser(targetUser.id, reason);
 
-  // Notify target with enhanced information
-  try {
-    const moderatorAlias = moderator.alias || "Moderator";
+  // Send unified ban notification to target user
+  const {
+    sendBanNotification,
+    sendBanLobbyNotification,
+  } = await import("../../services/moderationNotificationService");
 
-    await sendMessageRateLimited(
-      ctx.telegram,
-      targetUser.telegram_id,
-      `🚫 <b>You Have Been Banned</b>\n\n` +
-        `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
-        `<b>Reason:</b> ${escapeHtml(reason)}\n` +
-        `<b>Date:</b> ${new Date().toLocaleString()}\n` +
-        `<b>Lobby:</b> ${config.lobbyName}\n\n` +
-        `This ban is permanent. Please contact an administrator if you believe this was a mistake.`,
-      { parse_mode: "HTML" }
-    );
-  } catch (e) {
-    // Ignore
-  }
+  await sendBanNotification(ctx.telegram, targetUser, moderator, reason);
 
-  // Send notification to lobby
-  const { getRankEmoji } = await import("../../services/rankService");
-  const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-  const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
-  await sendLobbyNotification(
-    `🚫 <b>Moderation Action</b>\n\n` +
-      `User: ${escapeHtml(alias)}\n` +
-      `Action: Banned\n` +
-      `Reason: ${escapeHtml(reason)}\n` +
-      `Moderator: ${escapeHtml(moderatorDisplayName)}`,
-    moderator.id,
-    moderator.alias || "Moderator"
-  );
+  // Send unified lobby notification
+  await sendBanLobbyNotification(alias, moderator, reason);
 
   await ctx.reply(
     `✅ <b>User Banned</b>\n\n` +

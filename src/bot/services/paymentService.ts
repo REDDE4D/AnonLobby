@@ -1,6 +1,7 @@
 import { query, queryOne, queryMany } from "../../db";
 import { MessageType } from "../../types/database";
 import { logger } from "../../utils/logger";
+import { getArchiveDiscountForRank } from "./rankService";
 
 /**
  * Payment service - handles archive purchase pricing and tracking
@@ -20,17 +21,26 @@ export const ARCHIVE_PRICING_RATES = {
 
 /**
  * Calculate archive purchase price based on file counts
+ * Now applies rank-based discounts (5% to 60% off based on user rank)
  *
  * @param fileCounts - Record of media types to counts (from getArchiveFileCounts)
- * @returns Price breakdown and total stars
+ * @param reputation - User's reputation score (optional - if provided, applies rank discount)
+ * @returns Price breakdown, original total, discount info, and final total
  */
-export function calculateArchivePrice(fileCounts: Record<string, number>): {
+export function calculateArchivePrice(
+  fileCounts: Record<string, number>,
+  reputation?: number
+): {
   breakdown: Record<string, number>;
+  baseTotal: number;
+  discountPercent: number;
+  discountAmount: number;
   total: number;
 } {
   const breakdown: Record<string, number> = {};
-  let total = 0;
+  let baseTotal = 0;
 
+  // Calculate base price without discount
   for (const [type, count] of Object.entries(fileCounts)) {
     if (count === 0) continue;
 
@@ -40,10 +50,36 @@ export function calculateArchivePrice(fileCounts: Record<string, number>): {
     // Calculate price: ceil(count / perFiles) * stars
     const price = Math.ceil(count / rate.perFiles) * rate.stars;
     breakdown[type] = price;
-    total += price;
+    baseTotal += price;
   }
 
-  return { breakdown, total };
+  // Apply rank-based discount if reputation provided
+  let discountPercent = 0;
+  let discountAmount = 0;
+  let finalTotal = baseTotal;
+
+  if (reputation !== undefined) {
+    discountPercent = getArchiveDiscountForRank(reputation);
+
+    if (discountPercent > 0) {
+      discountAmount = Math.floor(baseTotal * (discountPercent / 100));
+      finalTotal = baseTotal - discountAmount;
+
+      // Ensure minimum price of 1 star
+      if (finalTotal < 1 && baseTotal > 0) {
+        finalTotal = 1;
+        discountAmount = baseTotal - 1;
+      }
+    }
+  }
+
+  return {
+    breakdown,
+    baseTotal,
+    discountPercent,
+    discountAmount,
+    total: finalTotal,
+  };
 }
 
 /**
@@ -260,6 +296,59 @@ export async function updatePurchaseStatus(
       purchaseId,
       status,
     });
+    throw error;
+  }
+}
+
+/**
+ * Create voucher-based archive purchase (bypasses payment)
+ *
+ * @param params - Purchase parameters including voucher
+ * @returns Created purchase record
+ */
+export async function createVoucherPurchase(params: {
+  userId: number;
+  voucherId: number;
+  purchaseType: "full" | "incremental" | "category";
+  fileCounts: Record<string, number>;
+  cutoffTimestamp?: Date;
+  purchasedCategory?: string;
+}): Promise<any> {
+  try {
+    return await queryOne(
+      `INSERT INTO archive_purchases (
+        user_id,
+        purchase_type,
+        price_breakdown,
+        total_stars,
+        file_counts,
+        cutoff_timestamp,
+        invoice_payload,
+        telegram_payment_charge_id,
+        purchased_category,
+        voucher_id,
+        delivery_status
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, '', $8, $9, 'delivering')
+      RETURNING *`,
+      [
+        params.userId,
+        params.purchaseType,
+        JSON.stringify({}), // Empty price breakdown for free purchase
+        0, // Zero stars for voucher purchase
+        JSON.stringify(params.fileCounts),
+        params.cutoffTimestamp || null,
+        JSON.stringify({
+          voucher: true,
+          userId: params.userId,
+          purchaseType: params.purchaseType,
+          timestamp: Date.now(),
+        }),
+        params.purchasedCategory || null,
+        params.voucherId,
+      ]
+    );
+  } catch (error) {
+    logger.error("Error creating voucher purchase", { error, params });
     throw error;
   }
 }

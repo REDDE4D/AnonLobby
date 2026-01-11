@@ -45,7 +45,14 @@ async function getMemberCounts(): Promise<{
  */
 async function getMembersByTab(
   tab: "active" | "inactive" | "banned"
-): Promise<Array<{ id: number; alias: string; role: import("../../../types/database").UserRole; is_whitelisted: boolean }>> {
+): Promise<
+  Array<{
+    id: number;
+    alias: string;
+    role: import("../../../types/database").UserRole;
+    is_whitelisted: boolean;
+  }>
+> {
   let members;
   switch (tab) {
     case "active":
@@ -61,7 +68,12 @@ async function getMembersByTab(
 
   return members
     .filter((u) => u.alias !== null)
-    .map((u) => ({ id: u.id, alias: u.alias!, role: u.role, is_whitelisted: u.is_whitelisted }))
+    .map((u) => ({
+      id: u.id,
+      alias: u.alias!,
+      role: u.role,
+      is_whitelisted: u.is_whitelisted,
+    }))
     .sort((a, b) => a.alias.localeCompare(b.alias)); // Sort alphabetically
 }
 
@@ -252,7 +264,7 @@ memberManagementHandler.command("members", async (ctx) => {
 
   await ctx.reply(
     `👥 <b>Lobby Members - ${tabLabel}</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
       `Total: <b>${users.length}</b> members (sorted A-Z)\n\n` +
       `Quick jump by letter or click an alias:`,
     {

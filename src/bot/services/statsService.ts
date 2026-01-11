@@ -5,7 +5,8 @@ import {
   getUserMediaCountByType,
   getUserMediaCount,
 } from "./mediaService";
-import { getRankInfo } from "./rankService";
+import { getRankInfo, getNextRankInfo, getRankPerks } from "./rankService";
+import { getWeeklyQuotaForUser } from "./quotaService";
 
 export interface UserStats {
   alias: string;
@@ -24,6 +25,7 @@ export interface UserStats {
 
 /**
  * Get comprehensive user statistics
+ * Now includes rank-based weekly quota
  */
 export async function getUserStats(userId: number): Promise<UserStats | null> {
   const user = await getUserById(userId);
@@ -36,6 +38,7 @@ export async function getUserStats(userId: number): Promise<UserStats | null> {
   const mediaByType = await getUserMediaCountByType(userId);
   const warningsCount = await getActiveWarningsCount(userId);
   const rankInfo = getRankInfo(user.reputation);
+  const weeklyQuota = getWeeklyQuotaForUser(user);
 
   return {
     alias: user.alias,
@@ -46,7 +49,7 @@ export async function getUserStats(userId: number): Promise<UserStats | null> {
     totalMedia,
     mediaByType,
     weeklyMediaCount: user.weekly_media_count,
-    weeklyMediaRequired: 25, // from config
+    weeklyMediaRequired: weeklyQuota,
     warningsCount,
     isWhitelisted: user.is_whitelisted,
     role: user.role,
@@ -66,17 +69,30 @@ async function getActiveWarningsCount(userId: number): Promise<number> {
 
 /**
  * Format stats for display
+ * Now includes rank progress and unlocked perks
  */
 export function formatStats(stats: UserStats): string {
   const lines = [
     `📊 <b>Statistics for ${stats.rank} ${stats.alias}</b>`,
     "",
     `🏆 Rank: ${stats.rankName} (${stats.reputation} reputation)`,
-    `📨 Total Messages: ${stats.totalMessages}`,
-    `🎬 Total Media: ${stats.totalMedia}`,
-    "",
-    "<b>Media Breakdown:</b>",
   ];
+
+  // Show rank progress to next tier
+  const nextRank = getNextRankInfo(stats.reputation);
+  if (nextRank) {
+    lines.push(
+      `📈 Next: ${nextRank.rank.emoji} ${nextRank.rank.name} in ${nextRank.repNeeded} reputation`
+    );
+  } else {
+    lines.push(`✨ MAX RANK - Immortal Status!`);
+  }
+
+  lines.push("");
+  lines.push(`📨 Total Messages: ${stats.totalMessages}`);
+  lines.push(`🎬 Total Media: ${stats.totalMedia}`);
+  lines.push("");
+  lines.push("<b>Media Breakdown:</b>");
 
   // Add media type breakdown
   const mediaTypes = Object.entries(stats.mediaByType)
@@ -93,9 +109,103 @@ export function formatStats(stats: UserStats): string {
   }
 
   lines.push("");
-  lines.push(
-    `📅 This Week: ${stats.weeklyMediaCount}/${stats.weeklyMediaRequired} media`
-  );
+
+  // Show weekly quota status
+  if (stats.weeklyMediaRequired === 0) {
+    lines.push(
+      `📅 This Week: ${stats.weeklyMediaCount} media <b>(quota exempt)</b>`
+    );
+  } else {
+    lines.push(
+      `📅 This Week: ${stats.weeklyMediaCount}/${stats.weeklyMediaRequired} media`
+    );
+  }
+
+  // Show key perks unlocked at current rank
+  const perks = getRankPerks(stats.reputation);
+  lines.push("");
+  lines.push("<b>🎁 Active Perks:</b>");
+
+  const perksList = [];
+
+  if (perks.badge) {
+    perksList.push(`${perks.badge} Custom badge`);
+  }
+
+  if (perks.archiveDiscountPercent > 0) {
+    perksList.push(`💰 ${perks.archiveDiscountPercent}% archive discount`);
+  }
+
+  if (perks.aliasCooldownHours < 168) {
+    if (perks.aliasCooldownHours === 0) {
+      perksList.push(`⚡ Instant alias changes`);
+    } else {
+      const days = Math.floor(perks.aliasCooldownHours / 24);
+      const hours = perks.aliasCooldownHours % 24;
+      if (days > 0) {
+        perksList.push(`⚡ ${days}d alias cooldown`);
+      } else {
+        perksList.push(`⚡ ${hours}h alias cooldown`);
+      }
+    }
+  }
+
+  if (perks.maxPinsPerWeek > 0) {
+    perksList.push(`📌 Pin ${perks.maxPinsPerWeek} msg/week`);
+  }
+
+  if (perks.hasFollowerSystem) {
+    perksList.push(`👥 Follower system`);
+  }
+
+  if (perks.hasProfileCustomization) {
+    perksList.push(`✏️ Custom profile bio`);
+  }
+
+  if (perks.quotaExempt) {
+    perksList.push(`✨ Quota exempt`);
+  }
+
+  if (perks.muteImmune) {
+    perksList.push(`🛡️ Mute immunity`);
+  }
+
+  if (perksList.length > 0) {
+    perksList.forEach((perk) => lines.push(`  • ${perk}`));
+  } else {
+    lines.push("  <i>No special perks yet</i>");
+  }
+
+  // Show preview of next rank perks if not at max
+  if (nextRank) {
+    const nextPerks = getRankPerks(nextRank.rank.minReputation);
+    const newPerks = [];
+
+    if (nextPerks.badge && nextPerks.badge !== perks.badge) {
+      newPerks.push(`${nextPerks.badge} badge`);
+    }
+
+    if (nextPerks.archiveDiscountPercent > perks.archiveDiscountPercent) {
+      newPerks.push(`${nextPerks.archiveDiscountPercent}% discount`);
+    }
+
+    if (nextPerks.weeklyMediaRequirement < perks.weeklyMediaRequirement) {
+      if (nextPerks.quotaExempt) {
+        newPerks.push(`quota exemption`);
+      } else {
+        newPerks.push(`${nextPerks.weeklyMediaRequirement} media/week quota`);
+      }
+    }
+
+    if (newPerks.length > 0) {
+      lines.push("");
+      lines.push(
+        `<b>🎯 Next Rank Unlocks:</b> ${newPerks.slice(0, 3).join(", ")}`
+      );
+    }
+  }
+
+  lines.push("");
 
   if (stats.warningsCount > 0) {
     lines.push(`⚠️ Warnings: ${stats.warningsCount}`);
@@ -108,6 +218,9 @@ export function formatStats(stats: UserStats): string {
   if (stats.role !== "user") {
     lines.push(`👤 Role: ${stats.role}`);
   }
+
+  lines.push("");
+  lines.push("<i>💡 Tip: Use /perks to see all rank tiers and benefits</i>");
 
   return lines.join("\n");
 }
@@ -176,7 +289,7 @@ export async function getUserInfoForMod(
 
   const lines = [
     `👤 <b>User Profile: ${stats.rank} ${stats.alias}</b>`,
-    `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
     "",
     `<b>📋 Basic Info</b>`,
     `  • Name: ${fullName}`,

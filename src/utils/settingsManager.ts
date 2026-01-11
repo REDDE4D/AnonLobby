@@ -179,6 +179,7 @@ class SettingsManager {
     this.cache.set("max_media_group_size", 10);
     this.cache.set("duplicate_detection_enabled", true);
     this.cache.set("duplicate_detection_window_minutes", 30);
+    this.cache.set("duplicate_detection_window_days", 7);
     this.cache.set("spam_detection_enabled", true);
     this.cache.set("spam_reject_threshold", 70);
     this.cache.set("spam_warn_threshold", 40);
@@ -309,6 +310,10 @@ class SettingsManager {
     return this.getOrDefault("duplicate_detection_window_minutes", 30);
   }
 
+  getDuplicateDetectionWindowDays(): number {
+    return this.getOrDefault("duplicate_detection_window_days", 7);
+  }
+
   getSpamDetectionEnabled(): boolean {
     return this.getOrDefault("spam_detection_enabled", true);
   }
@@ -427,6 +432,19 @@ class SettingsManager {
 
   getMediaRestricted(): boolean {
     return this.getOrDefault("media_restricted", false);
+  }
+
+  // Rating Settings
+  getMediaRatingsEnabled(): boolean {
+    return this.getOrDefault("media_ratings_enabled", false);
+  }
+
+  getRatingLikeReputationPoints(): number {
+    return this.getOrDefault("rating_like_reputation_points", 1);
+  }
+
+  getRatingDislikeReputationPoints(): number {
+    return this.getOrDefault("rating_dislike_reputation_points", -1);
   }
 
   getDeletedMessageImageFileId(): string | null {

@@ -122,7 +122,8 @@ export async function getLeaderboard(
 
     // Transform results into LeaderboardEntry format
     return results.map((row) => {
-      const score = typeof row.score === "string" ? parseInt(row.score) : row.score;
+      const score =
+        typeof row.score === "string" ? parseInt(row.score) : row.score;
       const reputation = row.reputation || 0;
       const rankInfo = getRankInfo(reputation);
 
@@ -200,7 +201,9 @@ export async function getUserRank(
 ): Promise<{ rank: number; score: number; totalUsers: number } | null> {
   const result = await getLeaderboardWithCache(period, category, 1000);
 
-  const userIndex = result.entries.findIndex((entry) => entry.userId === userId);
+  const userIndex = result.entries.findIndex(
+    (entry) => entry.userId === userId
+  );
   if (userIndex === -1) {
     return null;
   }
@@ -237,7 +240,7 @@ export function formatLeaderboardMessage(
 
   const lines = [
     `🏆 <b>${periodLabel} Leaderboard - ${categoryLabel}</b>`,
-    `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
+    `━━━━━━━━━━━━━━━━━━━━━━`,
     "",
   ];
 
@@ -245,13 +248,19 @@ export function formatLeaderboardMessage(
     lines.push(`⏰ ${timeInfo}`);
   }
 
-  lines.push(`👥 Results: ${entries.length} user${entries.length !== 1 ? "s" : ""}`);
+  lines.push(
+    `👥 Results: ${entries.length} user${entries.length !== 1 ? "s" : ""}`
+  );
   lines.push("");
 
   // Check if there are any entries
   if (entries.length === 0) {
     lines.push(`<i>No activity in the last ${timeInfo.toLowerCase()}.</i>`);
-    lines.push(`<i>Be the first to send ${category === "reputation" ? "media" : "media"}!</i>`);
+    lines.push(
+      `<i>Be the first to send ${
+        category === "reputation" ? "media" : "media"
+      }!</i>`
+    );
     return lines.join("\n");
   }
 
@@ -262,11 +271,16 @@ export function formatLeaderboardMessage(
     const medal = getMedalEmoji(position);
 
     // Format: 🥇 1. 💎 Alice - 45 media
-    const roleIndicator = entry.role && entry.role !== "user" ? ` [${entry.role}]` : "";
+    const roleIndicator =
+      entry.role && entry.role !== "user" ? ` [${entry.role}]` : "";
     const whitelistIndicator = entry.isWhitelisted ? " ✅" : "";
 
     lines.push(
-      `${medal} <b>#${position}</b> ${entry.rankEmoji} ${escapeHtml(entry.alias)}${roleIndicator}${whitelistIndicator} - ${entry.score} ${getScoreUnit(category)}`
+      `${medal} <b>#${position}</b> ${entry.rankEmoji} ${escapeHtml(
+        entry.alias
+      )}${roleIndicator}${whitelistIndicator} - ${entry.score} ${getScoreUnit(
+        category
+      )}`
     );
   }
 
@@ -346,10 +360,7 @@ export function createLeaderboardKeyboard(
     }
 
     paginationButtons.push(
-      Markup.button.callback(
-        `Page ${page + 1}/${totalPages}`,
-        "noop"
-      )
+      Markup.button.callback(`Page ${page + 1}/${totalPages}`, "noop")
     );
 
     if (page < totalPages - 1) {

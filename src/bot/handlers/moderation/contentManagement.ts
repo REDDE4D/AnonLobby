@@ -202,6 +202,28 @@ contentManagementHandler.command("delete", async (ctx) => {
       deletedCount = success ? 1 : 0;
     }
 
+    // Invalidate caches to prevent stale data
+    try {
+      // Clear recipient cache to ensure fresh user list for any pending relays
+      const { invalidateRecipientCache } = await import(
+        "../../services/user/recipientFilter"
+      );
+      invalidateRecipientCache();
+
+      // Clear message mapping cache for deleted messages
+      const { invalidateMessageMappings } = await import(
+        "../../middleware/relay/messageMapper"
+      );
+      await invalidateMessageMappings(messageIdsToDelete);
+
+      logger.info(
+        `Invalidated caches for ${messageIdsToDelete.length} deleted message(s)`
+      );
+    } catch (error) {
+      // Log but don't fail deletion if cache invalidation fails
+      logger.error("Failed to invalidate caches after deletion", { error });
+    }
+
     if (deletedCount === 0) {
       await ctx.reply("❌ Failed to mark message as deleted.");
       return;
@@ -215,38 +237,47 @@ contentManagementHandler.command("delete", async (ctx) => {
     const messageText = (ctx.message as Message.TextMessage).text || "";
     reason = messageText.replace("/delete", "").trim() || "Deleted by admin";
 
-    // Enqueue the deletion job (worker will handle deleting from all chats)
+    // Send initial status message (will be edited by worker with results)
+    const statusMsg = await ctx.reply(
+      `🔄 <b>Message Deletion in Progress...</b>\n\n` +
+        `📤 From: ${senderAlias}\n` +
+        `📊 Type: ${message.type}\n` +
+        `🗑️ Attempting to delete from ${relayedMessages.length} recipient chat(s)\n` +
+        `📝 Reason: ${reason}\n\n` +
+        `⏳ <i>Please wait... This message will update with results when complete.</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    // Enqueue the deletion job (worker will handle deleting from all chats and updating status message)
     const { enqueueAdminOpsJob } = await import("../../../queue");
 
     const result = await enqueueAdminOpsJob({
       adminUserId: user.id,
       adminChatId: ctx.chat!.id,
       adminAlias: user.alias!,
+      statusMessageId: statusMsg.message_id,
       operation: "deleteMessage",
       data: {
         messageDbId: dbMessageId,
         messageDbIds: messageIdsToDelete,
         senderTelegramId: sender!.telegram_id,
+        senderAlias: senderAlias,
         reason: reason,
       },
       createdAt: Date.now(),
     });
 
     if (!result.success) {
+      // Update status message to show error
+      await ctx.telegram.editMessageText(
+        ctx.chat!.id,
+        statusMsg.message_id,
+        undefined,
+        `❌ <b>Failed to Queue Deletion</b>\n\n${result.error || "Unknown error"}`,
+        { parse_mode: "HTML" }
+      );
       throw new Error(result.error || "Failed to enqueue deletion job");
     }
-
-    await ctx.reply(
-      `✅ <b>Message Deletion - Job Queued</b>\n\n` +
-        `📤 From: ${senderAlias}\n` +
-        `📊 Type: ${message.type}\n` +
-        `🔢 Messages marked as deleted: ${deletedCount}\n` +
-        `🗑️ Recipients: ${relayedMessages.length} users\n` +
-        `📝 Reason: ${reason}\n\n` +
-        `Job ID: <code>${result.jobId}</code>\n\n` +
-        `The deletion has been queued for background processing. You'll receive a confirmation when complete.`,
-      { parse_mode: "HTML" }
-    );
 
     // Log the action
     await auditModAction(

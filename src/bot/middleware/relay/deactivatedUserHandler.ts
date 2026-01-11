@@ -6,6 +6,7 @@
  */
 
 import { getUserByTelegramId, deleteUser } from "../../services/user";
+import { cancelAllJobsForUser } from "../../../queue";
 import { logger } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
 import { RelayResult } from "./mediaHandler/singleMessageRelay";
@@ -32,6 +33,14 @@ export async function removeDeactivatedUsers(
     try {
       const userToDelete = await getUserByTelegramId(telegramId);
       if (userToDelete) {
+        // Cancel all pending jobs for this user before deletion
+        const canceledJobs = await cancelAllJobsForUser(userToDelete.id);
+        logger.info(
+          `[DEACTIVATED_USERS] Canceled ${canceledJobs} pending jobs for user ${userToDelete.id}`,
+          { userId: userToDelete.id, telegramId, canceledJobs }
+        );
+
+        // Delete user from database
         await deleteUser(userToDelete.id);
         logger.info(
           `[DEACTIVATED_USERS] Removed deactivated user: ${
@@ -48,6 +57,7 @@ export async function removeDeactivatedUsers(
             telegramId,
             alias: userToDelete.alias,
             reason: "User account deactivated or bot blocked",
+            canceledJobs,
           }
         );
       }

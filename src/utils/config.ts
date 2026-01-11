@@ -69,6 +69,10 @@ interface Config {
   queueEnabled: boolean;
   // Archive payments feature flag (Telegram Stars)
   archivePaymentsEnabled: boolean;
+  // Message mapping retention period (in days)
+  // Determines how long relayed_messages records are kept before cleanup
+  // Longer retention = reactions work on older messages but larger DB
+  messageMappingRetentionDays: number;
 }
 
 /**
@@ -293,7 +297,7 @@ function parseConfig(): Config {
     ),
     queueJobTimeout: parseIntWithValidation(
       process.env.QUEUE_JOB_TIMEOUT,
-      "300000", // 5 minutes
+      "900000", // 15 minutes (increased from 5 min for large-scale relay with 1000+ users)
       "QUEUE_JOB_TIMEOUT"
     ),
     // Bull Board dashboard (legacy - per-instance)
@@ -322,6 +326,14 @@ function parseConfig(): Config {
     queueEnabled: process.env.QUEUE_ENABLED === "true",
     // Archive payments feature flag (defaults to true for backward compatibility)
     archivePaymentsEnabled: process.env.ARCHIVE_PAYMENTS_ENABLED !== "false",
+    // Message mapping retention period in days
+    // Default: 30 days (balances DB size with reaction functionality)
+    // Note: Longer periods allow reactions on older messages but increase DB size
+    messageMappingRetentionDays: parseIntWithValidation(
+      process.env.MESSAGE_MAPPING_RETENTION_DAYS,
+      "30",
+      "MESSAGE_MAPPING_RETENTION_DAYS"
+    ),
   };
 }
 

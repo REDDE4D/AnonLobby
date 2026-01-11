@@ -193,7 +193,19 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
       return;
     }
 
-    // Get user
+    // Update approval status with optimistic locking FIRST (race condition protection)
+    // This must be done before getting the user to handle cases where the user
+    // was deleted by another admin action (e.g., block flow)
+    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
+    if (!updatedApproval) {
+      logger.warn(
+        `Approval ${approvalId} was already processed (race condition detected)`
+      );
+      await safeAnswerCallback(ctx, "⚠️ Already processed by another admin");
+      return;
+    }
+
+    // Get user AFTER locking the approval
     const targetUser = await getUserById(approval.user_id);
     if (!targetUser) {
       await safeAnswerCallback(ctx, "❌ User not found");
@@ -203,16 +215,6 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
     logger.info(
       `Processing preset rejection for user ${targetUser.id} (${targetUser.alias}) with reason: ${reason}`
     );
-
-    // Update approval status with optimistic locking
-    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
-    if (!updatedApproval) {
-      logger.warn(
-        `Approval ${approvalId} was already processed (race condition detected)`
-      );
-      await safeAnswerCallback(ctx, "⚠️ Already processed by another admin");
-      return;
-    }
 
     // Track usage statistics
     const { trackRejectionReasonUsage } = await import(
@@ -423,16 +425,9 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       return;
     }
 
-    // Get user
-    const targetUser = await getUserById(approval.user_id);
-    if (!targetUser) {
-      await safeAnswerCallback(ctx, "❌ User not found");
-      return;
-    }
-
-    logger.info(`Processing rejection for user ${targetUser.id} (${targetUser.alias}) with reason: ${reason}`);
-
-    // Update approval status with optimistic locking (race condition protection)
+    // Update approval status with optimistic locking FIRST (race condition protection)
+    // This must be done before getting the user to handle cases where the user
+    // was deleted by another admin action (e.g., block flow)
     const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
@@ -443,6 +438,15 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       return;
     }
     logger.debug(`Updated approval ${approvalId} status to rejected`);
+
+    // Get user AFTER locking the approval
+    const targetUser = await getUserById(approval.user_id);
+    if (!targetUser) {
+      await safeAnswerCallback(ctx, "❌ User not found");
+      return;
+    }
+
+    logger.info(`Processing rejection for user ${targetUser.id} (${targetUser.alias}) with reason: ${reason}`);
 
     // Log audit
     const adminAlias =

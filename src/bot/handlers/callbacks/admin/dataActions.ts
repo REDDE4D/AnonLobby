@@ -453,13 +453,13 @@ dataActionsCallbacks.action("admin_action:queuestats", async (ctx) => {
   // This is handled by firing the other action
   try {
     // Manually trigger the system control queue stats
-    const { getAggregatedQueueStats } = await import(
-      "../../../middleware/relay/queueStatsAggregator"
+    const { getAggregatedBullMQStats } = await import(
+      "../../../services/bullmqStatsAggregator"
     );
-    const { formatQueueStatsMessage } = await import("../shared/utilities");
+    const { formatBullMQStatsMessage } = await import("../shared/utilities");
 
-    const stats = getAggregatedQueueStats();
-    const message = formatQueueStatsMessage(stats as any);
+    const stats = await getAggregatedBullMQStats();
+    const message = formatBullMQStatsMessage(stats as any);
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",

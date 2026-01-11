@@ -7,10 +7,12 @@
 import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "telegraf/types";
 import { BotContext } from "../../auth";
 import { formatMediaCaption, isUserDeactivatedError, escapeHtml } from "../../../../utils/telegram";
-import { sendMediaGroupRateLimited } from "../../../services/rateLimit";
+import { sendMediaGroupRateLimited, sendMessageRateLimited } from "../../../services/rateLimit";
 import { logger } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
 import { RelayResult, SupportedMessageTypes } from "./singleMessageRelay";
+import { settingsManager } from "../../../../utils/settingsManager";
+import { getRatingCounts, buildRatingKeyboard } from "../../../services/ratingService";
 
 /**
  * Union type for input media items in a media group
@@ -33,7 +35,9 @@ export async function relayMediaGroupToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
-  role?: import("../../../../types/database").UserRole
+  role?: import("../../../../types/database").UserRole,
+  reputation?: number,
+  messageIds?: number[] // Database message IDs for rating buttons
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -74,31 +78,55 @@ export async function relayMediaGroupToRecipient(
           }
 
           // Build caption (only for first item to avoid repetition)
-          let caption: string | undefined;
+          // CHANGED: Initialize as string to prevent undefined captions
+          let caption: string = "";
           if (index === 0) {
             const msgCaption = ("caption" in msg && msg.caption) || undefined;
+
+            // ADD: Validate inputs before calling formatMediaCaption
+            if (!rankEmoji || !alias) {
+              logger.error("[MEDIA_GROUP] Invalid relay params before format", {
+                recipientTelegramId,
+                rankEmoji,
+                alias,
+                albumNumber,
+              });
+              // Use fallbacks
+              rankEmoji = rankEmoji || "🔰";
+              alias = alias || "Unknown User";
+            }
+
             caption = formatMediaCaption(
               rankEmoji,
               alias,
               msgCaption,
               replyToAlias,
-              role
+              role,
+              undefined,
+              reputation
             );
 
-            // Defensive: Log if caption is missing when it should be present
+            // Defensive: Ensure caption is never empty for first item
             if (!caption || caption.trim() === "") {
-              logger.error("[MEDIA_GROUP] First item caption is empty", {
+              logger.error("[MEDIA_GROUP] First item caption is empty after format", {
                 recipientTelegramId,
                 rankEmoji,
                 alias,
                 msgCaption,
                 albumNumber,
               });
+              // ADDED: Rebuild caption with fallbacks
+              caption = `${rankEmoji || "🔰"} <b>${alias || "Unknown"}</b>`;
+              if (msgCaption) {
+                caption += `\n\n${msgCaption}`;
+              }
             }
           } else if ("caption" in msg && msg.caption) {
             // For other items, include their original caption with HTML escaping
             caption = escapeHtml(msg.caption);
           }
+          // ADDED: Explicitly set empty caption for items without captions
+          // (prevents undefined from being passed to Telegram API)
 
           // Build media object based on type
           if ("photo" in msg && msg.photo) {
@@ -181,7 +209,62 @@ export async function relayMediaGroupToRecipient(
               .map((r) => r.message_id)
               .join(", ")}]`
         );
-        return { message: result as any, isDeactivated: false };
+
+        // ADDED: Small delay to ensure media group processes before rating buttons
+        // This prevents rate limiter from batching all media groups before button messages
+        // when multiple albums are sent in rapid succession
+        await new Promise(resolve => setTimeout(resolve, 75));
+
+        // Send follow-up message with rating buttons
+        // (Telegram's sendMediaGroup doesn't support reply_markup)
+        let buttonMessageId: number | undefined;
+        if (messageIds && messageIds.length > 0) {
+          try {
+            const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
+            if (ratingsEnabled) {
+              // Use first message ID for rating the entire album
+              const firstMessageId = messageIds[0];
+              const counts = await getRatingCounts(firstMessageId);
+              const keyboard = buildRatingKeyboard(firstMessageId, counts);
+
+              // Build descriptive button text with album identifier
+              const albumSize = messageIds.length;
+              const albumIdentifier = messageIds[0]; // First database message ID
+              const itemText = albumSize === 1 ? "item" : "items";
+              const buttonText = `📊 Rate this ${albumSize}-${itemText} album #${albumIdentifier}`;
+
+              const buttonMessage = await sendMessageRateLimited(
+                ctx.telegram,
+                recipientTelegramId,
+                buttonText,
+                {
+                  reply_markup: keyboard.reply_markup,
+                }
+              );
+
+              // Store button message ID for later return
+              if (buttonMessage && "message_id" in buttonMessage) {
+                buttonMessageId = buttonMessage.message_id;
+              }
+
+              logger.info(`[MEDIA_GROUP] Sent rating keyboard for album (message ${firstMessageId})`);
+            }
+          } catch (keyboardError) {
+            // Non-critical - log but don't fail the relay
+            logger.error("[MEDIA_GROUP] Failed to send rating keyboard", {
+              error: keyboardError,
+              recipientTelegramId,
+              messageIds,
+            });
+          }
+        }
+
+        // Include button message in result array so it gets stored in relayed_messages
+        const resultWithButton = buttonMessageId
+          ? [...result, { message_id: buttonMessageId } as any]
+          : result;
+
+        return { message: resultWithButton as any, isDeactivated: false };
       }
     } catch (error) {
       lastError = error;

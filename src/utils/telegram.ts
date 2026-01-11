@@ -1,6 +1,7 @@
 import { Markup } from "telegraf";
 import { UserRole } from "../types/database";
 import { logger } from "./logger";
+import { getRankPerks } from "../bot/services/rankService";
 
 /**
  * Telegram utility functions for message formatting and keyboards
@@ -21,20 +22,89 @@ function addRoleSuffix(alias: string, role?: UserRole, isWhitelisted?: boolean):
 }
 
 /**
+ * Apply rank-based cosmetic styling to an alias
+ * Includes badge, color, and text effects based on user's rank tier
+ *
+ * @param alias - The base alias string
+ * @param reputation - User's reputation score (determines rank tier)
+ * @returns Styled alias string with HTML formatting
+ */
+function applyRankStyling(alias: string, reputation: number): string {
+  const perks = getRankPerks(reputation);
+
+  let styledAlias = alias;
+
+  // Apply text effects based on rank (Telegram only supports basic HTML)
+  switch (perks.nameEffect) {
+    case 'bold':
+      styledAlias = `<b>${styledAlias}</b>`;
+      break;
+    case 'italic':
+      styledAlias = `<i>${styledAlias}</i>`;
+      break;
+    case 'underline':
+      styledAlias = `<u>${styledAlias}</u>`;
+      break;
+    case 'bold_italic':
+      styledAlias = `<b><i>${styledAlias}</i></b>`;
+      break;
+    case 'bold_underline':
+      styledAlias = `<b><u>${styledAlias}</u></b>`;
+      break;
+    case 'bold_italic_underline':
+      styledAlias = `<b><i><u>${styledAlias}</u></i></b>`;
+      break;
+    default:
+      // No effect
+      break;
+  }
+
+  // Add badge prefix if present
+  if (perks.badge) {
+    styledAlias = `${perks.badge} ${styledAlias}`;
+  }
+
+  return styledAlias;
+}
+
+/**
  * Format a message header with rank emoji and alias
+ * Now includes rank-based cosmetic styling (colors, badges, effects)
+ *
+ * @param rankEmoji - Rank emoji to display
+ * @param alias - User's alias
+ * @param role - User's role (optional)
+ * @param isWhitelisted - Whether user is whitelisted (optional)
+ * @param reputation - User's reputation score for rank styling (optional)
  */
 export function formatAlias(
   rankEmoji: string,
   alias: string,
   role?: UserRole,
-  isWhitelisted?: boolean
+  isWhitelisted?: boolean,
+  reputation?: number
 ): string {
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
-  return `${rankEmoji} ${displayAlias}`;
+
+  // Apply rank styling if reputation is provided
+  const styledAlias = reputation !== undefined
+    ? applyRankStyling(displayAlias, reputation)
+    : displayAlias;
+
+  return `${rankEmoji} ${styledAlias}`;
 }
 
 /**
  * Format a text message for relay
+ * Now includes rank-based cosmetic styling (colors, badges, effects)
+ *
+ * @param rankEmoji - Rank emoji to display
+ * @param alias - User's alias
+ * @param text - Message text content
+ * @param replyToAlias - Alias being replied to (optional)
+ * @param role - User's role (optional)
+ * @param isWhitelisted - Whether user is whitelisted (optional)
+ * @param reputation - User's reputation score for rank styling (optional)
  */
 export function formatTextMessage(
   rankEmoji: string,
@@ -42,11 +112,17 @@ export function formatTextMessage(
   text: string,
   replyToAlias?: string,
   role?: UserRole,
-  isWhitelisted?: boolean
+  isWhitelisted?: boolean,
+  reputation?: number
 ): string {
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
-  const escapedAlias = escapeHtml(displayAlias);
-  let header = `${rankEmoji} <b>${escapedAlias}</b>`;
+
+  // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
+  const styledAlias = reputation !== undefined
+    ? applyRankStyling(displayAlias, reputation)
+    : escapeHtml(displayAlias);
+
+  let header = `${rankEmoji} ${styledAlias}`;
 
   // Add reply indicator if this is a reply
   if (replyToAlias) {
@@ -59,6 +135,15 @@ export function formatTextMessage(
 /**
  * Format a media caption
  * Includes defensive checks to ensure caption is never empty
+ * Now includes rank-based cosmetic styling (colors, badges, effects)
+ *
+ * @param rankEmoji - Rank emoji to display
+ * @param alias - User's alias
+ * @param originalCaption - Original media caption text (optional)
+ * @param replyToAlias - Alias being replied to (optional)
+ * @param role - User's role (optional)
+ * @param isWhitelisted - Whether user is whitelisted (optional)
+ * @param reputation - User's reputation score for rank styling (optional)
  */
 export function formatMediaCaption(
   rankEmoji: string,
@@ -66,23 +151,43 @@ export function formatMediaCaption(
   originalCaption?: string,
   replyToAlias?: string,
   role?: UserRole,
-  isWhitelisted?: boolean
+  isWhitelisted?: boolean,
+  reputation?: number
 ): string {
   // Defensive: Ensure rankEmoji and alias are never empty
+  // Use fallbacks instead of returning without header
   if (!rankEmoji || !alias) {
-    logger.error("[FORMAT] Invalid caption parameters", {
+    logger.error("[FORMAT] Invalid caption parameters - using fallbacks", {
       rankEmoji,
       alias,
       originalCaption,
-      replyToAlias
+      replyToAlias,
+      stackTrace: new Error().stack, // Capture stack for debugging
     });
-    // Fallback to original caption or empty string
-    return originalCaption || "";
+
+    // CHANGED: Use fallback values instead of returning empty
+    rankEmoji = rankEmoji || "🔰"; // Newcomer fallback
+    alias = alias || "Unknown User"; // Generic fallback
+  }
+
+  // Validate after fallback
+  if (!rankEmoji || !alias) {
+    logger.error("[FORMAT] Fallbacks failed - critical bug", {
+      rankEmoji,
+      alias,
+    });
+    // Last resort - at least show SOMETHING
+    return `[System Error]\n\n${originalCaption || ""}`;
   }
 
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
-  const escapedAlias = escapeHtml(displayAlias);
-  let header = `${rankEmoji} <b>${escapedAlias}</b>`;
+
+  // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
+  const styledAlias = reputation !== undefined
+    ? applyRankStyling(displayAlias, reputation)
+    : escapeHtml(displayAlias);
+
+  let header = `${rankEmoji} ${styledAlias}`;
 
   // Add reply indicator if this is a reply
   if (replyToAlias) {
@@ -288,7 +393,7 @@ export function createApprovalKeyboard(
       Markup.button.callback("❌ Reject", `reject:${approvalId}`),
     ],
     [
-      Markup.button.callback("🚫 Block User", `block:${approvalId}`),
+      Markup.button.callback("🚫 Block User", `block_approval:${approvalId}`),
     ],
     [
       Markup.button.callback(

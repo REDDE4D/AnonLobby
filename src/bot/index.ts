@@ -27,7 +27,7 @@ import { setTicketBotInstance } from "./services/ticketService";
 import { createBot, clearAllQueues } from "./setup";
 import { registerPaymentHandlers } from "./payments";
 import { registerShutdownHandlers } from "./shutdown";
-import { setupScheduledJobs } from "./jobs";
+import { setupScheduledJobs, setJobsBotInstance } from "./jobs";
 
 /**
  * Setup process-level error handlers
@@ -236,6 +236,7 @@ async function main(): Promise<void> {
     setAuditBotInstance(bot);
     setHealthCheckBot(bot);
     setTicketBotInstance(bot);
+    setJobsBotInstance(bot);
 
     // Clear queues if configured
     if (config.clearQueuesOnRestart) {

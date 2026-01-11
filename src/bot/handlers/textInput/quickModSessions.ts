@@ -118,40 +118,61 @@ export async function handleQuickModModerationAction(
     // Execute moderation action
     switch (session.action) {
       case "warn":
-        await issueWarning(
-          targetUser.id,
-          user.id,
-          reason
-        );
+        {
+          const result = await issueWarning(
+            targetUser.id,
+            user.id,
+            reason
+          );
 
-        await auditAdminAction(
-          user.alias,
-          `Warned User: ${targetUser.alias}`,
-          reason
-        );
+          const { getUserWarnings } = await import("../../services/moderationService");
+          const warningCount = await getUserWarnings(targetUser.id);
 
-        // Notify target user
-        if (targetUser.telegram_id) {
-          try {
-            await ctx.telegram.sendMessage(
-              targetUser.telegram_id,
-              `⚠️ <b>Warning</b>\n\n` +
-                `You have received a warning from a moderator.\n\n` +
-                `<b>Reason:</b> ${escapeHtml(reason)}\n\n` +
-                `<i>Please follow the lobby rules to avoid further action.</i>`,
-              { parse_mode: "HTML" }
-            );
-          } catch (error) {
-            logger.warn("Failed to send warning notification", { error });
-          }
+          await auditAdminAction(
+            user.alias,
+            `Warned User: ${targetUser.alias}`,
+            reason
+          );
+
+          // Send unified warning notification to target user
+          const {
+            sendWarningNotification,
+            sendWarningLobbyNotification,
+          } = await import("../../services/moderationNotificationService");
+
+          await sendWarningNotification(
+            ctx.telegram,
+            targetUser,
+            user,
+            reason,
+            result.warning.id,
+            result.autoBanned
+          );
+
+          // Invalidate cache so user stops receiving messages immediately
+          const { invalidateRecipientCache } = await import("../../services/user/recipientFilter");
+          invalidateRecipientCache();
+
+          // Send unified lobby notification
+          await sendWarningLobbyNotification(
+            targetUser.alias,
+            user,
+            reason,
+            warningCount.length,
+            result.autoBanned
+          );
+
+          await ctx.reply(
+            `✅ <b>Warning Issued</b>\n\n` +
+              `User: ${escapeHtml(targetUser.alias)}\n` +
+              `Reason: ${escapeHtml(reason)}\n` +
+              `Warnings: ${warningCount.length}/3` +
+              (result.autoBanned
+                ? `\n\n🚫 User was auto-banned permanently for accumulating 3 warnings.`
+                : ``),
+            { parse_mode: "HTML" }
+          );
         }
-
-        await ctx.reply(
-          `✅ <b>Warning Issued</b>\n\n` +
-            `User: ${escapeHtml(targetUser.alias)}\n` +
-            `Reason: ${escapeHtml(reason)}`,
-          { parse_mode: "HTML" }
-        );
         break;
 
       case "mute":
@@ -198,50 +219,85 @@ export async function handleQuickModModerationAction(
         break;
 
       case "kick":
-        await issueKick(
-          targetUser.id,
-          user.id,
-          reason
-        );
+        {
+          await issueKick(
+            targetUser.id,
+            user.id,
+            reason
+          );
 
-        await auditAdminAction(
-          user.alias,
-          `Kicked User: ${targetUser.alias}`,
-          reason
-        );
+          // Get kick count for notification
+          const { getUserKicks } = await import("../../services/moderationService");
+          const kicks = await getUserKicks(targetUser.id);
+          const kickCount = kicks.length;
 
-        await ctx.reply(
-          `✅ <b>User Kicked</b>\n\n` +
-            `User: ${escapeHtml(targetUser.alias)}\n` +
-            `Reason: ${escapeHtml(reason)}`,
-          { parse_mode: "HTML" }
-        );
+          await auditAdminAction(
+            user.alias,
+            `Kicked User: ${targetUser.alias}`,
+            reason
+          );
+
+          // Send unified kick notification to target user
+          const {
+            sendKickNotification,
+            sendKickLobbyNotification,
+          } = await import("../../services/moderationNotificationService");
+
+          await sendKickNotification(ctx.telegram, targetUser, user, reason, kickCount);
+
+          // Send unified lobby notification
+          await sendKickLobbyNotification(targetUser.alias, user, reason);
+
+          await ctx.reply(
+            `✅ <b>User Kicked</b>\n\n` +
+              `User: ${escapeHtml(targetUser.alias)}\n` +
+              `Reason: ${escapeHtml(reason)}`,
+            { parse_mode: "HTML" }
+          );
+        }
         break;
 
       case "ban":
-        await issueBan(
-          targetUser.id,
-          user.id,
-          reason
-        );
+        {
+          await issueBan(
+            targetUser.id,
+            user.id,
+            reason
+          );
 
-        const banDurationText = session.duration
-          ? `${session.duration} minutes`
-          : "permanent";
+          // IMPORTANT: Also call banUser to set is_banned flag
+          const { banUser } = await import("../../services/user");
+          await banUser(targetUser.id, reason);
 
-        await auditAdminAction(
-          user.alias,
-          `Banned User: ${targetUser.alias}`,
-          `Duration: ${banDurationText} | Reason: ${reason}`
-        );
+          const banDurationText = session.duration
+            ? `${session.duration} minutes`
+            : "permanent";
 
-        await ctx.reply(
-          `✅ <b>User Banned</b>\n\n` +
-            `User: ${escapeHtml(targetUser.alias)}\n` +
-            `Duration: ${banDurationText}\n` +
-            `Reason: ${escapeHtml(reason)}`,
-          { parse_mode: "HTML" }
-        );
+          await auditAdminAction(
+            user.alias,
+            `Banned User: ${targetUser.alias}`,
+            `Duration: ${banDurationText} | Reason: ${reason}`
+          );
+
+          // Send unified ban notification to target user
+          const {
+            sendBanNotification,
+            sendBanLobbyNotification,
+          } = await import("../../services/moderationNotificationService");
+
+          await sendBanNotification(ctx.telegram, targetUser, user, reason);
+
+          // Send unified lobby notification
+          await sendBanLobbyNotification(targetUser.alias, user, reason);
+
+          await ctx.reply(
+            `✅ <b>User Banned</b>\n\n` +
+              `User: ${escapeHtml(targetUser.alias)}\n` +
+              `Duration: ${banDurationText}\n` +
+              `Reason: ${escapeHtml(reason)}`,
+            { parse_mode: "HTML" }
+          );
+        }
         break;
     }
 

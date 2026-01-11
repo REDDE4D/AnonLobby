@@ -23,6 +23,8 @@ export interface MediaGroupBuffer {
   chatId: number; // Store chat ID for operations
   isProcessing: boolean; // Flag to prevent duplicate processing
   cancelled: boolean; // Flag to cancel timeout callback execution (prevents memory leaks)
+  progressMessageId?: number; // Tracks the live progress message being edited
+  itemCount: number; // Count of items received for display
 }
 
 /**

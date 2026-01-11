@@ -13,11 +13,11 @@ import { RELAY_CONFIG, CACHE_CONFIG } from "./types";
 /**
  * Store for mapping relayed messages back to original messages
  * Key: `${recipientTelegramId}:${relayedMessageId}` -> originalMessageDbId
- * TTL reduced from 24h to 2h to prevent cache thrashing (most replies happen within 1 hour)
+ * TTL increased to 4h to handle slow replies better
  */
 export const messageMapping = new LRUCache<string, number>({
   maxSize: CACHE_CONFIG.DEFAULT_MAX_SIZE,
-  ttlMs: 2 * 60 * 60 * 1000, // 2 hours (reduced from 24 hours to prevent cache thrashing)
+  ttlMs: 4 * 60 * 60 * 1000, // CHANGED: 4 hours (was 2) to handle slow replies
 });
 
 // Start automatic cleanup (runs every hour)
@@ -482,5 +482,52 @@ export async function getRelayedMessageIdsBatch(
       error,
     });
     return resultMap;
+  }
+}
+
+/**
+ * Invalidate message mappings for deleted messages
+ * Clears cache entries for all relayed copies of the deleted message(s)
+ *
+ * @param messageDbIds - Array of message database IDs that were deleted
+ */
+export async function invalidateMessageMappings(
+  messageDbIds: number[]
+): Promise<void> {
+  if (messageDbIds.length === 0) {
+    return;
+  }
+
+  try {
+    // Query all relayed_messages for these message IDs
+    const relayed = await query<{
+      recipient_telegram_id: number;
+      telegram_message_id: number;
+    }>(
+      `SELECT u.telegram_id as recipient_telegram_id, rm.telegram_message_id
+       FROM relayed_messages rm
+       JOIN users u ON u.id = rm.recipient_user_id
+       WHERE rm.message_id = ANY($1)`,
+      [messageDbIds]
+    );
+
+    // Clear cache entries
+    let clearedCount = 0;
+    for (const row of relayed.rows) {
+      const key = `${row.recipient_telegram_id}:${row.telegram_message_id}`;
+      const deleted = messageMapping.delete(key);
+      if (deleted) clearedCount++;
+    }
+
+    logger.info(
+      `Invalidated ${clearedCount} message mapping cache entries for ${messageDbIds.length} deleted message(s)`,
+      { messageDbIds, relayedMappings: relayed.rows.length }
+    );
+  } catch (error) {
+    logger.error("Failed to invalidate message mappings", {
+      messageDbIds,
+      error,
+    });
+    // Don't throw - cache invalidation failure shouldn't block deletion
   }
 }

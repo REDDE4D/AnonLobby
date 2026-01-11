@@ -2,6 +2,7 @@ import { query, queryOne, queryCount } from "../../db";
 import { User } from "./user";
 import { settingsManager } from "../../utils/settingsManager";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
+import { getRankPerks, invalidateRankCache } from "./rankService";
 
 /**
  * Increment user's initial media count towards onboarding requirement
@@ -35,6 +36,8 @@ export async function incrementInitialMediaCount(
  * These counters track media submissions during the rolling 7-day window.
  * Weekly count resets after 7 days, but reputation accumulates permanently.
  *
+ * IMPORTANT: Invalidates rank cache after updating reputation to ensure rank perks reflect new reputation.
+ *
  * @param userId - Database ID of the user
  * @param mediaCount - Number to increment by (default: 1, can be higher for albums)
  */
@@ -42,13 +45,19 @@ export async function incrementWeeklyMediaCount(
   userId: number,
   mediaCount: number = 1
 ): Promise<void> {
-  await query(
-    `UPDATE users 
+  const result = await queryOne<{ reputation: number }>(
+    `UPDATE users
      SET weekly_media_count = weekly_media_count + $1,
          reputation = reputation + $1
-     WHERE id = $2`,
+     WHERE id = $2
+     RETURNING reputation`,
     [mediaCount, userId]
   );
+
+  // Invalidate rank cache for this user's reputation value
+  if (result?.reputation !== undefined) {
+    invalidateRankCache(result.reputation);
+  }
 }
 
 /**
@@ -107,10 +116,39 @@ export async function resetWeeklyQuota(userId: number): Promise<void> {
 }
 
 /**
+ * Get weekly media quota requirement for a specific user based on their rank
+ * Whitelisted users and Immortal rank (quotaExempt) always return 0
+ */
+export function getWeeklyQuotaForUser(user: User): number {
+  // Whitelisted users bypass all quotas
+  if (user.is_whitelisted) {
+    return 0;
+  }
+
+  // Get rank-based quota
+  const perks = getRankPerks(user.reputation);
+
+  // Check if rank grants quota exemption (Immortal rank)
+  if (perks.quotaExempt) {
+    return 0;
+  }
+
+  return perks.weeklyMediaRequirement;
+}
+
+/**
  * Check if user has met weekly quota
+ * Now uses rank-based quota requirements
  */
 export function hasMetWeeklyQuota(user: User): boolean {
-  return user.weekly_media_count >= settingsManager.getWeeklyMediaRequirement();
+  const requiredQuota = getWeeklyQuotaForUser(user);
+
+  // If quota is 0 (whitelisted or Immortal rank), always met
+  if (requiredQuota === 0) {
+    return true;
+  }
+
+  return user.weekly_media_count >= requiredQuota;
 }
 
 /**
@@ -121,26 +159,42 @@ export function hasMetWeeklyQuota(user: User): boolean {
  * - Are not banned
  * - Have an alias (joined the lobby)
  * - Started their weekly period more than 7 days ago
- * - Have submitted fewer media items than required
+ * - Have submitted fewer media items than their rank-based requirement
  *
  * Used by the daily quota enforcement cron job to identify users for removal.
+ *
+ * NOTE: Now applies rank-based quotas - users at different ranks have different requirements.
+ * Immortal rank (quotaExempt) users are never returned.
  *
  * @returns Promise resolving to array of User objects failing weekly quota
  */
 export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
   const weekAgo = addDays(new Date(), -7);
 
-  const users = await query<User>(
-    `SELECT * FROM users 
-     WHERE is_whitelisted = FALSE 
+  // Fetch all non-whitelisted, non-banned users with aliases who started their period over a week ago
+  const result = await query<User>(
+    `SELECT * FROM users
+     WHERE is_whitelisted = FALSE
      AND is_banned = FALSE
      AND alias IS NOT NULL
-     AND weekly_period_start < $1
-     AND weekly_media_count < $2`,
-    [weekAgo, settingsManager.getWeeklyMediaRequirement()]
+     AND weekly_period_start < $1`,
+    [weekAgo]
   );
 
-  return users.rows;
+  // Filter users based on rank-specific quota requirements
+  const failingUsers = result.rows.filter((user) => {
+    const requiredQuota = getWeeklyQuotaForUser(user);
+
+    // If quota is 0 (Immortal rank), never failing
+    if (requiredQuota === 0) {
+      return false;
+    }
+
+    // Check if user failed to meet their rank-based quota
+    return user.weekly_media_count < requiredQuota;
+  });
+
+  return failingUsers;
 }
 
 /**
@@ -175,11 +229,15 @@ export async function getUsersFailingInitialQuota(): Promise<User[]> {
 
 /**
  * Calculate quota progress message
+ * Now displays rank-based weekly quota instead of global setting
  */
 export function getQuotaProgress(user: User): string {
-  const weeklyProgress = `${
-    user.weekly_media_count
-  }/${settingsManager.getWeeklyMediaRequirement()}`;
+  const weeklyQuota = getWeeklyQuotaForUser(user);
+
+  // Special message for quota-exempt users (whitelisted or Immortal rank)
+  const weeklyProgress = weeklyQuota === 0
+    ? `${user.weekly_media_count} (quota exempt)`
+    : `${user.weekly_media_count}/${weeklyQuota}`;
 
   if (!user.initial_window_expires_at || hasMetInitialQuota(user)) {
     return `Weekly: ${weeklyProgress}`;

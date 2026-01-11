@@ -68,6 +68,12 @@ export const defaultQueueOptions: QueueOptions = {
 
 /**
  * Default worker options for BullMQ workers
+ *
+ * CRITICAL SETTINGS FOR LARGE-SCALE RELAY (1000+ users):
+ * - lockDuration: Must be longer than worst-case relay time (15 min for 1000 users)
+ * - lockRenewTime: Frequent renewals keep jobs alive during long operations
+ * - stalledInterval: Check less frequently to reduce overhead and false stalls
+ * - maxStalledCount: Higher to tolerate temporary slowdowns
  */
 export const defaultWorkerOptions: WorkerOptions = {
   connection: redisConnection,
@@ -76,10 +82,10 @@ export const defaultWorkerOptions: WorkerOptions = {
     max: config.queueMaxJobsPerSecond, // Max jobs per second
     duration: 1000, // Per 1 second
   },
-  lockDuration: config.queueJobTimeout, // Job timeout (5 minutes)
-  lockRenewTime: 60000, // Renew lock every 60 seconds to keep job alive
-  stalledInterval: 120000, // Check for stalled jobs every 2 minutes (not 30s default!)
-  maxStalledCount: 2, // Only retry stalled jobs twice before failing
+  lockDuration: config.queueJobTimeout, // Job timeout (configurable, default 15 minutes)
+  lockRenewTime: 30000, // Renew lock every 30 seconds (increased from 60s for more frequent keepalives)
+  stalledInterval: 300000, // Check for stalled jobs every 5 minutes (increased from 2 min to reduce false positives)
+  maxStalledCount: 3, // Retry stalled jobs 3 times (increased from 2 for more tolerance)
 };
 
 /**

@@ -540,3 +540,63 @@ export async function logPurchaseFailure(
 
   await sendPurchaseLog(message);
 }
+
+/**
+ * Log when vouchers are generated
+ */
+export async function logVoucherGenerated(
+  adminAlias: string,
+  adminId: number,
+  count: number,
+  expiresInDays: number | undefined,
+  codes: string[]
+) {
+  let message =
+    `🎟️ <b>VOUCHERS GENERATED</b>\n\n` +
+    `<b>Admin:</b> ${adminAlias} <code>(ID: ${adminId})</code>\n` +
+    `<b>Count:</b> ${count}\n` +
+    `<b>Expires:</b> ${expiresInDays ? `${expiresInDays} day${expiresInDays > 1 ? "s" : ""}` : "Never"}\n\n` +
+    `<b>Codes:</b>`;
+
+  for (const code of codes) {
+    message += `\n<code>${code}</code>`;
+  }
+
+  await sendPurchaseLog(message);
+}
+
+/**
+ * Log when a voucher is redeemed
+ */
+export async function logVoucherRedeemed(
+  userAlias: string,
+  userId: number,
+  voucherCode: string,
+  purchaseType: string,
+  filesDelivered: number
+) {
+  const message =
+    `✅ <b>VOUCHER REDEEMED</b>\n\n` +
+    `<b>User:</b> ${userAlias} <code>(ID: ${userId})</code>\n` +
+    `<b>Code:</b> <code>${voucherCode}</code>\n` +
+    `<b>Type:</b> ${purchaseType}\n` +
+    `<b>Files Delivered:</b> ${filesDelivered}`;
+
+  await sendPurchaseLog(message);
+}
+
+/**
+ * Log when a voucher is revoked
+ */
+export async function logVoucherRevoked(
+  adminAlias: string,
+  adminId: number,
+  voucherCode: string
+) {
+  const message =
+    `❌ <b>VOUCHER REVOKED</b>\n\n` +
+    `<b>Admin:</b> ${adminAlias} <code>(ID: ${adminId})</code>\n` +
+    `<b>Code:</b> <code>${voucherCode}</code>`;
+
+  await sendPurchaseLog(message);
+}
