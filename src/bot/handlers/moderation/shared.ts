@@ -121,8 +121,8 @@ export async function getAliasFromReply(
   });
   // === END DIAGNOSTIC LOGGING ===
 
-  // getOriginalMessageId now queries database as fallback
-  let dbMessageId = await getOriginalMessageId(
+  // getOriginalMessageId checks cache first (populated optimistically) then DB
+  const dbMessageId = await getOriginalMessageId(
     user.telegram_id,
     replyMsg.message_id,
     user.id
@@ -130,25 +130,9 @@ export async function getAliasFromReply(
 
   logger.info(`[MODERATION] getOriginalMessageId returned: ${dbMessageId || 'undefined'}`);
 
-  // Retry once if not found (race condition with relay job)
-  // Worker may still be processing the relay and storing mappings
+  // No retry needed - optimistic cache population makes mapping instantly available
   if (!dbMessageId) {
-    logger.info(`[MODERATION] First lookup failed, waiting 2s for relay to complete...`);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    dbMessageId = await getOriginalMessageId(
-      user.telegram_id,
-      replyMsg.message_id,
-      user.id
-    );
-
-    if (dbMessageId) {
-      logger.info(`[MODERATION] Found after retry - relay completed during wait`);
-    }
-  }
-
-  if (!dbMessageId) {
-    logger.warn(`[MODERATION] Message mapping NOT FOUND after retry`, {
+    logger.warn(`[MODERATION] Message mapping NOT FOUND`, {
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
     });
@@ -157,7 +141,7 @@ export async function getAliasFromReply(
       errorMessage:
         "❌ Cannot identify the user from this message.\n\n" +
         "This may happen if:\n" +
-        "• The message is too old (mappings expire after some time)\n" +
+        "• The message is too old (mappings expire after 4 hours)\n" +
         "• The message was not sent through the lobby\n" +
         "• The bot was restarted and lost cached mappings\n\n" +
         "Please use the command with the user's alias instead:\n" +

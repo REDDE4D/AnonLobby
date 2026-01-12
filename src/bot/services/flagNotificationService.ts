@@ -54,10 +54,6 @@ export async function sendFlagNotification(
     }
 
     const timestamp = formatTimestamp(new Date(message.created_at));
-    const contentPreview =
-      message.caption || message.type === "text"
-        ? (message.caption || "").substring(0, 200)
-        : null;
 
     const notificationText =
       `${formatNotificationHeader(NotificationTypes.FLAG.emoji, NotificationTypes.FLAG.title)}\n\n` +
@@ -67,11 +63,6 @@ export async function sendFlagNotification(
       `<b>Author:</b> ${escapeHtml(sender.alias || "Unknown")} <code>(ID: ${sender.id})</code>\n` +
       `<b>Type:</b> ${message.type}\n` +
       `<b>Sent:</b> ${timestamp}\n` +
-      (contentPreview
-        ? `\n<b>Preview:</b>\n<i>${escapeHtml(contentPreview)}${
-            (message.caption?.length || 0) > 200 ? "..." : ""
-          }</i>\n`
-        : "") +
       `<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
       `${formatFooter(FieldEmojis.review, 'Review content and take appropriate action.')}`;
 
@@ -82,18 +73,12 @@ export async function sendFlagNotification(
       ],
       [
         Markup.button.callback(
-          "⚠️ Warn (Auto)",
-          `warn_from_flag:${sender.id}:${flag.id}`
+          "⚠️ Warn",
+          `flag_warn_menu:${sender.id}:${flag.id}`
         ),
         Markup.button.callback(
-          "⚠️ Warn (Custom)",
-          `warn_custom_flag:${sender.id}:${flag.id}`
-        ),
-      ],
-      [
-        Markup.button.callback(
-          "🚫 Ban User",
-          `ban_from_flag:${sender.id}:${flag.id}`
+          "🚫 Ban",
+          `flag_ban_menu:${sender.id}:${flag.id}`
         ),
       ],
     ]);

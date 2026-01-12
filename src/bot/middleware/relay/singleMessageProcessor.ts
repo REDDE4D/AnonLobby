@@ -30,6 +30,7 @@ import {
   getRelayedMessageIdsBatch,
   storeMessageMapping,
   storeMessageMappingBatch,
+  addMappingToCache,
 } from "./messageMapper";
 import {
   updateUserQuota,
@@ -733,24 +734,34 @@ export async function handleSingleMessage(
       PARALLEL_BATCHES
     );
 
-    // CHANGED: Store mappings progressively in chunks to make them available sooner
-    // This reduces the race window for fast replies
+    // OPTIMISTIC CACHE: Populate cache immediately for fast mod actions, then batch store to DB
     const mappingsToStore = [];
-    const chunkSize = 50; // Store every 50 mappings
+    const chunkSize = 50;
     let totalStored = 0;
+    let totalCached = 0;
 
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
-        mappingsToStore.push(result.value.mapping);
+        const mapping = result.value.mapping;
 
-        // Store in chunks to make mappings available sooner
+        // OPTIMISTIC CACHE: Populate cache immediately (before DB write)
+        addMappingToCache(
+          mapping.recipientTelegramId,
+          mapping.relayedMessageId,
+          mapping.originalMessageDbId
+        );
+        totalCached++;
+
+        mappingsToStore.push(mapping);
+
+        // Store in chunks to make mappings available sooner in DB
         if (mappingsToStore.length >= chunkSize) {
           await storeMessageMappingBatch(mappingsToStore);
           totalStored += mappingsToStore.length;
           logger.debug(
-            `Progressively stored ${mappingsToStore.length} message mappings (total: ${totalStored})`
+            `Batch stored ${mappingsToStore.length} message mappings (total: ${totalStored}/${totalCached} cached)`
           );
-          mappingsToStore.length = 0; // Clear array
+          mappingsToStore.length = 0;
         }
       }
     }
@@ -760,9 +771,13 @@ export async function handleSingleMessage(
       await storeMessageMappingBatch(mappingsToStore);
       totalStored += mappingsToStore.length;
       logger.debug(
-        `Batch stored ${mappingsToStore.length} remaining message mappings (total: ${totalStored})`
+        `Batch stored ${mappingsToStore.length} remaining message mappings (total: ${totalStored}/${totalCached} cached)`
       );
     }
+
+    logger.info(
+      `[RELAY] Optimistically cached ${totalCached} mappings, persisted ${totalStored} to DB`
+    );
 
     // Remove deactivated users from database
     await removeDeactivatedUsers(deactivatedUserTelegramIds);
@@ -853,6 +868,9 @@ export async function handleSingleMessage(
       dbMessage.id // Pass database message ID for rating buttons
     );
     if (senderMsg && senderMsg.message_id) {
+      // OPTIMISTIC CACHE: Add to cache immediately for instant mod actions
+      addMappingToCache(user.telegram_id, senderMsg.message_id, dbMessage.id);
+
       await storeMessageMapping(
         user.telegram_id,
         senderMsg.message_id,

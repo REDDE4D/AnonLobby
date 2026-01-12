@@ -8,8 +8,13 @@ import {
 } from "../../services/moderationService";
 import { getUserByAlias, getUserById, findSimilarAliases, banUser } from "../../services/user";
 import { config } from "../../../utils/config";
-import { sendLobbyNotification } from "../moderation/shared";
 import { flagWarningSessionsMap, flagBanSessionsMap, deleteFlagPreviewMessage } from "../callbacks/shared/helpers";
+import {
+  sendWarningNotification,
+  sendWarningLobbyNotification,
+  sendBanNotification,
+  sendBanLobbyNotification,
+} from "../../services/moderationNotificationService";
 
 /**
  * Handle flag warning session (custom warning reason input)
@@ -55,40 +60,23 @@ export async function handleFlagWarningSession(
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
 
-    // Notify target
-    try {
-      await ctx.telegram.sendMessage(
-        targetUser.telegram_id,
-        `⚠️ <b>Warning Issued</b>\n\n` +
-          `Reason: ${text}\n\n` +
-          `Warnings: ${warningCount.length}/3\n\n` +
-          (result.autoBanned
-            ? `🚫 You have been automatically banned for 24 hours for accumulating 3 warnings. You may return after the ban expires.\n\n`
-            : ``) +
-          `Please review the rules with /rules`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // User may have blocked bot
-    }
+    // Notify target user using unified notification system
+    await sendWarningNotification(
+      ctx.telegram,
+      targetUser,
+      moderator,
+      text,
+      result.warning.id,
+      result.autoBanned
+    );
 
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
-    await sendLobbyNotification(
-      `⚠️ <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(session.alias)}\n` +
-        `Action: Warning issued\n` +
-        `Reason: ${escapeHtml(text)}\n` +
-        `Warnings: ${warningCount.length}/3\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}` +
-        (result.autoBanned
-          ? `\n\n🚫 User was automatically banned for 24 hours for accumulating 3 warnings.`
-          : ``),
-      moderator.id,
-      moderator.alias || "Moderator"
+    // Send notification to lobby using unified notification system
+    await sendWarningLobbyNotification(
+      session.alias,
+      moderator,
+      text,
+      warningCount.length,
+      result.autoBanned
     );
 
     // Update the notification message if we have the message ID
@@ -96,8 +84,11 @@ export async function handleFlagWarningSession(
       const chatId = parseInt(config.adminGroupChatId);
       try {
         const { getFlagById } = await import("../../services/flagService");
+        const { getRankEmoji } = await import("../../services/rankService");
         const flag = await getFlagById(session.flagId);
         const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+        const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+        const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
         await ctx.telegram.editMessageText(
           chatId,
@@ -201,37 +192,19 @@ export async function handleFlagBanSession(
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
 
-    // Notify target with enhanced information
-    try {
-      const moderatorAlias = moderator.alias || "Moderator";
+    // Notify target user using unified notification system
+    await sendBanNotification(
+      ctx.telegram,
+      targetUser,
+      moderator,
+      reason
+    );
 
-      await ctx.telegram.sendMessage(
-        targetUser.telegram_id,
-        `🚫 <b>You Have Been Banned</b>\n\n` +
-          `<b>Moderator:</b> ${escapeHtml(moderatorAlias)}\n` +
-          `<b>Reason:</b> ${escapeHtml(reason)}\n` +
-          `<b>Date:</b> ${new Date().toLocaleString()}\n` +
-          `<b>Lobby:</b> ${config.lobbyName}\n\n` +
-          `This ban is permanent. Please contact an administrator if you believe this was a mistake.`,
-        { parse_mode: "HTML" }
-      );
-    } catch (e) {
-      // Ignore if user blocked the bot
-    }
-
-    // Send notification to lobby
-    const { getRankEmoji } = await import("../../services/rankService");
-    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
-    await sendLobbyNotification(
-      `🚫 <b>Moderation Action</b>\n\n` +
-        `User: ${escapeHtml(session.alias)}\n` +
-        `Action: Banned\n` +
-        `Reason: ${escapeHtml(reason)}\n` +
-        `Moderator: ${escapeHtml(moderatorDisplayName)}`,
-      moderator.id,
-      moderator.alias || "Moderator"
+    // Send notification to lobby using unified notification system
+    await sendBanLobbyNotification(
+      session.alias,
+      moderator,
+      reason
     );
 
     // Update the notification message if we have the message ID
@@ -239,8 +212,11 @@ export async function handleFlagBanSession(
       const chatId = parseInt(config.adminGroupChatId);
       try {
         const { getFlagById } = await import("../../services/flagService");
+        const { getRankEmoji } = await import("../../services/rankService");
         const flag = await getFlagById(session.flagId);
         const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+        const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+        const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
         await ctx.telegram.editMessageText(
           chatId,

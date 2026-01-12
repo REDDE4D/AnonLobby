@@ -28,6 +28,7 @@ import {
   getRelayedMessageIdsBatch,
   storeMessageMapping,
   storeMessageMappingBatch,
+  addMappingToCache,
 } from "../../bot/middleware/relay/messageMapper";
 import {
   relaySingleMessageToRecipient,
@@ -282,18 +283,30 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       PARALLEL_BATCHES
     );
 
-    // Batch store all message mappings at once (50x faster than individual stores)
+    // OPTIMISTIC CACHE: Populate cache immediately for fast mod actions, then batch store to DB
     const mappingsToStore = [];
+    let totalCached = 0;
+
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
-        mappingsToStore.push(result.value.mapping);
+        const mapping = result.value.mapping;
+
+        // OPTIMISTIC CACHE: Populate cache immediately
+        addMappingToCache(
+          mapping.recipientTelegramId,
+          mapping.relayedMessageId,
+          mapping.originalMessageDbId
+        );
+        totalCached++;
+
+        mappingsToStore.push(mapping);
       }
     }
 
     if (mappingsToStore.length > 0) {
       await storeMessageMappingBatch(mappingsToStore);
-      logger.debug(
-        `[WORKER] Batch stored ${mappingsToStore.length} message mappings`
+      logger.info(
+        `[WORKER] Optimistically cached ${totalCached} mappings, persisted ${mappingsToStore.length} to DB`
       );
     }
 
@@ -366,6 +379,13 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     );
 
     if (senderMsg && senderMsg.message_id) {
+      // OPTIMISTIC CACHE: Add to cache immediately for instant mod actions
+      addMappingToCache(
+        data.chatId, // sender's telegram_id
+        senderMsg.message_id,
+        data.dbMessageId
+      );
+
       await storeMessageMapping(
         data.chatId, // sender's telegram_id
         senderMsg.message_id,

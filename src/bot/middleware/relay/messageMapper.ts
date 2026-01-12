@@ -302,6 +302,33 @@ export async function storeMessageMappingBatch(
 }
 
 /**
+ * Add a message mapping to cache only (optimistic cache population)
+ * This allows instant lookups while database batch write is in progress
+ *
+ * Use this for instant mod action availability: populate cache immediately
+ * after relay succeeds, before the database batch write completes.
+ *
+ * @param recipientTelegramId - Recipient's Telegram user ID
+ * @param relayedMessageId - Telegram message ID of the relayed message
+ * @param originalMessageDbId - Database ID of the original message
+ */
+export function addMappingToCache(
+  recipientTelegramId: number,
+  relayedMessageId: number,
+  originalMessageDbId: number
+): void {
+  const key = `${recipientTelegramId}:${relayedMessageId}`;
+  messageMapping.set(key, originalMessageDbId);
+
+  logger.debug(`[CACHE] Optimistically added mapping to cache`, {
+    key,
+    originalMessageDbId,
+    recipientTelegramId,
+    relayedMessageId,
+  });
+}
+
+/**
  * Get original message ID from a relayed message
  * First checks cache, then queries database as fallback
  */
