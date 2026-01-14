@@ -217,6 +217,7 @@ export async function checkUserMessagePermission(
   }
 
   // Check if user has pending warning
+  // getUserPendingWarning() now uses SQL to filter expired warnings, preventing race conditions
   const { getUserPendingWarning } = await import(
     "../../services/moderationService"
   );
@@ -224,28 +225,24 @@ export async function checkUserMessagePermission(
 
   if (pendingWarning) {
     if (pendingWarning.status === 'accepted' && pendingWarning.unblock_at) {
-      // User accepted, show time remaining
+      // User accepted warning, calculate time remaining for display
       const timeRemaining = new Date(pendingWarning.unblock_at).getTime() - Date.now();
+      const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
 
-      if (timeRemaining > 0) {
-        const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
-
-        let timeDisplay: string;
-        if (minutesRemaining < 60) {
-          timeDisplay = `${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''}`;
-        } else {
-          const hours = Math.ceil(minutesRemaining / 60);
-          timeDisplay = `${hours} hour${hours !== 1 ? 's' : ''}`;
-        }
-
-        return (
-          `⏳ <b>Warning Timeout Active</b>\n\n` +
-          `You accepted a warning and are temporarily blocked.\n\n` +
-          `Time remaining: ${timeDisplay}\n` +
-          `You'll be able to send messages again at ${new Date(pendingWarning.unblock_at).toLocaleString()}`
-        );
+      let timeDisplay: string;
+      if (minutesRemaining < 60) {
+        timeDisplay = `${minutesRemaining} minute${minutesRemaining !== 1 ? 's' : ''}`;
+      } else {
+        const hours = Math.ceil(minutesRemaining / 60);
+        timeDisplay = `${hours} hour${hours !== 1 ? 's' : ''}`;
       }
-      // If timeRemaining <= 0, let it through (cron will clean up shortly)
+
+      return (
+        `⏳ <b>Warning Timeout Active</b>\n\n` +
+        `You accepted a warning and are temporarily blocked.\n\n` +
+        `Time remaining: ${timeDisplay}\n` +
+        `You'll be able to send messages again at ${new Date(pendingWarning.unblock_at).toLocaleString()}`
+      );
     } else if (pendingWarning.status === 'pending') {
       // User hasn't responded yet
       return (

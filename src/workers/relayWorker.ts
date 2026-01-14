@@ -10,13 +10,14 @@
 
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "../queue/jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "../queue/jobSchemas";
 import { defaultWorkerOptions } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
 import { processAdminOpsJob } from "./processors/admin";
 import { processApprovalOpsJob } from "./processors/approvalOpsJobProcessor";
 import { processRatingUpdateJob } from "./processors/ratingUpdateJobProcessor";
+import { processBackupInviteOperation } from "./processors/backupInviteProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
@@ -30,6 +31,7 @@ let mediaGroupWorker: Worker<MediaGroupRelayJobData> | null = null;
 let adminOpsWorker: Worker<AdminOpsJobData> | null = null;
 let approvalOpsWorker: Worker<ApprovalOpsJobData> | null = null;
 let ratingUpdateWorker: Worker<RatingUpdateJobData> | null = null;
+let backupInviteWorker: Worker<BackupInviteJobData> | null = null;
 
 /**
  * Graceful shutdown flag
@@ -93,6 +95,15 @@ async function startWorker() {
       QueueNames.RATING_UPDATE,
       async (job) => {
         await processRatingUpdateJob(job);
+      },
+      defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for backup invite operations queue
+    backupInviteWorker = new Worker<BackupInviteJobData>(
+      QueueNames.BACKUP_INVITE,
+      async (job) => {
+        await processBackupInviteOperation(job);
       },
       defaultWorkerOptions
     );
@@ -257,6 +268,38 @@ async function startWorker() {
       logger.warn(`[RATING_UPDATE_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    // Set up event handlers for backup invite worker
+    backupInviteWorker.on("completed", (job) => {
+      logger.info(
+        `[BACKUP_INVITE_WORKER] Job ${job.id} completed successfully (user ${job.data.userAlias}, rep: ${job.data.userReputation})`
+      );
+    });
+
+    backupInviteWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[BACKUP_INVITE_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (user ${job.data.userAlias}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[BACKUP_INVITE_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    backupInviteWorker.on("error", (error) => {
+      logger.error(`[BACKUP_INVITE_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    backupInviteWorker.on("active", (job) => {
+      logger.debug(
+        `[BACKUP_INVITE_WORKER] Processing job ${job.id} (user ${job.data.userAlias}, rep: ${job.data.userReputation}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    backupInviteWorker.on("stalled", (jobId) => {
+      logger.warn(`[BACKUP_INVITE_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -320,6 +363,12 @@ async function shutdown(signal: string) {
       logger.info("[RATING_UPDATE_WORKER] Closing rating update worker (waiting for active jobs)...");
       await ratingUpdateWorker.close();
       logger.info("[RATING_UPDATE_WORKER] Rating update worker closed");
+    }
+
+    if (backupInviteWorker) {
+      logger.info("[BACKUP_INVITE_WORKER] Closing backup invite worker (waiting for active jobs)...");
+      await backupInviteWorker.close();
+      logger.info("[BACKUP_INVITE_WORKER] Backup invite worker closed");
     }
 
     // Close bot client

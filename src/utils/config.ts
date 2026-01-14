@@ -7,6 +7,8 @@ interface Config {
   databaseUrl: string;
   adminGroupChatId: string;
   modGroupChatId: string;
+  backupGroupChatId?: string;
+  backupGroupReputationThreshold: number;
   lobbyName: string;
   nodeEnv: string;
   initialAdminTelegramId?: string;
@@ -73,6 +75,26 @@ interface Config {
   // Determines how long relayed_messages records are kept before cleanup
   // Longer retention = reactions work on older messages but larger DB
   messageMappingRetentionDays: number;
+  // Auto-scaler configuration
+  autoscalerEnabled: boolean;
+  autoscalerMonitorIntervalMs: number;
+  autoscalerMinWorkers: number;
+  autoscalerMaxWorkers: number;
+  autoscalerBaselineWorkers: number;
+  autoscalerScaleUpWaitingJobs: number;
+  autoscalerScaleUpMaxWaitSeconds: number;
+  autoscalerScaleUpUtilization: number;
+  autoscalerScaleDownWaitingJobs: number;
+  autoscalerScaleDownUtilization: number;
+  autoscalerScaleDownIdleSeconds: number;
+  autoscalerScaleUpBy: number;
+  autoscalerScaleDownBy: number;
+  autoscalerScaleUpCooldownSeconds: number;
+  autoscalerScaleDownCooldownSeconds: number;
+  // User account check configuration
+  userCheckEnabled: boolean;
+  userCheckBatchSize: number;
+  userCheckDelayMs: number;
 }
 
 /**
@@ -173,6 +195,12 @@ function parseConfig(): Config {
     databaseUrl,
     adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID!,
     modGroupChatId: process.env.MOD_GROUP_CHAT_ID!,
+    backupGroupChatId: process.env.BACKUP_GROUP_CHAT_ID,
+    backupGroupReputationThreshold: parseIntWithValidation(
+      process.env.BACKUP_GROUP_REPUTATION_THRESHOLD,
+      "250",
+      "BACKUP_GROUP_REPUTATION_THRESHOLD"
+    ),
     lobbyName: process.env.LOBBY_NAME!,
     nodeEnv: process.env.NODE_ENV || "development",
     initialAdminTelegramId: process.env.INITIAL_ADMIN_TELEGRAM_ID,
@@ -333,6 +361,86 @@ function parseConfig(): Config {
       process.env.MESSAGE_MAPPING_RETENTION_DAYS,
       "30",
       "MESSAGE_MAPPING_RETENTION_DAYS"
+    ),
+    // Auto-scaler configuration
+    autoscalerEnabled: process.env.AUTOSCALER_ENABLED === "true",
+    autoscalerMonitorIntervalMs: parseIntWithValidation(
+      process.env.AUTOSCALER_MONITOR_INTERVAL_MS,
+      "10000",
+      "AUTOSCALER_MONITOR_INTERVAL_MS"
+    ),
+    autoscalerMinWorkers: parseIntWithValidation(
+      process.env.AUTOSCALER_MIN_WORKERS,
+      "1",
+      "AUTOSCALER_MIN_WORKERS"
+    ),
+    autoscalerMaxWorkers: parseIntWithValidation(
+      process.env.AUTOSCALER_MAX_WORKERS,
+      "5",
+      "AUTOSCALER_MAX_WORKERS"
+    ),
+    autoscalerBaselineWorkers: parseIntWithValidation(
+      process.env.AUTOSCALER_BASELINE_WORKERS,
+      "3",
+      "AUTOSCALER_BASELINE_WORKERS"
+    ),
+    autoscalerScaleUpWaitingJobs: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_UP_WAITING_JOBS,
+      "50",
+      "AUTOSCALER_SCALE_UP_WAITING_JOBS"
+    ),
+    autoscalerScaleUpMaxWaitSeconds: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS,
+      "30",
+      "AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS"
+    ),
+    autoscalerScaleUpUtilization: parseFloat(
+      process.env.AUTOSCALER_SCALE_UP_UTILIZATION || "0.8"
+    ),
+    autoscalerScaleDownWaitingJobs: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_DOWN_WAITING_JOBS,
+      "5",
+      "AUTOSCALER_SCALE_DOWN_WAITING_JOBS"
+    ),
+    autoscalerScaleDownUtilization: parseFloat(
+      process.env.AUTOSCALER_SCALE_DOWN_UTILIZATION || "0.3"
+    ),
+    autoscalerScaleDownIdleSeconds: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_DOWN_IDLE_SECONDS,
+      "120",
+      "AUTOSCALER_SCALE_DOWN_IDLE_SECONDS"
+    ),
+    autoscalerScaleUpBy: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_UP_BY,
+      "2",
+      "AUTOSCALER_SCALE_UP_BY"
+    ),
+    autoscalerScaleDownBy: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_DOWN_BY,
+      "1",
+      "AUTOSCALER_SCALE_DOWN_BY"
+    ),
+    autoscalerScaleUpCooldownSeconds: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_UP_COOLDOWN_SECONDS,
+      "30",
+      "AUTOSCALER_SCALE_UP_COOLDOWN_SECONDS"
+    ),
+    autoscalerScaleDownCooldownSeconds: parseIntWithValidation(
+      process.env.AUTOSCALER_SCALE_DOWN_COOLDOWN_SECONDS,
+      "180",
+      "AUTOSCALER_SCALE_DOWN_COOLDOWN_SECONDS"
+    ),
+    // User account check configuration
+    userCheckEnabled: process.env.USER_CHECK_ENABLED === "true",
+    userCheckBatchSize: parseIntWithValidation(
+      process.env.USER_CHECK_BATCH_SIZE,
+      "20",
+      "USER_CHECK_BATCH_SIZE"
+    ),
+    userCheckDelayMs: parseIntWithValidation(
+      process.env.USER_CHECK_DELAY_MS,
+      "1000",
+      "USER_CHECK_DELAY_MS"
     ),
   };
 }

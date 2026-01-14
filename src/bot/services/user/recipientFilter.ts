@@ -70,7 +70,9 @@ export async function getRecipientsForRelay(
        )
        AND NOT EXISTS (
          SELECT 1 FROM pending_warnings pw
-         WHERE pw.user_id = u.id AND pw.status IN ('pending', 'accepted')
+         WHERE pw.user_id = u.id
+           AND pw.status IN ('pending', 'accepted')
+           AND (pw.unblock_at IS NULL OR pw.unblock_at > NOW())
        )
      ORDER BY u.last_active_at DESC`,
     [senderUserId, settingsManager.getInitialMediaRequirement()]

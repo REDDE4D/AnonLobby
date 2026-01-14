@@ -592,6 +592,12 @@ moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
     const success = await unmuteUser(targetUser.id);
 
     if (success) {
+      // Invalidate cache so user can send messages immediately
+      const { invalidateRecipientCache } = await import(
+        "../../services/user/recipientFilter"
+      );
+      invalidateRecipientCache();
+
       // Notify target user
       try {
         await sendMessageRateLimited(

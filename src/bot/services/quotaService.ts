@@ -3,6 +3,8 @@ import { User } from "./user";
 import { settingsManager } from "../../utils/settingsManager";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
 import { getRankPerks, invalidateRankCache } from "./rankService";
+import { config } from "../../utils/config";
+import { logger } from "../../utils/logger";
 
 /**
  * Increment user's initial media count towards onboarding requirement
@@ -45,18 +47,58 @@ export async function incrementWeeklyMediaCount(
   userId: number,
   mediaCount: number = 1
 ): Promise<void> {
-  const result = await queryOne<{ reputation: number }>(
+  const result = await queryOne<{
+    reputation: number;
+    backup_invite_sent_at: Date | null;
+    telegram_id: number;
+    alias: string | null;
+  }>(
     `UPDATE users
      SET weekly_media_count = weekly_media_count + $1,
          reputation = reputation + $1
      WHERE id = $2
-     RETURNING reputation`,
+     RETURNING reputation, backup_invite_sent_at, telegram_id, alias`,
     [mediaCount, userId]
   );
 
   // Invalidate rank cache for this user's reputation value
   if (result?.reputation !== undefined) {
     invalidateRankCache(result.reputation);
+
+    // Check if user just crossed 250 reputation threshold for backup invite
+    if (config.backupGroupChatId) {
+      await checkAndEnqueueBackupInvite(userId, result);
+    }
+  }
+}
+
+/**
+ * Check if user should receive backup invite and enqueue job
+ * Called after reputation increment, checks configured threshold
+ */
+async function checkAndEnqueueBackupInvite(
+  userId: number,
+  userData: { reputation: number; backup_invite_sent_at: Date | null; telegram_id: number; alias: string | null }
+): Promise<void> {
+  // Skip if already sent or below threshold or no alias
+  if (userData.backup_invite_sent_at !== null || userData.reputation < config.backupGroupReputationThreshold || !userData.alias) {
+    return;
+  }
+
+  // Enqueue job asynchronously (non-blocking)
+  try {
+    const { enqueueBackupInviteJob } = await import("../../queue");
+    await enqueueBackupInviteJob({
+      userId: userId,
+      userAlias: userData.alias,
+      userReputation: userData.reputation,
+      userTelegramId: userData.telegram_id,
+      createdAt: Date.now(),
+    });
+
+    logger.info(`Enqueued backup invite for user ${userData.alias} (rep: ${userData.reputation})`);
+  } catch (error) {
+    logger.error("Failed to enqueue backup invite job", { error, userId });
   }
 }
 

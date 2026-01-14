@@ -48,6 +48,8 @@ let topicCleanupRunning = false;
 let pollMaintenanceRunning = false;
 let messageMappingCleanupRunning = false;
 let warningUnblockRunning = false;
+let muteExpiryCheckRunning = false;
+let userAccountCheckRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -59,6 +61,8 @@ let topicCleanupStartTime = 0;
 let pollMaintenanceStartTime = 0;
 let messageMappingCleanupStartTime = 0;
 let warningUnblockStartTime = 0;
+let muteExpiryCheckStartTime = 0;
+let userAccountCheckStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -135,6 +139,28 @@ function checkStuckJobs(): void {
       });
       warningUnblockRunning = false;
       warningUnblockStartTime = 0;
+    }
+  }
+
+  if (muteExpiryCheckRunning && muteExpiryCheckStartTime > 0) {
+    if (now - muteExpiryCheckStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Mute Expiry Check job is stuck", {
+        duration: Math.round((now - muteExpiryCheckStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      muteExpiryCheckRunning = false;
+      muteExpiryCheckStartTime = 0;
+    }
+  }
+
+  if (userAccountCheckRunning && userAccountCheckStartTime > 0) {
+    if (now - userAccountCheckStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: User Account Check job is stuck", {
+        duration: Math.round((now - userAccountCheckStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      userAccountCheckRunning = false;
+      userAccountCheckStartTime = 0;
     }
   }
 }
@@ -618,6 +644,221 @@ export function setupScheduledJobs(): void {
       warningUnblockRunning = false;
       warningUnblockStartTime = 0;
       logger.info(`Warning Auto-Unblock job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Check for expired mutes and invalidate cache (run every 5 minutes)
+  cron.schedule("*/5 * * * *", async () => {
+    if (muteExpiryCheckRunning) {
+      logger.warn("⚠️ Mute Expiry Check job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    muteExpiryCheckRunning = true;
+    muteExpiryCheckStartTime = Date.now();
+    const startTime = muteExpiryCheckStartTime;
+
+    logger.info("Running Mute Expiry Check (every 5 minutes)");
+
+    try {
+      const { query } = await import("../db");
+      const { invalidateRecipientCache } = await import("./services/user/recipientFilter");
+
+      // Find mutes that have expired in the last 5 minutes
+      // This ensures we catch any mutes that expired since the last check
+      const result = await query(
+        `SELECT COUNT(*) as count
+         FROM mutes
+         WHERE is_active = TRUE
+         AND muted_until <= NOW()
+         AND muted_until > NOW() - INTERVAL '5 minutes'`
+      );
+
+      const expiredCount = parseInt(result.rows[0]?.count || "0", 10);
+
+      if (expiredCount > 0) {
+        // Invalidate recipient cache so users with expired mutes can relay messages
+        invalidateRecipientCache();
+        logger.info(`Found ${expiredCount} recently expired mute(s), invalidated recipient cache`);
+
+        await logScheduledJob(
+          "🔓 Mute Expiry Check (Every 5 Minutes)",
+          "completed",
+          `Invalidated cache for ${expiredCount} expired mute${expiredCount !== 1 ? 's' : ''} to restore lobby access`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in mute expiry check job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🔓 Mute Expiry Check (Every 5 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Mute expiry check job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      muteExpiryCheckRunning = false;
+      muteExpiryCheckStartTime = 0;
+      logger.info(`Mute Expiry Check job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Run daily at midnight - User account check (blocked/deactivated accounts)
+  cron.schedule("0 0 * * *", async () => {
+    // Check if user account checks are enabled
+    const USER_CHECK_ENABLED = process.env.USER_CHECK_ENABLED === "true";
+
+    if (!USER_CHECK_ENABLED) {
+      logger.info("⏭️ User account check is disabled (USER_CHECK_ENABLED=false), skipping");
+      return;
+    }
+
+    // Prevent concurrent execution
+    if (userAccountCheckRunning) {
+      logger.warn("⚠️ User Account Check job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    userAccountCheckRunning = true;
+    userAccountCheckStartTime = Date.now();
+    const startTime = userAccountCheckStartTime;
+    const checkDate = new Date();
+
+    logger.info("Running User Account Check job (daily check for blocked/deactivated accounts)");
+    await logScheduledJob("🔍 User Account Check (Daily Status Verification)", "started");
+
+    try {
+      // Dynamic imports to avoid circular dependencies
+      const { queryMany } = await import("../db");
+      const {
+        batchCheckUsers,
+        calculateRetentionMetrics,
+        saveDailyStatistics,
+        generateDailyReport,
+      } = await import("./services/userStatisticsService");
+      const { archiveUser } = await import("./services/userArchiveService");
+      const { deleteUser } = await import("./services/user");
+      const { sendBotLog } = await import("../utils/auditLog");
+
+      if (!botInstance) {
+        throw new Error("Bot instance not available for user account checks");
+      }
+
+      // Fetch all active users (non-banned, has alias)
+      const activeUsers = await queryMany<User>(
+        `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL`
+      );
+
+      const totalActiveUsers = activeUsers.length;
+      logger.info(`[USER_CHECK] Found ${totalActiveUsers} active users to check`);
+
+      // Batch check all users
+      const checkSummary = await batchCheckUsers(botInstance.telegram, activeUsers);
+
+      // Archive and delete blocked/deactivated users
+      let archivedCount = 0;
+
+      // Process blocked users
+      for (const blocked of checkSummary.blockedUsers) {
+        try {
+          const archived = await archiveUser(blocked.userId, 'account_blocked_bot');
+          if (archived) {
+            await deleteUser(blocked.userId);
+            archivedCount++;
+            logger.info(`[USER_CHECK] Archived and deleted user ${blocked.alias} (blocked bot)`);
+          }
+          await delay(50); // Small delay between deletions
+        } catch (error) {
+          logger.error(`[USER_CHECK] Failed to archive blocked user ${blocked.userId}`, { error });
+        }
+      }
+
+      // Process deactivated users
+      for (const deactivated of checkSummary.deactivatedUsers) {
+        try {
+          const archived = await archiveUser(deactivated.userId, 'account_deactivated');
+          if (archived) {
+            await deleteUser(deactivated.userId);
+            archivedCount++;
+            logger.info(`[USER_CHECK] Archived and deleted user ${deactivated.alias} (deactivated account)`);
+          }
+          await delay(50); // Small delay between deletions
+        } catch (error) {
+          logger.error(`[USER_CHECK] Failed to archive deactivated user ${deactivated.userId}`, { error });
+        }
+      }
+
+      // Calculate retention metrics
+      const retentionMetrics = await calculateRetentionMetrics();
+
+      // Prepare statistics
+      const checkCompletedAt = new Date();
+      const checkDurationMs = checkCompletedAt.getTime() - startTime;
+
+      const dailyStats = {
+        checkDate,
+        totalActiveUsers,
+        totalChecked: checkSummary.totalChecked,
+        blockedCount: checkSummary.blockedUsers.length,
+        deactivatedCount: checkSummary.deactivatedUsers.length,
+        archivedCount,
+        checkErrors: checkSummary.errors.length,
+        blockedUsers: checkSummary.blockedUsers.map(u => ({
+          user_id: u.userId,
+          telegram_id: u.telegramId,
+          alias: u.alias,
+          checked_at: u.checkedAt.toISOString(),
+        })),
+        deactivatedUsers: checkSummary.deactivatedUsers.map(u => ({
+          user_id: u.userId,
+          telegram_id: u.telegramId,
+          alias: u.alias,
+          checked_at: u.checkedAt.toISOString(),
+        })),
+        errorDetails: checkSummary.errors.map(u => ({
+          user_id: u.userId,
+          error: u.error,
+          timestamp: u.checkedAt.toISOString(),
+        })),
+        dayOverDayChange: retentionMetrics.dayOverDayChange,
+        weeklyChurnRate: retentionMetrics.weeklyChurnRate,
+        monthlyChurnRate: retentionMetrics.monthlyChurnRate,
+        checkStartedAt: new Date(startTime),
+        checkCompletedAt,
+        checkDurationMs,
+      };
+
+      // Save statistics to database
+      await saveDailyStatistics(dailyStats);
+
+      // Generate and send admin notification
+      const report = generateDailyReport(dailyStats);
+      await logScheduledJob(
+        "🔍 User Account Check (Daily Status Verification)",
+        "completed",
+        `Checked ${checkSummary.totalChecked} users: ${checkSummary.blockedUsers.length} blocked bot, ${checkSummary.deactivatedUsers.length} deactivated, ${archivedCount} archived`
+      );
+
+      // Send detailed report to bot log topic
+      await sendBotLog(report);
+
+      logger.info(
+        `[USER_CHECK] Job complete. Duration: ${(checkDurationMs / 1000).toFixed(1)}s, ` +
+        `Blocked: ${checkSummary.blockedUsers.length}, Deactivated: ${checkSummary.deactivatedUsers.length}, ` +
+        `Archived: ${archivedCount}`
+      );
+
+    } catch (error) {
+      logger.error("Error in user account check job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🔍 User Account Check (Daily Status Verification)", "failed", errorMsg);
+      await logCriticalError(`User account check job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      userAccountCheckRunning = false;
+      userAccountCheckStartTime = 0;
+      logger.info(`User Account Check job completed in ${Date.now() - startTime}ms`);
     }
   });
 

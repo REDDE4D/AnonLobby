@@ -7,7 +7,7 @@
 
 import { Queue } from "bullmq";
 import { QueueNames } from "./queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "./jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "./jobSchemas";
 import { defaultQueueOptions } from "./queueConfig";
 import {
   canEnqueueJob,
@@ -56,6 +56,14 @@ export const ratingUpdateQueue = new Queue<RatingUpdateJobData>(
 );
 
 /**
+ * BullMQ queue for backup invite operations
+ */
+export const backupInviteQueue = new Queue<BackupInviteJobData>(
+  QueueNames.BACKUP_INVITE,
+  defaultQueueOptions
+);
+
+/**
  * Queue statistics
  */
 export interface QueueStats {
@@ -84,6 +92,12 @@ export interface QueueStats {
     failed: number;
   };
   ratingUpdate: {
+    waiting: number;
+    active: number;
+    completed: number;
+    failed: number;
+  };
+  backupInvite: {
     waiting: number;
     active: number;
     completed: number;
@@ -351,6 +365,50 @@ export async function enqueueRatingUpdateJob(
 }
 
 /**
+ * Enqueue a backup invite job
+ *
+ * @param data - Backup invite job data
+ * @returns EnqueueResult with success status (no rate limiting for backup invites)
+ */
+export async function enqueueBackupInviteJob(
+  data: BackupInviteJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  try {
+    // Enqueue job with unique ID (deduplication by userId + timestamp)
+    const job = await backupInviteQueue.add(
+      "send-backup-invite", // Job name
+      data,
+      {
+        jobId: `backup-invite-${data.userId}-${data.createdAt}`, // Unique ID prevents duplicates
+        attempts: 3,
+        backoff: { type: "exponential", delay: 2000 },
+      }
+    );
+
+    logger.info(
+      `[QUEUE] Enqueued backup invite job ${job.id} for user ${data.userAlias} (rep: ${data.userReputation})`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue backup invite job for user ${data.userAlias}:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
  * Get queue statistics
  *
  * @returns QueueStats with counts for all queues
@@ -413,6 +471,18 @@ export async function getQueueStats(): Promise<QueueStats> {
       ratingUpdateQueue.getFailedCount(),
     ]);
 
+    const [
+      backupInviteWaiting,
+      backupInviteActive,
+      backupInviteCompleted,
+      backupInviteFailed,
+    ] = await Promise.all([
+      backupInviteQueue.getWaitingCount(),
+      backupInviteQueue.getActiveCount(),
+      backupInviteQueue.getCompletedCount(),
+      backupInviteQueue.getFailedCount(),
+    ]);
+
     return {
       relay: {
         waiting: relayWaiting,
@@ -444,6 +514,12 @@ export async function getQueueStats(): Promise<QueueStats> {
         completed: ratingUpdateCompleted,
         failed: ratingUpdateFailed,
       },
+      backupInvite: {
+        waiting: backupInviteWaiting,
+        active: backupInviteActive,
+        completed: backupInviteCompleted,
+        failed: backupInviteFailed,
+      },
     };
   } catch (error) {
     logger.error("[QUEUE] Failed to get queue stats:", error);
@@ -454,6 +530,7 @@ export async function getQueueStats(): Promise<QueueStats> {
       adminOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
       approvalOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
       ratingUpdate: { waiting: 0, active: 0, completed: 0, failed: 0 },
+      backupInvite: { waiting: 0, active: 0, completed: 0, failed: 0 },
     };
   }
 }
@@ -473,6 +550,7 @@ export async function cleanupQueues(): Promise<void> {
       adminOpsQueue.obliterate({ force: true }),
       approvalOpsQueue.obliterate({ force: true }),
       ratingUpdateQueue.obliterate({ force: true }),
+      backupInviteQueue.obliterate({ force: true }),
     ]);
     logger.info("[QUEUE] All queues obliterated successfully");
   } catch (error) {
@@ -556,6 +634,7 @@ export async function closeQueues(): Promise<void> {
       adminOpsQueue.close(),
       approvalOpsQueue.close(),
       ratingUpdateQueue.close(),
+      backupInviteQueue.close(),
     ]);
     logger.info("[QUEUE] All queues closed successfully");
   } catch (error) {
@@ -564,6 +643,6 @@ export async function closeQueues(): Promise<void> {
 }
 
 // Re-export types and utilities
-export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData } from "./jobSchemas";
+export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "./jobSchemas";
 export { QueueNames } from "./queueNames";
 export { RateLimitResult } from "./rateLimiter";

@@ -263,6 +263,12 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
 
           await issueMute(targetUser.id, user.id, reason, durationMinutes);
 
+          // Invalidate cache so user stops sending messages immediately
+          const { invalidateRecipientCache: invalidateRecipientCacheMute } = await import(
+            "../../services/user/recipientFilter"
+          );
+          invalidateRecipientCacheMute();
+
           await ctx.reply(`🔇 ${escapeHtml(alias)} has been muted for ${escapeHtml(durationStr)}.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
@@ -283,6 +289,12 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
       case "unmute":
         {
           await unmuteUser(targetUser.id);
+
+          // Invalidate cache so user can send messages immediately
+          const { invalidateRecipientCache } = await import(
+            "../../services/user/recipientFilter"
+          );
+          invalidateRecipientCache();
 
           await ctx.reply(`🔊 ${escapeHtml(alias)} has been unmuted.`);
 

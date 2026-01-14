@@ -800,6 +800,10 @@ userModerationHandler.command("mute", async (ctx) => {
       durationMinutes
     );
 
+    // Invalidate cache so user stops sending messages immediately
+    const { invalidateRecipientCache } = await import("../../services/user/recipientFilter");
+    invalidateRecipientCache();
+
     // Format duration for display
     let durationDisplay: string;
     if (durationMinutes < 60) {
@@ -928,6 +932,10 @@ userModerationHandler.command("unmute", async (ctx) => {
     const success = await unmuteUser(targetUser.id);
 
     if (success) {
+      // Invalidate cache so user can send messages immediately
+      const { invalidateRecipientCache } = await import("../../services/user/recipientFilter");
+      invalidateRecipientCache();
+
       // Notify target user
       const moderatorDisplay = formatModerator(user.alias || "Moderator", user.reputation || 0);
       const timestamp = formatTimestamp(new Date());

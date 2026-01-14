@@ -313,11 +313,14 @@ export async function createPendingWarning(
 
 /**
  * Get active pending warning for a user
+ * Uses SQL-based expiry check to prevent race conditions
  */
 export async function getUserPendingWarning(userId: number): Promise<any | null> {
   return queryOne(
     `SELECT * FROM pending_warnings
-     WHERE user_id = $1 AND status IN ('pending', 'accepted')
+     WHERE user_id = $1
+       AND status IN ('pending', 'accepted')
+       AND (unblock_at IS NULL OR unblock_at > NOW())
      ORDER BY created_at DESC
      LIMIT 1`,
     [userId]

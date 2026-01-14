@@ -39,15 +39,66 @@ The bot uses BullMQ for asynchronous message relay processing:
 
 **Deployment**:
 ```bash
-# Use PM2 ecosystem file (configures 3 workers)
+# Use PM2 ecosystem file (configures 3 baseline workers + auto-scaler)
 pm2 start ecosystem.config.js
 
-# Or manual start (3 workers recommended for production)
+# Or manual start
 pm2 start dist/workers/relayWorker.js --name NutHouse-worker --instances 3
+pm2 start dist/workers/autoScaler.js --name NutHouse-autoscaler
 
 # Check workers are running
-pm2 list  # Should show 3 NutHouse-worker instances for optimal performance
+pm2 list  # Should show NutHouse-worker (3 baseline) + NutHouse-autoscaler (1)
 ```
+
+### Auto-Scaling Workers (Production)
+
+The bot includes a dynamic worker auto-scaling system that automatically adjusts the number of worker processes based on queue load:
+
+**How it works:**
+- **Auto-scaler process** - Monitors queue metrics every 10 seconds
+- **Scales UP** when ANY condition is met:
+  - Total waiting jobs ≥ 50 across all queues
+  - Oldest job wait time ≥ 30 seconds
+  - Worker utilization ≥ 80%
+- **Scales DOWN** when ALL conditions are met:
+  - Total waiting jobs ≤ 5 across all queues
+  - Worker utilization ≤ 30%
+  - Idle for ≥ 2 minutes
+- **Worker limits**: 1-5 workers (baseline: 3)
+- **Scaling behavior**: Add 2 workers per scale-up, remove 1 per scale-down
+- **Safety features**: Cooldown periods, oscillation detection, error handling
+
+**Configuration** (`.env`):
+```bash
+AUTOSCALER_ENABLED=true
+AUTOSCALER_MIN_WORKERS=1
+AUTOSCALER_MAX_WORKERS=5
+AUTOSCALER_BASELINE_WORKERS=3
+AUTOSCALER_SCALE_UP_WAITING_JOBS=50
+AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS=30
+AUTOSCALER_SCALE_UP_UTILIZATION=0.8
+AUTOSCALER_SCALE_DOWN_WAITING_JOBS=5
+AUTOSCALER_SCALE_DOWN_UTILIZATION=0.3
+AUTOSCALER_SCALE_DOWN_IDLE_SECONDS=120
+```
+
+**Monitoring:**
+- Scaling decisions are logged to console and admin group
+- Check logs: `pm2 logs NutHouse-autoscaler`
+- View worker count: `pm2 list | grep NutHouse-worker`
+
+**Troubleshooting:**
+- **Disable auto-scaling**: Set `AUTOSCALER_ENABLED=false` in `.env` and restart
+- **Manual scaling**: `pm2 scale NutHouse-worker 3` (sets to 3 workers)
+- **Pause auto-scaler**: `pm2 stop NutHouse-autoscaler`
+- **Check status**: `pm2 logs NutHouse-autoscaler --lines 50`
+
+**Architecture:**
+- Auto-scaler uses PM2's programmatic API for scaling operations
+- Safety manager prevents oscillation (ping-pong patterns)
+- Cooldown periods: 30s after scale-up, 3 minutes after scale-down
+- Auto-pauses for 30 minutes if oscillation detected
+- Auto-pauses for 1 hour after 5 consecutive errors
 
 ## Architecture Overview
 
@@ -385,9 +436,11 @@ Telegram HTML formatting helpers in `src/utils/telegram.ts`:
 
 ### Race Conditions
 
-- **Recipient Cache Invalidation**: Cache in `recipientFilter.ts` has 60s TTL. If a user blocks someone or changes alias, cache must be explicitly invalidated via `invalidateRecipientCache()`. Ensure all user state-changing operations call this function.
+- **Recipient Cache Invalidation**: Cache in `recipientFilter.ts` has 60s TTL. If a user blocks someone or changes alias, cache must be explicitly invalidated via `invalidateRecipientCache()`. Ensure all user state-changing operations call this function. Mute/unmute operations and mute expiry checks now automatically invalidate the cache.
 
-- **Mute Expiry Checks**: Always use SQL-based expiry checks (`WHERE muted_until > NOW()`) instead of JavaScript date comparisons to avoid race conditions. The `getUserActiveMute()` function implements this correctly.
+- **Mute Expiry Checks**: Always use SQL-based expiry checks (`WHERE muted_until > NOW()`) instead of JavaScript date comparisons to avoid race conditions. The `getUserActiveMute()` function implements this correctly. A scheduled job runs every 5 minutes to invalidate cache when mutes expire.
+
+- **Warning Expiry Checks**: Always use SQL-based expiry checks (`WHERE unblock_at IS NULL OR unblock_at > NOW()`) instead of JavaScript date comparisons. The `getUserPendingWarning()` function and recipient filter both check expiry in SQL to prevent race conditions where users remain blocked after their warning timeout expires.
 
 ### Performance Considerations
 

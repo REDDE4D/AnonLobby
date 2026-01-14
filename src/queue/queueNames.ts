@@ -60,6 +60,12 @@ export const QueueNames = {
    * Processes rating keyboard updates across all relayed message copies
    */
   RATING_UPDATE: prefixedQueueName("rating-update"),
+
+  /**
+   * Queue for backup invite operations
+   * Sends one-time backup group invites to users reaching configured reputation threshold
+   */
+  BACKUP_INVITE: prefixedQueueName("backup-invite"),
 } as const;
 
 /**

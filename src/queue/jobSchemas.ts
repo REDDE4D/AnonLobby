@@ -258,6 +258,29 @@ export interface RatingUpdateJobData {
 }
 
 /**
+ * Data for backup invite jobs
+ *
+ * Sends one-time backup group invite to users reaching configured reputation threshold.
+ * Includes invite link generation, message sending, and pinning.
+ */
+export interface BackupInviteJobData {
+  /** User's database ID */
+  userId: number;
+
+  /** User's alias */
+  userAlias: string;
+
+  /** User's current reputation points */
+  userReputation: number;
+
+  /** User's Telegram chat ID */
+  userTelegramId: number;
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
  * Union type of all job data types
  */
 export type JobData =
@@ -265,4 +288,5 @@ export type JobData =
   | MediaGroupRelayJobData
   | AdminOpsJobData
   | ApprovalOpsJobData
-  | RatingUpdateJobData;
+  | RatingUpdateJobData
+  | BackupInviteJobData;

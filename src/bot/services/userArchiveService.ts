@@ -7,7 +7,7 @@ import { query } from "../../db";
 import { getUserById } from "./user/userCrud";
 import { logger } from "../../utils/logger";
 
-export type DeletionReason = 'quota_weekly' | 'quota_initial' | 'incomplete' | 'admin_manual' | 'other';
+export type DeletionReason = 'quota_weekly' | 'quota_initial' | 'incomplete' | 'admin_manual' | 'account_blocked_bot' | 'account_deactivated' | 'other';
 
 /**
  * Archive a user before deletion
