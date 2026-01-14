@@ -42,9 +42,14 @@ import {
 import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
+  markUserAsBlockedImmediate,
 } from "../../bot/middleware/relay/deactivatedUserHandler";
+import { getBlockedUsersFromList } from "../../utils/blockedUsersCache";
 import { logger, logError } from "../../utils/logger";
 import { logCriticalError } from "../../utils/auditLog";
+import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
+import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
+import { settingsManager } from "../../utils/settingsManager";
 
 /**
  * Process a relay job
@@ -55,8 +60,33 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
   const data = job.data;
 
   logger.info(
-    `[WORKER] Processing relay job ${job.id} for user ${data.userId}, message ${data.dbMessageId}`
+    `[WORKER] Processing relay job ${job.id} for user ${data.userId}, message ${data.dbMessageId}, dedupKey: ${data.dedupKey}, attempt ${job.attemptsMade + 1}/${job.opts.attempts}`
   );
+
+  // Log job metadata for debugging
+  logger.debug(
+    `[WORKER] Job metadata: timestamp=${job.timestamp}, processedOn=${job.processedOn}, finishedOn=${job.finishedOn}`
+  );
+
+  // Check maintenance mode - pause job processing until maintenance ends
+  // Jobs are delayed, not canceled, so they will resume after maintenance
+  const maintenanceMode = settingsManager.getMaintenanceMode();
+  if (maintenanceMode) {
+    logger.info(
+      `[WORKER] Maintenance mode active, delaying job ${job.id} for 2 minutes`
+    );
+    // Re-queue job with 2-minute delay so it will be retried after maintenance
+    await job.moveToDelayed(Date.now() + 120000);
+    return;
+  }
+
+  // Get dedup key and lock key from job data
+  const dedupKey = data.dedupKey;
+  const lockKey = formatLockKey(dedupKey);
+  const workerId = job.id as string;
+
+  // Track if we acquired the lock (for cleanup in finally block)
+  let lockAcquired = false;
 
   try {
     // Get user from database (for logging/error handling)
@@ -87,15 +117,31 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       return; // Job succeeds but doesn't relay
     }
 
-    // CHANGED: Check if message already relayed to prevent duplicate relay
-    // This prevents duplicate relay if job is retried or duplicate jobs enqueued
+    // LAYER 3: REDIS DISTRIBUTED LOCK
+    // Acquire distributed lock (atomic, sub-millisecond latency)
+    // This prevents race conditions across multiple workers
+    lockAcquired = await acquireRedisLock(lockKey, 900, workerId);
+
+    if (!lockAcquired) {
+      logger.info(
+        `[WORKER] Skipping - lock held by another worker: ${dedupKey} (job: ${job.id})`
+      );
+      return; // Another worker processing, skip gracefully
+    }
+
+    logger.info(
+      `[WORKER] Acquired Redis lock: ${dedupKey} (worker: ${workerId}, ttl: 900s)`
+    );
+
+    // FALLBACK CHECK: Database-level deduplication (safety net)
+    // Redis is primary, but check DB in case of Redis failure or manual intervention
     const existingMappings = await query(
       `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
       [data.dbMessageId]
     );
     if (existingMappings.rows[0].count > 0) {
       logger.info(
-        `[WORKER] Message ${data.dbMessageId} already relayed (${existingMappings.rows[0].count} mappings), skipping job ${job.id}`
+        `[WORKER] Already relayed: ${data.dbMessageId} (${existingMappings.rows[0].count} mappings) - skipping`
       );
       return; // Job succeeds but does nothing
     }
@@ -104,7 +150,25 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     const telegram = getWorkerBotClient();
 
     // Get recipients (applies current block list, not stale)
-    const recipients = await getRecipientsForRelay(data.userId);
+    let recipients = await getRecipientsForRelay(data.userId);
+
+    // Filter out users who are already marked as blocked in Redis cache
+    // This prevents race conditions where multiple concurrent jobs try to send to blocked users
+    if (recipients.length > 0) {
+      const blockedUserIds = await getBlockedUsersFromList(
+        recipients.map((r) => r.telegram_id)
+      );
+      if (blockedUserIds.size > 0) {
+        const originalCount = recipients.length;
+        recipients = recipients.filter(
+          (r) => !blockedUserIds.has(r.telegram_id)
+        );
+        logger.info(
+          `[WORKER] Filtered ${blockedUserIds.size} blocked users from recipient list ` +
+            `(${originalCount} → ${recipients.length})`
+        );
+      }
+    }
 
     // Update job progress to prevent stalling during long operations
     await job.updateProgress({
@@ -217,8 +281,10 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             data.dbMessageId // Pass database message ID for rating buttons
           );
 
-          // Check if user is deactivated
+          // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            // Mark as blocked in Redis IMMEDIATELY so other concurrent jobs skip this user
+            await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mapping: null };
           }
@@ -401,13 +467,14 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     });
 
     logger.info(
-      `[WORKER] Successfully completed relay job ${job.id} for user ${data.userId}`
+      `[WORKER] Successfully completed relay job ${job.id} for user ${data.userId} (dedupKey: ${dedupKey})`
     );
   } catch (error) {
     logError(error as Error, {
       jobId: job.id,
       userId: data.userId,
       dbMessageId: data.dbMessageId,
+      dedupKey,
     });
 
     // Log critical error to bot log topic for admin visibility
@@ -418,6 +485,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         userId: data.userId,
         userAlias: data.senderAlias,
         messageType: data.messageType,
+        dedupKey,
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       }
@@ -427,6 +495,13 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
     // Re-throw to trigger BullMQ retry
     throw error;
+  } finally {
+    // CRITICAL: Always release lock, even on error
+    // This prevents deadlocks if worker crashes or job fails
+    if (lockAcquired) {
+      await releaseRedisLock(lockKey, workerId);
+      logger.debug(`[WORKER] Released Redis lock: ${dedupKey} (worker: ${workerId})`);
+    }
   }
 }
 

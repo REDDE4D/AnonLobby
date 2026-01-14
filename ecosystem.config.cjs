@@ -3,9 +3,10 @@
  *
  * This file defines the process configuration for PM2.
  *
- * IMPORTANT:
- * - Only ONE worker instance should run at a time
- * - Multiple workers will cause duplicate message delivery
+ * IMPORTANT (UPDATED):
+ * - Multiple workers are now SAFE with Redis distributed locking
+ * - Redis SETNX provides atomic coordination across all workers
+ * - Baseline: 3 workers, auto-scalable to 1-5 based on load
  *
  * Usage:
  *   pm2 start ecosystem.config.js
@@ -32,7 +33,7 @@ module.exports = {
     {
       name: "NutHouse-worker",
       script: "./dist/workers/relayWorker.js",
-      instances: 3, // Baseline workers (auto-scaler will adjust 1-5 based on load)
+      instances: 3, // RESTORED: Back to 3 for performance (Redis locks make this safe)
       exec_mode: "fork",
       max_memory_restart: "500M",
       env: {

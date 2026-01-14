@@ -21,6 +21,13 @@ import {
   handleVoucherRevocation,
   handleVoucherGenerationNotes,
 } from "./voucherMenuSessions";
+import {
+  hasMaintenanceSession,
+  getMaintenanceReasonSession,
+  getMaintenanceDurationSession,
+  handleMaintenanceReasonInput,
+  handleMaintenanceDurationInput,
+} from "./maintenanceTextHandler";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -28,19 +35,35 @@ export const moderationTextHandler = new Composer<BotContext>();
  * Handle text input for pending moderation actions, rejections, and flag warnings
  *
  * Priority order (matches original implementation):
- * 1. Flag warning session (highest priority)
- * 2. Flag ban session
- * 3. Voucher entry session
- * 4. Voucher menu sessions (info lookup, revocation, notes input)
- * 5. Quick Mod moderation action session
- * 6. Quick Mod custom duration session
- * 7. Rejection reason edit session
- * 8. Pending moderation action (warn/kick/ban reason input)
- * 9. Pending rejection action (approval rejection reason input)
+ * 1. Maintenance mode sessions (highest priority for admin operations)
+ * 2. Flag warning session
+ * 3. Flag ban session
+ * 4. Voucher entry session
+ * 5. Voucher menu sessions (info lookup, revocation, notes input)
+ * 6. Quick Mod moderation action session
+ * 7. Quick Mod custom duration session
+ * 8. Rejection reason edit session
+ * 9. Pending moderation action (warn/kick/ban reason input)
+ * 10. Pending rejection action (approval rejection reason input)
  */
 moderationTextHandler.on("text", async (ctx, next) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
+
+  // Check for maintenance mode sessions first (highest priority for admin operations)
+  if (userId && hasMaintenanceSession(userId)) {
+    const reasonSession = getMaintenanceReasonSession(userId);
+    if (reasonSession) {
+      await handleMaintenanceReasonInput(ctx, user);
+      return;
+    }
+
+    const durationSession = getMaintenanceDurationSession(userId);
+    if (durationSession) {
+      await handleMaintenanceDurationInput(ctx, user);
+      return;
+    }
+  }
 
   // Check for flag warning session first (highest priority)
   if (userId && flagWarningSessionsMap.has(userId)) {

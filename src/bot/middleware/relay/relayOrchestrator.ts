@@ -14,20 +14,20 @@ import { logger } from "../../../utils/logger";
  * PERFORMANCE: Now uses batch queries to eliminate N+1 pattern
  * - Before: 5-7 queries per recipient (500-700 queries for 100 recipients)
  * - After: 2-3 queries total regardless of recipient count
- * - This allows aggressive parallelization without overwhelming the database
  *
- * AGGRESSIVE TUNING (accepts occasional 429s for higher throughput):
- * - Database optimizations (NOT EXISTS, selective columns) reduced query time from 2-3s to 4ms
- * - Increased parallelism for faster relay with 429 retry handling
- * - Telegram global rate limits apply even to self-hosted Bot API
- * - Strategy: High parallelism + rate limiter with automatic 429 retries
- * - Previous conservative: 2 parallel batches (too slow)
- * - Current aggressive: 4 parallel batches × 200 batch size
- * - With 3 workers + 5 concurrent sends: Higher throughput with retry safety net
+ * BALANCED TUNING (prioritize reliability over raw speed):
+ * - Telegram rate limits: ~30 msg/sec broadcast, 429 errors cause major delays
+ * - Previous aggressive settings (4 parallel × 200 batch) caused too many 429s
+ * - Jobs were stalling because rate limit retries extended processing time
+ * - Current conservative: 2 parallel batches × 50 batch size with 100ms delays
+ * - This keeps us under Telegram's rate limits while maintaining reasonable throughput
+ * - With 3 workers × 3 concurrent jobs = 9 parallel relay operations
+ * - Each operation sends 100 msgs (2 batches × 50) with breathing room
+ * - Total theoretical: ~900 msgs before delays, well under 30/sec threshold
  */
-export const RELAY_BATCH_SIZE = 200; // Process recipients in batches of 200
-export const RELAY_BATCH_DELAY_MS = 10; // Minimal delay between batch groups
-export const PARALLEL_BATCHES = 4; // Aggressive parallelism for higher throughput
+export const RELAY_BATCH_SIZE = 50; // Smaller batches = more control over rate
+export const RELAY_BATCH_DELAY_MS = 100; // 100ms between batch groups for rate limiting
+export const PARALLEL_BATCHES = 2; // Conservative parallelism to avoid 429 storms
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system

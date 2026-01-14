@@ -315,12 +315,12 @@ function parseConfig(): Config {
     // Queue worker configuration
     queueWorkerConcurrency: parseIntWithValidation(
       process.env.QUEUE_WORKER_CONCURRENCY,
-      "5",
+      "3", // Reduced from 5 to prevent job pile-up and reduce rate limiting
       "QUEUE_WORKER_CONCURRENCY"
     ),
     queueMaxJobsPerSecond: parseIntWithValidation(
       process.env.QUEUE_MAX_JOBS_PER_SECOND,
-      "10",
+      "5", // Reduced from 10 to stay under Telegram rate limits
       "QUEUE_MAX_JOBS_PER_SECOND"
     ),
     queueJobTimeout: parseIntWithValidation(

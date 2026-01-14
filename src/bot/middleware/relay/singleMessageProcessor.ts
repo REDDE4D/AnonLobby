@@ -14,6 +14,7 @@ import {
   getMessageById,
   getMessageType,
 } from "../../services/mediaService";
+import { generateDedupKey } from "./dedupKey";
 import { getUserById, getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
@@ -50,7 +51,9 @@ import {
 import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
+  markUserAsBlockedImmediate,
 } from "./deactivatedUserHandler";
+import { getBlockedUsersFromList } from "../../../utils/blockedUsersCache";
 import { config } from "../../../utils/config";
 import { enqueueRelayJob } from "../../../queue";
 
@@ -287,6 +290,18 @@ export async function handleSingleMessage(
     );
     logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
 
+    // Generate deduplication key (hybrid: file-level for media, message-level for text)
+    // This key is used for Redis locking and BullMQ job ID to prevent duplicate processing
+    const dedupKey = generateDedupKey(
+      user.id,
+      dbMessage.id,
+      messageType,
+      fileData?.file_unique_id
+    );
+    logger.info(
+      `[RELAY] Generated dedup key: ${dedupKey} (type: ${messageType}, userId: ${user.id})`
+    );
+
     // Delete original message immediately after storing to prevent duplicates
     // We have all the data we need (file_id, caption, etc.) stored in the database
     const { deleteMessageWithRetry } = await import("../../../utils/telegram");
@@ -501,6 +516,7 @@ export async function handleSingleMessage(
           repliedToAlias,
           quotedMessagePrefix,
           senderAlias: user.alias!,
+          dedupKey, // NEW: Add dedup key for Redis locking and job ID
           senderRole: user.role,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
@@ -583,7 +599,26 @@ export async function handleSingleMessage(
     }
 
     // Get recipients
-    const recipients = await getRecipientsForRelay(user.id);
+    let recipients = await getRecipientsForRelay(user.id);
+
+    // Filter out users who are already marked as blocked in Redis cache
+    // This prevents race conditions where multiple concurrent operations try to send to blocked users
+    if (recipients.length > 0) {
+      const blockedUserIds = await getBlockedUsersFromList(
+        recipients.map((r) => r.telegram_id)
+      );
+      if (blockedUserIds.size > 0) {
+        const originalCount = recipients.length;
+        recipients = recipients.filter(
+          (r) => !blockedUserIds.has(r.telegram_id)
+        );
+        logger.info(
+          `[RELAY] Filtered ${blockedUserIds.size} blocked users from recipient list ` +
+            `(${originalCount} → ${recipients.length})`
+        );
+      }
+    }
+
     const rankEmoji = getRankEmoji(user.reputation);
 
     // For very large audiences, send immediate acknowledgment
@@ -684,8 +719,10 @@ export async function handleSingleMessage(
             dbMessage.id // Pass database message ID for rating buttons
           );
 
-          // Check if user is deactivated
+          // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            // Mark as blocked in Redis IMMEDIATELY so other concurrent operations skip this user
+            await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mapping: null };
           }

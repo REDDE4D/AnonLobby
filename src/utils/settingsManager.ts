@@ -439,6 +439,24 @@ class SettingsManager {
     return this.getOrDefault("media_ratings_enabled", false);
   }
 
+  // Maintenance Mode Settings
+  getMaintenanceReason(): string {
+    return this.getOrDefault("maintenance_reason", "System maintenance");
+  }
+
+  getMaintenanceEndTime(): Date | null {
+    const value = this.get("maintenance_end_time");
+    if (!value || value === "null" || value === null) {
+      return null;
+    }
+    const date = new Date(value);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  getMaintenanceMessageIds(): Array<{ userId: number; messageId: number }> {
+    return this.getOrDefault("maintenance_message_ids", []);
+  }
+
   getRatingLikeReputationPoints(): number {
     return this.getOrDefault("rating_like_reputation_points", 1);
   }

@@ -14,6 +14,8 @@ import {
   RateLimitResult,
 } from "./rateLimiter";
 import { logger } from "../utils/logger";
+import { formatJobId, formatLockKey } from "../bot/middleware/relay/dedupKey";
+import { isLocked as isRedisLocked } from "../utils/redisLock";
 
 /**
  * BullMQ queue for single message relay jobs
@@ -120,17 +122,94 @@ export interface EnqueueResult {
 
   /** Error message if failed */
   error?: string;
+
+  /** Whether job was skipped due to duplicate detection */
+  duplicate?: boolean;
 }
+
+/**
+ * OLD DATABASE-BASED DEDUPLICATION (REPLACED BY REDIS LOCKS)
+ *
+ * This function is no longer used. Duplicate detection now uses:
+ * 1. Redis distributed locks (sub-millisecond latency)
+ * 2. BullMQ job ID deduplication (idempotent job IDs)
+ * 3. Worker-level Redis lock acquisition
+ *
+ * The database-based approach was too slow (~10-50ms latency) and caused
+ * race conditions with multiple workers. Kept for reference only.
+ */
+// async function isDuplicateRelayJob(dbMessageId: number): Promise<boolean> {
+//   try {
+//     // Check if message is currently being processed
+//     const processingResult = await query(
+//       `SELECT status FROM relay_processing WHERE message_id = $1`,
+//       [dbMessageId]
+//     );
+//
+//     if (processingResult.rows.length > 0) {
+//       const status = processingResult.rows[0].status;
+//       if (status === 'processing') {
+//         logger.warn(
+//           `[QUEUE] Message ${dbMessageId} already being processed, skipping duplicate enqueue`
+//         );
+//         return true;
+//       }
+//     }
+//
+//     // Check if message already relayed
+//     const mappingResult = await query(
+//       `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
+//       [dbMessageId]
+//     );
+//
+//     if (mappingResult.rows[0].count > 0) {
+//       logger.warn(
+//         `[QUEUE] Message ${dbMessageId} already relayed (${mappingResult.rows[0].count} mappings), skipping duplicate enqueue`
+//       );
+//       return true;
+//     }
+//
+//     return false;
+//   } catch (error) {
+//     logger.error(`[QUEUE] Error checking for duplicate job: ${error}`, {
+//       error,
+//     });
+//     return false; // On error, allow enqueue (fail-safe)
+//   }
+// }
 
 /**
  * Enqueue a single message relay job
  *
- * @param data - Relay job data
+ * Uses Redis distributed locking and deduplication keys to prevent duplicate processing:
+ * - Redis lock check: Prevents enqueueing if already locked by another worker
+ * - BullMQ job ID: Uses dedup key (idempotent) to prevent duplicate jobs in queue
+ * - Worker lock: Workers acquire Redis lock before processing (see relayJobProcessor.ts)
+ *
+ * @param data - Relay job data (must include dedupKey)
  * @returns EnqueueResult with success status and rate limit info
  */
 export async function enqueueRelayJob(
   data: RelayJobData
 ): Promise<EnqueueResult> {
+  const jobId = formatJobId(data.dedupKey); // Use dedup key as job ID (idempotent)
+  const lockKey = formatLockKey(data.dedupKey);
+
+  // Layer 1: Check Redis lock BEFORE enqueueing
+  // This prevents enqueueing if another worker is already processing this message
+  const locked = await isRedisLocked(lockKey);
+  if (locked) {
+    logger.info(
+      `[QUEUE] Skipping enqueue - already locked: ${data.dedupKey} (user: ${data.userId})`
+    );
+    // Don't penalize user for duplicate detection
+    return {
+      success: false,
+      duplicate: true,
+      rateLimit: { allowed: true },
+    };
+  }
+
   // Check rate limit
   const rateLimitCheck = canEnqueueJob(data.userId);
   if (!rateLimitCheck.allowed) {
@@ -144,19 +223,19 @@ export async function enqueueRelayJob(
   }
 
   try {
-    // CHANGED: Add timestamp + nonce to prevent job ID reuse after cleanup
-    // BullMQ cleans up completed jobs after 1 hour, so same dbMessageId could be reused
-    const nonce = Math.random().toString(36).slice(2, 10); // 8-char random string
+    // Layer 2: BullMQ job ID deduplication
+    // Using dedup key as job ID makes it idempotent (same message = same job ID)
+    // BullMQ will reject if job with same ID already exists in waiting/active state
     const job = await relayQueue.add(
       "relay-message", // Job name
       data,
       {
-        jobId: `relay-${data.dbMessageId}-${Date.now()}-${nonce}`, // Unique ID prevents duplicates
+        jobId, // Idempotent job ID (no timestamp/nonce)
       }
     );
 
     logger.info(
-      `[QUEUE] Enqueued relay job ${job.id} for user ${data.userId}, message ${data.dbMessageId}`
+      `[QUEUE] Enqueued: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, type: ${data.messageType})`
     );
 
     return {
@@ -183,12 +262,35 @@ export async function enqueueRelayJob(
 /**
  * Enqueue a media group relay job
  *
- * @param data - Media group relay job data
+ * Uses Redis distributed locking and deduplication keys to prevent duplicate processing:
+ * - Redis lock check: Prevents enqueueing if already locked by another worker
+ * - BullMQ job ID: Uses dedup key (idempotent) to prevent duplicate jobs in queue
+ * - Worker lock: Workers acquire Redis lock before processing (see mediaGroupJobProcessor.ts)
+ *
+ * @param data - Media group relay job data (must include dedupKey)
  * @returns EnqueueResult with success status and rate limit info
  */
 export async function enqueueMediaGroupRelayJob(
   data: MediaGroupRelayJobData
 ): Promise<EnqueueResult> {
+  const jobId = formatJobId(data.dedupKey); // Use dedup key as job ID (idempotent)
+  const lockKey = formatLockKey(data.dedupKey);
+
+  // Layer 1: Check Redis lock BEFORE enqueueing
+  // This prevents enqueueing if another worker is already processing this media group
+  const locked = await isRedisLocked(lockKey);
+  if (locked) {
+    logger.info(
+      `[QUEUE] Skipping media group enqueue - already locked: ${data.dedupKey} (user: ${data.userId})`
+    );
+    // Don't penalize user for duplicate detection
+    return {
+      success: false,
+      duplicate: true,
+      rateLimit: { allowed: true },
+    };
+  }
+
   // Check rate limit
   const rateLimitCheck = canEnqueueJob(data.userId);
   if (!rateLimitCheck.allowed) {
@@ -202,19 +304,19 @@ export async function enqueueMediaGroupRelayJob(
   }
 
   try {
-    // CHANGED: Add timestamp + nonce to prevent job ID reuse after cleanup
-    // BullMQ cleans up completed jobs after 1 hour, so same mediaGroupId could be reused
-    const nonce = Math.random().toString(36).slice(2, 10); // 8-char random string
+    // Layer 2: BullMQ job ID deduplication
+    // Using dedup key as job ID makes it idempotent (same media group = same job ID)
+    // BullMQ will reject if job with same ID already exists in waiting/active state
     const job = await mediaGroupRelayQueue.add(
       "relay-media-group", // Job name
       data,
       {
-        jobId: `media-group-${data.mediaGroupId}-${Date.now()}-${nonce}`, // Unique ID prevents duplicates
+        jobId, // Idempotent job ID (no timestamp/nonce)
       }
     );
 
     logger.info(
-      `[QUEUE] Enqueued media group relay job ${job.id} for user ${data.userId}, media group ${data.mediaGroupId} (${data.messageIds.length} items)`
+      `[QUEUE] Enqueued media group: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, items: ${data.messageIds.length})`
     );
 
     return {

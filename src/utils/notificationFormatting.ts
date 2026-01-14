@@ -119,7 +119,7 @@ export const NotificationTypes = {
   },
   APPROVAL_REQUEST: {
     emoji: "🔔",
-    title: "NEW USER APPROVAL REQUEST",
+    title: "NEW APPROVAL REQUEST",
   },
   WARNING: {
     emoji: "⚠️",

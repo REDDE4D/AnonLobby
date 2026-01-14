@@ -28,6 +28,7 @@ import { createBot, clearAllQueues } from "./setup";
 import { registerPaymentHandlers } from "./payments";
 import { registerShutdownHandlers } from "./shutdown";
 import { setupScheduledJobs, setJobsBotInstance } from "./jobs";
+import { setMaintenanceTelegramInstance } from "./services/maintenanceService";
 
 /**
  * Setup process-level error handlers
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
     setHealthCheckBot(bot);
     setTicketBotInstance(bot);
     setJobsBotInstance(bot);
+    setMaintenanceTelegramInstance(bot.telegram);
 
     // Clear queues if configured
     if (config.clearQueuesOnRestart) {

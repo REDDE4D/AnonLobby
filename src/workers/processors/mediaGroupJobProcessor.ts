@@ -28,9 +28,14 @@ import {
 import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
+  markUserAsBlockedImmediate,
 } from "../../bot/middleware/relay/deactivatedUserHandler";
+import { getBlockedUsersFromList } from "../../utils/blockedUsersCache";
 import { logger, logError } from "../../utils/logger";
 import { logCriticalError } from "../../utils/auditLog";
+import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
+import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
+import { settingsManager } from "../../utils/settingsManager";
 
 /**
  * Process a media group relay job
@@ -43,8 +48,28 @@ export async function processMediaGroupJob(
   const data = job.data;
 
   logger.info(
-    `[WORKER] Processing media group relay job ${job.id} for user ${data.userId}, media group ${data.mediaGroupId} (${data.messageIds.length} items)`
+    `[WORKER] Processing media group relay job ${job.id} for user ${data.userId}, media group ${data.mediaGroupId}, dedupKey: ${data.dedupKey} (${data.messageIds.length} items)`
   );
+
+  // Check maintenance mode - pause job processing until maintenance ends
+  // Jobs are delayed, not canceled, so they will resume after maintenance
+  const maintenanceMode = settingsManager.getMaintenanceMode();
+  if (maintenanceMode) {
+    logger.info(
+      `[WORKER] Maintenance mode active, delaying media group job ${job.id} for 2 minutes`
+    );
+    // Re-queue job with 2-minute delay so it will be retried after maintenance
+    await job.moveToDelayed(Date.now() + 120000);
+    return;
+  }
+
+  // Get dedup key and lock key from job data
+  const dedupKey = data.dedupKey;
+  const lockKey = formatLockKey(dedupKey);
+  const workerId = job.id as string;
+
+  // Track if we acquired the lock (for cleanup in finally block)
+  let lockAcquired = false;
 
   try {
     // Get user from database
@@ -66,15 +91,31 @@ export async function processMediaGroupJob(
       );
     }
 
-    // CHANGED: Check if media group already relayed to prevent duplicate relay
-    // This prevents duplicate relay if job is retried or duplicate jobs enqueued
+    // LAYER 3: REDIS DISTRIBUTED LOCK
+    // Acquire distributed lock (atomic, sub-millisecond latency)
+    // This prevents race conditions across multiple workers
+    lockAcquired = await acquireRedisLock(lockKey, 900, workerId);
+
+    if (!lockAcquired) {
+      logger.info(
+        `[WORKER] Skipping media group - lock held by another worker: ${dedupKey} (job: ${job.id})`
+      );
+      return; // Another worker processing, skip gracefully
+    }
+
+    logger.info(
+      `[WORKER] Acquired Redis lock for media group: ${dedupKey} (worker: ${workerId}, ttl: 900s)`
+    );
+
+    // FALLBACK CHECK: Database-level deduplication (safety net)
+    // Redis is primary, but check DB in case of Redis failure or manual intervention
     const existingMappings = await query(
       `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1)`,
       [data.messageIds]
     );
     if (existingMappings.rows[0].count > 0) {
       logger.info(
-        `[WORKER] Media group ${data.mediaGroupId} already relayed (${existingMappings.rows[0].count} mappings), skipping job ${job.id}`
+        `[WORKER] Media group already relayed: ${data.mediaGroupId} (${existingMappings.rows[0].count} mappings) - skipping`
       );
       return; // Job succeeds but does nothing
     }
@@ -90,7 +131,25 @@ export async function processMediaGroupJob(
     const telegram = getWorkerBotClient();
 
     // Get recipients (applies current block list)
-    const recipients = await getRecipientsForRelay(data.userId);
+    let recipients = await getRecipientsForRelay(data.userId);
+
+    // Filter out users who are already marked as blocked in Redis cache
+    // This prevents race conditions where multiple concurrent jobs try to send to blocked users
+    if (recipients.length > 0) {
+      const blockedUserIds = await getBlockedUsersFromList(
+        recipients.map((r) => r.telegram_id)
+      );
+      if (blockedUserIds.size > 0) {
+        const originalCount = recipients.length;
+        recipients = recipients.filter(
+          (r) => !blockedUserIds.has(r.telegram_id)
+        );
+        logger.info(
+          `[WORKER] Filtered ${blockedUserIds.size} blocked users from media group recipient list ` +
+            `(${originalCount} → ${recipients.length})`
+        );
+      }
+    }
 
     if (recipients.length === 0) {
       logger.info(
@@ -183,8 +242,10 @@ export async function processMediaGroupJob(
             data.messageIds // Pass message IDs for rating buttons
           );
 
-          // Check if user is deactivated
+          // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            // Mark as blocked in Redis IMMEDIATELY so other concurrent jobs skip this user
+            await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mappings: [] };
           }
@@ -384,6 +445,7 @@ export async function processMediaGroupJob(
       jobId: job.id,
       userId: data.userId,
       mediaGroupId: data.mediaGroupId,
+      dedupKey,
     });
 
     // Log critical error to bot log topic
@@ -394,6 +456,7 @@ export async function processMediaGroupJob(
         userId: data.userId,
         userAlias: data.senderAlias,
         mediaGroupId: data.mediaGroupId,
+        dedupKey,
         error: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : undefined,
       }
@@ -405,6 +468,13 @@ export async function processMediaGroupJob(
 
     // Re-throw to trigger BullMQ retry
     throw error;
+  } finally {
+    // CRITICAL: Always release lock, even on error
+    // This prevents deadlocks if worker crashes or job fails
+    if (lockAcquired) {
+      await releaseRedisLock(lockKey, workerId);
+      logger.debug(`[WORKER] Released Redis lock for media group: ${dedupKey} (worker: ${workerId})`);
+    }
   }
 }
 

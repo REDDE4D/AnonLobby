@@ -220,7 +220,8 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
 });
 
 /**
- * Toggle maintenance mode
+ * Maintenance Mode Panel
+ * Shows current status or duration selection based on state
  */
 systemControlCallbacks.action("control:maintenance", async (ctx) => {
   const user = ctx.dbUser!;
@@ -231,45 +232,360 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
   }
 
   try {
-    const { getSetting } = await import("../../../services/settingsService");
-    const maintenanceSetting = await getSetting("maintenance_mode");
+    const { getMaintenanceStatus } = await import("../../../services/maintenanceService");
+    const status = getMaintenanceStatus();
 
-    if (!maintenanceSetting) {
-      await safeAnswerCallback(ctx, "❌ Maintenance setting not found", true);
-      return;
+    if (status.isActive) {
+      // Show current status + management controls
+      let message = "🛠️ <b>Maintenance Mode Active</b>\n\n";
+
+      // Status info
+      message += `<b>Status:</b> ⚠️ Active\n`;
+      message += `<b>Reason:</b> ${status.reason}\n`;
+
+      if (status.endTime) {
+        const remaining = Math.max(0, status.endTime.getTime() - Date.now());
+        const minutes = Math.ceil(remaining / 60000);
+
+        if (minutes > 0) {
+          if (minutes >= 60) {
+            const hours = Math.floor(minutes / 60);
+            const mins = minutes % 60;
+            message += `<b>Remaining:</b> ${hours}h ${mins}m\n`;
+          } else {
+            message += `<b>Remaining:</b> ${minutes} minute${minutes !== 1 ? "s" : ""}\n`;
+          }
+          message += `<b>End time:</b> ${status.endTime.toLocaleTimeString("en-US", {
+            hour: "numeric",
+            minute: "2-digit",
+            hour12: true,
+          })}\n`;
+        } else {
+          message += `<b>Status:</b> Ending soon...\n`;
+        }
+      } else {
+        message += `<b>Duration:</b> Indefinite\n`;
+      }
+
+      message += `<b>Users notified:</b> ${status.messageCount}\n`;
+
+      await safeEditMessageText(ctx, message, {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("+15min", "maintenance:extend:15"),
+            Markup.button.callback("+30min", "maintenance:extend:30"),
+            Markup.button.callback("+1hr", "maintenance:extend:60"),
+          ],
+          [
+            Markup.button.callback("-15min", "maintenance:reduce:15"),
+            Markup.button.callback("-30min", "maintenance:reduce:30"),
+          ],
+          [
+            Markup.button.callback("📝 Edit Reason", "maintenance:edit_reason"),
+            Markup.button.callback("🔄 Update Now", "maintenance:update_now"),
+          ],
+          [
+            Markup.button.callback("🛑 End Maintenance", "maintenance:end"),
+          ],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      });
+    } else {
+      // Show duration selection to start maintenance
+      const message =
+        "🛠️ <b>Enable Maintenance Mode</b>\n\n" +
+        "Select a duration for maintenance mode:\n\n" +
+        "• All user messages will be blocked (mods/admins can still send)\n" +
+        "• Queue jobs will be paused until maintenance ends\n" +
+        "• All users will receive a notification\n\n" +
+        "<i>Click a duration to start immediately, or set a custom reason first.</i>";
+
+      await safeEditMessageText(ctx, message, {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("15 minutes", "maintenance:start:15"),
+            Markup.button.callback("30 minutes", "maintenance:start:30"),
+            Markup.button.callback("1 hour", "maintenance:start:60"),
+          ],
+          [
+            Markup.button.callback("2 hours", "maintenance:start:120"),
+            Markup.button.callback("4 hours", "maintenance:start:240"),
+            Markup.button.callback("Custom...", "maintenance:custom_duration"),
+          ],
+          [
+            Markup.button.callback("📝 Set Reason First", "maintenance:set_reason_first"),
+          ],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      });
     }
 
-    const currentValue = maintenanceSetting.value === true;
-    const newValue = !currentValue;
-
-    await updateSetting("maintenance_mode", newValue, user.telegram_id);
-    await settingsManager.refresh();
-
-    await auditAdminAction(
-      user.alias!,
-      `Maintenance Mode: ${newValue ? "Enabled" : "Disabled"}`,
-      newValue
-        ? "Bot will block media processing"
-        : "Bot will accept media normally"
-    );
-
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to show maintenance panel", { error });
     await safeAnswerCallback(
       ctx,
-      `${newValue ? "🛠️" : "✅"} Maintenance mode ${
-        newValue ? "enabled" : "disabled"
-      }`,
-      false
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
     );
+  }
+});
 
-    // Refresh control panel
+/**
+ * Start maintenance with preset duration
+ */
+systemControlCallbacks.action(/^maintenance:start:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  if (!match) return;
+
+  const duration = parseInt(match[1], 10);
+
+  try {
+    const { startMaintenance } = await import("../../../services/maintenanceService");
+
+    // Use default reason or check for custom reason in session
+    const reason = "System maintenance";
+
     await safeEditMessageText(
       ctx,
-      `🛠️ <b>Maintenance Mode ${newValue ? "Enabled" : "Disabled"}</b>\n\n` +
-        `Status: ${
-          newValue
-            ? "⚠️ Active - Media processing blocked"
-            : "✅ Normal operation"
-        }`,
+      `🛠️ <b>Starting Maintenance Mode...</b>\n\n` +
+        `Duration: ${duration >= 60 ? `${Math.floor(duration / 60)}h ${duration % 60}m` : `${duration} minutes`}\n` +
+        `Reason: ${reason}\n\n` +
+        `<i>Notifying all users...</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    const stats = await startMaintenance(reason, duration, user.telegram_id, user.alias!);
+
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>Maintenance Mode Started</b>\n\n` +
+        `Duration: ${duration >= 60 ? `${Math.floor(duration / 60)}h ${duration % 60}m` : `${duration} minutes`}\n` +
+        `Reason: ${reason}\n\n` +
+        `<b>Notifications sent:</b> ${stats.sent}\n` +
+        `<b>Failed:</b> ${stats.failed}`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("🛠️ Manage Maintenance", "control:maintenance")],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Maintenance started", false);
+  } catch (error) {
+    logger.error("Failed to start maintenance", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Helper function to display the maintenance status panel
+ */
+async function displayMaintenancePanel(ctx: BotContext): Promise<void> {
+  const { getMaintenanceStatus } = await import("../../../services/maintenanceService");
+  const status = getMaintenanceStatus();
+
+  let message = "🛠️ <b>Maintenance Mode Active</b>\n\n";
+
+  message += `<b>Status:</b> ⚠️ Active\n`;
+  message += `<b>Reason:</b> ${status.reason}\n`;
+
+  if (status.endTime) {
+    const remaining = Math.max(0, status.endTime.getTime() - Date.now());
+    const minutes = Math.ceil(remaining / 60000);
+
+    if (minutes > 0) {
+      if (minutes >= 60) {
+        const hours = Math.floor(minutes / 60);
+        const mins = minutes % 60;
+        message += `<b>Remaining:</b> ${hours}h ${mins}m\n`;
+      } else {
+        message += `<b>Remaining:</b> ${minutes} minute${minutes !== 1 ? "s" : ""}\n`;
+      }
+      message += `<b>End time:</b> ${status.endTime.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: true,
+      })}\n`;
+    } else {
+      message += `<b>Status:</b> Ending soon...\n`;
+    }
+  } else {
+    message += `<b>Duration:</b> Indefinite\n`;
+  }
+
+  message += `<b>Users notified:</b> ${status.messageCount}\n`;
+
+  await safeEditMessageText(ctx, message, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard([
+      [
+        Markup.button.callback("+15min", "maintenance:extend:15"),
+        Markup.button.callback("+30min", "maintenance:extend:30"),
+        Markup.button.callback("+1hr", "maintenance:extend:60"),
+      ],
+      [
+        Markup.button.callback("-15min", "maintenance:reduce:15"),
+        Markup.button.callback("-30min", "maintenance:reduce:30"),
+      ],
+      [
+        Markup.button.callback("📝 Edit Reason", "maintenance:edit_reason"),
+        Markup.button.callback("🔄 Update Now", "maintenance:update_now"),
+      ],
+      [
+        Markup.button.callback("🛑 End Maintenance", "maintenance:end"),
+      ],
+      [
+        Markup.button.callback("⬅️ Back", "settings_menu:control"),
+        Markup.button.callback("❌ Close", "settings_menu:close"),
+      ],
+    ]).reply_markup,
+  });
+}
+
+/**
+ * Extend maintenance duration
+ */
+systemControlCallbacks.action(/^maintenance:extend:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  if (!match) return;
+
+  const minutes = parseInt(match[1], 10);
+
+  try {
+    const { extendMaintenance } = await import("../../../services/maintenanceService");
+
+    await extendMaintenance(minutes, user.telegram_id, user.alias!);
+
+    await safeAnswerCallback(ctx, `✅ Extended by ${minutes} minutes`, false);
+
+    // Refresh the maintenance panel
+    await displayMaintenancePanel(ctx);
+  } catch (error) {
+    logger.error("Failed to extend maintenance", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Reduce maintenance duration
+ */
+systemControlCallbacks.action(/^maintenance:reduce:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  if (!match) return;
+
+  const minutes = parseInt(match[1], 10);
+
+  try {
+    const { reduceMaintenance, endMaintenance } = await import("../../../services/maintenanceService");
+
+    const shouldEnd = await reduceMaintenance(minutes, user.telegram_id, user.alias!);
+
+    if (shouldEnd) {
+      await endMaintenance(user.telegram_id, user.alias!);
+      await safeAnswerCallback(ctx, "✅ Maintenance ended (time expired)", false);
+
+      await safeEditMessageText(
+        ctx,
+        `✅ <b>Maintenance Mode Ended</b>\n\n` +
+          `The reduced time put the end time in the past.\n` +
+          `Maintenance has been automatically ended.`,
+        {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback("⬅️ Back", "settings_menu:control"),
+              Markup.button.callback("❌ Close", "settings_menu:close"),
+            ],
+          ]).reply_markup,
+        }
+      );
+    } else {
+      await safeAnswerCallback(ctx, `✅ Reduced by ${minutes} minutes`, false);
+
+      // Refresh the maintenance panel
+      await displayMaintenancePanel(ctx);
+    }
+  } catch (error) {
+    logger.error("Failed to reduce maintenance", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * End maintenance mode
+ */
+systemControlCallbacks.action("maintenance:end", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { endMaintenance } = await import("../../../services/maintenanceService");
+
+    await safeEditMessageText(
+      ctx,
+      `🛠️ <b>Ending Maintenance Mode...</b>\n\n` +
+        `<i>Notifying all users that the bot is back online...</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    const notifiedCount = await endMaintenance(user.telegram_id, user.alias!);
+
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>Maintenance Mode Ended</b>\n\n` +
+        `The bot is back to normal operation.\n\n` +
+        `<b>Users notified:</b> ${notifiedCount}`,
       {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
@@ -280,8 +596,275 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
         ]).reply_markup,
       }
     );
+
+    await safeAnswerCallback(ctx, "✅ Maintenance ended", false);
   } catch (error) {
-    logger.error("Failed to toggle maintenance mode", { error });
+    logger.error("Failed to end maintenance", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Send manual update to all maintenance messages
+ */
+systemControlCallbacks.action("maintenance:update_now", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { updateMaintenanceMessages } = await import("../../../services/maintenanceService");
+
+    const updatedCount = await updateMaintenanceMessages();
+
+    await safeAnswerCallback(ctx, `✅ Updated ${updatedCount} messages`, false);
+  } catch (error) {
+    logger.error("Failed to update maintenance messages", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Set reason before starting maintenance - prompts for text input
+ */
+systemControlCallbacks.action("maintenance:set_reason_first", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { addMaintenanceReasonSession } = await import("../../textInput/maintenanceTextHandler");
+
+    addMaintenanceReasonSession(user.telegram_id, "set_before_start");
+
+    await safeEditMessageText(
+      ctx,
+      `📝 <b>Set Maintenance Reason</b>\n\n` +
+        `Please type the reason for maintenance that will be shown to users.\n\n` +
+        `<i>Example: "Server upgrade in progress" or "Database maintenance"</i>\n\n` +
+        `Maximum 500 characters.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("❌ Cancel", "control:maintenance")],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to set up reason input", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Edit reason during active maintenance - prompts for text input
+ */
+systemControlCallbacks.action("maintenance:edit_reason", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { addMaintenanceReasonSession } = await import("../../textInput/maintenanceTextHandler");
+
+    addMaintenanceReasonSession(user.telegram_id, "edit_during_maintenance");
+
+    const { getMaintenanceStatus } = await import("../../../services/maintenanceService");
+    const status = getMaintenanceStatus();
+
+    await safeEditMessageText(
+      ctx,
+      `📝 <b>Edit Maintenance Reason</b>\n\n` +
+        `Current reason: <i>${status.reason}</i>\n\n` +
+        `Type the new reason for maintenance.\n\n` +
+        `Maximum 500 characters.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("❌ Cancel", "control:maintenance")],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to set up reason edit", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Custom duration input - prompts for text input
+ */
+systemControlCallbacks.action("maintenance:custom_duration", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { addMaintenanceDurationSession } = await import("../../textInput/maintenanceTextHandler");
+
+    addMaintenanceDurationSession(user.telegram_id);
+
+    await safeEditMessageText(
+      ctx,
+      `⏱️ <b>Custom Duration</b>\n\n` +
+        `Enter the maintenance duration in minutes.\n\n` +
+        `<i>Examples: 45, 90, 180</i>\n\n` +
+        `Enter <code>0</code> for indefinite maintenance (no auto-end).`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("❌ Cancel", "control:maintenance")],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to set up custom duration input", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Start maintenance with custom reason and preset duration
+ */
+systemControlCallbacks.action(/^maintenance:start_with_reason:(\d+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const match = ctx.match;
+  if (!match) return;
+
+  const duration = parseInt(match[1], 10);
+
+  try {
+    const { getPendingCustomReason, clearPendingCustomReason } =
+      await import("../../textInput/maintenanceTextHandler");
+    const { startMaintenance } = await import("../../../services/maintenanceService");
+
+    // Get custom reason (set earlier via "Set Reason First")
+    const reason = getPendingCustomReason(user.telegram_id) || "System maintenance";
+    clearPendingCustomReason(user.telegram_id);
+
+    const durationDisplay =
+      duration >= 60
+        ? `${Math.floor(duration / 60)}h ${duration % 60}m`
+        : `${duration} minutes`;
+
+    await safeEditMessageText(
+      ctx,
+      `🛠️ <b>Starting Maintenance Mode...</b>\n\n` +
+        `Duration: ${durationDisplay}\n` +
+        `Reason: ${reason}\n\n` +
+        `<i>Notifying all users...</i>`,
+      { parse_mode: "HTML" }
+    );
+
+    const stats = await startMaintenance(reason, duration, user.telegram_id, user.alias!);
+
+    await safeEditMessageText(
+      ctx,
+      `✅ <b>Maintenance Mode Started</b>\n\n` +
+        `Duration: ${durationDisplay}\n` +
+        `Reason: ${reason}\n\n` +
+        `<b>Notifications sent:</b> ${stats.sent}\n` +
+        `<b>Failed:</b> ${stats.failed}`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("🛠️ Manage Maintenance", "control:maintenance")],
+          [
+            Markup.button.callback("⬅️ Back", "settings_menu:control"),
+            Markup.button.callback("❌ Close", "settings_menu:close"),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx, "✅ Maintenance started", false);
+  } catch (error) {
+    logger.error("Failed to start maintenance with custom reason", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+      true
+    );
+  }
+});
+
+/**
+ * Custom duration with custom reason - prompts for text input
+ */
+systemControlCallbacks.action("maintenance:custom_duration_with_reason", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    const { addMaintenanceDurationSession } = await import("../../textInput/maintenanceTextHandler");
+
+    addMaintenanceDurationSession(user.telegram_id);
+
+    await safeEditMessageText(
+      ctx,
+      `⏱️ <b>Custom Duration</b>\n\n` +
+        `Enter the maintenance duration in minutes.\n\n` +
+        `<i>Examples: 45, 90, 180</i>\n\n` +
+        `Enter <code>0</code> for indefinite maintenance (no auto-end).`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("❌ Cancel", "control:maintenance")],
+        ]).reply_markup,
+      }
+    );
+
+    await safeAnswerCallback(ctx);
+  } catch (error) {
+    logger.error("Failed to set up custom duration with reason input", { error });
     await safeAnswerCallback(
       ctx,
       `❌ Failed: ${error instanceof Error ? error.message : "Unknown error"}`,

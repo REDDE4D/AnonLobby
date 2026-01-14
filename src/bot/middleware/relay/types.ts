@@ -23,14 +23,14 @@ export const RELAY_CONFIG = {
   /** Duplicate detection window in minutes */
   DUPLICATE_CHECK_WINDOW_MINUTES: 30,
 
-  /** Max retries for database and relay operations */
-  MAX_RETRIES: 3,
+  /** Max retries for database and relay operations (increased for rate limit handling) */
+  MAX_RETRIES: 5,
 
   /** Base backoff for DB operations in ms */
   DB_BACKOFF_BASE_MS: 100,
 
-  /** Base backoff for relay operations in ms */
-  RELAY_BACKOFF_BASE_MS: 200,
+  /** Base backoff for relay operations in ms (standard errors only, 429 uses retry_after) */
+  RELAY_BACKOFF_BASE_MS: 300,
 
   /** Media confirmation delay in ms */
   MEDIA_CONFIRMATION_DELAY_MS: 3000,

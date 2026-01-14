@@ -49,7 +49,9 @@ let pollMaintenanceRunning = false;
 let messageMappingCleanupRunning = false;
 let warningUnblockRunning = false;
 let muteExpiryCheckRunning = false;
+let relayProcessingCleanupRunning = false;
 let userAccountCheckRunning = false;
+let maintenanceUpdateRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -62,7 +64,9 @@ let pollMaintenanceStartTime = 0;
 let messageMappingCleanupStartTime = 0;
 let warningUnblockStartTime = 0;
 let muteExpiryCheckStartTime = 0;
+let relayProcessingCleanupStartTime = 0;
 let userAccountCheckStartTime = 0;
+let maintenanceUpdateStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -153,6 +157,17 @@ function checkStuckJobs(): void {
     }
   }
 
+  if (relayProcessingCleanupRunning && relayProcessingCleanupStartTime > 0) {
+    if (now - relayProcessingCleanupStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Relay Processing Cleanup job is stuck", {
+        duration: Math.round((now - relayProcessingCleanupStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      relayProcessingCleanupRunning = false;
+      relayProcessingCleanupStartTime = 0;
+    }
+  }
+
   if (userAccountCheckRunning && userAccountCheckStartTime > 0) {
     if (now - userAccountCheckStartTime > MAX_JOB_DURATION_MS) {
       logger.error("⚠️ STUCK JOB DETECTED: User Account Check job is stuck", {
@@ -161,6 +176,17 @@ function checkStuckJobs(): void {
       });
       userAccountCheckRunning = false;
       userAccountCheckStartTime = 0;
+    }
+  }
+
+  if (maintenanceUpdateRunning && maintenanceUpdateStartTime > 0) {
+    if (now - maintenanceUpdateStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Maintenance Update job is stuck", {
+        duration: Math.round((now - maintenanceUpdateStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      maintenanceUpdateRunning = false;
+      maintenanceUpdateStartTime = 0;
     }
   }
 }
@@ -702,6 +728,87 @@ export function setupScheduledJobs(): void {
     }
   });
 
+  // Cleanup stuck relay processing locks (run every 30 minutes)
+  cron.schedule("*/30 * * * *", async () => {
+    if (relayProcessingCleanupRunning) {
+      logger.warn("⚠️ Relay Processing Cleanup job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    relayProcessingCleanupRunning = true;
+    relayProcessingCleanupStartTime = Date.now();
+    const startTime = relayProcessingCleanupStartTime;
+
+    logger.info("Running Relay Processing Cleanup (every 30 minutes)");
+
+    try {
+      const { query } = await import("../db");
+
+      // Delete completed/failed records older than 1 hour
+      const deleteResult = await query(
+        `DELETE FROM relay_processing
+         WHERE completed_at IS NOT NULL
+         AND completed_at < NOW() - INTERVAL '1 hour'`
+      );
+
+      const deletedCount = deleteResult.rowCount || 0;
+      if (deletedCount > 0) {
+        logger.info(`[RELAY_CLEANUP] Cleaned up ${deletedCount} old relay processing records`);
+      }
+
+      // Warn about stuck processing (started >1 hour ago, still processing)
+      const stuckResult = await query(
+        `SELECT message_id, worker_id, started_at
+         FROM relay_processing
+         WHERE status = 'processing'
+         AND started_at < NOW() - INTERVAL '1 hour'`
+      );
+
+      const stuckCount = stuckResult.rows.length;
+      if (stuckCount > 0) {
+        logger.warn(
+          `[RELAY_CLEANUP] Found ${stuckCount} stuck relay processing locks (started >1h ago)`,
+          { stuckRecords: stuckResult.rows }
+        );
+
+        // Mark as failed to allow retry
+        const failedResult = await query(
+          `UPDATE relay_processing
+           SET status = 'failed', completed_at = NOW()
+           WHERE status = 'processing'
+           AND started_at < NOW() - INTERVAL '1 hour'`
+        );
+
+        const failedCount = failedResult.rowCount || 0;
+        logger.info(`[RELAY_CLEANUP] Marked ${failedCount} stuck locks as failed`);
+
+        await logScheduledJob(
+          "🧹 Relay Processing Cleanup (Every 30 Minutes)",
+          "completed",
+          `Deleted ${deletedCount} old records, marked ${failedCount} stuck locks as failed`
+        );
+      } else if (deletedCount > 0) {
+        await logScheduledJob(
+          "🧹 Relay Processing Cleanup (Every 30 Minutes)",
+          "completed",
+          `Deleted ${deletedCount} old relay processing records`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in relay processing cleanup job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🧹 Relay Processing Cleanup (Every 30 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Relay processing cleanup job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      relayProcessingCleanupRunning = false;
+      relayProcessingCleanupStartTime = 0;
+      logger.info(`Relay Processing Cleanup job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
   // Run daily at midnight - User account check (blocked/deactivated accounts)
   cron.schedule("0 0 * * *", async () => {
     // Check if user account checks are enabled
@@ -859,6 +966,67 @@ export function setupScheduledJobs(): void {
       userAccountCheckRunning = false;
       userAccountCheckStartTime = 0;
       logger.info(`User Account Check job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Maintenance mode: update notification messages and auto-end (run every 10 minutes)
+  cron.schedule("*/10 * * * *", async () => {
+    if (maintenanceUpdateRunning) {
+      logger.warn("⚠️ Maintenance Update job already running, skipping this execution to prevent conflicts");
+      return;
+    }
+
+    maintenanceUpdateRunning = true;
+    maintenanceUpdateStartTime = Date.now();
+    const startTime = maintenanceUpdateStartTime;
+
+    try {
+      const maintenanceMode = settingsManager.getMaintenanceMode();
+      if (!maintenanceMode) {
+        return; // No maintenance active, nothing to do
+      }
+
+      logger.info("Running Maintenance Update check (every 10 minutes)");
+
+      const { getMaintenanceStatus, endMaintenance, updateMaintenanceMessages } =
+        await import("./services/maintenanceService");
+
+      const status = getMaintenanceStatus();
+
+      // Check if maintenance should auto-end (end time passed)
+      if (status.endTime && status.endTime <= new Date()) {
+        logger.info("[Maintenance] End time passed, auto-disabling maintenance mode");
+
+        // Auto-end with system as the actor (use 0 for system)
+        await endMaintenance(0, "System (auto-end)");
+
+        await logScheduledJob(
+          "🛠️ Maintenance Auto-End (Every 10 Minutes)",
+          "completed",
+          "Maintenance period ended, automatically restored normal operation"
+        );
+        return;
+      }
+
+      // Update all user notification messages with current time remaining
+      const updatedCount = await updateMaintenanceMessages();
+
+      if (updatedCount > 0) {
+        logger.info(`[Maintenance] Updated ${updatedCount} notification messages with remaining time`);
+      }
+
+    } catch (error) {
+      logger.error("Error in maintenance update job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob("🛠️ Maintenance Update (Every 10 Minutes)", "failed", errorMsg);
+      await logCriticalError(`Maintenance update job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      maintenanceUpdateRunning = false;
+      maintenanceUpdateStartTime = 0;
+      logger.debug(`Maintenance Update job completed in ${Date.now() - startTime}ms`);
     }
   });
 

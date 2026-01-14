@@ -29,7 +29,9 @@ import {
 import {
   removeDeactivatedUsers,
   countDeactivatedRelays,
+  markUserAsBlockedImmediate,
 } from "../deactivatedUserHandler";
+import { getBlockedUsersFromList } from "../../../../utils/blockedUsersCache";
 
 /**
  * Relay media group to all recipients
@@ -46,7 +48,26 @@ export async function relayMediaGroupToUsers(
   mediaGroupId: string
 ) {
   // Get recipients and relay
-  const recipients = await getRecipientsForRelay(user.id);
+  let recipients = await getRecipientsForRelay(user.id);
+
+  // Filter out users who are already marked as blocked in Redis cache
+  // This prevents race conditions where multiple concurrent operations try to send to blocked users
+  if (recipients.length > 0) {
+    const blockedUserIds = await getBlockedUsersFromList(
+      recipients.map((r) => r.telegram_id)
+    );
+    if (blockedUserIds.size > 0) {
+      const originalCount = recipients.length;
+      recipients = recipients.filter(
+        (r) => !blockedUserIds.has(r.telegram_id)
+      );
+      logger.info(
+        `[MEDIA_GROUP] Filtered ${blockedUserIds.size} blocked users from recipient list ` +
+          `(${originalCount} → ${recipients.length})`
+      );
+    }
+  }
+
   const rankEmoji = getRankEmoji(user.reputation);
 
   // For very large audiences, send immediate acknowledgment
@@ -170,8 +191,10 @@ export async function relayMediaGroupToUsers(
             dbMessageIds // Pass message IDs for rating buttons
           );
 
-          // Check if user is deactivated
+          // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
+            // Mark as blocked in Redis IMMEDIATELY so other concurrent operations skip this user
+            await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true };
           }

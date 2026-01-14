@@ -197,18 +197,46 @@ async function relayMessageWithHandling(
 
   const userId = ctx.dbUser!.id;
 
-  // Check maintenance mode - block media processing, allow text only
-  if (config.maintenanceMode && messageType !== "text") {
-    await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
-      "🔧 <b>Maintenance Mode</b>\n\n" +
-        "Media processing is temporarily disabled for maintenance. " +
-        "Only text messages are currently being accepted.\n\n" +
-        "Please try again later.",
-      { parse_mode: "HTML" }
-    );
-    return;
+  // Check maintenance mode - block all messages for regular users
+  // Mods and admins can bypass maintenance mode
+  if (config.maintenanceMode) {
+    const isBypassAllowed = ctx.dbUser!.role === 'mod' || ctx.dbUser!.role === 'admin';
+
+    if (!isBypassAllowed) {
+      const reason = settingsManager.getMaintenanceReason();
+      const endTime = settingsManager.getMaintenanceEndTime();
+
+      let message = '🛠️ <b>Maintenance Mode Active</b>\n\n';
+      message += `${reason || 'System maintenance in progress.'}\n\n`;
+
+      if (endTime) {
+        const remaining = Math.max(0, endTime.getTime() - Date.now());
+        const minutes = Math.ceil(remaining / 60000);
+
+        if (minutes > 0) {
+          if (minutes >= 60) {
+            const hours = Math.floor(minutes / 60);
+            const mins = minutes % 60;
+            message += `⏱️ Expected duration: ${hours}h ${mins}m\n`;
+          } else {
+            message += `⏱️ Expected duration: ${minutes} minute${minutes !== 1 ? 's' : ''}\n`;
+          }
+          message += `🕐 Expected end: ${endTime.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}`;
+        } else {
+          message += `⏱️ Maintenance ending soon...`;
+        }
+      } else {
+        message += '⏱️ Duration: Indefinite';
+      }
+
+      message += '\n\n<i>Please try again later.</i>';
+
+      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, { parse_mode: 'HTML' });
+      return;
+    }
+
+    // Mods/admins bypass - log for audit
+    logger.info(`[Maintenance] ${ctx.dbUser!.role} ${ctx.dbUser!.alias} bypassed maintenance mode`);
   }
 
   // Check global content restrictions

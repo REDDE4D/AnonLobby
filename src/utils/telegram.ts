@@ -10,13 +10,17 @@ import { getRankPerks } from "../bot/services/rankService";
 /**
  * Add role suffix to alias (helper function to avoid duplication)
  */
-function addRoleSuffix(alias: string, role?: UserRole, isWhitelisted?: boolean): string {
+function addRoleSuffix(
+  alias: string,
+  role?: UserRole,
+  isWhitelisted?: boolean
+): string {
   if (role === "admin") {
-    return `${alias} - ADMIN`;
+    return `${alias} | <b>[ADMIN]</b>`;
   } else if (role === "mod") {
-    return `${alias} - MOD`;
+    return `${alias} | <b>[MOD]</b>`;
   } else if (isWhitelisted) {
-    return `${alias} - VIP`;
+    return `${alias} | <b>[VIP]</b>`;
   }
   return alias;
 }
@@ -36,22 +40,22 @@ function applyRankStyling(alias: string, reputation: number): string {
 
   // Apply text effects based on rank (Telegram only supports basic HTML)
   switch (perks.nameEffect) {
-    case 'bold':
+    case "bold":
       styledAlias = `<b>${styledAlias}</b>`;
       break;
-    case 'italic':
+    case "italic":
       styledAlias = `<i>${styledAlias}</i>`;
       break;
-    case 'underline':
+    case "underline":
       styledAlias = `<u>${styledAlias}</u>`;
       break;
-    case 'bold_italic':
+    case "bold_italic":
       styledAlias = `<b><i>${styledAlias}</i></b>`;
       break;
-    case 'bold_underline':
+    case "bold_underline":
       styledAlias = `<b><u>${styledAlias}</u></b>`;
       break;
-    case 'bold_italic_underline':
+    case "bold_italic_underline":
       styledAlias = `<b><i><u>${styledAlias}</u></i></b>`;
       break;
     default:
@@ -87,9 +91,10 @@ export function formatAlias(
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
 
   // Apply rank styling if reputation is provided
-  const styledAlias = reputation !== undefined
-    ? applyRankStyling(displayAlias, reputation)
-    : displayAlias;
+  const styledAlias =
+    reputation !== undefined
+      ? applyRankStyling(displayAlias, reputation)
+      : displayAlias;
 
   return `${rankEmoji} ${styledAlias}`;
 }
@@ -118,9 +123,10 @@ export function formatTextMessage(
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
 
   // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
-  const styledAlias = reputation !== undefined
-    ? applyRankStyling(displayAlias, reputation)
-    : escapeHtml(displayAlias);
+  const styledAlias =
+    reputation !== undefined
+      ? applyRankStyling(displayAlias, reputation)
+      : escapeHtml(displayAlias);
 
   let header = `${rankEmoji} ${styledAlias}`;
 
@@ -183,9 +189,10 @@ export function formatMediaCaption(
   const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
 
   // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
-  const styledAlias = reputation !== undefined
-    ? applyRankStyling(displayAlias, reputation)
-    : escapeHtml(displayAlias);
+  const styledAlias =
+    reputation !== undefined
+      ? applyRankStyling(displayAlias, reputation)
+      : escapeHtml(displayAlias);
 
   let header = `${rankEmoji} ${styledAlias}`;
 
@@ -208,10 +215,13 @@ export function formatMediaCaption(
  * Format deleted message placeholder
  * Used when admins delete messages to show a "deleted" notice
  */
-export function formatDeletedMessagePlaceholder(reason?: string | null): string {
-  const displayReason = reason && reason.trim().length > 0
-    ? escapeHtml(reason)
-    : 'No reason provided';
+export function formatDeletedMessagePlaceholder(
+  reason?: string | null
+): string {
+  const displayReason =
+    reason && reason.trim().length > 0
+      ? escapeHtml(reason)
+      : "No reason provided";
 
   return (
     `🗑️ <b>This post was deleted by an admin</b>\n\n` +
@@ -270,7 +280,12 @@ export function createUserInfoKeyboard(
  * Shows 1 user per row for cleaner display
  */
 export function createMemberListKeyboard(
-  members: Array<{ id: number; alias: string; role?: UserRole; is_whitelisted?: boolean }>,
+  members: Array<{
+    id: number;
+    alias: string;
+    role?: UserRole;
+    is_whitelisted?: boolean;
+  }>,
   page: number,
   totalPages: number,
   currentTab: "active" | "inactive" | "banned" = "active"
@@ -392,9 +407,7 @@ export function createApprovalKeyboard(
       Markup.button.callback("✅ Approve", `approve:${approvalId}`),
       Markup.button.callback("❌ Reject", `reject:${approvalId}`),
     ],
-    [
-      Markup.button.callback("🚫 Block User", `block_approval:${approvalId}`),
-    ],
+    [Markup.button.callback("🚫 Block User", `block_approval:${approvalId}`)],
     [
       Markup.button.callback(
         "👁️ View Media",
@@ -447,6 +460,70 @@ export function isUserDeactivatedError(error: unknown): boolean {
       (errorMessage.includes("Forbidden") ||
         errorMessage.includes("user is deactivated")))
   );
+}
+
+/**
+ * Rate limit error information
+ */
+export interface RateLimitInfo {
+  isRateLimited: boolean;
+  retryAfterSeconds: number;
+}
+
+/**
+ * Check if an error is a Telegram 429 rate limit error
+ * Returns the retry_after value if present
+ *
+ * @param error - Error to check
+ * @returns RateLimitInfo with isRateLimited flag and retryAfterSeconds
+ */
+export function isRateLimitError(error: unknown): RateLimitInfo {
+  if (!error) return { isRateLimited: false, retryAfterSeconds: 0 };
+
+  const err = error as {
+    message?: string;
+    description?: string;
+    response?: {
+      error_code?: number;
+      parameters?: { retry_after?: number };
+    };
+    parameters?: { retry_after?: number };
+  };
+
+  const errorMessage = err.message || err.description || String(error);
+  const errorCode = err.response?.error_code;
+
+  // Check for 429 status code or "Too Many Requests" message
+  const isRateLimited =
+    errorCode === 429 ||
+    errorMessage.includes("Too Many Requests") ||
+    errorMessage.includes("retry after") ||
+    errorMessage.includes("FLOOD_WAIT");
+
+  if (!isRateLimited) {
+    return { isRateLimited: false, retryAfterSeconds: 0 };
+  }
+
+  // Extract retry_after from response parameters
+  const retryAfter =
+    err.response?.parameters?.retry_after ||
+    err.parameters?.retry_after ||
+    0;
+
+  // If retry_after not in parameters, try to parse from message
+  let parsedRetryAfter = retryAfter;
+  if (!parsedRetryAfter) {
+    const match = errorMessage.match(/retry after (\d+)/i);
+    if (match) {
+      parsedRetryAfter = parseInt(match[1], 10);
+    }
+  }
+
+  // Default to 5 seconds if no retry_after found
+  return {
+    isRateLimited: true,
+    retryAfterSeconds: parsedRetryAfter || 5,
+  };
 }
 
 /**

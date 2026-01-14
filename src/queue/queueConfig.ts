@@ -73,19 +73,25 @@ export const defaultQueueOptions: QueueOptions = {
  * - lockDuration: Must be longer than worst-case relay time (15 min for 1000 users)
  * - lockRenewTime: Frequent renewals keep jobs alive during long operations
  * - stalledInterval: Check less frequently to reduce overhead and false stalls
- * - maxStalledCount: Higher to tolerate temporary slowdowns
+ * - maxStalledCount: Higher to tolerate temporary slowdowns from rate limiting
+ *
+ * STALL PREVENTION STRATEGY:
+ * - Jobs call updateProgress() during processing which extends the lock
+ * - Reduced parallelism means less 429 rate limiting delays
+ * - Higher maxStalledCount provides safety margin for edge cases
+ * - Lower concurrency per worker prevents job pile-up
  */
 export const defaultWorkerOptions: WorkerOptions = {
   connection: redisConnection,
-  concurrency: config.queueWorkerConcurrency, // Process N jobs in parallel
+  concurrency: config.queueWorkerConcurrency, // Process N jobs in parallel (default: 3, reduced from 5)
   limiter: {
-    max: config.queueMaxJobsPerSecond, // Max jobs per second
+    max: config.queueMaxJobsPerSecond, // Max jobs per second (default: 5, reduced from 10)
     duration: 1000, // Per 1 second
   },
   lockDuration: config.queueJobTimeout, // Job timeout (configurable, default 15 minutes)
-  lockRenewTime: 30000, // Renew lock every 30 seconds (increased from 60s for more frequent keepalives)
-  stalledInterval: 300000, // Check for stalled jobs every 5 minutes (increased from 2 min to reduce false positives)
-  maxStalledCount: 3, // Retry stalled jobs 3 times (increased from 2 for more tolerance)
+  lockRenewTime: 15000, // Renew lock every 15 seconds (more frequent to prevent stalls during slow processing)
+  stalledInterval: 600000, // Check for stalled jobs every 10 minutes (increased to reduce false positives during rate limiting)
+  maxStalledCount: 5, // Retry stalled jobs 5 times (increased from 3 for better rate limit tolerance)
 };
 
 /**

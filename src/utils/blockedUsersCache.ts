@@ -1,0 +1,209 @@
+/**
+ * Blocked Users Redis Cache
+ *
+ * Provides a shared cache of users who have blocked the bot, preventing
+ * race conditions where multiple concurrent relay jobs try to send to
+ * the same blocked user.
+ *
+ * When a worker detects a "blocked bot" error, it immediately adds the
+ * user to this cache. Other concurrent jobs check this cache before
+ * sending, allowing them to skip blocked users without hitting Telegram API.
+ *
+ * Cache entries auto-expire after 1 hour (users are deleted from DB anyway,
+ * so cache is just for concurrent job coordination).
+ */
+
+import { createRedisClient } from '../queue/queueConfig';
+import { logger } from './logger';
+
+const BLOCKED_USERS_KEY = 'relay:blocked_users';
+const CACHE_TTL_SECONDS = 3600; // 1 hour
+
+/**
+ * Mark a user as having blocked the bot
+ *
+ * Called immediately when a relay attempt fails with "bot was blocked by the user"
+ * error. This prevents other concurrent relay jobs from trying to send to this user.
+ *
+ * @param telegramId - Telegram ID of the user who blocked the bot
+ */
+export async function markUserAsBlocked(telegramId: number): Promise<void> {
+  const redis = createRedisClient();
+
+  try {
+    // Use a set with per-member TTL via sorted set
+    // Score = expiry timestamp
+    const expiryTime = Date.now() + CACHE_TTL_SECONDS * 1000;
+    await redis.zadd(BLOCKED_USERS_KEY, expiryTime, telegramId.toString());
+
+    logger.debug(
+      `[BLOCKED_CACHE] Marked user ${telegramId} as blocked (expires in ${CACHE_TTL_SECONDS}s)`
+    );
+  } catch (error) {
+    // Non-critical: if Redis fails, we just won't skip the user in other jobs
+    // They'll get individual 403 errors which is fine
+    logger.warn(`[BLOCKED_CACHE] Failed to mark user ${telegramId} as blocked`, {
+      error,
+    });
+  } finally {
+    redis.disconnect();
+  }
+}
+
+/**
+ * Check if a user is marked as having blocked the bot
+ *
+ * Called before sending a message to a recipient. If true, the relay
+ * should skip this user without attempting to send.
+ *
+ * @param telegramId - Telegram ID of the recipient to check
+ * @returns true if user is marked as blocked (should skip), false otherwise
+ */
+export async function isUserBlocked(telegramId: number): Promise<boolean> {
+  const redis = createRedisClient();
+
+  try {
+    // Check if user exists in set with non-expired score
+    const score = await redis.zscore(BLOCKED_USERS_KEY, telegramId.toString());
+
+    if (score === null) {
+      return false;
+    }
+
+    // Check if entry has expired
+    const expiryTime = parseFloat(score);
+    if (Date.now() > expiryTime) {
+      // Entry expired, remove it
+      await redis.zrem(BLOCKED_USERS_KEY, telegramId.toString());
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    // Fail-open: if Redis fails, proceed with send attempt
+    // Better to get a 403 error than block legitimate messages
+    logger.warn(`[BLOCKED_CACHE] Failed to check blocked status for ${telegramId}`, {
+      error,
+    });
+    return false;
+  } finally {
+    redis.disconnect();
+  }
+}
+
+/**
+ * Check multiple users for blocked status in batch
+ *
+ * More efficient than checking one by one for large recipient lists.
+ *
+ * @param telegramIds - Array of Telegram IDs to check
+ * @returns Set of Telegram IDs that are blocked (should be skipped)
+ */
+export async function getBlockedUsersFromList(
+  telegramIds: number[]
+): Promise<Set<number>> {
+  if (telegramIds.length === 0) {
+    return new Set();
+  }
+
+  const redis = createRedisClient();
+  const blockedSet = new Set<number>();
+
+  try {
+    const now = Date.now();
+
+    // Check scores for all users in one pipeline
+    const pipeline = redis.pipeline();
+    for (const telegramId of telegramIds) {
+      pipeline.zscore(BLOCKED_USERS_KEY, telegramId.toString());
+    }
+
+    const results = await pipeline.exec();
+
+    if (results) {
+      const expiredMembers: string[] = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const [error, score] = results[i];
+        if (!error && score !== null) {
+          const expiryTime = parseFloat(score as string);
+          if (now <= expiryTime) {
+            blockedSet.add(telegramIds[i]);
+          } else {
+            // Mark for cleanup
+            expiredMembers.push(telegramIds[i].toString());
+          }
+        }
+      }
+
+      // Clean up expired entries
+      if (expiredMembers.length > 0) {
+        await redis.zrem(BLOCKED_USERS_KEY, ...expiredMembers);
+      }
+    }
+
+    if (blockedSet.size > 0) {
+      logger.debug(
+        `[BLOCKED_CACHE] Found ${blockedSet.size} blocked users in recipient list of ${telegramIds.length}`
+      );
+    }
+
+    return blockedSet;
+  } catch (error) {
+    logger.warn(`[BLOCKED_CACHE] Failed to check blocked users batch`, { error });
+    return new Set(); // Fail-open
+  } finally {
+    redis.disconnect();
+  }
+}
+
+/**
+ * Remove a user from the blocked cache
+ *
+ * Called after a user has been successfully removed from the database.
+ * This is mainly for cleanup - the TTL handles expiry automatically.
+ *
+ * @param telegramId - Telegram ID of the user to remove from cache
+ */
+export async function removeFromBlockedCache(telegramId: number): Promise<void> {
+  const redis = createRedisClient();
+
+  try {
+    await redis.zrem(BLOCKED_USERS_KEY, telegramId.toString());
+    logger.debug(`[BLOCKED_CACHE] Removed user ${telegramId} from blocked cache`);
+  } catch (error) {
+    // Non-critical: TTL will handle cleanup
+    logger.warn(
+      `[BLOCKED_CACHE] Failed to remove user ${telegramId} from cache`,
+      { error }
+    );
+  } finally {
+    redis.disconnect();
+  }
+}
+
+/**
+ * Clean up expired entries from the blocked users cache
+ *
+ * Called periodically to remove stale entries. Uses ZREMRANGEBYSCORE
+ * to efficiently remove all entries with expired timestamps.
+ */
+export async function cleanupExpiredBlockedUsers(): Promise<number> {
+  const redis = createRedisClient();
+
+  try {
+    const now = Date.now();
+    const removed = await redis.zremrangebyscore(BLOCKED_USERS_KEY, '-inf', now);
+
+    if (removed > 0) {
+      logger.info(`[BLOCKED_CACHE] Cleaned up ${removed} expired blocked user entries`);
+    }
+
+    return removed;
+  } catch (error) {
+    logger.warn(`[BLOCKED_CACHE] Failed to cleanup expired entries`, { error });
+    return 0;
+  } finally {
+    redis.disconnect();
+  }
+}

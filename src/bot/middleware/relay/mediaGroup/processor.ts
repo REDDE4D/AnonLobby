@@ -764,6 +764,14 @@ async function processMediaGroupInternal(
       );
 
       try {
+        // Generate deduplication key for media group
+        // Format: media_group_id__user_id (media group-level dedup)
+        // NOTE: Using __ instead of : because BullMQ doesn't allow colons in job IDs
+        const dedupKey = `${mediaGroupId}__${userId}`;
+        logger.info(
+          `[RELAY] Generated media group dedup key: ${dedupKey} (userId: ${userId}, items: ${dbMessageIds.length})`
+        );
+
         // Enqueue media group relay job
         const enqueueResult = await enqueueMediaGroupRelayJob({
           userId,
@@ -775,6 +783,7 @@ async function processMediaGroupInternal(
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
           createdAt: Date.now(),
+          dedupKey, // Add dedup key for Redis locking and job ID
         });
 
         if (!enqueueResult.success) {

@@ -59,6 +59,19 @@ export interface RelayJobData {
 
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
+
+  /**
+   * Deduplication key for this relay job
+   *
+   * Used for:
+   * - BullMQ job ID (prevents duplicate jobs)
+   * - Redis distributed lock (prevents duplicate processing by workers)
+   *
+   * Format:
+   * - Media: file_unique_id:user_id (file-level dedup)
+   * - Text: message_id:user_id (message-level dedup)
+   */
+  dedupKey: string;
 }
 
 /**
@@ -95,6 +108,17 @@ export interface MediaGroupRelayJobData {
 
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
+
+  /**
+   * Deduplication key for this media group relay job
+   *
+   * Used for:
+   * - BullMQ job ID (prevents duplicate jobs)
+   * - Redis distributed lock (prevents duplicate processing by workers)
+   *
+   * Format: media_group_id:user_id (media group-level dedup)
+   */
+  dedupKey: string;
 }
 
 /**

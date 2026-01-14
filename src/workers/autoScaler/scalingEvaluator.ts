@@ -33,6 +33,20 @@ export function evaluateScaling(
     },
   });
 
+  // CRITICAL: Enforce baseline worker count FIRST
+  // If below baseline, scale up immediately (highest priority)
+  if (currentWorkers < config.autoscalerBaselineWorkers) {
+    const needed = config.autoscalerBaselineWorkers - currentWorkers;
+    logger.info(
+      `[SCALING_EVALUATOR] Below baseline: current=${currentWorkers}, baseline=${config.autoscalerBaselineWorkers}, scaling up by ${needed}`
+    );
+    return {
+      action: "scale_up",
+      by: needed,
+      reason: `below_baseline (${currentWorkers}/${config.autoscalerBaselineWorkers} workers)`,
+    };
+  }
+
   // Check scale UP conditions (ANY condition triggers)
   if (currentWorkers < config.autoscalerMaxWorkers) {
     // Condition 1: Too many waiting jobs

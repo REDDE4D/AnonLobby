@@ -6,7 +6,7 @@
 
 import { Message as TelegramMessage } from "telegraf/types";
 import { BotContext } from "../../auth";
-import { isUserDeactivatedError } from "../../../../utils/telegram";
+import { isUserDeactivatedError, isRateLimitError } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
 import {
@@ -225,7 +225,24 @@ export async function relaySingleMessageToRecipient(
         };
       }
 
-      // Exponential backoff: 200ms, 400ms, 800ms
+      // Check for rate limiting (429 errors)
+      const rateLimitInfo = isRateLimitError(error);
+      if (rateLimitInfo.isRateLimited) {
+        // Use Telegram's retry_after value (plus small buffer) for rate limit errors
+        const waitMs = (rateLimitInfo.retryAfterSeconds + 1) * 1000;
+        logger.warn("Rate limited by Telegram, waiting before retry", {
+          recipientTelegramId,
+          messageType,
+          attempt: attempt + 1,
+          maxRetries,
+          retryAfterSeconds: rateLimitInfo.retryAfterSeconds,
+          waitMs,
+        });
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue; // Retry immediately after waiting
+      }
+
+      // Standard exponential backoff for other errors: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
         const backoffMs =
           Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
@@ -399,7 +416,25 @@ export async function relaySingleMediaGroupMessage(
     } catch (error) {
       lastError = error;
 
-      // Exponential backoff: 200ms, 400ms, 800ms
+      // Check for rate limiting (429 errors)
+      const rateLimitInfo = isRateLimitError(error);
+      if (rateLimitInfo.isRateLimited) {
+        // Use Telegram's retry_after value (plus small buffer) for rate limit errors
+        const waitMs = (rateLimitInfo.retryAfterSeconds + 1) * 1000;
+        logger.warn("Rate limited by Telegram, waiting before retry", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          attempt: attempt + 1,
+          maxRetries,
+          retryAfterSeconds: rateLimitInfo.retryAfterSeconds,
+          waitMs,
+        });
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue; // Retry immediately after waiting
+      }
+
+      // Standard exponential backoff for other errors: 200ms, 400ms, 800ms
       if (attempt < maxRetries - 1) {
         const backoffMs =
           Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
