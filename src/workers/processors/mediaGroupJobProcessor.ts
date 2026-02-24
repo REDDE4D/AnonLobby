@@ -18,6 +18,7 @@ import { getMessageById } from "../../bot/services/mediaService";
 import {
   getRelayedMessageIdsBatch,
   storeMessageMappingBatch,
+  addMappingsToCacheBatch,
 } from "../../bot/middleware/relay/messageMapper";
 import { relayMediaGroupToRecipient } from "../../bot/middleware/relay/mediaHandler/index";
 import {
@@ -205,6 +206,63 @@ export async function processMediaGroupJob(
     // Get message type from first message
     const messageType = validMessages[0]!.type;
 
+    // ===== SENDER-FIRST RELAY =====
+    // Relay to sender BEFORE recipients for instant feedback
+    try {
+      const senderUser = await getUserById(data.userId);
+      if (senderUser) {
+        if (reconstructedMessages.length > 0) {
+          const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
+          const senderRelayResult = await relayMediaGroupToRecipient(
+            { telegram, chat: { id: data.chatId } } as any,
+            senderUser.telegram_id,
+            reconstructedMessages as any,
+            messageType,
+            getRankEmoji(data.senderReputation),
+            data.senderAlias,
+            1,
+            repliedToAlias,
+            undefined, // no reply message ID for simplicity (same as original)
+            undefined,
+            data.senderRoleId,
+            data.senderReputation,
+            data.messageIds,
+            senderProtectContent
+          );
+
+          const senderMessages = senderRelayResult.message;
+          if (
+            senderMessages &&
+            Array.isArray(senderMessages) &&
+            senderMessages.length > 0
+          ) {
+            const senderMappings = [];
+            for (let i = 0; i < senderMessages.length && i < data.messageIds.length; i++) {
+              if (senderMessages[i]?.message_id) {
+                senderMappings.push({
+                  recipientTelegramId: senderUser.telegram_id,
+                  relayedMessageId: senderMessages[i].message_id,
+                  originalMessageDbId: data.messageIds[i],
+                  recipientUserId: senderUser.id,
+                });
+              }
+            }
+
+            if (senderMappings.length > 0) {
+              await addMappingsToCacheBatch(senderMappings);
+              await storeMessageMappingBatch(senderMappings);
+            }
+          }
+        }
+      }
+    } catch (senderRelayError) {
+      // Log but don't fail - recipient relay should still proceed
+      logger.error(
+        "[WORKER] Failed to relay media group to sender (sender-first)",
+        { userId: data.userId, mediaGroupId: data.mediaGroupId, senderRelayError }
+      );
+    }
+
     // Track deactivated users
     const deactivatedUserTelegramIds: number[] = [];
 
@@ -226,6 +284,7 @@ export async function processMediaGroupJob(
             dbUser: user, // Required by relay functions
           };
 
+          const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relayMediaGroupToRecipient(
             minimalCtx as any,
             recipient.telegram_id,
@@ -237,9 +296,10 @@ export async function processMediaGroupJob(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            data.senderRole,
+            data.senderRoleId,
             data.senderReputation,
-            data.messageIds // Pass message IDs for rating buttons
+            data.messageIds, // Pass message IDs for rating buttons
+            recipientProtectContent
           );
 
           // Check if user is deactivated/blocked
@@ -310,7 +370,7 @@ export async function processMediaGroupJob(
       PARALLEL_BATCHES
     );
 
-    // Batch store all message mappings
+    // Collect all message mappings from successful relays
     const allMappingsToStore = [];
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mappings.length > 0) {
@@ -319,9 +379,14 @@ export async function processMediaGroupJob(
     }
 
     if (allMappingsToStore.length > 0) {
+      // OPTIMISTIC CACHE: Populate Redis cache immediately for fast mod actions
+      // This allows /warn and other mod commands to work instantly after relay
+      await addMappingsToCacheBatch(allMappingsToStore);
+
+      // Then persist to database (slower but authoritative)
       await storeMessageMappingBatch(allMappingsToStore);
-      logger.debug(
-        `[WORKER] Batch stored ${allMappingsToStore.length} message mappings for media group`
+      logger.info(
+        `[WORKER] Optimistically cached + persisted ${allMappingsToStore.length} message mappings for media group`
       );
     }
 
@@ -348,98 +413,7 @@ export async function processMediaGroupJob(
         `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
     );
 
-    // ========================================
-    // RELAY BACK TO SENDER
-    // ========================================
-    // Send the media group back to the sender so they see what others see
-    try {
-      const senderUser = await getUserById(data.userId);
-      if (!senderUser) {
-        throw new Error(`Sender user ${data.userId} not found`);
-      }
-
-      if (reconstructedMessages.length === 0) {
-        throw new Error('No valid messages to relay to sender');
-      }
-
-      // Debug: Log reconstructed messages structure
-      logger.debug(
-        `[WORKER] Relaying to sender: ${reconstructedMessages.length} messages`,
-        {
-          messageTypes: reconstructedMessages.map((m: any) => {
-            const hasPhoto = 'photo' in m && m.photo;
-            const hasVideo = 'video' in m && m.video;
-            const hasDocument = 'document' in m && m.document;
-            return {
-              type: messageType,
-              hasPhoto,
-              hasVideo,
-              hasDocument,
-              photoLength: hasPhoto ? m.photo.length : 0,
-              videoFileId: hasVideo ? m.video?.file_id : null,
-            };
-          }),
-        }
-      );
-
-      // Relay media group to sender (without reply info for simplicity)
-      const senderRelayResult = await relayMediaGroupToRecipient(
-        { telegram, chat: { id: data.chatId } } as any,
-        senderUser.telegram_id,
-        reconstructedMessages as any,
-        messageType,
-        getRankEmoji(data.senderReputation),
-        data.senderAlias,
-        1, // album number
-        undefined, // no reply alias
-        undefined, // no reply message ID
-        undefined, // use default retries
-        data.senderRole,
-        data.senderReputation,
-        data.messageIds // Pass message IDs for rating buttons
-      );
-
-      // Store sender message mappings
-      const senderMessages = senderRelayResult.message;
-      if (
-        senderMessages &&
-        Array.isArray(senderMessages) &&
-        senderMessages.length > 0
-      ) {
-        const senderMappings = [];
-        for (
-          let i = 0;
-          i < senderMessages.length && i < data.messageIds.length;
-          i++
-        ) {
-          if (senderMessages[i]?.message_id) {
-            senderMappings.push({
-              recipientTelegramId: senderUser.telegram_id,
-              relayedMessageId: senderMessages[i].message_id,
-              originalMessageDbId: data.messageIds[i],
-              recipientUserId: senderUser.id,
-            });
-          }
-        }
-
-        if (senderMappings.length > 0) {
-          await storeMessageMappingBatch(senderMappings);
-          logger.debug(
-            `[WORKER] Stored ${senderMappings.length} sender message mappings`
-          );
-        }
-      }
-
-      logger.debug(
-        `[WORKER] Successfully relayed media group back to sender ${data.userId}`
-      );
-    } catch (senderError) {
-      // Log but don't fail the job - recipient relay succeeded
-      logger.error(
-        `[WORKER] Failed to relay media group back to sender ${data.userId}`,
-        { senderError }
-      );
-    }
+    // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
   } catch (error) {
     logError(error as Error, {
       jobId: job.id,

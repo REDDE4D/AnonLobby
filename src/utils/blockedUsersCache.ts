@@ -11,13 +11,71 @@
  *
  * Cache entries auto-expire after 1 hour (users are deleted from DB anyway,
  * so cache is just for concurrent job coordination).
+ *
+ * Uses a singleton Redis client to prevent connection leaks under high load.
  */
 
-import { createRedisClient } from '../queue/queueConfig';
+import Redis from 'ioredis';
+import { redisConnection } from '../queue/queueConfig';
 import { logger } from './logger';
 
 const BLOCKED_USERS_KEY = 'relay:blocked_users';
 const CACHE_TTL_SECONDS = 3600; // 1 hour
+
+/**
+ * Singleton Redis client for blocked users cache operations
+ * Reuses the same connection instead of creating/destroying per call
+ */
+let cacheClient: Redis | null = null;
+let isShuttingDown = false;
+
+/**
+ * Get or create the singleton Redis client for cache operations
+ */
+function getCacheClient(): Redis {
+  if (cacheClient && cacheClient.status === 'ready') {
+    return cacheClient;
+  }
+
+  if (isShuttingDown) {
+    throw new Error('Blocked users cache client is shutting down');
+  }
+
+  cacheClient = new Redis(redisConnection);
+
+  cacheClient.on('connect', () => {
+    logger.debug('[BLOCKED_CACHE] Cache client connected');
+  });
+
+  cacheClient.on('error', (error) => {
+    logger.error(`[BLOCKED_CACHE] Cache client error: ${error.message}`, { error });
+  });
+
+  cacheClient.on('close', () => {
+    logger.debug('[BLOCKED_CACHE] Cache client connection closed');
+    if (!isShuttingDown) {
+      cacheClient = null; // Allow reconnection on next use
+    }
+  });
+
+  return cacheClient;
+}
+
+/**
+ * Gracefully close the cache client (call on process shutdown)
+ */
+export async function closeBlockedCacheClient(): Promise<void> {
+  isShuttingDown = true;
+  if (cacheClient) {
+    try {
+      await cacheClient.quit();
+      logger.info('[BLOCKED_CACHE] Cache client closed gracefully');
+    } catch (error) {
+      logger.error('[BLOCKED_CACHE] Error closing cache client', { error });
+    }
+    cacheClient = null;
+  }
+}
 
 /**
  * Mark a user as having blocked the bot
@@ -28,9 +86,9 @@ const CACHE_TTL_SECONDS = 3600; // 1 hour
  * @param telegramId - Telegram ID of the user who blocked the bot
  */
 export async function markUserAsBlocked(telegramId: number): Promise<void> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getCacheClient();
+
     // Use a set with per-member TTL via sorted set
     // Score = expiry timestamp
     const expiryTime = Date.now() + CACHE_TTL_SECONDS * 1000;
@@ -45,8 +103,6 @@ export async function markUserAsBlocked(telegramId: number): Promise<void> {
     logger.warn(`[BLOCKED_CACHE] Failed to mark user ${telegramId} as blocked`, {
       error,
     });
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -60,9 +116,9 @@ export async function markUserAsBlocked(telegramId: number): Promise<void> {
  * @returns true if user is marked as blocked (should skip), false otherwise
  */
 export async function isUserBlocked(telegramId: number): Promise<boolean> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getCacheClient();
+
     // Check if user exists in set with non-expired score
     const score = await redis.zscore(BLOCKED_USERS_KEY, telegramId.toString());
 
@@ -86,8 +142,6 @@ export async function isUserBlocked(telegramId: number): Promise<boolean> {
       error,
     });
     return false;
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -106,10 +160,10 @@ export async function getBlockedUsersFromList(
     return new Set();
   }
 
-  const redis = createRedisClient();
   const blockedSet = new Set<number>();
 
   try {
+    const redis = getCacheClient();
     const now = Date.now();
 
     // Check scores for all users in one pipeline
@@ -152,8 +206,6 @@ export async function getBlockedUsersFromList(
   } catch (error) {
     logger.warn(`[BLOCKED_CACHE] Failed to check blocked users batch`, { error });
     return new Set(); // Fail-open
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -166,9 +218,8 @@ export async function getBlockedUsersFromList(
  * @param telegramId - Telegram ID of the user to remove from cache
  */
 export async function removeFromBlockedCache(telegramId: number): Promise<void> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getCacheClient();
     await redis.zrem(BLOCKED_USERS_KEY, telegramId.toString());
     logger.debug(`[BLOCKED_CACHE] Removed user ${telegramId} from blocked cache`);
   } catch (error) {
@@ -177,8 +228,6 @@ export async function removeFromBlockedCache(telegramId: number): Promise<void> 
       `[BLOCKED_CACHE] Failed to remove user ${telegramId} from cache`,
       { error }
     );
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -189,9 +238,8 @@ export async function removeFromBlockedCache(telegramId: number): Promise<void> 
  * to efficiently remove all entries with expired timestamps.
  */
 export async function cleanupExpiredBlockedUsers(): Promise<number> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getCacheClient();
     const now = Date.now();
     const removed = await redis.zremrangebyscore(BLOCKED_USERS_KEY, '-inf', now);
 
@@ -203,7 +251,5 @@ export async function cleanupExpiredBlockedUsers(): Promise<number> {
   } catch (error) {
     logger.warn(`[BLOCKED_CACHE] Failed to cleanup expired entries`, { error });
     return 0;
-  } finally {
-    redis.disconnect();
   }
 }

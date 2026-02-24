@@ -17,7 +17,12 @@ import { auditAdminAction } from "../../utils/auditLog";
 export const deletedMessageImageHandler = new Composer<BotContext>();
 
 deletedMessageImageHandler.on("photo", async (ctx, next) => {
-  const user = ctx.dbUser!;
+  const user = ctx.dbUser;
+
+  // User not loaded yet (e.g., new user or auth middleware didn't run)
+  if (!user) {
+    return next();
+  }
 
   // Check if user has an active edit session for deleted message image
   const session = getSettingEditSession(user.telegram_id);
@@ -91,7 +96,12 @@ deletedMessageImageHandler.on("photo", async (ctx, next) => {
  * Allows admins to upload the image as a document/file
  */
 deletedMessageImageHandler.on("document", async (ctx, next) => {
-  const user = ctx.dbUser!;
+  const user = ctx.dbUser;
+
+  // User not loaded yet (e.g., new user or auth middleware didn't run)
+  if (!user) {
+    return next();
+  }
 
   // Check if user has an active edit session for deleted message image
   const session = getSettingEditSession(user.telegram_id);

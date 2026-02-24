@@ -27,9 +27,9 @@ interface Config {
   purchaseTopicId?: number;
   // Telegram API configuration
   telegramApiRoot: string;
-  // Cache configuration
-  cacheDefaultMaxSize: number;
-  cacheSmallMaxSize: number;
+  // Telegram files server URL (for local mode with nginx)
+  // When using TELEGRAM_LOCAL=1, files are served via nginx instead of Bot API
+  telegramFilesRoot?: string;
   // Database transaction timeout
   dbTransactionTimeoutMs: number;
   // Media group size limit to prevent queue flooding
@@ -40,8 +40,6 @@ interface Config {
   skipPendingUpdatesOnRestart: boolean;
   // Clear queues on restart
   clearQueuesOnRestart: boolean;
-  // Maintenance mode - blocks media processing, only accepts text
-  maintenanceMode: boolean;
   // Message relay timeout (in milliseconds)
   // Self-hosted Bot API needs longer timeout due to media file downloads
   messageRelayTimeoutMs: number;
@@ -75,26 +73,23 @@ interface Config {
   // Determines how long relayed_messages records are kept before cleanup
   // Longer retention = reactions work on older messages but larger DB
   messageMappingRetentionDays: number;
-  // Auto-scaler configuration
-  autoscalerEnabled: boolean;
-  autoscalerMonitorIntervalMs: number;
-  autoscalerMinWorkers: number;
-  autoscalerMaxWorkers: number;
-  autoscalerBaselineWorkers: number;
-  autoscalerScaleUpWaitingJobs: number;
-  autoscalerScaleUpMaxWaitSeconds: number;
-  autoscalerScaleUpUtilization: number;
-  autoscalerScaleDownWaitingJobs: number;
-  autoscalerScaleDownUtilization: number;
-  autoscalerScaleDownIdleSeconds: number;
-  autoscalerScaleUpBy: number;
-  autoscalerScaleDownBy: number;
-  autoscalerScaleUpCooldownSeconds: number;
-  autoscalerScaleDownCooldownSeconds: number;
   // User account check configuration
   userCheckEnabled: boolean;
   userCheckBatchSize: number;
   userCheckDelayMs: number;
+  // Dashboard configuration
+  dashboardEnabled: boolean;
+  dashboardJwtSecret: string;
+  dashboardSecureCookies: boolean;
+  // Dashboard API key for multi-bot dashboard authentication
+  dashboardApiKey?: string;
+  // WebSocket configuration for real-time dashboard updates
+  websocketEnabled: boolean;
+  // Message mapping Redis cache configuration
+  mappingCacheTtlHours: number;
+  // LRU cache configuration for different deployment sizes
+  cacheDefaultMaxSize: number;
+  cacheSmallMaxSize: number;
 }
 
 /**
@@ -190,7 +185,7 @@ function parseConfig(): Config {
     );
   }
 
-  return {
+  const configObj: Config = {
     botToken: process.env.BOT_TOKEN!,
     databaseUrl,
     adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID!,
@@ -248,17 +243,11 @@ function parseConfig(): Config {
     // Telegram API root - defaults to official API, can override with self-hosted
     telegramApiRoot:
       process.env.TELEGRAM_API_ROOT || "https://api.telegram.org",
-    // Cache configuration - configurable for different deployment sizes
-    cacheDefaultMaxSize: parseIntWithValidation(
-      process.env.CACHE_DEFAULT_MAX_SIZE,
-      "50000",
-      "CACHE_DEFAULT_MAX_SIZE"
-    ),
-    cacheSmallMaxSize: parseIntWithValidation(
-      process.env.CACHE_SMALL_MAX_SIZE,
-      "10000",
-      "CACHE_SMALL_MAX_SIZE"
-    ),
+    // Telegram files server URL (for local mode with nginx)
+    // When using TELEGRAM_LOCAL=1 with self-hosted Bot API, the /file/ endpoint is disabled.
+    // Set this to the nginx URL that serves files from the Bot API data directory.
+    // Example: http://10.25.25.159:8083 (nginx serves /var/lib/telegram-bot-api/...)
+    telegramFilesRoot: process.env.TELEGRAM_FILES_ROOT || undefined,
     // Database transaction timeout - configurable for different operations
     dbTransactionTimeoutMs: parseIntWithValidation(
       process.env.DB_TRANSACTION_TIMEOUT_MS,
@@ -282,8 +271,6 @@ function parseConfig(): Config {
       process.env.SKIP_PENDING_UPDATES_ON_RESTART === "true",
     // Clear queues on restart - resets bot state for recovery
     clearQueuesOnRestart: process.env.CLEAR_QUEUES_ON_RESTART === "true",
-    // Maintenance mode - blocks media processing, only accepts text
-    maintenanceMode: process.env.MAINTENANCE_MODE === "true",
     // Message relay timeout - longer for self-hosted Bot API
     // Self-hosted: 7 minutes (needs to download/upload media files)
     // Official API: 3.5 minutes (uses file_id references, faster)
@@ -362,74 +349,6 @@ function parseConfig(): Config {
       "30",
       "MESSAGE_MAPPING_RETENTION_DAYS"
     ),
-    // Auto-scaler configuration
-    autoscalerEnabled: process.env.AUTOSCALER_ENABLED === "true",
-    autoscalerMonitorIntervalMs: parseIntWithValidation(
-      process.env.AUTOSCALER_MONITOR_INTERVAL_MS,
-      "10000",
-      "AUTOSCALER_MONITOR_INTERVAL_MS"
-    ),
-    autoscalerMinWorkers: parseIntWithValidation(
-      process.env.AUTOSCALER_MIN_WORKERS,
-      "1",
-      "AUTOSCALER_MIN_WORKERS"
-    ),
-    autoscalerMaxWorkers: parseIntWithValidation(
-      process.env.AUTOSCALER_MAX_WORKERS,
-      "5",
-      "AUTOSCALER_MAX_WORKERS"
-    ),
-    autoscalerBaselineWorkers: parseIntWithValidation(
-      process.env.AUTOSCALER_BASELINE_WORKERS,
-      "3",
-      "AUTOSCALER_BASELINE_WORKERS"
-    ),
-    autoscalerScaleUpWaitingJobs: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_UP_WAITING_JOBS,
-      "50",
-      "AUTOSCALER_SCALE_UP_WAITING_JOBS"
-    ),
-    autoscalerScaleUpMaxWaitSeconds: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS,
-      "30",
-      "AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS"
-    ),
-    autoscalerScaleUpUtilization: parseFloat(
-      process.env.AUTOSCALER_SCALE_UP_UTILIZATION || "0.8"
-    ),
-    autoscalerScaleDownWaitingJobs: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_DOWN_WAITING_JOBS,
-      "5",
-      "AUTOSCALER_SCALE_DOWN_WAITING_JOBS"
-    ),
-    autoscalerScaleDownUtilization: parseFloat(
-      process.env.AUTOSCALER_SCALE_DOWN_UTILIZATION || "0.3"
-    ),
-    autoscalerScaleDownIdleSeconds: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_DOWN_IDLE_SECONDS,
-      "120",
-      "AUTOSCALER_SCALE_DOWN_IDLE_SECONDS"
-    ),
-    autoscalerScaleUpBy: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_UP_BY,
-      "2",
-      "AUTOSCALER_SCALE_UP_BY"
-    ),
-    autoscalerScaleDownBy: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_DOWN_BY,
-      "1",
-      "AUTOSCALER_SCALE_DOWN_BY"
-    ),
-    autoscalerScaleUpCooldownSeconds: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_UP_COOLDOWN_SECONDS,
-      "30",
-      "AUTOSCALER_SCALE_UP_COOLDOWN_SECONDS"
-    ),
-    autoscalerScaleDownCooldownSeconds: parseIntWithValidation(
-      process.env.AUTOSCALER_SCALE_DOWN_COOLDOWN_SECONDS,
-      "180",
-      "AUTOSCALER_SCALE_DOWN_COOLDOWN_SECONDS"
-    ),
     // User account check configuration
     userCheckEnabled: process.env.USER_CHECK_ENABLED === "true",
     userCheckBatchSize: parseIntWithValidation(
@@ -442,7 +361,64 @@ function parseConfig(): Config {
       "1000",
       "USER_CHECK_DELAY_MS"
     ),
+    // Dashboard configuration
+    dashboardEnabled: process.env.DASHBOARD_ENABLED === "true",
+    dashboardJwtSecret: process.env.DASHBOARD_JWT_SECRET || "",
+    dashboardSecureCookies: process.env.DASHBOARD_SECURE_COOKIES === "true", // Set to true for HTTPS
+    // Dashboard API key for multi-bot dashboard authentication
+    dashboardApiKey: process.env.DASHBOARD_API_KEY || undefined,
+    // WebSocket configuration - enabled by default when dashboard is enabled
+    websocketEnabled: process.env.WEBSOCKET_ENABLED !== "false",
+    // Message mapping Redis cache TTL (default: 4 hours)
+    // Controls how long mappings stay in Redis before expiring
+    // Longer TTL = more cache hits but more memory usage
+    mappingCacheTtlHours: parseIntWithValidation(
+      process.env.MAPPING_CACHE_TTL_HOURS,
+      "4",
+      "MAPPING_CACHE_TTL_HOURS"
+    ),
+    // LRU cache sizes - configurable for different deployment sizes
+    // Default size handles typical lobbies (~500 users)
+    cacheDefaultMaxSize: parseIntWithValidation(
+      process.env.CACHE_DEFAULT_MAX_SIZE,
+      "1000",
+      "CACHE_DEFAULT_MAX_SIZE"
+    ),
+    // Small cache size for less critical caches
+    cacheSmallMaxSize: parseIntWithValidation(
+      process.env.CACHE_SMALL_MAX_SIZE,
+      "100",
+      "CACHE_SMALL_MAX_SIZE"
+    ),
   };
+
+  // Validate dashboard configuration
+  // If dashboard is enabled, JWT secret MUST be configured for security
+  if (configObj.dashboardEnabled && !configObj.dashboardJwtSecret) {
+    throw new Error(
+      "DASHBOARD_JWT_SECRET is required when DASHBOARD_ENABLED=true. " +
+        "Please set a secure, randomly generated secret in your .env file."
+    );
+  }
+
+  // Warn if JWT secret looks insecure (too short or contains placeholder text)
+  if (
+    configObj.dashboardEnabled &&
+    configObj.dashboardJwtSecret &&
+    (configObj.dashboardJwtSecret.length < 32 ||
+      configObj.dashboardJwtSecret.includes("change") ||
+      configObj.dashboardJwtSecret.includes("secret") ||
+      configObj.dashboardJwtSecret.includes("placeholder"))
+  ) {
+    // Lazy load logger to avoid circular dependency
+    const { logger } = require("./logger");
+    logger.warn(
+      "[CONFIG] WARNING: DASHBOARD_JWT_SECRET appears insecure. " +
+        "Use a randomly generated string of at least 32 characters."
+    );
+  }
+
+  return configObj;
 }
 
 export const config = parseConfig();

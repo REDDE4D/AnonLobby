@@ -1,11 +1,14 @@
-import { Composer } from "telegraf";
+import { Composer, Markup } from "telegraf";
 import { BotContext } from "../../middleware/auth";
 import { getUserByAlias, getUserById } from "../../services/user";
 import { config } from "../../../utils/config";
+import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { toggleBlock } from "../../services/blockService";
 import { checkCommandRateLimit } from "../../services/rateLimit";
 import { escapeHtml } from "../../../utils/telegram";
+import { invalidateRecipientCacheForBlockedUser } from "../../services/user/recipientFilter";
+import { getRankEmoji } from "../../services/rankService";
 
 export const socialCommands = new Composer<BotContext>();
 
@@ -41,12 +44,21 @@ socialCommands.command("block", async (ctx) => {
         "../../middleware/relay/messageMapper"
       );
 
-      // getOriginalMessageId now queries database as fallback
-      const dbMessageId = await getOriginalMessageId(
-        user.telegram_id,
-        replyMsg.message_id,
-        user.id
-      );
+      // Retry with backoff to handle race conditions with async mapping persistence
+      const retryDelays = [200, 500, 1000];
+      let dbMessageId: number | undefined;
+
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        dbMessageId = await getOriginalMessageId(
+          user.telegram_id,
+          replyMsg.message_id,
+          user.id
+        );
+        if (dbMessageId) break;
+        if (attempt < retryDelays.length) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        }
+      }
 
       if (dbMessageId) {
         const { getMessageById } = await import("../../services/mediaService");
@@ -89,6 +101,9 @@ socialCommands.command("block", async (ctx) => {
   }
 
   const nowBlocked = await toggleBlock(user.id, targetUser.id);
+
+  // Invalidate the blocked user's recipient cache (their recipient list changed)
+  invalidateRecipientCacheForBlockedUser(targetUser.id);
 
   if (nowBlocked) {
     await ctx.reply(
@@ -139,12 +154,21 @@ socialCommands.command("flag", async (ctx) => {
     "../../middleware/relay/messageMapper"
   );
 
-  // getOriginalMessageId now queries database as fallback
-  const dbMessageId = await getOriginalMessageId(
-    user.telegram_id,
-    replyMsg.message_id,
-    user.id
-  );
+  // Retry with backoff to handle race conditions with async mapping persistence
+  const retryDelays = [200, 500, 1000];
+  let dbMessageId: number | undefined;
+
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    dbMessageId = await getOriginalMessageId(
+      user.telegram_id,
+      replyMsg.message_id,
+      user.id
+    );
+    if (dbMessageId) break;
+    if (attempt < retryDelays.length) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+    }
+  }
 
   if (!dbMessageId) {
     // Try to get more specific error information
@@ -336,6 +360,10 @@ async function sendFlagNotification(
       sendOptions
     );
 
+    // Store the notification message ID for later editing (when flag is resolved)
+    const { updateFlagNotificationMessageId } = await import("../../services/flagService");
+    await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
+
     // Track the flag notification message for cleanup
     if (config.flagTopicId) {
       const { saveTopicMessage } = await import("../../../db/index");
@@ -390,3 +418,125 @@ async function sendFlagNotification(
     logger.error("Error sending flag notification", { error, flagId: flag.id });
   }
 }
+
+/**
+ * /invite (or /recommend) command - Recommend someone for an invite
+ * Usage: /invite [optional reason]
+ */
+socialCommands.command(["invite", "recommend"], async (ctx) => {
+  const user = ctx.dbUser!;
+
+  // Rate limit check
+  const rateLimitCheck = checkCommandRateLimit(user.id, "invite");
+  if (!rateLimitCheck.allowed) {
+    await ctx.reply(`⚠️ ${rateLimitCheck.reason}`);
+    return;
+  }
+
+  if (!user.alias) {
+    await ctx.reply("Please set your alias first with /start");
+    return;
+  }
+
+  if (!user.is_approved) {
+    await ctx.reply("❌ You must be an approved member to invite others.");
+    return;
+  }
+
+  // Check if invite-only mode is enabled
+  if (!settingsManager.getInviteOnlyEnabled()) {
+    await ctx.reply(
+      `ℹ️ <b>Invite-only mode is currently disabled.</b>\n\n` +
+        `Anyone can join the lobby directly.`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const {
+    createInvitation,
+    canUserInvite,
+    updateInvitationNotificationMessageId,
+  } = await import("../../services/invitationService");
+
+  // Check if user can invite (not banned, under limit)
+  const canInviteResult = await canUserInvite(user.id);
+  if (!canInviteResult.canInvite) {
+    await ctx.reply(`❌ ${canInviteResult.reason}`, { parse_mode: "HTML" });
+    return;
+  }
+
+  // Extract optional reason from message text
+  const reason = ctx.message.text.split(" ").slice(1).join(" ").trim() || null;
+
+  // Create invitation
+  const result = await createInvitation(user.id, reason);
+  if (!result.success || !result.invitation) {
+    await ctx.reply(`❌ ${result.error || "Failed to create invitation."}`, {
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
+  const invitation = result.invitation;
+
+  // Notify user
+  await ctx.reply(
+    `✅ <b>Invitation Request Submitted</b>\n\n` +
+      `Your recommendation has been sent to the admin team for review.\n` +
+      (reason ? `📝 Reason: ${escapeHtml(reason)}\n` : "") +
+      `\nYou'll be notified once it's approved or rejected.\n\n` +
+      `<i>Pending invitations: ${(canInviteResult.currentCount || 0) + 1}/${canInviteResult.maxAllowed}</i>`,
+    { parse_mode: "HTML" }
+  );
+
+  // Send notification to admin/mod group
+  try {
+    const rankEmoji = getRankEmoji(user.reputation);
+    const notificationText =
+      `🎟 <b>New Invite Recommendation</b>\n\n` +
+      `<b>From:</b> ${rankEmoji} ${escapeHtml(user.alias)}\n` +
+      `<b>Reason:</b> <i>${escapeHtml(reason || "No reason provided")}</i>\n\n` +
+      `<b>Pending invitations by this user:</b> ${(canInviteResult.currentCount || 0) + 1}/${canInviteResult.maxAllowed}\n` +
+      `<b>Invite strikes:</b> ${canInviteResult.strikeCount || 0}/${canInviteResult.strikeThreshold}\n\n` +
+      `<b>Invitation ID:</b> <code>#${invitation.id}</code>`;
+
+    const keyboard = Markup.inlineKeyboard([
+      [
+        Markup.button.callback(
+          "✅ Approve Invite",
+          `invite_approve:${invitation.id}`
+        ),
+        Markup.button.callback(
+          "❌ Reject Invite",
+          `invite_reject:${invitation.id}`
+        ),
+      ],
+    ]);
+
+    const sentMessage = await ctx.telegram.sendMessage(
+      config.modGroupChatId,
+      notificationText,
+      {
+        parse_mode: "HTML",
+        reply_markup: keyboard.reply_markup,
+      }
+    );
+
+    // Store notification message ID for later editing
+    await updateInvitationNotificationMessageId(
+      invitation.id,
+      sentMessage.message_id
+    );
+  } catch (error) {
+    logger.error("Failed to send invite notification to admin group", {
+      error,
+      invitationId: invitation.id,
+    });
+  }
+
+  logger.info(`User ${user.id} (${user.alias}) submitted invite recommendation`, {
+    invitationId: invitation.id,
+    reason,
+  });
+});

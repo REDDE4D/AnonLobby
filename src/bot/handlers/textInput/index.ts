@@ -77,6 +77,14 @@ moderationTextHandler.on("text", async (ctx, next) => {
     return;
   }
 
+  // Check for purge session (admin bulk delete workflow)
+  if (userId) {
+    const { handlePurgeSession } = await import("./purgeSession");
+    if (await handlePurgeSession(ctx, user)) {
+      return;
+    }
+  }
+
   // Check for voucher entry session (third priority)
   if (userId && voucherEntrySessionsMap.has(userId)) {
     await handleVoucherCodeEntry(ctx, user, userId);

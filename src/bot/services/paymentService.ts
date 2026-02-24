@@ -1,23 +1,54 @@
 import { query, queryOne, queryMany } from "../../db";
 import { MessageType } from "../../types/database";
 import { logger } from "../../utils/logger";
+import { settingsManager } from "../../utils/settingsManager";
 import { getArchiveDiscountForRank } from "./rankService";
 
 /**
  * Payment service - handles archive purchase pricing and tracking
  */
 
-// Pricing rates per category (stars per N files, rounded up)
-export const ARCHIVE_PRICING_RATES = {
+// Default pricing rates per category (stars per N files, rounded up)
+// These are the fallback values if the database setting is not available
+export const DEFAULT_ARCHIVE_PRICING_RATES: Record<string, { stars: number; perFiles: number }> = {
   photo: { stars: 1, perFiles: 10 },
-  video: { stars: 1, perFiles: 5 }, // Premium rate for videos
+  video: { stars: 1, perFiles: 5 },
   document: { stars: 1, perFiles: 10 },
   audio: { stars: 1, perFiles: 10 },
   voice: { stars: 1, perFiles: 20 },
-  animation: { stars: 1, perFiles: 10 }, // GIFs
+  animation: { stars: 1, perFiles: 10 },
   sticker: { stars: 1, perFiles: 20 },
   video_note: { stars: 1, perFiles: 20 },
-} as const;
+};
+
+/**
+ * Get the current archive pricing rates from settings, falling back to defaults
+ */
+export function getArchivePricingRates(): Record<string, { stars: number; perFiles: number }> {
+  try {
+    const rates = settingsManager.get("archive_pricing_rates");
+    if (rates && typeof rates === "object") {
+      return rates as Record<string, { stars: number; perFiles: number }>;
+    }
+  } catch {
+    // Fall back to defaults
+  }
+  return DEFAULT_ARCHIVE_PRICING_RATES;
+}
+
+/**
+ * Check if voucher redemption is enabled
+ */
+export function isVouchersEnabled(): boolean {
+  return settingsManager.get("archive_vouchers_enabled") !== false;
+}
+
+/**
+ * Check if archive payments are enabled (via settings, falling back to config)
+ */
+export function isArchivePaymentsEnabled(): boolean {
+  return settingsManager.get("archive_payments_enabled") !== false;
+}
 
 /**
  * Calculate archive purchase price based on file counts
@@ -37,6 +68,7 @@ export function calculateArchivePrice(
   discountAmount: number;
   total: number;
 } {
+  const rates = getArchivePricingRates();
   const breakdown: Record<string, number> = {};
   let baseTotal = 0;
 
@@ -44,7 +76,7 @@ export function calculateArchivePrice(
   for (const [type, count] of Object.entries(fileCounts)) {
     if (count === 0) continue;
 
-    const rate = ARCHIVE_PRICING_RATES[type as keyof typeof ARCHIVE_PRICING_RATES];
+    const rate = rates[type];
     if (!rate) continue;
 
     // Calculate price: ceil(count / perFiles) * stars

@@ -8,17 +8,23 @@ import {
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
+  Message,
 } from "telegraf/types";
 import { logger } from "../../../../utils/logger";
 import { User } from "../../../../types/database";
 import { getFileDataForMessage } from "../../../services/mediaService";
+import {
+  addMappingsToCacheBatch,
+} from "../../../middleware/relay/messageMapper";
+import { enqueueMessageMappingPersistJob } from "../../../../queue";
 
-interface Message {
+interface MediaMessage {
   id: number;
   type: string;
   caption?: string | null;
   file_data?: any;
 }
+
 
 /**
  * Relay initial approval media to all lobby recipients
@@ -27,10 +33,11 @@ interface Message {
  * - Formatting captions with rank emoji and alias
  * - Handling different media types (photo, video, document, audio, voice, animation, video_note)
  * - Relaying to all recipients including the sender
+ * - Creating message mappings for deletion/reaction support
  */
 export async function relayInitialMediaToLobby(
   telegram: Telegram,
-  messages: Message[],
+  messages: MediaMessage[],
   sender: User,
   recipients: User[],
   rankEmoji: string
@@ -62,6 +69,14 @@ export async function relayInitialMediaToLobby(
   // Relay to all recipients (including sender)
   const allRecipients = [...recipients, sender];
 
+  // Collect all mappings for batch storage
+  const allMappings: Array<{
+    recipientTelegramId: number;
+    relayedMessageId: number;
+    originalMessageDbId: number;
+    recipientUserId: number;
+  }> = [];
+
   for (const recipient of allRecipients) {
     // Send photo/video media groups in batches of 10
     for (let i = 0; i < photoVideoMessages.length; i += 10) {
@@ -70,6 +85,7 @@ export async function relayInitialMediaToLobby(
 
       try {
         const mediaGroup: (InputMediaPhoto | InputMediaVideo)[] = [];
+        const batchDbIds: number[] = []; // Track which DB message IDs are in this batch
 
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
@@ -88,7 +104,7 @@ export async function relayInitialMediaToLobby(
                   alias,
                   batch[j].caption || undefined,
                   undefined,
-                  sender.role
+                  sender.role_id
                 )
               : undefined;
 
@@ -99,6 +115,7 @@ export async function relayInitialMediaToLobby(
               caption,
               parse_mode: "HTML" as const,
             });
+            batchDbIds.push(message.id);
           } else if (message.type === "video") {
             mediaGroup.push({
               type: "video" as const,
@@ -106,14 +123,27 @@ export async function relayInitialMediaToLobby(
               caption,
               parse_mode: "HTML" as const,
             });
+            batchDbIds.push(message.id);
           }
         }
 
         if (mediaGroup.length > 0) {
-          await telegram.sendMediaGroup(
+          const sentMessages = await telegram.sendMediaGroup(
             recipient.telegram_id,
             mediaGroup as any
           );
+
+          // Create mappings for each sent message
+          if (Array.isArray(sentMessages)) {
+            for (let k = 0; k < sentMessages.length && k < batchDbIds.length; k++) {
+              allMappings.push({
+                recipientTelegramId: recipient.telegram_id,
+                relayedMessageId: sentMessages[k].message_id,
+                originalMessageDbId: batchDbIds[k],
+                recipientUserId: recipient.id,
+              });
+            }
+          }
         }
       } catch (error) {
         logger.error(
@@ -130,6 +160,7 @@ export async function relayInitialMediaToLobby(
 
       try {
         const mediaGroup: InputMediaDocument[] = [];
+        const batchDbIds: number[] = [];
 
         for (let j = 0; j < batch.length; j++) {
           const message = batch[j];
@@ -148,7 +179,7 @@ export async function relayInitialMediaToLobby(
                   alias,
                   batch[j].caption || undefined,
                   undefined,
-                  sender.role
+                  sender.role_id
                 )
               : undefined;
 
@@ -158,13 +189,26 @@ export async function relayInitialMediaToLobby(
             caption,
             parse_mode: "HTML" as const,
           });
+          batchDbIds.push(message.id);
         }
 
         if (mediaGroup.length > 0) {
-          await telegram.sendMediaGroup(
+          const sentMessages = await telegram.sendMediaGroup(
             recipient.telegram_id,
             mediaGroup as any
           );
+
+          // Create mappings for each sent message
+          if (Array.isArray(sentMessages)) {
+            for (let k = 0; k < sentMessages.length && k < batchDbIds.length; k++) {
+              allMappings.push({
+                recipientTelegramId: recipient.telegram_id,
+                relayedMessageId: sentMessages[k].message_id,
+                originalMessageDbId: batchDbIds[k],
+                recipientUserId: recipient.id,
+              });
+            }
+          }
         }
       } catch (error) {
         logger.error(
@@ -188,31 +232,43 @@ export async function relayInitialMediaToLobby(
           alias,
           message.caption || undefined,
           undefined,
-          sender.role
+          sender.role_id
         );
+
+        let sentMessage: Message.AudioMessage | Message.VoiceMessage | Message.AnimationMessage | Message.VideoNoteMessage | undefined;
 
         switch (message.type) {
           case "audio":
-            await telegram.sendAudio(recipient.telegram_id, fileId, {
+            sentMessage = await telegram.sendAudio(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
             });
             break;
           case "voice":
-            await telegram.sendVoice(recipient.telegram_id, fileId, {
+            sentMessage = await telegram.sendVoice(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
             });
             break;
           case "animation":
-            await telegram.sendAnimation(recipient.telegram_id, fileId, {
+            sentMessage = await telegram.sendAnimation(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
             });
             break;
           case "video_note":
-            await telegram.sendVideoNote(recipient.telegram_id, fileId);
+            sentMessage = await telegram.sendVideoNote(recipient.telegram_id, fileId);
             break;
+        }
+
+        // Create mapping for the sent message
+        if (sentMessage && sentMessage.message_id) {
+          allMappings.push({
+            recipientTelegramId: recipient.telegram_id,
+            relayedMessageId: sentMessage.message_id,
+            originalMessageDbId: message.id,
+            recipientUserId: recipient.id,
+          });
         }
       } catch (error) {
         logger.error(
@@ -223,7 +279,47 @@ export async function relayInitialMediaToLobby(
     }
   }
 
-  logger.info(`Successfully relayed initial media for approved user ${alias}`);
+  // Store all message mappings using Redis cache + async DB persist
+  if (allMappings.length > 0) {
+    try {
+      // Prepare data for Redis cache
+      const mappingsToCache = allMappings.map((m) => ({
+        recipientTelegramId: m.recipientTelegramId,
+        relayedMessageId: m.relayedMessageId,
+        originalMessageDbId: m.originalMessageDbId,
+      }));
+
+      // Prepare data for PostgreSQL persistence
+      const mappingsToPersist = allMappings.map((m) => ({
+        messageId: m.originalMessageDbId,
+        recipientUserId: m.recipientUserId,
+        telegramMessageId: m.relayedMessageId,
+      }));
+
+      // Batch write to Redis cache (fast, shared across all processes)
+      await addMappingsToCacheBatch(mappingsToCache);
+
+      // Enqueue async job for PostgreSQL persistence
+      await enqueueMessageMappingPersistJob({
+        mappings: mappingsToPersist,
+        createdAt: Date.now(),
+      });
+
+      logger.info(
+        `[APPROVAL_RELAY] Cached ${mappingsToCache.length} mappings to Redis, enqueued for DB persistence`
+      );
+    } catch (error) {
+      logger.error("[APPROVAL_RELAY] Failed to store message mappings", {
+        error,
+        mappingCount: allMappings.length,
+      });
+      // Don't throw - media was sent successfully, mappings are secondary
+    }
+  }
+
+  logger.info(
+    `Successfully relayed initial media for approved user ${alias} (${allMappings.length} mappings created)`
+  );
 }
 
 /**

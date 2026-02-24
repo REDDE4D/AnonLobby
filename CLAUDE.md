@@ -25,7 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 For production deployment with 1000+ users:
 - PgBouncer connection pooling (see `docker-compose.pgbouncer.yml`)
 - Migration 011+ adds performance indexes for high-scale operations
-- Message relay uses batching (50 users per batch) to prevent rate limiting
+- Message relay uses batching (75 users per batch, 3 parallel batches) for fast delivery
 - LRU caching with automatic cleanup to prevent memory leaks
 - Self-hosted Bot API on localhost:8081 for improved performance
 
@@ -39,66 +39,18 @@ The bot uses BullMQ for asynchronous message relay processing:
 
 **Deployment**:
 ```bash
-# Use PM2 ecosystem file (configures 3 baseline workers + auto-scaler)
-pm2 start ecosystem.config.js
+# Use PM2 ecosystem file (configures 3 workers)
+pm2 start ecosystem.config.cjs
 
 # Or manual start
 pm2 start dist/workers/relayWorker.js --name NutHouse-worker --instances 3
-pm2 start dist/workers/autoScaler.js --name NutHouse-autoscaler
 
 # Check workers are running
-pm2 list  # Should show NutHouse-worker (3 baseline) + NutHouse-autoscaler (1)
+pm2 list  # Should show NutHouse-worker (3 instances)
+
+# Manual scaling if needed
+pm2 scale NutHouse-worker 5  # Scale to 5 workers
 ```
-
-### Auto-Scaling Workers (Production)
-
-The bot includes a dynamic worker auto-scaling system that automatically adjusts the number of worker processes based on queue load:
-
-**How it works:**
-- **Auto-scaler process** - Monitors queue metrics every 10 seconds
-- **Scales UP** when ANY condition is met:
-  - Total waiting jobs ≥ 50 across all queues
-  - Oldest job wait time ≥ 30 seconds
-  - Worker utilization ≥ 80%
-- **Scales DOWN** when ALL conditions are met:
-  - Total waiting jobs ≤ 5 across all queues
-  - Worker utilization ≤ 30%
-  - Idle for ≥ 2 minutes
-- **Worker limits**: 1-5 workers (baseline: 3)
-- **Scaling behavior**: Add 2 workers per scale-up, remove 1 per scale-down
-- **Safety features**: Cooldown periods, oscillation detection, error handling
-
-**Configuration** (`.env`):
-```bash
-AUTOSCALER_ENABLED=true
-AUTOSCALER_MIN_WORKERS=1
-AUTOSCALER_MAX_WORKERS=5
-AUTOSCALER_BASELINE_WORKERS=3
-AUTOSCALER_SCALE_UP_WAITING_JOBS=50
-AUTOSCALER_SCALE_UP_MAX_WAIT_SECONDS=30
-AUTOSCALER_SCALE_UP_UTILIZATION=0.8
-AUTOSCALER_SCALE_DOWN_WAITING_JOBS=5
-AUTOSCALER_SCALE_DOWN_UTILIZATION=0.3
-AUTOSCALER_SCALE_DOWN_IDLE_SECONDS=120
-```
-
-**Monitoring:**
-- Scaling decisions are logged to console and admin group
-- Check logs: `pm2 logs NutHouse-autoscaler`
-- View worker count: `pm2 list | grep NutHouse-worker`
-
-**Troubleshooting:**
-- **Disable auto-scaling**: Set `AUTOSCALER_ENABLED=false` in `.env` and restart
-- **Manual scaling**: `pm2 scale NutHouse-worker 3` (sets to 3 workers)
-- **Pause auto-scaler**: `pm2 stop NutHouse-autoscaler`
-- **Check status**: `pm2 logs NutHouse-autoscaler --lines 50`
-
-**Architecture:**
-- Auto-scaler uses PM2's programmatic API for scaling operations
-- Safety manager prevents oscillation (ping-pong patterns)
-- Cooldown periods: 30s after scale-up, 3 minutes after scale-down
-- Auto-pauses for 30 minutes if oscillation detected
-- Auto-pauses for 1 hour after 5 consecutive errors
 
 ## Architecture Overview
 
@@ -115,7 +67,7 @@ The bot operates as an **anonymous relay system** where users interact 1:1 with 
 - Message is also relayed back to sender so they see what others see
 - Media groups (albums) are buffered for 1 second before relaying to handle Telegram's async delivery
 - Message mappings are stored in database + LRU cache for reply chain tracking
-- **Batched relay** - Messages are relayed in batches of 50 users with 100ms delays between batches for scalability
+- **Batched relay** - Messages are relayed in batches of 75 users with 3 parallel batches and 50ms delays for fast delivery
 
 ### Approval System
 
@@ -318,14 +270,12 @@ Environment variables (see .env.example):
 - `MOD_GROUP_CHAT_ID` - Required: Chat ID for mod notifications (can be same as admin)
 - `LOBBY_NAME` - Required: Display name for the lobby
 - `NODE_ENV` - Optional: "development" | "production" (affects logging)
-- `WEEKLY_MEDIA_REQUIREMENT` - Optional: Default 25
-- `INITIAL_MEDIA_REQUIREMENT` - Optional: Default 5
-- `INITIAL_MEDIA_WINDOW_MINUTES` - Optional: Default 30
 - `INITIAL_ADMIN_TELEGRAM_ID` - Optional: Auto-promote first admin
 - `SKIP_PENDING_UPDATES_ON_RESTART` - Optional: When "true", ignores all pending updates after restart (default: false)
 - `CLEAR_QUEUES_ON_RESTART` - Optional: When "true", clears all message queues and resets bot state on restart (default: false)
-- `MAINTENANCE_MODE` - Optional: When "true", blocks media processing and only accepts text messages (default: false)
 - `MESSAGE_MAPPING_RETENTION_DAYS` - Optional: Days to keep relayed_messages records before cleanup (default: 30). Longer retention allows reactions on older messages but increases DB size. Cleanup runs every 6 hours.
+
+**Note**: Quota settings (weekly/initial media requirements), maintenance mode, and cache sizes are now managed through the database-backed settings system (see `bot_settings` table) and can be changed at runtime via admin commands without restart.
 
 Configuration is parsed and validated in `src/utils/config.ts` - missing required vars throw errors on startup.
 

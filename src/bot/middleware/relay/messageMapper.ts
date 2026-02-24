@@ -9,6 +9,12 @@ import { query } from "../../../db";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { RELAY_CONFIG, CACHE_CONFIG } from "./types";
+import {
+  setMapping as setRedisMapping,
+  getMapping as getRedisMapping,
+  setMappingBatch as setRedisMappingBatch,
+  deleteMappingBatch as deleteRedisMappingBatch,
+} from "../../../utils/messageMappingCache";
 
 /**
  * Store for mapping relayed messages back to original messages
@@ -308,16 +314,28 @@ export async function storeMessageMappingBatch(
  * Use this for instant mod action availability: populate cache immediately
  * after relay succeeds, before the database batch write completes.
  *
+ * Now writes to Redis (shared across all processes) as the primary cache,
+ * with LRU as a fallback for the local process.
+ *
  * @param recipientTelegramId - Recipient's Telegram user ID
  * @param relayedMessageId - Telegram message ID of the relayed message
  * @param originalMessageDbId - Database ID of the original message
  */
-export function addMappingToCache(
+export async function addMappingToCache(
   recipientTelegramId: number,
   relayedMessageId: number,
   originalMessageDbId: number
-): void {
+): Promise<void> {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
+
+  // Write to Redis first (shared across all processes - PRIMARY)
+  const redisSuccess = await setRedisMapping(
+    recipientTelegramId,
+    relayedMessageId,
+    originalMessageDbId
+  );
+
+  // Also write to local LRU as fallback (for this process only)
   messageMapping.set(key, originalMessageDbId);
 
   logger.debug(`[CACHE] Optimistically added mapping to cache`, {
@@ -325,12 +343,48 @@ export function addMappingToCache(
     originalMessageDbId,
     recipientTelegramId,
     relayedMessageId,
+    redisSuccess,
+  });
+}
+
+/**
+ * Add multiple message mappings to cache in batch (optimistic cache population)
+ * Uses Redis pipeline for efficient batch writes.
+ *
+ * @param mappings - Array of mappings to add to cache
+ */
+export async function addMappingsToCacheBatch(
+  mappings: Array<{
+    recipientTelegramId: number;
+    relayedMessageId: number;
+    originalMessageDbId: number;
+  }>
+): Promise<void> {
+  if (mappings.length === 0) {
+    return;
+  }
+
+  // Write to Redis in batch (shared across all processes - PRIMARY)
+  const redisSuccess = await setRedisMappingBatch(mappings);
+
+  // Also write to local LRU as fallback
+  for (const mapping of mappings) {
+    const key = `${mapping.recipientTelegramId}:${mapping.relayedMessageId}`;
+    messageMapping.set(key, mapping.originalMessageDbId);
+  }
+
+  logger.debug(`[CACHE] Batch added ${mappings.length} mappings to cache`, {
+    count: mappings.length,
+    redisSuccess,
   });
 }
 
 /**
  * Get original message ID from a relayed message
- * First checks cache, then queries database as fallback
+ * Checks in order:
+ * 1. Redis cache (shared across all processes - fastest for recent messages)
+ * 2. Local LRU cache (fallback for this process)
+ * 3. PostgreSQL database (authoritative source for older messages)
  */
 export async function getOriginalMessageId(
   recipientTelegramId: number,
@@ -340,26 +394,34 @@ export async function getOriginalMessageId(
   const key = `${recipientTelegramId}:${relayedMessageId}`;
 
   // === START DIAGNOSTIC LOGGING ===
-  logger.info(`[MAPPER] === LOOKUP CALLED ===`, {
+  logger.debug(`[MAPPER] === LOOKUP CALLED ===`, {
     recipientTelegramId,
     recipientTelegramIdType: typeof recipientTelegramId,
     relayedMessageId,
     relayedMessageIdType: typeof relayedMessageId,
     recipientUserId,
     recipientUserIdType: typeof recipientUserId,
-    cacheKey: key
+    cacheKey: key,
   });
   // === END DIAGNOSTIC LOGGING ===
 
-  // Check cache first
-  const dbMessageId = messageMapping.get(key);
-
-  if (dbMessageId) {
-    logger.info(`[MAPPER] ✓ Found in cache: ${dbMessageId}`);
-    return dbMessageId;
+  // Layer 1: Check Redis cache first (shared across all processes)
+  const redisResult = await getRedisMapping(recipientTelegramId, relayedMessageId);
+  if (redisResult !== null) {
+    logger.debug(`[MAPPER] ✓ Found in Redis cache: ${redisResult}`);
+    return redisResult;
   }
 
-  logger.info(`[MAPPER] Cache miss, querying database...`);
+  // Layer 2: Check local LRU cache (fallback for this process)
+  const lruResult = messageMapping.get(key);
+  if (lruResult) {
+    logger.debug(`[MAPPER] ✓ Found in LRU cache: ${lruResult}`);
+    // Populate Redis for cross-process access
+    await setRedisMapping(recipientTelegramId, relayedMessageId, lruResult);
+    return lruResult;
+  }
+
+  logger.debug(`[MAPPER] Cache miss (Redis + LRU), querying database...`);
 
   // Fallback to database query if not in cache
   if (recipientUserId !== undefined) {
@@ -384,17 +446,18 @@ export async function getOriginalMessageId(
 
       if (result.rows.length > 0) {
         const row = result.rows[0];
-        logger.info(`[MAPPER] ✓ Found mapping:`, {
+        logger.debug(`[MAPPER] ✓ Found mapping in DB:`, {
           message_id: row.message_id,
           recipient_user_id: row.recipient_user_id,
           telegram_message_id: row.telegram_message_id,
           matched_params: {
             recipientUserId_match: row.recipient_user_id === recipientUserId,
-            telegram_message_id_match: row.telegram_message_id === relayedMessageId
-          }
+            telegram_message_id_match: row.telegram_message_id === relayedMessageId,
+          },
         });
 
-        // Cache the result for future lookups
+        // Cache the result for future lookups (both Redis and LRU)
+        await setRedisMapping(recipientTelegramId, relayedMessageId, row.message_id);
         messageMapping.set(key, row.message_id);
         return row.message_id;
       } else {
@@ -454,7 +517,8 @@ export async function getRelayedMessageId(
     );
 
     if (result.rows.length > 0) {
-      return result.rows[0].telegram_message_id;
+      // Defense-in-depth: ensure telegram_message_id is a number (BIGINT returns string without type parser)
+      return Number(result.rows[0].telegram_message_id);
     }
 
     return null;
@@ -492,7 +556,8 @@ export async function getRelayedMessageIdsBatch(
     );
 
     for (const row of result.rows) {
-      resultMap.set(row.recipient_user_id, row.telegram_message_id);
+      // Defense-in-depth: ensure telegram_message_id is a number (BIGINT returns string without type parser)
+      resultMap.set(row.recipient_user_id, Number(row.telegram_message_id));
     }
 
     logger.debug(`Batch fetched ${result.rows.length} relayed message IDs`, {
@@ -514,7 +579,7 @@ export async function getRelayedMessageIdsBatch(
 
 /**
  * Invalidate message mappings for deleted messages
- * Clears cache entries for all relayed copies of the deleted message(s)
+ * Clears cache entries from both Redis and LRU for all relayed copies
  *
  * @param messageDbIds - Array of message database IDs that were deleted
  */
@@ -538,8 +603,17 @@ export async function invalidateMessageMappings(
       [messageDbIds]
     );
 
-    // Clear cache entries
+    // Clear cache entries from both Redis and LRU
     let clearedCount = 0;
+
+    // Delete from Redis in batch
+    const redisMappings = relayed.rows.map((row) => ({
+      recipientTelegramId: row.recipient_telegram_id,
+      relayedMessageId: row.telegram_message_id,
+    }));
+    await deleteRedisMappingBatch(redisMappings);
+
+    // Delete from local LRU
     for (const row of relayed.rows) {
       const key = `${row.recipient_telegram_id}:${row.telegram_message_id}`;
       const deleted = messageMapping.delete(key);
@@ -547,7 +621,7 @@ export async function invalidateMessageMappings(
     }
 
     logger.info(
-      `Invalidated ${clearedCount} message mapping cache entries for ${messageDbIds.length} deleted message(s)`,
+      `Invalidated ${clearedCount} LRU + ${redisMappings.length} Redis cache entries for ${messageDbIds.length} deleted message(s)`,
       { messageDbIds, relayedMappings: relayed.rows.length }
     );
   } catch (error) {

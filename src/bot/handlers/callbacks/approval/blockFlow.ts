@@ -13,6 +13,7 @@ import {
   hasModerationPermission,
 } from "../shared/helpers";
 import { cleanupApprovalMedia } from "./helpers";
+import { emitApprovalProcessed, telegramSource } from "../../../../events";
 
 export const blockFlow = new Composer<BotContext>();
 
@@ -146,6 +147,19 @@ blockFlow.action(/^block_approval:(\d+)$/, async (ctx) => {
         ctx.from?.username || ctx.from?.id
       }`
     );
+
+    // Emit dashboard event for real-time updates
+    emitApprovalProcessed(
+      "blocked",
+      approvalId,
+      targetUser.id,
+      targetUser.alias || "Unknown",
+      adminAlias,
+      telegramSource(user.id, user.alias || "Unknown"),
+      "Blocked during approval process"
+    ).catch((error) => {
+      logger.error("Failed to emit block event", { error });
+    });
   } catch (error) {
     logger.error("Error in block callback", {
       error: error instanceof Error ? error.message : error,

@@ -18,9 +18,11 @@ import {
   getUsersFailingInitialQuota,
   resetWeeklyQuota,
   needsWeeklyReset,
+  hasMetWeeklyQuota,
 } from "./services/quotaService";
 import { deleteUserWithReason } from "./services/user";
 import { archiveUser } from "./services/userArchiveService";
+import { createUserRemoval } from "./services/removalService";
 import { User } from "../types/database";
 import type { Telegraf } from "telegraf";
 import type { BotContext } from "./middleware/auth";
@@ -52,6 +54,8 @@ let muteExpiryCheckRunning = false;
 let relayProcessingCleanupRunning = false;
 let userAccountCheckRunning = false;
 let maintenanceUpdateRunning = false;
+let quotaWarningRunning = false;
+let scheduledAnnouncementRunning = false;
 
 /**
  * Timestamps for cron job start times (for stuck detection)
@@ -67,6 +71,8 @@ let muteExpiryCheckStartTime = 0;
 let relayProcessingCleanupStartTime = 0;
 let userAccountCheckStartTime = 0;
 let maintenanceUpdateStartTime = 0;
+let quotaWarningStartTime = 0;
+let scheduledAnnouncementStartTime = 0;
 
 /**
  * Maximum duration for cron jobs before considering them stuck (2 hours)
@@ -189,6 +195,28 @@ function checkStuckJobs(): void {
       maintenanceUpdateStartTime = 0;
     }
   }
+
+  if (quotaWarningRunning && quotaWarningStartTime > 0) {
+    if (now - quotaWarningStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Quota Warning job is stuck", {
+        duration: Math.round((now - quotaWarningStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      quotaWarningRunning = false;
+      quotaWarningStartTime = 0;
+    }
+  }
+
+  if (scheduledAnnouncementRunning && scheduledAnnouncementStartTime > 0) {
+    if (now - scheduledAnnouncementStartTime > MAX_JOB_DURATION_MS) {
+      logger.error("⚠️ STUCK JOB DETECTED: Scheduled Announcement job is stuck", {
+        duration: Math.round((now - scheduledAnnouncementStartTime) / 1000 / 60) + " minutes",
+        action: "Force resetting flag to allow next run",
+      });
+      scheduledAnnouncementRunning = false;
+      scheduledAnnouncementStartTime = 0;
+    }
+  }
 }
 
 /**
@@ -199,13 +227,13 @@ export function setupScheduledJobs(): void {
   // Check for stuck jobs every 30 minutes
   setInterval(checkStuckJobs, 30 * 60 * 1000);
 
-  // Run daily at midnight - Remove inactive users
-  cron.schedule("0 0 * * *", async () => {
+  // Run hourly - Remove inactive users who failed quota
+  cron.schedule("0 * * * *", async () => {
     // Check if quota enforcement is enabled
     if (!settingsManager.getQuotaEnforcementEnabled()) {
       logger.info("⏭️ Quota enforcement is disabled, skipping user removal");
       await logScheduledJob(
-        "🧹 Remove Inactive Users (Daily Activity Check)",
+        "🧹 Remove Inactive Users (Hourly Activity Check)",
         "completed",
         "Quota enforcement is disabled - no users removed"
       );
@@ -222,18 +250,30 @@ export function setupScheduledJobs(): void {
     quotaEnforcementStartTime = Date.now();
     const startTime = quotaEnforcementStartTime;
 
-    logger.info("Running Remove Inactive Users job (daily activity check)");
-    await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "started");
+    logger.info("Running Remove Inactive Users job (hourly activity check)");
+    await logScheduledJob("🧹 Remove Inactive Users (Hourly Activity Check)", "started");
 
     try {
+      // Get cooldown setting for quota failures
+      const cooldownMinutes = settingsManager.getQuotaFailureCooldownMinutes();
+
       // Check weekly quota failures
       const weeklyFailures = await getUsersFailingWeeklyQuota();
       const failedWeeklyDeletes: typeof weeklyFailures = [];
 
       for (const user of weeklyFailures) {
         try {
+          // Create removal record BEFORE deleting (persists by telegram_id)
+          await createUserRemoval(
+            user.telegram_id,
+            'quota_weekly',
+            'Failed to meet weekly media quota',
+            user.alias,
+            user.id,
+            cooldownMinutes
+          );
           await deleteUserWithReason(user.id, 'quota_weekly');
-          logger.info(`Deleted user ${user.alias} for failing weekly quota`);
+          logger.info(`Deleted user ${user.alias} for failing weekly quota (cooldown: ${cooldownMinutes} minutes)`);
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
@@ -252,6 +292,7 @@ export function setupScheduledJobs(): void {
 
         for (const user of failedWeeklyDeletes) {
           try {
+            // Removal record already created in first attempt, just retry deletion
             await deleteUserWithReason(user.id, 'quota_weekly');
             logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing weekly quota`);
             await delay(QUOTA_ENFORCEMENT_DELAY_MS);
@@ -267,8 +308,17 @@ export function setupScheduledJobs(): void {
 
       for (const user of initialFailures) {
         try {
+          // Create removal record BEFORE deleting (persists by telegram_id)
+          await createUserRemoval(
+            user.telegram_id,
+            'quota_initial',
+            'Failed to meet initial media quota during onboarding',
+            user.alias,
+            user.id,
+            cooldownMinutes
+          );
           await deleteUserWithReason(user.id, 'quota_initial');
-          logger.info(`Deleted user ${user.alias} for failing initial quota`);
+          logger.info(`Deleted user ${user.alias} for failing initial quota (cooldown: ${cooldownMinutes} minutes)`);
           await delay(QUOTA_ENFORCEMENT_DELAY_MS);
         } catch (error) {
           logger.error(`Error deleting user ${user.id}`, { error });
@@ -287,6 +337,7 @@ export function setupScheduledJobs(): void {
 
         for (const user of failedInitialDeletes) {
           try {
+            // Removal record already created in first attempt, just retry deletion
             await deleteUserWithReason(user.id, 'quota_initial');
             logger.info(`[RETRY] Successfully deleted user ${user.alias} for failing initial quota`);
             await delay(QUOTA_ENFORCEMENT_DELAY_MS);
@@ -327,7 +378,7 @@ export function setupScheduledJobs(): void {
         `Quota enforcement complete. Weekly failures: ${weeklyFailures.length}, Initial failures: ${initialFailures.length}, Incomplete users: ${incompleteDeleted}`
       );
       await logScheduledJob(
-        "🧹 Remove Inactive Users (Daily Activity Check)",
+        "🧹 Remove Inactive Users (Hourly Activity Check)",
         "completed",
         `Removed ${totalDeleted} inactive users: ${weeklyFailures.length} didn't meet weekly activity, ${initialFailures.length} didn't complete onboarding, ${incompleteDeleted} never started`
       );
@@ -335,7 +386,7 @@ export function setupScheduledJobs(): void {
     } catch (error) {
       logger.error("Error in quota enforcement job", { error });
       const errorMsg = error instanceof Error ? error.message : String(error);
-      await logScheduledJob("🧹 Remove Inactive Users (Daily Activity Check)", "failed", errorMsg);
+      await logScheduledJob("🧹 Remove Inactive Users (Hourly Activity Check)", "failed", errorMsg);
       await logCriticalError(`Quota enforcement job failed: ${errorMsg}`, {
         error: errorMsg,
         stack: error instanceof Error ? error.stack : undefined,
@@ -365,9 +416,19 @@ export function setupScheduledJobs(): void {
       const users = await queryMany<User>("SELECT * FROM users WHERE weekly_period_start IS NOT NULL");
 
       let resetCount = 0;
+      let skippedForQuota = 0;
       for (const user of users) {
         try {
           if (needsWeeklyReset(user)) {
+            // CRITICAL: Only reset if user has met their quota!
+            // Users who haven't met quota should NOT be reset - they'll be caught
+            // by the enforcement job and deleted. Resetting them would let them
+            // escape quota enforcement indefinitely.
+            if (!hasMetWeeklyQuota(user)) {
+              skippedForQuota++;
+              logger.debug(`Skipping quota reset for user ${user.alias} (${user.id}) - hasn't met quota (${user.weekly_media_count} media)`);
+              continue;
+            }
             await resetWeeklyQuota(user.id);
             resetCount++;
             await delay(50);
@@ -375,6 +436,10 @@ export function setupScheduledJobs(): void {
         } catch (error) {
           logger.error(`Failed to reset quota for user ${user.id}`, { error });
         }
+      }
+
+      if (skippedForQuota > 0) {
+        logger.info(`Skipped quota reset for ${skippedForQuota} users who haven't met their weekly requirement (pending enforcement)`);
       }
 
       if (resetCount > 0) {
@@ -1027,6 +1092,236 @@ export function setupScheduledJobs(): void {
       maintenanceUpdateRunning = false;
       maintenanceUpdateStartTime = 0;
       logger.debug(`Maintenance Update job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Send 12-hour quota warnings to users approaching deadline (run every 30 minutes)
+  cron.schedule("15,45 * * * *", async () => {
+    if (!settingsManager.getQuotaEnforcementEnabled()) {
+      return;
+    }
+
+    if (quotaWarningRunning) {
+      logger.warn("⚠️ Quota Warning job already running, skipping");
+      return;
+    }
+
+    quotaWarningRunning = true;
+    quotaWarningStartTime = Date.now();
+    const startTime = quotaWarningStartTime;
+
+    logger.info("Running Quota Warning check (every 30 minutes)");
+
+    try {
+      const {
+        getUsersApproachingQuotaDeadline,
+        createPendingQuotaWarning,
+        getWeeklyQuotaForUser,
+        updateQuotaWarningMessageId,
+      } = await import("./services/quotaService");
+      const { invalidateRecipientCache } = await import(
+        "./services/user/recipientFilter"
+      );
+      const { sendMessageRateLimited } = await import("./services/rateLimit");
+      const { Markup } = await import("telegraf");
+
+      if (!botInstance) {
+        logger.warn("Bot instance not set, skipping quota warning job");
+        return;
+      }
+
+      const approachingUsers = await getUsersApproachingQuotaDeadline();
+
+      if (approachingUsers.length === 0) {
+        logger.debug("No users approaching quota deadline");
+        return;
+      }
+
+      let warnedCount = 0;
+
+      for (const user of approachingUsers) {
+        try {
+          const requiredQuota = getWeeklyQuotaForUser(user);
+          const remaining = requiredQuota - user.weekly_media_count;
+          const periodEnd = new Date(
+            new Date(user.weekly_period_start!).getTime() +
+              7 * 24 * 60 * 60 * 1000
+          );
+
+          // Create pending quota warning record (idempotent)
+          const pendingWarning = await createPendingQuotaWarning(
+            user.id,
+            user.weekly_period_start!
+          );
+
+          // Skip if notification was already sent
+          if (pendingWarning.notification_message_id) {
+            continue;
+          }
+
+          // Send warning message with Acknowledge button
+          const sentMessage = await sendMessageRateLimited(
+            botInstance!.telegram,
+            user.telegram_id,
+            `⚠️ <b>Quota Warning - Action Required</b>\n\n` +
+              `Your weekly media quota deadline is approaching!\n\n` +
+              `📊 <b>Progress:</b> ${user.weekly_media_count}/${requiredQuota}\n` +
+              `📉 <b>Still needed:</b> ${remaining} more media\n` +
+              `⏰ <b>Deadline:</b> ${periodEnd.toLocaleString()}\n\n` +
+              `<b>You will be removed from the lobby if you do not meet your quota.</b>\n\n` +
+              `⚠️ <b>You cannot send or receive messages until you acknowledge this warning.</b>\n\n` +
+              `After acknowledging, send photos or videos to the lobby to meet your requirement.`,
+            {
+              parse_mode: "HTML",
+              reply_markup: Markup.inlineKeyboard([
+                [
+                  Markup.button.callback(
+                    "✅ I Understand",
+                    `quota_warning_ack:${pendingWarning.id}`
+                  ),
+                ],
+              ]).reply_markup,
+            }
+          );
+
+          // Store the sent message ID
+          if (
+            sentMessage &&
+            typeof sentMessage === "object" &&
+            "message_id" in sentMessage
+          ) {
+            await updateQuotaWarningMessageId(
+              pendingWarning.id,
+              (sentMessage as any).message_id
+            );
+          }
+
+          warnedCount++;
+          await delay(100);
+        } catch (error) {
+          logger.error(`Failed to send quota warning to user ${user.id}`, {
+            error,
+          });
+        }
+      }
+
+      if (warnedCount > 0) {
+        invalidateRecipientCache();
+        logger.info(`Sent ${warnedCount} quota deadline warnings`);
+
+        await logScheduledJob(
+          "⚠️ Quota Deadline Warnings (Every 30 Minutes)",
+          "completed",
+          `Warned ${warnedCount} user${warnedCount !== 1 ? "s" : ""} approaching quota deadline`
+        );
+      }
+    } catch (error) {
+      logger.error("Error in quota warning job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logScheduledJob(
+        "⚠️ Quota Deadline Warnings (Every 30 Minutes)",
+        "failed",
+        errorMsg
+      );
+      await logCriticalError(`Quota warning job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      quotaWarningRunning = false;
+      quotaWarningStartTime = 0;
+      logger.info(
+        `Quota Warning job completed in ${Date.now() - startTime}ms`
+      );
+    }
+  });
+
+  // Invitation expiry: expire overdue invitation codes (run every hour at minute 30)
+  let invitationExpiryRunning = false;
+  cron.schedule("30 * * * *", async () => {
+    if (invitationExpiryRunning) {
+      logger.warn("⚠️ Invitation Expiry job already running, skipping");
+      return;
+    }
+
+    invitationExpiryRunning = true;
+    try {
+      const { expireOverdueInvitations } = await import("./services/invitationService");
+      const expiredCount = await expireOverdueInvitations();
+      if (expiredCount > 0) {
+        logger.info(`Expired ${expiredCount} overdue invitation(s)`);
+      }
+    } catch (error) {
+      logger.error("Error in invitation expiry job", { error });
+    } finally {
+      invitationExpiryRunning = false;
+    }
+  });
+
+  // Scheduled announcements: check for due announcements every minute
+  cron.schedule("* * * * *", async () => {
+    if (scheduledAnnouncementRunning) {
+      logger.warn("⚠️ Scheduled Announcement job already running, skipping");
+      return;
+    }
+
+    scheduledAnnouncementRunning = true;
+    scheduledAnnouncementStartTime = Date.now();
+
+    try {
+      const {
+        getDueAnnouncements,
+        markAnnouncementSent,
+        markAnnouncementFailed,
+      } = await import("./services/scheduledAnnouncementService");
+      const { enqueueAdminOpsJob } = await import("../queue");
+
+      const dueAnnouncements = await getDueAnnouncements();
+
+      if (dueAnnouncements.length === 0) return;
+
+      for (const ann of dueAnnouncements) {
+        try {
+          const result = await enqueueAdminOpsJob({
+            adminUserId: ann.created_by_user_id ?? 0,
+            adminChatId: ann.created_by_telegram_id ?? 0,
+            adminAlias: ann.created_by_alias ?? "Scheduled",
+            operation: "announce",
+            data: { announcement: ann.message },
+            createdAt: Date.now(),
+          });
+
+          if (result.success) {
+            await markAnnouncementSent(ann.id, result.jobId!);
+            logger.info(
+              `📢 Scheduled announcement ${ann.id} enqueued (job: ${result.jobId})`
+            );
+          } else {
+            await markAnnouncementFailed(
+              ann.id,
+              result.error || "Failed to enqueue"
+            );
+          }
+        } catch (error) {
+          const errorMsg =
+            error instanceof Error ? error.message : String(error);
+          await markAnnouncementFailed(ann.id, errorMsg);
+          logger.error(`Failed to process scheduled announcement ${ann.id}`, {
+            error,
+          });
+        }
+      }
+
+      await logScheduledJob(
+        "📢 Scheduled Announcements (Every Minute)",
+        "completed",
+        `Enqueued ${dueAnnouncements.length} scheduled announcement(s)`
+      );
+    } catch (error) {
+      logger.error("Error in scheduled announcement job", { error });
+    } finally {
+      scheduledAnnouncementRunning = false;
+      scheduledAnnouncementStartTime = 0;
     }
   });
 

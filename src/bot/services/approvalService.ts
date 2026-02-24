@@ -224,6 +224,169 @@ export async function getAllPendingApprovals(): Promise<PendingApproval[]> {
 }
 
 /**
+ * Get count of pending approvals
+ * More efficient than fetching all approvals when only count is needed
+ */
+export async function getPendingApprovalCount(): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM pending_approvals
+     WHERE status = 'pending'`
+  );
+  return parseInt(result?.count || "0", 10);
+}
+
+/**
+ * Atomically approve a user if lobby capacity allows
+ *
+ * This function uses a conditional UPDATE that only succeeds if:
+ * 1. The user is not already approved
+ * 2. The lobby has capacity (active user count < max lobby size)
+ *
+ * This prevents race conditions where multiple concurrent approvals
+ * could exceed the lobby capacity limit.
+ *
+ * @param userId - The database ID of the user to approve
+ * @returns Object with success status and capacity info
+ */
+export async function approveUserWithCapacityCheck(userId: number): Promise<{
+  success: boolean;
+  reason?: "already_approved" | "capacity_full";
+  activeCount?: number;
+  maxLobbySize?: number;
+}> {
+  const { logger } = await import("../../utils/logger");
+  const { default: settingsManager } = await import("../../utils/settingsManager");
+  const maxLobbySize = settingsManager.getMaxLobbySize();
+
+  logger.debug(`[APPROVAL] approveUserWithCapacityCheck called for userId=${userId}, maxLobbySize=${maxLobbySize}`);
+
+  // If unlimited (0), just approve directly
+  if (maxLobbySize === 0) {
+    const result = await query(
+      `UPDATE users SET is_approved = TRUE, needs_reapproval = FALSE,
+       weekly_period_start = NOW(), weekly_media_count = 0
+       WHERE id = $1 AND is_approved = FALSE RETURNING id`,
+      [userId]
+    );
+
+    logger.debug(`[APPROVAL] Unlimited mode UPDATE result: rowCount=${result.rowCount}`);
+
+    if ((result.rowCount || 0) === 0) {
+      // Verify why - could be already approved or user doesn't exist
+      const verifyUser = await queryOne<{ is_approved: boolean; alias: string | null }>(
+        `SELECT is_approved, alias FROM users WHERE id = $1`,
+        [userId]
+      );
+
+      if (!verifyUser) {
+        logger.error(`[APPROVAL] CRITICAL: User ${userId} not found in database!`);
+        return { success: false, reason: "capacity_full" }; // Fail safe
+      }
+
+      if (verifyUser.is_approved) {
+        logger.debug(`[APPROVAL] User ${userId} was already approved`);
+        return { success: false, reason: "already_approved" };
+      }
+
+      // User exists, not approved, but UPDATE didn't match - this shouldn't happen
+      logger.error(`[APPROVAL] UNEXPECTED: User ${userId} exists with is_approved=${verifyUser.is_approved} but UPDATE returned 0 rows`);
+      return { success: false, reason: "capacity_full" }; // Fail safe
+    }
+
+    // Verify the update actually persisted
+    const verifyResult = await queryOne<{ is_approved: boolean }>(
+      `SELECT is_approved FROM users WHERE id = $1`,
+      [userId]
+    );
+
+    if (!verifyResult?.is_approved) {
+      logger.error(`[APPROVAL] CRITICAL: UPDATE reported success but is_approved is still FALSE for user ${userId}!`);
+      return { success: false, reason: "capacity_full" }; // Fail safe
+    }
+
+    logger.info(`[APPROVAL] Successfully set is_approved=TRUE for user ${userId} (unlimited mode)`);
+    return { success: true };
+  }
+
+  // Get current count before attempting update for logging
+  const preCountResult = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM users
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+  );
+  const preCount = parseInt(preCountResult?.count || "0", 10);
+
+  logger.debug(`[APPROVAL] Pre-update count: ${preCount}/${maxLobbySize} approved users`);
+
+  // Use atomic conditional update - only approves if capacity allows
+  // The subquery count is evaluated atomically with the update
+  // Also clears needs_reapproval and resets weekly quota to give a fresh 7-day period from approval
+  const result = await query(
+    `UPDATE users
+     SET is_approved = TRUE, needs_reapproval = FALSE,
+         weekly_period_start = NOW(), weekly_media_count = 0
+     WHERE id = $1
+       AND is_approved = FALSE
+       AND (
+         SELECT COUNT(*) FROM users
+         WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE
+       ) < $2
+     RETURNING id`,
+    [userId, maxLobbySize]
+  );
+
+  logger.debug(`[APPROVAL] Capacity-checked UPDATE result: rowCount=${result.rowCount}`);
+
+  if ((result.rowCount || 0) > 0) {
+    // Verify the update actually persisted
+    const verifyResult = await queryOne<{ is_approved: boolean }>(
+      `SELECT is_approved FROM users WHERE id = $1`,
+      [userId]
+    );
+
+    if (!verifyResult?.is_approved) {
+      logger.error(`[APPROVAL] CRITICAL: UPDATE reported success but is_approved is still FALSE for user ${userId}!`);
+      return { success: false, reason: "capacity_full" }; // Fail safe
+    }
+
+    logger.info(`[APPROVAL] Successfully set is_approved=TRUE for user ${userId} (capacity: ${preCount + 1}/${maxLobbySize})`);
+    return { success: true };
+  }
+
+  // Update failed - determine why
+  // Check if user was already approved
+  const user = await queryOne<{ is_approved: boolean; alias: string | null }>(
+    `SELECT is_approved, alias FROM users WHERE id = $1`,
+    [userId]
+  );
+
+  if (!user) {
+    logger.error(`[APPROVAL] CRITICAL: User ${userId} not found in database during approval!`);
+    return { success: false, reason: "capacity_full" }; // Fail safe
+  }
+
+  if (user.is_approved) {
+    logger.debug(`[APPROVAL] User ${userId} was already approved`);
+    return { success: false, reason: "already_approved" };
+  }
+
+  // User not approved and update failed = capacity full
+  const countResult = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM users
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+  );
+  const activeCount = parseInt(countResult?.count || "0", 10);
+
+  logger.warn(`[APPROVAL] Capacity full: cannot approve user ${userId}. Current: ${activeCount}/${maxLobbySize}`);
+
+  return {
+    success: false,
+    reason: "capacity_full",
+    activeCount,
+    maxLobbySize,
+  };
+}
+
+/**
  * Mark a user as needing re-approval (e.g., after being kicked)
  *
  * This function:
@@ -236,9 +399,9 @@ export async function getAllPendingApprovals(): Promise<PendingApproval[]> {
  * @param userId - The database ID of the user to mark for re-approval
  */
 export async function markUserForReapproval(userId: number): Promise<void> {
-  // 1. Set needs_reapproval flag
+  // 1. Set needs_reapproval flag and clear is_approved
   await query(
-    `UPDATE users SET needs_reapproval = TRUE WHERE id = $1`,
+    `UPDATE users SET needs_reapproval = TRUE, is_approved = FALSE WHERE id = $1`,
     [userId]
   );
 

@@ -35,7 +35,10 @@ export async function processCheckBlockedOperation(
   );
 
   try {
-    const allUsers = await getAllUsers();
+    const allUsersRaw = await getAllUsers();
+    // Filter out banned users - they're already handled by the ban system
+    // and don't need accessibility checks (includes any legacy prebans still in users table)
+    const allUsers = allUsersRaw.filter(u => !u.is_banned);
     const blockedOrDeleted: Array<{
       name: string;
       username: string | null;
@@ -288,6 +291,14 @@ export async function processCheckBlockedOperation(
         Markup.button.callback(
           `🗑️ Delete All Inaccessible (${blockedOrDeleted.length})`,
           `delete_blocked:${scanId}:all`
+        ),
+      ]);
+
+      // Archive for Migration button
+      buttons.push([
+        Markup.button.callback(
+          `📦 Archive for Migration (${blockedOrDeleted.length})`,
+          `archive_migration:${scanId}`
         ),
       ]);
     }

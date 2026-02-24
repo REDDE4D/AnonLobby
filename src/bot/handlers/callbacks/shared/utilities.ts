@@ -369,3 +369,132 @@ export function clearPendingRejectionAction(telegramId: string | number): void {
   const normalizedId = typeof telegramId === 'string' ? parseInt(telegramId) : telegramId;
   pendingRejectionActions.delete(normalizedId);
 }
+
+/**
+ * Purge session storage for multi-step purge workflow
+ * Maps telegram_id -> purge session details
+ */
+export interface PurgeSession {
+  adminUserId: number;
+  adminTelegramId: number;
+  startMessageDbId?: number;
+  startMessageCreatedAt?: Date;
+  endMessageDbId?: number;
+  endMessageCreatedAt?: Date;
+  startedAt: number; // timestamp for 10-minute session timeout
+  statusMessageId?: number;
+}
+
+const purgeSessions = new Map<number, PurgeSession>();
+
+// Session timeout in milliseconds (10 minutes)
+const PURGE_SESSION_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Store a new purge session
+ */
+export function storePurgeSession(telegramId: number, session: PurgeSession): void {
+  purgeSessions.set(telegramId, session);
+}
+
+/**
+ * Retrieve a purge session
+ */
+export function getPurgeSession(telegramId: number): PurgeSession | undefined {
+  const session = purgeSessions.get(telegramId);
+  if (session && isPurgeSessionExpired(session)) {
+    purgeSessions.delete(telegramId);
+    return undefined;
+  }
+  return session;
+}
+
+/**
+ * Update an existing purge session
+ */
+export function updatePurgeSession(
+  telegramId: number,
+  updates: Partial<PurgeSession>
+): boolean {
+  const session = purgeSessions.get(telegramId);
+  if (!session) return false;
+
+  if (isPurgeSessionExpired(session)) {
+    purgeSessions.delete(telegramId);
+    return false;
+  }
+
+  purgeSessions.set(telegramId, { ...session, ...updates });
+  return true;
+}
+
+/**
+ * Clear a purge session
+ */
+export function clearPurgeSession(telegramId: number): void {
+  purgeSessions.delete(telegramId);
+}
+
+/**
+ * Check if a purge session has expired
+ */
+export function isPurgeSessionExpired(session: PurgeSession): boolean {
+  return Date.now() - session.startedAt > PURGE_SESSION_TIMEOUT_MS;
+}
+
+/**
+ * Purge User session storage for user-targeted purge workflow
+ * Maps telegram_id -> purge user session details
+ */
+export interface PurgeUserSession {
+  adminUserId: number;
+  adminTelegramId: number;
+  targetUserId: number;
+  targetTelegramId: number;
+  targetAlias: string;
+  requestedCount: number;
+  messageIds: number[];
+  expandedFromCount: number;
+  typeBreakdown: Record<string, number>;
+  oldestMessageAt: Date;
+  newestMessageAt: Date;
+  startedAt: number;
+  statusMessageId?: number;
+}
+
+const purgeUserSessions = new Map<number, PurgeUserSession>();
+
+const PURGE_USER_SESSION_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Store a new purge user session
+ */
+export function storePurgeUserSession(telegramId: number, session: PurgeUserSession): void {
+  purgeUserSessions.set(telegramId, session);
+}
+
+/**
+ * Retrieve a purge user session
+ */
+export function getPurgeUserSession(telegramId: number): PurgeUserSession | undefined {
+  const session = purgeUserSessions.get(telegramId);
+  if (session && isPurgeUserSessionExpired(session)) {
+    purgeUserSessions.delete(telegramId);
+    return undefined;
+  }
+  return session;
+}
+
+/**
+ * Clear a purge user session
+ */
+export function clearPurgeUserSession(telegramId: number): void {
+  purgeUserSessions.delete(telegramId);
+}
+
+/**
+ * Check if a purge user session has expired
+ */
+export function isPurgeUserSessionExpired(session: PurgeUserSession): boolean {
+  return Date.now() - session.startedAt > PURGE_USER_SESSION_TIMEOUT_MS;
+}

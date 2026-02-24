@@ -19,7 +19,9 @@ import {
   getRelayedMessageId,
   getRelayedMessageIdsBatch,
   storeMessageMappingBatch,
+  addMappingsToCacheBatch,
 } from "../messageMapper";
+import { enqueueMessageMappingPersistJob } from "../../../../queue";
 import { relayMediaGroupToRecipient } from "../mediaHandler/index";
 import {
   processBatched,
@@ -32,6 +34,7 @@ import {
   markUserAsBlockedImmediate,
 } from "../deactivatedUserHandler";
 import { getBlockedUsersFromList } from "../../../../utils/blockedUsersCache";
+import { settingsManager } from "../../../../utils/settingsManager";
 
 /**
  * Relay media group to all recipients
@@ -142,6 +145,102 @@ export async function relayMediaGroupToUsers(
     }
   }
 
+  // ===== SENDER-FIRST RELAY =====
+  // Relay to sender BEFORE recipients for instant feedback
+  try {
+    let senderReplyToMessageId: number | undefined = undefined;
+    if (repliedToAlias) {
+      const firstMsgForReply = messages[0];
+      if ("reply_to_message" in firstMsgForReply && firstMsgForReply.reply_to_message) {
+        const originalDbMsgId = await getOriginalMessageId(
+          user.telegram_id,
+          firstMsgForReply.reply_to_message.message_id,
+          user.id
+        );
+        if (originalDbMsgId) {
+          const relayedMsgId = await getRelayedMessageId(
+            originalDbMsgId,
+            user.id
+          );
+          if (relayedMsgId) {
+            senderReplyToMessageId = relayedMsgId;
+          }
+        }
+      }
+    }
+
+    const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
+    const senderResult = await relayMediaGroupToRecipient(
+      minimalCtx,
+      user.telegram_id,
+      messages as any,
+      messageType,
+      rankEmoji,
+      user.alias!,
+      1,
+      repliedToAlias,
+      senderReplyToMessageId,
+      undefined,
+      user.role_id,
+      user.reputation,
+      dbMessageIds,
+      senderProtectContent
+    );
+
+    const senderMessages = senderResult.message;
+    if (
+      senderMessages &&
+      Array.isArray(senderMessages) &&
+      senderMessages.length > 0
+    ) {
+      const senderMappings = [];
+      for (let i = 0; i < senderMessages.length && i < dbMessageIds.length; i++) {
+        if (senderMessages[i]?.message_id) {
+          senderMappings.push({
+            recipientTelegramId: user.telegram_id,
+            relayedMessageId: senderMessages[i].message_id,
+            originalMessageDbId: dbMessageIds[i],
+            recipientUserId: user.id,
+          });
+        }
+      }
+
+      // Store button message mapping if present
+      if (senderMessages.length > dbMessageIds.length) {
+        const buttonMessage = senderMessages[senderMessages.length - 1];
+        if (buttonMessage?.message_id) {
+          senderMappings.push({
+            recipientTelegramId: user.telegram_id,
+            relayedMessageId: buttonMessage.message_id,
+            originalMessageDbId: dbMessageIds[0],
+            recipientUserId: user.id,
+          });
+        }
+      }
+
+      if (senderMappings.length > 0) {
+        await storeMessageMappingBatch(senderMappings);
+      }
+    }
+
+    // Delete status message now that sender has their relayed message
+    if (statusMessageId) {
+      try {
+        await (telegram as any).deleteMessage(chatId, statusMessageId);
+        statusMessageId = undefined; // Prevent double-deletion later
+      } catch (e) {
+        // Ignore deletion errors
+      }
+    }
+  } catch (senderRelayError) {
+    // Log but don't fail - recipient relay should still proceed
+    logger.error("Failed to relay media group to sender (sender-first)", {
+      userId: user.id,
+      mediaGroupId,
+      error: senderRelayError,
+    });
+  }
+
   // Relay to all recipients as media group using batched processing
   let failedRelays = 0;
   const startTime = Date.now();
@@ -153,9 +252,13 @@ export async function relayMediaGroupToUsers(
   // Wrap relay operations with timeout protection (3 minutes)
   // Track deactivated users for removal
   const deactivatedUserTelegramIds: number[] = [];
-  // CHANGED: Accumulate mappings for progressive storage
-  const allMappings: any[] = [];
-  const chunkSize = 50;
+  // Accumulate all mappings for batch Redis write + async DB persist
+  const allMappings: Array<{
+    recipientTelegramId: number;
+    relayedMessageId: number;
+    originalMessageDbId: number;
+    recipientUserId: number;
+  }> = [];
 
   const relayResults = await withTimeout(
     processBatched(
@@ -175,6 +278,7 @@ export async function relayMediaGroupToUsers(
             );
           }
 
+          const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relayMediaGroupToRecipient(
             minimalCtx,
             recipient.telegram_id,
@@ -186,9 +290,10 @@ export async function relayMediaGroupToUsers(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            user.role,
+            user.role_id,
             user.reputation,
-            dbMessageIds // Pass message IDs for rating buttons
+            dbMessageIds, // Pass message IDs for rating buttons
+            recipientProtectContent
           );
 
           // Check if user is deactivated/blocked
@@ -219,15 +324,6 @@ export async function relayMediaGroupToUsers(
                   originalMessageDbId: dbMessageIds[i],
                   recipientUserId: recipient.id,
                 });
-
-                // CHANGED: Store in chunks to make mappings available sooner
-                if (allMappings.length >= chunkSize) {
-                  await storeMessageMappingBatch(allMappings);
-                  logger.debug(
-                    `Progressively stored ${allMappings.length} media group mappings`
-                  );
-                  allMappings.length = 0; // Clear array
-                }
               } else {
                 logger.warn(
                   `[MEDIA_GROUP] Skipping message mapping - invalid message_id`,
@@ -288,11 +384,35 @@ export async function relayMediaGroupToUsers(
     `Media group relay to recipients timed out for ${mediaGroupId}`
   );
 
-  // CHANGED: Store remaining mappings after processing completes
+  // OPTIMISTIC CACHE + WRITE-BEHIND PERSISTENCE:
+  // 1. Write to Redis cache in batch (shared across all processes - instant availability)
+  // 2. Enqueue async job for PostgreSQL persistence (write-behind pattern)
   if (allMappings.length > 0) {
-    await storeMessageMappingBatch(allMappings);
-    logger.debug(
-      `Stored ${allMappings.length} remaining media group mappings after relay`
+    // Prepare data for Redis cache
+    const mappingsToCache = allMappings.map((m) => ({
+      recipientTelegramId: m.recipientTelegramId,
+      relayedMessageId: m.relayedMessageId,
+      originalMessageDbId: m.originalMessageDbId,
+    }));
+
+    // Prepare data for PostgreSQL persistence
+    const mappingsToPersist = allMappings.map((m) => ({
+      messageId: m.originalMessageDbId,
+      recipientUserId: m.recipientUserId,
+      telegramMessageId: m.relayedMessageId,
+    }));
+
+    // Batch write to Redis cache (fast, shared across all processes)
+    await addMappingsToCacheBatch(mappingsToCache);
+
+    // Enqueue async job for PostgreSQL persistence
+    await enqueueMessageMappingPersistJob({
+      mappings: mappingsToPersist,
+      createdAt: Date.now(),
+    });
+
+    logger.info(
+      `[MEDIA_GROUP] Cached ${mappingsToCache.length} mappings to Redis, enqueued for DB persistence`
     );
   }
 
@@ -315,7 +435,7 @@ export async function relayMediaGroupToUsers(
     `[MEDIA_GROUP] Completed relay to ${recipients.length} recipients in ${duration}ms (${failedRelays} failed, ${deactivatedRelays} deactivated) for media group ${mediaGroupId}`
   );
 
-  // Delete status message if it was sent
+  // Delete status message if it wasn't already deleted after sender relay
   if (statusMessageId) {
     try {
       await (telegram as any).deleteMessage(chatId, statusMessageId);
@@ -324,106 +444,7 @@ export async function relayMediaGroupToUsers(
     }
   }
 
-  // Relay back to sender
-  let senderReplyToMessageId: number | undefined = undefined;
-  if (repliedToAlias) {
-    const firstMsg = messages[0];
-    if ("reply_to_message" in firstMsg && firstMsg.reply_to_message) {
-      const originalDbMessageId = await getOriginalMessageId(
-        user.telegram_id,
-        firstMsg.reply_to_message.message_id,
-        user.id
-      );
-      if (originalDbMessageId) {
-        const relayedMsgId = await getRelayedMessageId(
-          originalDbMessageId,
-          user.id
-        );
-        if (relayedMsgId) {
-          senderReplyToMessageId = relayedMsgId;
-        }
-      }
-    }
-  }
-
-  const senderResult = await relayMediaGroupToRecipient(
-    minimalCtx,
-    user.telegram_id,
-    messages as any,
-    messageType,
-    rankEmoji,
-    user.alias!,
-    1,
-    repliedToAlias,
-    senderReplyToMessageId,
-    undefined, // use default retries
-    user.role,
-    user.reputation,
-    dbMessageIds // Pass message IDs for rating buttons
-  );
-
-  const senderMessages = senderResult.message;
-  if (
-    senderMessages &&
-    Array.isArray(senderMessages) &&
-    senderMessages.length > 0
-  ) {
-    // Collect sender mappings for batch insert
-    const senderMappings = [];
-    for (
-      let i = 0;
-      i < senderMessages.length && i < dbMessageIds.length;
-      i++
-    ) {
-      // Validate message_id before storing to prevent null constraint violation
-      if (senderMessages[i]?.message_id) {
-        senderMappings.push({
-          recipientTelegramId: user.telegram_id,
-          relayedMessageId: senderMessages[i].message_id,
-          originalMessageDbId: dbMessageIds[i],
-          recipientUserId: user.id,
-        });
-      } else {
-        logger.warn(
-          `[MEDIA_GROUP] Skipping sender message mapping - invalid message_id`,
-          {
-            userId: user.id,
-            index: i,
-            senderMessage: senderMessages[i],
-          }
-        );
-      }
-    }
-
-    // Store button message mapping if present (will be last item in array)
-    // Button message is mapped to first DB message ID (represents the album)
-    if (senderMessages.length > dbMessageIds.length) {
-      const buttonMessage = senderMessages[senderMessages.length - 1];
-      if (buttonMessage?.message_id) {
-        senderMappings.push({
-          recipientTelegramId: user.telegram_id,
-          relayedMessageId: buttonMessage.message_id,
-          originalMessageDbId: dbMessageIds[0], // Map to first message (album)
-          recipientUserId: user.id,
-        });
-        logger.debug(
-          `[MEDIA_GROUP] Stored sender button message mapping for album`,
-          {
-            userId: user.id,
-            buttonMessageId: buttonMessage.message_id,
-            albumMessageId: dbMessageIds[0],
-          }
-        );
-      }
-    }
-
-    // Batch store all sender mappings
-    if (senderMappings.length > 0) {
-      await storeMessageMappingBatch(senderMappings);
-    }
-  }
-
-  // Confirmation already sent as each item was received
+  // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
 
   // Only notify about significant failures (more than 5% of recipients)
   // Most failures are temporary network/API issues that resolve themselves

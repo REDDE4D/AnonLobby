@@ -15,7 +15,7 @@ import {
 } from "./rateLimit/rateLimitedSenders";
 import { getRankEmoji } from "./rankService";
 import { formatTextMessage, formatMediaCaption } from "../../utils/telegram";
-import { UserRole } from "../../types/database";
+// UserRole import removed - now using role_id (number) with roleCache lookups
 
 /**
  * Batch configuration for updating relayed messages
@@ -69,7 +69,7 @@ export async function updateAllRelayedMessagesWithReactions(
       message_caption: string | null;
       sender_alias: string;
       sender_reputation: number;
-      sender_role: string;
+      sender_role_id: number;
       replied_to_alias: string | null;
     }>(
       `SELECT
@@ -79,7 +79,7 @@ export async function updateAllRelayedMessagesWithReactions(
         m.replied_to_alias,
         u.alias as sender_alias,
         u.reputation as sender_reputation,
-        u.role as sender_role
+        u.role_id as sender_role_id
        FROM messages m
        JOIN users u ON u.id = m.sender_user_id
        WHERE m.id = $1`,
@@ -176,7 +176,7 @@ async function processBatch(
     message_caption: string | null;
     sender_alias: string;
     sender_reputation: number;
-    sender_role: string;
+    sender_role_id: number;
     replied_to_alias: string | null;
   },
   reactionText: string
@@ -231,7 +231,7 @@ async function updateSingleRelayedMessage(
     message_caption: string | null;
     sender_alias: string;
     sender_reputation: number;
-    sender_role: string;
+    sender_role_id: number;
     replied_to_alias: string | null;
   },
   reactionText: string
@@ -242,7 +242,6 @@ async function updateSingleRelayedMessage(
 
     // Get sender's rank emoji
     const rankEmoji = getRankEmoji(messageData.sender_reputation);
-    const role = messageData.sender_role as UserRole;
 
     // Build formatted content with proper header
     let formattedContent: string;
@@ -254,7 +253,7 @@ async function updateSingleRelayedMessage(
         messageData.sender_alias,
         messageData.message_caption || "",
         messageData.replied_to_alias || undefined,
-        role
+        messageData.sender_role_id
       );
     } else {
       // For media messages, reconstruct the formatted caption with header
@@ -263,7 +262,7 @@ async function updateSingleRelayedMessage(
         messageData.sender_alias,
         messageData.message_caption || undefined,
         messageData.replied_to_alias || undefined,
-        role
+        messageData.sender_role_id
       );
     }
 

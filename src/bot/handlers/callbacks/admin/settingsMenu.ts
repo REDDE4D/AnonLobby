@@ -168,12 +168,12 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
 
   const keyboard = Markup.inlineKeyboard([
     [
-      Markup.button.callback("⚙️ Quota Settings", "settings_menu:quotas"),
+      Markup.button.callback("⚙️ Quotas", "settings_menu:quotas"),
       Markup.button.callback("🛡️ Moderation", "settings_menu:moderation"),
     ],
     [
-      Markup.button.callback("📨 Relay Settings", "settings_menu:relay"),
-      Markup.button.callback("👤 Alias Settings", "settings_menu:aliases"),
+      Markup.button.callback("📨 Relay", "settings_menu:relay"),
+      Markup.button.callback("👤 Aliases", "settings_menu:aliases"),
     ],
     [
       Markup.button.callback("⚡ Rate Limits", "settings_menu:rate_limits"),
@@ -181,27 +181,19 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
     ],
     [
       Markup.button.callback("🔧 System", "settings_menu:system"),
+      Markup.button.callback("📝 Rejections", "settings_menu:rejection_reasons"),
     ],
-    [
-      Markup.button.callback("📋 View Warnings", "warnings:list"),
-      Markup.button.callback("🔄 System Control", "settings_menu:control"),
-    ],
-    [Markup.button.callback("❌ Close Menu", "settings_menu:close")],
+    [Markup.button.callback("❌ Close", "settings_menu:close")],
   ]);
 
   await safeEditMessageText(
     ctx,
-    "⚙️ <b>Settings Control Panel</b>\n\n" +
-      "Select a category to manage bot settings and operations:\n\n" +
-      "⚙️ <b>Quota Settings</b> - Media requirements and time windows\n" +
-      "🛡️ <b>Moderation</b> - Auto-ban thresholds and mute durations\n" +
-      "📨 <b>Relay Settings</b> - Message batching and parallel processing\n" +
-      "👤 <b>Alias Settings</b> - Length limits and banned words\n" +
-      "⚡ <b>Rate Limits</b> - User rate limits and pagination\n" +
-      "✅ <b>Approval</b> - Approval modes and requirements\n" +
-      "🔧 <b>System</b> - Maintenance mode and cache settings\n" +
-      "📋 <b>View Warnings</b> - Browse and manage all user warnings\n" +
-      "🔄 <b>System Control</b> - Reload config or restart bot",
+    "⚙️ <b>Settings</b>\n\n" +
+      "Configure bot behavior:\n" +
+      "• <b>Quotas & Moderation</b> - Requirements and thresholds\n" +
+      "• <b>Relay & Aliases</b> - Message handling and display\n" +
+      "• <b>Rate Limits & Approval</b> - Limits and registration\n" +
+      "• <b>System & Rejections</b> - Cache and rejection messages",
     {
       parse_mode: "HTML",
       reply_markup: keyboard.reply_markup,
@@ -266,6 +258,26 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
       Markup.button.callback("✅ Enable", `set_setting:${key}:true`),
       Markup.button.callback("❌ Disable", `set_setting:${key}:false`),
     ]);
+  }
+
+  // Add special buttons for approval_mode setting
+  if (setting.key === "approval_mode") {
+    const modes = [
+      { value: "media", label: "📸 Media" },
+      { value: "text", label: "✍️ Text" },
+      { value: "instant", label: "⚡ Instant" },
+      { value: "hybrid", label: "🔀 Hybrid" },
+    ];
+
+    for (const mode of modes) {
+      const isCurrent = setting.value === mode.value;
+      buttons.push([
+        Markup.button.callback(
+          `${isCurrent ? "✓ " : ""}${mode.label}`,
+          `set_setting:${key}:${mode.value}`
+        ),
+      ]);
+    }
   }
 
   // Add cancel button

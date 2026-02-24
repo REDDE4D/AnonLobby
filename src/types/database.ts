@@ -3,7 +3,157 @@
  * These interfaces match the PostgreSQL schema defined in db/migrations/
  */
 
+/** @deprecated Use role_id + Role.permissions instead. Kept for backward compatibility during transition. */
 export type UserRole = "user" | "mod" | "admin";
+
+/**
+ * Permission flag names for the custom roles system (migration 085)
+ * Each flag controls access to a specific feature or action
+ */
+export type PermissionFlag =
+  // Basic user permissions
+  | "view_help"
+  | "view_stats"
+  | "view_rules"
+  | "flag_content"
+  | "block_users"
+  | "use_reactions"
+  | "view_leaderboard"
+  // Moderation permissions
+  | "warn_users"
+  | "kick_users"
+  | "ban_users"
+  | "mute_users"
+  | "unmute_users"
+  | "unban_users"
+  | "view_members"
+  | "view_flags"
+  | "resolve_flags"
+  | "delete_messages"
+  | "view_moderation_history"
+  | "approve_users"
+  | "reject_users"
+  | "view_user_info"
+  // Admin permissions
+  | "promote_users"
+  | "whitelist_users"
+  | "manage_settings"
+  | "manage_rules"
+  | "manage_announcements"
+  | "manage_blocked_media"
+  | "manage_rejection_reasons"
+  | "system_control"
+  | "maintenance_mode"
+  | "view_system_stats"
+  | "manage_welcome_message"
+  | "manage_polls"
+  | "manage_roles"
+  | "purge_users"
+  | "check_blocked_users"
+  | "manage_dashboard"
+  | "view_audit_log";
+
+/**
+ * Permission groups for dashboard UI organization
+ */
+export const PERMISSION_GROUPS: Record<
+  string,
+  { label: string; permissions: PermissionFlag[] }
+> = {
+  basic: {
+    label: "Basic Privileges",
+    permissions: [
+      "view_help",
+      "view_stats",
+      "view_rules",
+      "flag_content",
+      "block_users",
+      "use_reactions",
+      "view_leaderboard",
+    ],
+  },
+  moderation: {
+    label: "Moderation Actions",
+    permissions: [
+      "warn_users",
+      "kick_users",
+      "ban_users",
+      "mute_users",
+      "unmute_users",
+      "unban_users",
+      "delete_messages",
+      "view_moderation_history",
+    ],
+  },
+  user_management: {
+    label: "User Management",
+    permissions: [
+      "view_members",
+      "view_user_info",
+      "approve_users",
+      "reject_users",
+      "promote_users",
+      "whitelist_users",
+      "purge_users",
+      "check_blocked_users",
+    ],
+  },
+  content: {
+    label: "Content Management",
+    permissions: [
+      "manage_rules",
+      "manage_announcements",
+      "manage_blocked_media",
+      "manage_rejection_reasons",
+      "manage_welcome_message",
+      "manage_polls",
+    ],
+  },
+  flags: {
+    label: "Flags",
+    permissions: [
+      "view_flags",
+      "resolve_flags",
+    ],
+  },
+  system: {
+    label: "System Administration",
+    permissions: [
+      "manage_settings",
+      "system_control",
+      "maintenance_mode",
+      "view_system_stats",
+      "manage_roles",
+      "manage_dashboard",
+      "view_audit_log",
+    ],
+  },
+};
+
+/**
+ * Role entity from the roles table (migration 085)
+ */
+export interface Role {
+  id: number;
+  name: string;
+  display_tag: string | null;
+  hierarchy_level: number;
+  relay_priority: number;
+  is_system: boolean;
+  color: string | null;
+  emoji: string | null;
+  permissions: Record<string, boolean>;
+  protect_content_exempt: boolean;
+  can_post_links: boolean;
+  can_post_usernames: boolean;
+  bypass_maintenance: boolean;
+  bypass_content_restrictions: boolean;
+  bypass_weekly_quota: boolean;
+  bypass_initial_quota: boolean;
+  created_at: Date;
+  updated_at: Date;
+  created_by: number | null;
+}
 
 export type MessageType =
   | "text"
@@ -25,7 +175,9 @@ export interface User {
   created_at: Date;
   joined_at: Date | null;
   last_active_at: Date;
+  /** @deprecated Use role_id instead. Kept for backward compatibility during transition. */
   role: UserRole;
+  role_id: number; // FK to roles table (migration 086)
   is_banned: boolean;
   ban_reason: string | null;
   banned_until?: Date | null; // Optional: only exists after migration 019
@@ -44,11 +196,14 @@ export interface User {
   has_submitted_intro?: boolean; // Optional: only exists after migration 034
   intro_submitted_at?: Date | null; // Optional: only exists after migration 034
   needs_reapproval?: boolean; // Optional: only exists after migration 051
+  is_approved?: boolean; // Optional: only exists after migration 079 (approval status flag)
   last_archive_purchase_at?: Date | null; // Optional: only exists after migration 048
   profile_bio?: string | null; // Optional: only exists after migration 062 (rank perks)
   custom_reactions?: string[] | null; // Optional: only exists after migration 062 (rank perks)
   pinned_messages_used_this_week?: number; // Optional: only exists after migration 062 (rank perks)
   pinned_messages_reset_at?: Date | null; // Optional: only exists after migration 062 (rank perks)
+  invited_by_user_id?: number | null; // Optional: only exists after migration 087 (invite system)
+  invite_banned?: boolean; // Optional: only exists after migration 087 (invite system)
 }
 
 export interface Message {
@@ -134,6 +289,16 @@ export interface PendingWarning {
   status: 'pending' | 'accepted' | 'rejected';
   responded_at: Date | null;
   unblock_at: Date | null;
+  created_at: Date;
+}
+
+export interface PendingQuotaWarning {
+  id: number;
+  user_id: number;
+  weekly_period_start: Date;
+  status: 'pending' | 'acknowledged';
+  acknowledged_at: Date | null;
+  notification_message_id: number | null;
   created_at: Date;
 }
 
@@ -267,7 +432,8 @@ export type SettingCategory =
   | "aliases"
   | "rate_limits"
   | "approval"
-  | "system";
+  | "system"
+  | "archive";
 
 export type SettingType = "number" | "string" | "boolean" | "json";
 
@@ -281,49 +447,6 @@ export interface BotSetting {
   max_value: number | null;
   updated_at: Date;
   updated_by: number | null;
-}
-
-export type TicketStatus = "open" | "assigned" | "resolved" | "closed";
-export type TicketCategory =
-  | "bug_report"
-  | "question"
-  | "ban_appeal"
-  | "report_user"
-  | "feature_request"
-  | "technical_issue"
-  | "other";
-
-export interface SupportTicket {
-  id: number;
-  ticket_number: number;
-  user_id: number;
-  category: TicketCategory;
-  status: TicketStatus;
-  subject: string | null;
-  initial_message: string | null;
-  topic_id: number | null;
-  topic_message_id: number | null;
-  assigned_to_user_id: number | null;
-  assigned_at: Date | null;
-  created_at: Date;
-  updated_at: Date;
-  resolved_at: Date | null;
-  closed_at: Date | null;
-  closed_by_user_id: number | null;
-  last_message_at: Date;
-  message_count: number;
-}
-
-export interface TicketMessage {
-  id: number;
-  ticket_id: number;
-  sender_user_id: number;
-  sender_telegram_id: number;
-  message_text: string | null;
-  message_type: string;
-  user_telegram_message_id: number | null;
-  admin_telegram_message_id: number | null;
-  created_at: Date;
 }
 
 /**
@@ -347,4 +470,56 @@ export interface PinnedMessage {
   pinned_by_user_id: number;
   pinned_at: Date;
   expires_at: Date;
+}
+
+// === Invite System (migration 087) ===
+
+export type InvitationStatus =
+  | "pending_review"
+  | "approved"
+  | "rejected"
+  | "used"
+  | "expired"
+  | "cancelled";
+
+export interface Invitation {
+  id: number;
+  recommender_user_id: number;
+  reason: string | null;
+  invite_code: string;
+  status: InvitationStatus;
+  reviewed_by_user_id: number | null;
+  reviewed_at: Date | null;
+  used_by_user_id: number | null;
+  used_at: Date | null;
+  admin_notification_message_id: number | null;
+  expires_at: Date;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface InvitationStrike {
+  id: number;
+  inviter_user_id: number;
+  invited_user_id: number;
+  warning_id: number;
+  invitation_id: number;
+  created_at: Date;
+}
+
+export type ScheduledAnnouncementStatus = "pending" | "sent" | "canceled" | "failed";
+
+export interface ScheduledAnnouncement {
+  id: number;
+  message: string;
+  scheduled_at: Date;
+  status: ScheduledAnnouncementStatus;
+  created_by_user_id: number | null;
+  created_by_alias: string | null;
+  created_by_telegram_id: number | null;
+  created_at: Date;
+  sent_at: Date | null;
+  canceled_at: Date | null;
+  job_id: string | null;
+  error_message: string | null;
 }

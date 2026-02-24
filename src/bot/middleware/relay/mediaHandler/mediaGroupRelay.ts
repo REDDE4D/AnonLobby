@@ -35,9 +35,10 @@ export async function relayMediaGroupToRecipient(
   replyToAlias?: string,
   replyToMessageId?: number,
   retries: number = RELAY_CONFIG.MAX_RETRIES,
-  role?: import("../../../../types/database").UserRole,
+  roleId?: number,
   reputation?: number,
-  messageIds?: number[] // Database message IDs for rating buttons
+  messageIds?: number[], // Database message IDs for rating buttons
+  protectContent?: boolean
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -46,10 +47,13 @@ export async function relayMediaGroupToRecipient(
     try {
       // Track seen file IDs to detect and remove duplicates within the media group
       const seenFileIds = new Set<string>();
+      // Track whether the header has been applied to any item yet
+      // (first non-filtered item gets it, not strictly index 0)
+      let headerApplied = false;
 
       // Build media array for sendMediaGroup
       const media: InputMediaItem[] = messages
-        .map((msg, index): InputMediaItem | null => {
+        .map((msg): InputMediaItem | null => {
           // Extract file_id based on media type
           let fileId: string | undefined;
           if ("photo" in msg && msg.photo) {
@@ -77,10 +81,11 @@ export async function relayMediaGroupToRecipient(
             seenFileIds.add(fileId);
           }
 
-          // Build caption (only for first item to avoid repetition)
-          // CHANGED: Initialize as string to prevent undefined captions
+          // Build caption (only for first non-filtered item to avoid repetition)
+          // Uses headerApplied flag instead of index === 0 to handle duplicate filtering
           let caption: string = "";
-          if (index === 0) {
+          if (!headerApplied) {
+            headerApplied = true;
             const msgCaption = ("caption" in msg && msg.caption) || undefined;
 
             // ADD: Validate inputs before calling formatMediaCaption
@@ -101,7 +106,7 @@ export async function relayMediaGroupToRecipient(
               alias,
               msgCaption,
               replyToAlias,
-              role,
+              roleId,
               undefined,
               reputation
             );
@@ -190,6 +195,7 @@ export async function relayMediaGroupToRecipient(
         recipientTelegramId,
         media as any,
         {
+          protect_content: protectContent || undefined,
           reply_parameters: replyToMessageId
             ? {
                 message_id: replyToMessageId,
@@ -238,6 +244,7 @@ export async function relayMediaGroupToRecipient(
                 recipientTelegramId,
                 buttonText,
                 {
+                  protect_content: protectContent || undefined,
                   reply_markup: keyboard.reply_markup,
                 }
               );

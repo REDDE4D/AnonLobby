@@ -10,64 +10,42 @@ import {
 } from "./types";
 import { User } from "../../../../types/database";
 import { Telegram } from "telegraf";
+import {
+  hasPermission as roleHasPermission,
+  hasAnyPermission as roleHasAnyPermission,
+} from "../../../services/roleService";
 
 /**
- * Check if user has moderation permissions (mod or admin)
- * Returns true if authorized, false otherwise
+ * Check if user has moderation permissions
+ * Delegates to the custom roles permission system
  */
 export function hasModerationPermission(user: User): boolean {
-  return user.role === "mod" || user.role === "admin";
+  return roleHasAnyPermission(user, [
+    "warn_users",
+    "kick_users",
+    "ban_users",
+    "mute_users",
+  ]);
 }
 
 /**
  * Check if user has admin permissions
- * Returns true if authorized, false otherwise
+ * Delegates to the custom roles permission system
  */
 export function hasAdminPermission(user: User): boolean {
-  return user.role === "admin";
+  return roleHasPermission(user, "manage_settings");
 }
 
 /**
  * Check if user is the bot owner (initial admin from config)
- * Returns true if user is the owner, false otherwise
  */
 export function isOwnerPermission(user: User): boolean {
   const { config } = require("../../../../utils/config");
   return (
-    user.role === "admin" &&
+    roleHasPermission(user, "manage_roles") &&
     config.initialAdminTelegramId &&
     user.telegram_id === config.initialAdminTelegramId
   );
-}
-
-/**
- * Send a moderation notification to all lobby members
- * Uses the job queue system for efficient background processing
- */
-export async function sendLobbyNotification(
-  message: string,
-  moderatorUserId: number,
-  moderatorAlias: string
-): Promise<void> {
-  try {
-    const { enqueueAdminOpsJob } = await import("../../../../queue");
-
-    await enqueueAdminOpsJob({
-      adminUserId: moderatorUserId,
-      adminChatId: 0, // No completion message needed for moderation actions
-      adminAlias: moderatorAlias,
-      operation: "lobbyNotification",
-      data: {
-        lobbyMessage: message,
-      },
-      createdAt: Date.now(),
-    });
-
-    logger.info(`[LOBBY_NOTIFICATION] Enqueued lobby notification job from ${moderatorAlias}`);
-  } catch (error) {
-    logger.error("Failed to enqueue lobby notification job", { error });
-    throw error;
-  }
 }
 
 /**

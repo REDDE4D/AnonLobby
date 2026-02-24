@@ -17,11 +17,11 @@ import {
   testConnection,
 } from "../db";
 import {
-  startHealthCheckServer,
-  setHealthCheckBot,
-} from "../utils/healthCheck";
+  startDashboardServer,
+  setDashboardBot,
+} from "../api";
 import { startBullBoard } from "../queue/bullBoard";
-import { setTicketBotInstance } from "./services/ticketService";
+import { setDashboardBotInstance } from "./services/dashboardService";
 
 // Module imports
 import { createBot, clearAllQueues } from "./setup";
@@ -142,6 +142,12 @@ async function initializeSettings(): Promise<void> {
   settingsManager.startAutoRefresh(5 * 60 * 1000); // Refresh every 5 minutes
   logger.info("✅ Settings manager initialized");
 
+  // Initialize role cache (custom roles system)
+  const { roleCache } = await import("./services/roleService");
+  await roleCache.initialize();
+  roleCache.startAutoRefresh(5 * 60 * 1000); // Refresh every 5 minutes
+  logger.info("✅ Role cache initialized");
+
   // Apply log level from settings
   const logLevel = settingsManager.getLogLevel();
   setLogLevel(logLevel);
@@ -235,10 +241,10 @@ async function main(): Promise<void> {
 
     // Set bot instances for various services
     setAuditBotInstance(bot);
-    setHealthCheckBot(bot);
-    setTicketBotInstance(bot);
+    setDashboardBot(bot);
     setJobsBotInstance(bot);
     setMaintenanceTelegramInstance(bot.telegram);
+    setDashboardBotInstance(bot);
 
     // Clear queues if configured
     if (config.clearQueuesOnRestart) {
@@ -256,8 +262,8 @@ async function main(): Promise<void> {
     // Launch bot
     await launchBot(bot);
 
-    // Start health check server
-    startHealthCheckServer(config.healthCheckPort);
+    // Start dashboard/health check server
+    startDashboardServer(config.healthCheckPort);
 
     // Warn if legacy Bull Board is enabled
     if (config.bullBoardEnabled) {

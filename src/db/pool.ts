@@ -1,7 +1,13 @@
-import { Pool } from "pg";
+import { Pool, types } from "pg";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
 import { logCriticalError } from "../utils/auditLog";
+
+// PostgreSQL BIGINT (OID 20) is returned as string by default by node-postgres.
+// All BIGINT values in this project (Telegram IDs, message IDs) are within
+// Number.MAX_SAFE_INTEGER, so parsing as number is safe and required for
+// correct reply_parameters.message_id handling in the Telegram API.
+types.setTypeParser(20, (val) => parseInt(val, 10));
 
 /**
  * PostgreSQL connection pool

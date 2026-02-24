@@ -7,6 +7,7 @@
 
 import { User } from "../../../types/database";
 import { MessageEntity } from "telegraf/types";
+import { getUserRole } from "../../services/roleService";
 
 /**
  * Detect if a message contains Telegram usernames
@@ -73,8 +74,8 @@ function detectObfuscatedUsernames(text: string): boolean {
 
 /**
  * Check if user has permission to post usernames
- * Only mods and admins can post usernames
+ * Uses the can_post_usernames flag from the user's role
  */
 export function canPostUsernames(user: User): boolean {
-  return user.role === "mod" || user.role === "admin";
+  return getUserRole(user)?.can_post_usernames ?? false;
 }

@@ -15,6 +15,7 @@ import {
 import { auditAdminAction } from "../../../../utils/auditLog";
 import { query, queryOne, queryMany } from "../../../../db";
 import { settingsManager } from "../../../../utils/settingsManager";
+import { canModerate } from "../../../services/roleService";
 
 export const quickModerationCallbacks = new Composer<BotContext>();
 
@@ -99,6 +100,41 @@ export function setModerationActionSession(
 }
 
 /**
+ * Moderation Submenu (from /admin)
+ * Consolidates quick mod actions, active mutes, and view warnings
+ */
+quickModerationCallbacks.action("admin:moderation", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasModerationPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
+    return;
+  }
+
+  await safeEditMessageText(
+    ctx,
+    "🔧 Admin / ⚡ Moderation\n\n" +
+      "Select an action:",
+    {
+      parse_mode: "HTML",
+      reply_markup: Markup.inlineKeyboard([
+        [Markup.button.callback("⚡ Quick Mod Actions", "admin:quickmod")],
+        [
+          Markup.button.callback("👁️ Active Mutes", "quickmod:activemutes"),
+          Markup.button.callback("📋 View Warnings", "warnings:list"),
+        ],
+        [
+          Markup.button.callback("⬅️ Back", "admin_action:back"),
+          Markup.button.callback("❌ Close", "admin_action:close"),
+        ],
+      ]).reply_markup,
+    }
+  );
+
+  await safeAnswerCallback(ctx);
+});
+
+/**
  * Quick Moderation Main Menu
  */
 quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
@@ -110,15 +146,8 @@ quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
   }
 
   const message =
-    `🔧 Admin / ⚡ Quick Moderation\n\n` +
-    `Select a moderation action:\n\n` +
-    `<b>Actions:</b>\n` +
-    `• <b>Warn User</b> - Issue warning with reason\n` +
-    `• <b>Mute User</b> - Temporarily silence user\n` +
-    `• <b>Kick User</b> - Remove from lobby temporarily\n` +
-    `• <b>Ban User</b> - Permanently ban user\n\n` +
-    `<b>View:</b>\n` +
-    `• <b>Active Mutes</b> - See currently muted users`;
+    `🔧 Admin / ⚡ Moderation / ⚡ Quick Mod\n\n` +
+    `Select a moderation action:`;
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -133,8 +162,8 @@ quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
       ],
       [Markup.button.callback("👁️ Active Mutes", "quickmod:activemutes")],
       [
-        Markup.button.callback("🔙 Back to Admin", "admin_action:back"),
-        Markup.button.callback("🔒 Close", "admin_action:close"),
+        Markup.button.callback("⬅️ Back", "admin:moderation"),
+        Markup.button.callback("❌ Close", "admin_action:close"),
       ],
     ]).reply_markup,
   });
@@ -430,7 +459,7 @@ quickModerationCallbacks.action(/^quickmod:select:(\d+)$/, async (ctx) => {
   try {
     // Get target user info
     const targetUser = await queryOne<any>(
-      "SELECT id, alias, role FROM users WHERE id = $1",
+      "SELECT id, alias, role, role_id FROM users WHERE id = $1",
       [targetUserId]
     );
 
@@ -439,9 +468,9 @@ quickModerationCallbacks.action(/^quickmod:select:(\d+)$/, async (ctx) => {
       return;
     }
 
-    // Check if moderator can moderate this user
-    if (targetUser.role === "admin" || (targetUser.role === "mod" && user.role !== "admin")) {
-      await safeAnswerCallback(ctx, "❌ You cannot moderate other mods or admins", true);
+    // Check if moderator can moderate this user (hierarchy-based)
+    if (!canModerate(user, targetUser)) {
+      await safeAnswerCallback(ctx, "❌ You cannot moderate this user (insufficient role hierarchy)", true);
       return;
     }
 

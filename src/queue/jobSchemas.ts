@@ -5,7 +5,7 @@
  * These schemas define the structure of data for relay jobs.
  */
 
-import { MessageType, UserRole, FileData } from "../types/database";
+import { MessageType, FileData } from "../types/database";
 import { ApprovalMode, TelegramAccountInfo } from "../types/approvalConfig";
 
 /**
@@ -48,8 +48,8 @@ export interface RelayJobData {
   /** Sender's alias (snapshot at time of sending) */
   senderAlias: string;
 
-  /** Sender's role (user, mod, admin) */
-  senderRole: UserRole;
+  /** Sender's role_id (FK to roles table) */
+  senderRoleId: number;
 
   /** Sender's whitelisted status */
   senderIsWhitelisted: boolean;
@@ -97,8 +97,8 @@ export interface MediaGroupRelayJobData {
   /** Sender's alias (snapshot at time of sending) */
   senderAlias: string;
 
-  /** Sender's role (user, mod, admin) */
-  senderRole: UserRole;
+  /** Sender's role_id (FK to roles table) */
+  senderRoleId: number;
 
   /** Sender's whitelisted status */
   senderIsWhitelisted: boolean;
@@ -305,6 +305,71 @@ export interface BackupInviteJobData {
 }
 
 /**
+ * Data for message mapping persistence jobs
+ *
+ * Handles write-behind persistence of message mappings from Redis to PostgreSQL.
+ * When messages are relayed, mappings are first written to Redis for immediate
+ * cross-process availability, then this job persists them to PostgreSQL for
+ * long-term storage.
+ */
+export interface MessageMappingPersistJobData {
+  /** Array of mappings to persist */
+  mappings: Array<{
+    /** Original message database ID */
+    messageId: number;
+    /** Recipient's database user ID */
+    recipientUserId: number;
+    /** Telegram message ID of the relayed message in recipient's chat */
+    telegramMessageId: number;
+  }>;
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
+ * Data for archive delivery jobs
+ *
+ * Handles downloading files from the Bot API, bundling them into a ZIP archive,
+ * and sending the ZIP to the user. Runs in a background worker to avoid blocking
+ * the main bot process.
+ */
+export interface ArchiveDeliveryJobData {
+  /** Archive purchase record ID */
+  purchaseId: number;
+
+  /** User's database ID */
+  userId: number;
+
+  /** User's Telegram chat ID (to send the archive) */
+  userTelegramId: number;
+
+  /** User's alias (for logging and messages) */
+  userAlias: string;
+
+  /** Purchase type */
+  purchaseType: "full" | "incremental" | "category";
+
+  /** Human-readable label for the purchase type */
+  purchaseTypeLabel: string;
+
+  /** Cutoff timestamp (epoch ms) for incremental purchases */
+  timestampFilter?: number;
+
+  /** Category filter for category purchases */
+  categoryFilter?: string;
+
+  /** Telegram payment charge ID (for paid purchases) */
+  telegramChargeId?: string;
+
+  /** Voucher code (for voucher purchases) */
+  voucherCode?: string;
+
+  /** Job creation timestamp (ms since epoch) */
+  createdAt: number;
+}
+
+/**
  * Union type of all job data types
  */
 export type JobData =
@@ -313,4 +378,6 @@ export type JobData =
   | AdminOpsJobData
   | ApprovalOpsJobData
   | RatingUpdateJobData
-  | BackupInviteJobData;
+  | BackupInviteJobData
+  | MessageMappingPersistJobData
+  | ArchiveDeliveryJobData;

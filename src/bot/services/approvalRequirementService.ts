@@ -77,6 +77,15 @@ export async function checkApprovalRequirements(
         shouldTrigger = mediaRequirementMet || textRequirementMet;
       }
       break;
+
+    default:
+      // Unknown mode - fall back to media mode and log warning
+      logger.warn(`Unknown approval mode '${mode}', falling back to 'media'`, {
+        userId: user.id,
+        mode,
+      });
+      shouldTrigger = mediaRequirementMet;
+      break;
   }
 
   logger.debug("Checked approval requirements", {

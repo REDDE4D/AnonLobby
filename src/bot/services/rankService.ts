@@ -4,11 +4,12 @@
  * Manages 12-tier rank system with progressive perk unlocks across 4 categories:
  * - Quota Benefits: Reduced weekly media requirements
  * - Cosmetic Perks: Badges, colors, text effects
- * - Social Features: Block/ticket limits, pinning, followers
+ * - Social Features: Block limits, pinning, followers
  * - Practical Benefits: Cooldowns, discounts
  */
 
 import { logger } from "../../utils/logger";
+import { settingsManager } from "../../utils/settingsManager";
 
 // Simple in-memory cache for rank calculations (no external dependencies)
 interface CacheEntry<T> {
@@ -80,7 +81,7 @@ export interface RankInfo {
 
 export interface RankPerks {
   // Quota Benefits
-  weeklyMediaRequirement: number;
+  weeklyMediaMultiplier: number; // Multiplier applied to global weekly quota (0.0 = exempt, 1.0 = full quota)
   initialWindowMinutes: number;
 
   // Cosmetic (Telegram only supports basic HTML formatting)
@@ -89,7 +90,6 @@ export interface RankPerks {
 
   // Social
   maxBlocks: number;
-  maxTickets: number;
   maxPinsPerWeek: number;
   hasFollowerSystem: boolean;
   hasPriorityMessages: boolean;
@@ -105,7 +105,6 @@ export interface RankPerks {
   quotaExempt: boolean;
   muteImmune: boolean;
   unlimitedBlocks: boolean;
-  unlimitedTickets: boolean;
   unlimitedPins: boolean;
 }
 
@@ -134,12 +133,12 @@ export const RANKS: RankInfo[] = [
 
 const RANK_PERKS: Record<number, RankPerks> = {
   1: { // Newcomer (0-24 rep)
-    weeklyMediaRequirement: 25,
+    weeklyMediaMultiplier: 1.00, // 100% of global quota
     initialWindowMinutes: 30,
     badge: null,
     nameEffect: 'none',
     maxBlocks: 10,
-    maxTickets: 3,
+
     maxPinsPerWeek: 0,
     hasFollowerSystem: false,
     hasPriorityMessages: false,
@@ -151,17 +150,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   2: { // Regular (25-99 rep)
-    weeklyMediaRequirement: 23,
+    weeklyMediaMultiplier: 0.92, // 92% of global quota
     initialWindowMinutes: 35,
     badge: '🌱',
     nameEffect: 'none',
     maxBlocks: 15,
-    maxTickets: 3,
+
     maxPinsPerWeek: 0,
     hasFollowerSystem: false,
     hasPriorityMessages: false,
@@ -173,17 +172,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   3: { // Bronze (100-249 rep)
-    weeklyMediaRequirement: 21,
+    weeklyMediaMultiplier: 0.84, // 84% of global quota
     initialWindowMinutes: 40,
     badge: '🎖️',
     nameEffect: 'none',
     maxBlocks: 25,
-    maxTickets: 4,
+
     maxPinsPerWeek: 0,
     hasFollowerSystem: false,
     hasPriorityMessages: false,
@@ -195,17 +194,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   4: { // Silver (250-499 rep)
-    weeklyMediaRequirement: 19,
+    weeklyMediaMultiplier: 0.76, // 76% of global quota
     initialWindowMinutes: 45,
     badge: '✨',
     nameEffect: 'italic',
     maxBlocks: 35,
-    maxTickets: 4,
+
     maxPinsPerWeek: 1,
     hasFollowerSystem: false,
     hasPriorityMessages: false,
@@ -217,17 +216,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   5: { // Gold (500-799 rep)
-    weeklyMediaRequirement: 17,
+    weeklyMediaMultiplier: 0.68, // 68% of global quota
     initialWindowMinutes: 50,
     badge: '🔥',
     nameEffect: 'bold',
     maxBlocks: 50,
-    maxTickets: 5,
+
     maxPinsPerWeek: 2,
     hasFollowerSystem: false,
     hasPriorityMessages: false,
@@ -239,17 +238,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   6: { // Platinum (800-1199 rep)
-    weeklyMediaRequirement: 15,
+    weeklyMediaMultiplier: 0.60, // 60% of global quota
     initialWindowMinutes: 60,
     badge: '⚡',
     nameEffect: 'bold',
     maxBlocks: 75,
-    maxTickets: 5,
+
     maxPinsPerWeek: 3,
     hasFollowerSystem: true,
     hasPriorityMessages: false,
@@ -261,17 +260,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   7: { // Diamond (1200-1799 rep)
-    weeklyMediaRequirement: 13,
+    weeklyMediaMultiplier: 0.52, // 52% of global quota
     initialWindowMinutes: 70,
     badge: '💠',
     nameEffect: 'bold_italic',
     maxBlocks: 100,
-    maxTickets: 6,
+
     maxPinsPerWeek: 3,
     hasFollowerSystem: true,
     hasPriorityMessages: false,
@@ -283,17 +282,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   8: { // Master (1800-2599 rep)
-    weeklyMediaRequirement: 11,
+    weeklyMediaMultiplier: 0.44, // 44% of global quota
     initialWindowMinutes: 80,
     badge: '👑',
     nameEffect: 'bold_italic_underline',
     maxBlocks: 150,
-    maxTickets: 6,
+
     maxPinsPerWeek: 4,
     hasFollowerSystem: true,
     hasPriorityMessages: false,
@@ -305,17 +304,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   9: { // Legend (2600-3599 rep) - Text effects maxed out, use emoji
-    weeklyMediaRequirement: 9,
+    weeklyMediaMultiplier: 0.36, // 36% of global quota
     initialWindowMinutes: 90,
     badge: '🌠',
     nameEffect: 'bold_italic_underline',
     maxBlocks: 200,
-    maxTickets: 7,
+
     maxPinsPerWeek: 5,
     hasFollowerSystem: true,
     hasPriorityMessages: true,
@@ -327,17 +326,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   10: { // Mythic (3600-4999 rep)
-    weeklyMediaRequirement: 7,
+    weeklyMediaMultiplier: 0.28, // 28% of global quota
     initialWindowMinutes: 100,
     badge: '🔮',
     nameEffect: 'bold_italic_underline',
     maxBlocks: 300,
-    maxTickets: 8,
+
     maxPinsPerWeek: 7,
     hasFollowerSystem: true,
     hasPriorityMessages: true,
@@ -349,17 +348,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   11: { // Divine (5000-6999 rep)
-    weeklyMediaRequirement: 5,
+    weeklyMediaMultiplier: 0.20, // 20% of global quota
     initialWindowMinutes: 120,
     badge: '🌌',
     nameEffect: 'bold_italic_underline',
     maxBlocks: 500,
-    maxTickets: 10,
+
     maxPinsPerWeek: 10,
     hasFollowerSystem: true,
     hasPriorityMessages: true,
@@ -371,17 +370,17 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: false,
     muteImmune: false,
     unlimitedBlocks: false,
-    unlimitedTickets: false,
+
     unlimitedPins: false,
   },
 
   12: { // Immortal (7000+ rep)
-    weeklyMediaRequirement: 0, // EXEMPT
+    weeklyMediaMultiplier: 0.00, // EXEMPT from quota
     initialWindowMinutes: 999999, // Effectively unlimited
     badge: '🌟',
     nameEffect: 'bold_italic_underline',
     maxBlocks: 999999, // Effectively unlimited
-    maxTickets: 999999, // Effectively unlimited
+
     maxPinsPerWeek: 999999, // Effectively unlimited
     hasFollowerSystem: true,
     hasPriorityMessages: true,
@@ -393,7 +392,7 @@ const RANK_PERKS: Record<number, RankPerks> = {
     quotaExempt: true,
     muteImmune: true,
     unlimitedBlocks: true,
-    unlimitedTickets: true,
+
     unlimitedPins: true,
   },
 };
@@ -501,13 +500,27 @@ export function getNextRankInfo(reputation: number): { rank: RankInfo; repNeeded
   };
 }
 
+// Immortal rank minimum reputation threshold
+const IMMORTAL_MIN_REP = 7000;
+
 /**
  * Helper: Get weekly quota requirement for a given reputation
- * Used by quota service
+ *
+ * SIMPLIFIED QUOTA SYSTEM:
+ * - Immortal rank (7000+ rep) is exempt (returns 0)
+ * - All other ranks must meet the full global weekly requirement
+ *
+ * Note: weeklyMediaMultiplier is kept in rank perks for potential future use,
+ * but is no longer used in quota enforcement.
  */
 export function getQuotaForRank(reputation: number): number {
-  const perks = getRankPerks(reputation);
-  return perks.weeklyMediaRequirement;
+  // Immortal rank (7000+ rep) is exempt from quotas
+  if (reputation >= IMMORTAL_MIN_REP) {
+    return 0;
+  }
+
+  // All other ranks must meet the full global requirement
+  return settingsManager.getWeeklyMediaRequirement();
 }
 
 /**

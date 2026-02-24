@@ -12,12 +12,17 @@
  */
 
 import { BotContext } from "../auth";
-import { getUserPendingApprovals } from "../../services/approvalService";
+import {
+  getUserPendingApprovals,
+  getPendingApprovalCount,
+} from "../../services/approvalService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger, logError } from "../../../utils/logger";
 import { User } from "../../../types/database";
 import { settingsManager } from "../../../utils/settingsManager";
 import { enqueueApprovalOpsJob } from "../../../queue/index";
+import { getActiveUserCount } from "../../services/user";
+import { query as dbQuery } from "../../../db";
 
 /**
  * Send approval request to admin group
@@ -36,6 +41,65 @@ export async function sendApprovalRequest(
   );
 
   try {
+    // Check if registration is open (or if user is on allowlist)
+    if (!settingsManager.isRegistrationAllowed(user.telegram_id)) {
+      logger.info(
+        `Blocked approval request for user ${user.id} (${user.alias}) - registration is closed`
+      );
+
+      try {
+        await sendMessageRateLimited(
+          ctx.telegram,
+          ctx.chat!.id,
+          `🚫 <b>Registration Closed</b>\n\n` +
+            `New registrations are currently not being accepted.\n\n` +
+            `Your submission cannot be processed at this time. Please check back later or contact an administrator.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (error) {
+        logger.error("Failed to notify user about closed registration", {
+          userId: user.id,
+          error: error instanceof Error ? error.message : error,
+        });
+      }
+      return;
+    }
+
+    // Check lobby capacity BEFORE creating approval
+    // This prevents wasted user effort when lobby is full
+    const maxLobbySize = settingsManager.getMaxLobbySize();
+    if (maxLobbySize > 0) {
+      const [activeCount, pendingCount] = await Promise.all([
+        getActiveUserCount(),
+        getPendingApprovalCount(),
+      ]);
+
+      if (activeCount + pendingCount >= maxLobbySize) {
+        logger.info(
+          `Blocked approval request for user ${user.id} (${user.alias}) - lobby at capacity ` +
+            `(${activeCount} active + ${pendingCount} pending >= ${maxLobbySize} max)`
+        );
+
+        try {
+          await sendMessageRateLimited(
+            ctx.telegram,
+            ctx.chat!.id,
+            `🚫 <b>Lobby at Capacity</b>\n\n` +
+              `The lobby is currently full (${activeCount} active members + ${pendingCount} pending applications).\n\n` +
+              `Your application cannot be submitted at this time. Please try again later when space becomes available.\n\n` +
+              `<i>Your media has been counted toward your initial requirement. You can reapply once a spot opens.</i>`,
+            { parse_mode: "HTML" }
+          );
+        } catch (error) {
+          logger.error("Failed to notify user about lobby capacity", {
+            userId: user.id,
+            error: error instanceof Error ? error.message : error,
+          });
+        }
+        return;
+      }
+    }
+
     // Check if user already has a pending approval to prevent duplicates
     const existingApprovals = await getUserPendingApprovals(user.id);
     if (existingApprovals.length > 0) {
@@ -118,6 +182,24 @@ export async function sendApprovalRequest(
         logger.info(
           `✅ Approval notification job enqueued successfully (job ID: ${result.jobId}) for user ${user.alias} (${user.id})`
         );
+
+        // Clear needs_reapproval flag now that the user has completed their submission.
+        // This prevents a loop where the user submits media, triggers approval, but
+        // checkUserMessagePermission() still sees needs_reapproval=TRUE and blocks them.
+        try {
+          await dbQuery(
+            `UPDATE users SET needs_reapproval = FALSE WHERE id = $1`,
+            [user.id]
+          );
+          logger.info(
+            `Cleared needs_reapproval for user ${user.id} after successful approval submission`
+          );
+        } catch (clearError) {
+          logger.error(
+            `Failed to clear needs_reapproval for user ${user.id}`,
+            { error: clearError }
+          );
+        }
       } else {
         throw new Error(
           result.error || "Failed to enqueue approval notification job"

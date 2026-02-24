@@ -2,16 +2,11 @@ import { Composer } from "telegraf";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
-  completePurchase,
   getPurchaseByInvoicePayload,
   updatePurchaseStatus,
 } from "../services/paymentService";
+import { enqueueArchiveDeliveryJob } from "../../queue";
 import {
-  getArchiveMessagesForPurchase,
-  deliverArchiveFiles,
-} from "../services/archiveDeliveryService";
-import {
-  logPurchaseComplete,
   logPurchaseFailure,
 } from "../../utils/auditLog";
 
@@ -158,55 +153,14 @@ paymentHandlers.on("message", async (ctx, next) => {
       return;
     }
 
-    // Mark purchase as delivering
-    await updatePurchaseStatus(purchase.id, "delivering");
-
     // Send confirmation message
     await ctx.reply(
       `✅ <b>Payment Successful!</b>\n\n` +
         `Thank you for your purchase of ${payment.total_amount} ⭐ Telegram Stars.\n\n` +
         `📦 Preparing your archive download...\n` +
-        `<i>This may take a few moments.</i>`,
+        `<i>This will be delivered as a ZIP file shortly.</i>`,
       { parse_mode: "HTML" }
     );
-
-    // Determine timestamp filter for incremental purchases
-    let timestampFilter: Date | undefined = undefined;
-    let categoryFilter: string | undefined = undefined;
-
-    if (payload.purchaseType === "incremental" && payload.cutoffTimestamp) {
-      timestampFilter = new Date(payload.cutoffTimestamp);
-    }
-
-    if (payload.purchaseType === "category" && payload.category) {
-      categoryFilter = payload.category;
-    }
-
-    // Fetch messages
-    const messages = await getArchiveMessagesForPurchase(
-      timestampFilter,
-      categoryFilter
-    );
-
-    if (messages.length === 0) {
-      await ctx.reply(
-        "❌ No files found to deliver. Please contact support.",
-        { parse_mode: "HTML" }
-      );
-
-      // Mark as failed
-      await updatePurchaseStatus(purchase.id, "failed", "No files found");
-
-      // Log failure
-      await logPurchaseFailure(
-        user.alias || "Unknown",
-        user.id,
-        payload.purchaseType,
-        "No files found to deliver"
-      );
-
-      return;
-    }
 
     // Determine purchase type label
     let purchaseTypeLabel = "";
@@ -229,55 +183,45 @@ paymentHandlers.on("message", async (ctx, next) => {
       purchaseTypeLabel = `${categoryLabel} Only`;
     }
 
-    // Send header message
-    await ctx.reply(
-      `📁 <b>Archive Download</b>\n\n` +
-        `📊 Total files: ${messages.length}\n` +
-        `🎯 Type: ${purchaseTypeLabel}\n\n` +
-        `⬇️ <i>Sending files below...</i>`,
-      { parse_mode: "HTML" }
-    );
-
-    // Deliver files
-    const { successCount, failedCount } = await deliverArchiveFiles(
-      ctx,
-      messages
-    );
-
-    // Send summary
-    let summaryMsg = `✅ <b>Archive Download Complete</b>\n\n`;
-    summaryMsg += `📊 <b>Results:</b>\n`;
-    summaryMsg += `  • Successfully sent: ${successCount} file${successCount !== 1 ? "s" : ""}\n`;
-
-    if (failedCount > 0) {
-      summaryMsg += `  • Failed: ${failedCount} file${failedCount !== 1 ? "s" : ""}\n`;
-    }
-
-    summaryMsg += `\n<i>💡 Thank you for your purchase!</i>`;
-
-    await ctx.reply(summaryMsg, { parse_mode: "HTML" });
-
-    // Complete purchase
-    await completePurchase(purchase.id, payment.telegram_payment_charge_id);
-
-    logger.info(`Archive delivered successfully to user ${user.alias}`, {
-      userId: user.id,
+    // Enqueue archive delivery job (processed by background worker)
+    const enqueueResult = await enqueueArchiveDeliveryJob({
       purchaseId: purchase.id,
-      totalFiles: messages.length,
-      successCount,
-      failedCount,
+      userId: user.id,
+      userTelegramId: ctx.chat!.id,
+      userAlias: user.alias || "Unknown",
+      purchaseType: payload.purchaseType,
+      purchaseTypeLabel,
+      timestampFilter: payload.cutoffTimestamp || undefined,
+      categoryFilter: payload.category || undefined,
+      telegramChargeId: payment.telegram_payment_charge_id,
+      createdAt: Date.now(),
     });
 
-    // Log successful purchase completion
-    await logPurchaseComplete(
-      user.alias || "Unknown",
-      user.id,
-      purchaseTypeLabel,
-      payment.total_amount,
-      payment.telegram_payment_charge_id,
-      successCount,
-      failedCount
-    );
+    if (!enqueueResult.success) {
+      logger.error("Failed to enqueue archive delivery job", {
+        purchaseId: purchase.id,
+        userId: user.id,
+        error: enqueueResult.error,
+      });
+      await updatePurchaseStatus(purchase.id, "failed", "Failed to enqueue delivery job");
+      await ctx.reply(
+        "❌ Failed to start archive delivery. Please contact support.",
+        { parse_mode: "HTML" }
+      );
+      await logPurchaseFailure(
+        user.alias || "Unknown",
+        user.id,
+        purchaseTypeLabel,
+        "Failed to enqueue delivery job"
+      );
+      return;
+    }
+
+    logger.info(`Archive delivery job enqueued for user ${user.alias}`, {
+      userId: user.id,
+      purchaseId: purchase.id,
+      jobId: enqueueResult.jobId,
+    });
   } catch (error) {
     logger.error("Error processing successful payment", {
       error,

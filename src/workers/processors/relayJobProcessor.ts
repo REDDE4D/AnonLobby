@@ -103,6 +103,14 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       return;
     }
 
+    // Check if user is approved (prevents relay if user somehow got a job enqueued without approval)
+    if (!user.is_approved) {
+      logger.info(
+        `[WORKER] User ${data.userId} (${user.alias}) is not approved, skipping relay job ${job.id}`
+      );
+      return;
+    }
+
     // Get message from database
     const dbMessage = await getMessageById(data.dbMessageId);
     if (!dbMessage) {
@@ -231,6 +239,68 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       fileData
     );
 
+    // ===== SENDER-FIRST RELAY =====
+    // Relay to sender BEFORE recipients for instant feedback
+    try {
+      const minimalCtxForSender = {
+        telegram,
+        chat: { id: data.chatId },
+        dbUser: user,
+      };
+
+      let senderReplyToMessageId: number | undefined = undefined;
+      let senderQuotedPrefix: string | undefined = undefined;
+      if (data.replyToMessageId) {
+        const relayedMsgId = await getRelayedMessageIdsBatch(
+          data.replyToMessageId,
+          [data.userId]
+        );
+        const senderMsgId = relayedMsgId.get(data.userId);
+        if (senderMsgId) {
+          senderReplyToMessageId = senderMsgId;
+        } else if (data.quotedMessagePrefix) {
+          senderQuotedPrefix = data.quotedMessagePrefix;
+        }
+      }
+
+      const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
+      const senderMsg = await relaySenderSingleMessage(
+        minimalCtxForSender as any,
+        reconstructedMessage,
+        data.messageType,
+        rankEmoji,
+        data.senderAlias,
+        data.repliedToAlias,
+        senderReplyToMessageId,
+        data.senderRoleId,
+        data.senderIsWhitelisted,
+        senderQuotedPrefix,
+        data.senderReputation,
+        data.dbMessageId,
+        senderProtectContent
+      );
+
+      if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
+        await addMappingToCache(
+          data.chatId,
+          senderMsg.message.message_id,
+          data.dbMessageId
+        );
+        await storeMessageMapping(
+          data.chatId,
+          senderMsg.message.message_id,
+          data.dbMessageId,
+          data.userId
+        );
+      }
+    } catch (senderRelayError) {
+      // Log but don't fail - recipient relay should still proceed
+      logger.error("[WORKER] Failed to relay message to sender (sender-first)", {
+        userId: data.userId,
+        error: senderRelayError,
+      });
+    }
+
     // Track deactivated users for removal
     const deactivatedUserTelegramIds: number[] = [];
 
@@ -264,6 +334,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             chat: { id: data.chatId },
           };
 
+          const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relaySingleMessageToRecipient(
             minimalCtx as any,
             recipient.telegram_id,
@@ -274,11 +345,12 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             data.repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            data.senderRole,
+            data.senderRoleId,
             data.senderIsWhitelisted,
             quotedPrefixForRecipient,
             data.senderReputation, // Pass reputation for cosmetic perks
-            data.dbMessageId // Pass database message ID for rating buttons
+            data.dbMessageId, // Pass database message ID for rating buttons
+            recipientProtectContent
           );
 
           // Check if user is deactivated/blocked
@@ -357,8 +429,8 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
         const mapping = result.value.mapping;
 
-        // OPTIMISTIC CACHE: Populate cache immediately
-        addMappingToCache(
+        // OPTIMISTIC CACHE: Populate cache immediately (must await for mod commands to work)
+        await addMappingToCache(
           mapping.recipientTelegramId,
           mapping.relayedMessageId,
           mapping.originalMessageDbId
@@ -405,60 +477,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
     );
 
-    // Relay back to sender
-    const minimalCtx = {
-      telegram,
-      chat: { id: data.chatId },
-      dbUser: user, // Required by relaySenderSingleMessage
-    };
-
-    // Get sender's reply message ID if this is a reply
-    let senderReplyToMessageId: number | undefined = undefined;
-    let senderQuotedPrefix: string | undefined = undefined;
-    if (data.replyToMessageId) {
-      const relayedMsgId = await getRelayedMessageIdsBatch(
-        data.replyToMessageId,
-        [data.userId]
-      );
-      const senderMsgId = relayedMsgId.get(data.userId);
-      if (senderMsgId) {
-        senderReplyToMessageId = senderMsgId;
-      } else if (data.quotedMessagePrefix) {
-        // Sender doesn't have the reply link either - use quoted fallback
-        senderQuotedPrefix = data.quotedMessagePrefix;
-      }
-    }
-
-    const senderMsg = await relaySenderSingleMessage(
-      minimalCtx as any,
-      reconstructedMessage,
-      data.messageType,
-      rankEmoji,
-      data.senderAlias,
-      data.repliedToAlias,
-      senderReplyToMessageId,
-      data.senderRole,
-      data.senderIsWhitelisted,
-      senderQuotedPrefix,
-      data.senderReputation,
-      data.dbMessageId // Pass message ID for rating buttons
-    );
-
-    if (senderMsg && senderMsg.message_id) {
-      // OPTIMISTIC CACHE: Add to cache immediately for instant mod actions
-      addMappingToCache(
-        data.chatId, // sender's telegram_id
-        senderMsg.message_id,
-        data.dbMessageId
-      );
-
-      await storeMessageMapping(
-        data.chatId, // sender's telegram_id
-        senderMsg.message_id,
-        data.dbMessageId,
-        data.userId
-      );
-    }
+    // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
 
     // Final progress update before completion
     await job.updateProgress({

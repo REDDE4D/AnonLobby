@@ -533,6 +533,66 @@ export async function expireOldVouchers(): Promise<number> {
  * Count vouchers by status
  * @returns Record of status -> count
  */
+/**
+ * Count vouchers matching the given filters (for pagination)
+ */
+export async function countVouchers(filters?: {
+  status?: "unused" | "redeemed" | "revoked" | "expired";
+  createdBy?: number;
+  redeemedBy?: number;
+}): Promise<number> {
+  try {
+    const { status, createdBy, redeemedBy } = filters || {};
+
+    let sql = `SELECT COUNT(*)::text as count FROM archive_vouchers v WHERE 1=1`;
+    const params: any[] = [];
+
+    if (status) {
+      params.push(status);
+      sql += ` AND v.status = $${params.length}`;
+    }
+
+    if (createdBy) {
+      params.push(createdBy);
+      sql += ` AND v.created_by_user_id = $${params.length}`;
+    }
+
+    if (redeemedBy) {
+      params.push(redeemedBy);
+      sql += ` AND v.redeemed_by_user_id = $${params.length}`;
+    }
+
+    const result = await queryOne<{ count: string }>(sql, params);
+    return parseInt(result?.count || "0", 10);
+  } catch (error) {
+    logger.error("Error counting vouchers", { error, filters });
+    throw error;
+  }
+}
+
+/**
+ * Get a voucher by ID with creator/redeemer info
+ */
+export async function getVoucherById(
+  voucherId: number
+): Promise<any | null> {
+  try {
+    return await queryOne(
+      `SELECT v.*,
+        creator.alias as creator_alias,
+        redeemer.alias as redeemer_alias
+      FROM archive_vouchers v
+      LEFT JOIN users creator ON v.created_by_user_id = creator.id
+      LEFT JOIN users redeemer ON v.redeemed_by_user_id = redeemer.id
+      WHERE v.id = $1`,
+      [voucherId]
+    );
+  } catch (error) {
+    logger.error("Error getting voucher by ID", { error, voucherId });
+    throw error;
+  }
+}
+
 export async function getVoucherStats(): Promise<Record<string, number>> {
   try {
     const results = await queryMany<{ status: string; count: string }>(

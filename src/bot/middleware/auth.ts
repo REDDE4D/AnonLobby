@@ -39,6 +39,95 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
     // Create new user if not exists
     if (!user) {
+      // Check if this user has been preemptively banned (ban stored in archive)
+      const { findActivePreban } = await import("../services/userArchiveService");
+      const preban = await findActivePreban(ctx.from.id);
+      if (preban) {
+        const banMessage = preban.bannedUntil
+          ? `❌ <b>You are temporarily banned from the lobby.</b>\n\n` +
+            `Reason: ${preban.banReason || "No reason provided"}\n` +
+            `Ban expires: ${new Date(preban.bannedUntil).toLocaleString()}`
+          : `❌ <b>You have been permanently banned from the lobby.</b>\n\n` +
+            `Reason: ${preban.banReason || "No reason provided"}`;
+
+        await safeSendMessage(ctx, banMessage, { parse_mode: "HTML" });
+        return;
+      }
+
+      // Check if returning user is on cooldown before creating entry
+      // This prevents creating incomplete "clutter" entries for users who can't proceed
+      const { canUserReapply } = await import("../services/removalService");
+      const reapplyStatus = await canUserReapply(ctx.from.id);
+
+      if (!reapplyStatus.canReapply) {
+        // User is on cooldown or has unacknowledged removal
+        // Don't create user entry
+        logger.info(
+          `Skipping user creation for ${ctx.from.id} - on cooldown or pending acknowledgment`
+        );
+        ctx.dbUser = undefined;
+
+        // If this is a /start command, let the /start handler show the appropriate message
+        const isStartCommand =
+          ctx.message &&
+          "text" in ctx.message &&
+          ctx.message.text?.startsWith("/start");
+
+        // Also allow ack_removal callback queries through so deleted users
+        // can acknowledge their removal reason via the inline button
+        const isAckRemovalCallback =
+          ctx.callbackQuery &&
+          "data" in ctx.callbackQuery &&
+          ctx.callbackQuery.data?.startsWith("ack_removal:");
+
+        if (isStartCommand || isAckRemovalCallback) {
+          return next();
+        }
+
+        // For non-/start messages, show the removal reason directly
+        // This prevents confusing "set alias first" messages for archived users
+        const {
+          getUnacknowledgedRemoval,
+          formatRemovalReason,
+          formatCooldownMessage,
+        } = await import("../services/removalService");
+
+        const unacknowledgedRemoval = await getUnacknowledgedRemoval(
+          ctx.from.id
+        );
+        if (unacknowledgedRemoval) {
+          const reasonDisplay = formatRemovalReason(unacknowledgedRemoval);
+          await safeSendMessage(
+            ctx,
+            `⚠️ <b>Account Removed</b>\n\n` +
+              `${reasonDisplay}\n\n` +
+              `Please send /start to acknowledge and continue.`,
+            { parse_mode: "HTML" }
+          );
+          return;
+        }
+
+        // Cooldown active
+        if (reapplyStatus.waitUntil) {
+          const waitMessage = formatCooldownMessage(reapplyStatus.waitUntil);
+          await safeSendMessage(
+            ctx,
+            `⏳ <b>Cooldown Active</b>\n\n` +
+              `${waitMessage}\n\n` +
+              `Please try again later.`,
+            { parse_mode: "HTML" }
+          );
+          return;
+        }
+
+        // Fallback - direct to /start
+        await safeSendMessage(
+          ctx,
+          `⚠️ Please send /start to continue.`
+        );
+        return;
+      }
+
       logger.info(`New user detected: ${ctx.from.id}`);
       user = await createUser(
         ctx.from.id,
@@ -197,7 +286,7 @@ function isServiceMessage(message: any): boolean {
 }
 
 /**
- * Middleware to check if user is a moderator or admin
+ * Middleware to check if user has moderation permissions
  */
 export const requireModMiddleware: Middleware<BotContext> = async (
   ctx,
@@ -208,7 +297,15 @@ export const requireModMiddleware: Middleware<BotContext> = async (
     return;
   }
 
-  if (ctx.dbUser.role !== "mod" && ctx.dbUser.role !== "admin") {
+  const { hasAnyPermission } = await import("../services/roleService");
+  if (
+    !hasAnyPermission(ctx.dbUser, [
+      "warn_users",
+      "kick_users",
+      "ban_users",
+      "mute_users",
+    ])
+  ) {
     await safeSendMessage(
       ctx,
       "❌ This command is only available to moderators and admins."
@@ -220,7 +317,7 @@ export const requireModMiddleware: Middleware<BotContext> = async (
 };
 
 /**
- * Middleware to check if user is an admin
+ * Middleware to check if user has admin permissions
  */
 export const requireAdminMiddleware: Middleware<BotContext> = async (
   ctx,
@@ -231,7 +328,8 @@ export const requireAdminMiddleware: Middleware<BotContext> = async (
     return;
   }
 
-  if (ctx.dbUser.role !== "admin") {
+  const { hasPermission } = await import("../services/roleService");
+  if (!hasPermission(ctx.dbUser, "manage_settings")) {
     await safeSendMessage(ctx, "❌ This command is only available to admins.");
     return;
   }
@@ -267,7 +365,7 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
     }
   }
 
-  // Allow messages from admin group forum topics (for ticket replies)
+  // Allow messages from admin group forum topics
   if (
     ctx.message &&
     chatId === config.adminGroupChatId &&

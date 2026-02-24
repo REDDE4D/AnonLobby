@@ -238,6 +238,7 @@ export function extractFileData(msg: TelegramMessage): FileData | null {
       duration: msg.video.duration,
       file_size: msg.video.file_size,
       mime_type: msg.video.mime_type,
+      thumbnail: msg.video.thumbnail,
     };
   }
 
@@ -248,6 +249,7 @@ export function extractFileData(msg: TelegramMessage): FileData | null {
       file_name: msg.document.file_name,
       file_size: msg.document.file_size,
       mime_type: msg.document.mime_type,
+      thumbnail: msg.document.thumbnail,
     };
   }
 
@@ -258,6 +260,7 @@ export function extractFileData(msg: TelegramMessage): FileData | null {
       duration: msg.audio.duration,
       file_size: msg.audio.file_size,
       mime_type: msg.audio.mime_type,
+      thumbnail: msg.audio.thumbnail,
     };
   }
 
@@ -280,6 +283,7 @@ export function extractFileData(msg: TelegramMessage): FileData | null {
       duration: msg.animation.duration,
       file_size: msg.animation.file_size,
       mime_type: msg.animation.mime_type,
+      thumbnail: msg.animation.thumbnail,
     };
   }
 
@@ -289,6 +293,7 @@ export function extractFileData(msg: TelegramMessage): FileData | null {
       file_unique_id: msg.sticker.file_unique_id,
       width: msg.sticker.width,
       height: msg.sticker.height,
+      thumbnail: msg.sticker.thumbnail,
     };
   }
 

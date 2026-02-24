@@ -1,4 +1,5 @@
 import { query, queryOne, queryMany } from "../../db";
+import { transaction } from "../../db/transactions";
 import { RejectionReason } from "../../types/database";
 import { logger } from "../../utils/logger";
 
@@ -394,4 +395,139 @@ export async function getRecentRejectionHistory(
     });
     return [];
   }
+}
+
+// ============================================================
+// Custom Reason Mapping
+// ============================================================
+
+/**
+ * Compute bigrams (character pairs) from a string
+ */
+function getBigrams(str: string): Set<string> {
+  const bigrams = new Set<string>();
+  for (let i = 0; i < str.length - 1; i++) {
+    bigrams.add(str.substring(i, i + 2));
+  }
+  return bigrams;
+}
+
+/**
+ * Compute Sorensen-Dice coefficient between two strings (0.0 – 1.0)
+ */
+function diceCoefficient(a: string, b: string): number {
+  if (a === b) return 1.0;
+  if (a.length < 2 || b.length < 2) return 0.0;
+
+  const bigramsA = getBigrams(a);
+  const bigramsB = getBigrams(b);
+
+  let intersection = 0;
+  for (const bigram of bigramsA) {
+    if (bigramsB.has(bigram)) intersection++;
+  }
+
+  return (2 * intersection) / (bigramsA.size + bigramsB.size);
+}
+
+export interface SimilaritySuggestion {
+  presetId: number;
+  presetText: string;
+  score: number;
+}
+
+/**
+ * Compute similarity suggestions for a custom reason against preset reasons.
+ * Returns top 5 matches with score > 0.1, sorted by descending score.
+ */
+export function computeSimilaritySuggestions(
+  customText: string,
+  presetReasons: Array<{ id: number; reason_text: string }>
+): SimilaritySuggestion[] {
+  return presetReasons
+    .map((preset) => ({
+      presetId: preset.id,
+      presetText: preset.reason_text,
+      score: diceCoefficient(
+        customText.toLowerCase(),
+        preset.reason_text.toLowerCase()
+      ),
+    }))
+    .filter((s) => s.score > 0.1)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+}
+
+export interface UnmappedCustomReason {
+  reason_text: string;
+  usage_count: number;
+  first_used_at: Date;
+  last_used_at: Date;
+}
+
+/**
+ * Get all unmapped custom rejection reasons, grouped by text.
+ */
+export async function getUnmappedCustomReasons(): Promise<
+  UnmappedCustomReason[]
+> {
+  try {
+    return queryMany<UnmappedCustomReason>(
+      `SELECT
+        reason_text,
+        COUNT(*)::int as usage_count,
+        MIN(used_at) as first_used_at,
+        MAX(used_at) as last_used_at
+       FROM rejection_reason_usage
+       WHERE is_custom = true AND reason_id IS NULL
+       GROUP BY reason_text
+       ORDER BY COUNT(*) DESC, reason_text ASC`
+    );
+  } catch (error) {
+    logger.error("Error getting unmapped custom reasons", {
+      error: error instanceof Error ? error.message : error,
+    });
+    return [];
+  }
+}
+
+/**
+ * Map all usage records with a given custom text to a preset reason.
+ * Updates reason_id, reason_text (to preset text), and is_custom = false.
+ * Returns the number of records updated.
+ */
+export async function mapCustomReasonToPreset(
+  customText: string,
+  presetReasonId: number
+): Promise<number> {
+  return transaction(async (client) => {
+    // Verify the preset reason exists
+    const presetResult = await client.query(
+      "SELECT id, reason_text FROM rejection_reasons WHERE id = $1",
+      [presetReasonId]
+    );
+
+    if (presetResult.rows.length === 0) {
+      throw new Error("Preset reason not found");
+    }
+
+    const presetText = presetResult.rows[0].reason_text;
+
+    // Update all matching usage records
+    const result = await client.query(
+      `UPDATE rejection_reason_usage
+       SET reason_id = $1, is_custom = false, reason_text = $3
+       WHERE reason_text = $2 AND is_custom = true AND reason_id IS NULL`,
+      [presetReasonId, customText, presetText]
+    );
+
+    logger.info("Mapped custom rejection reasons to preset", {
+      customText,
+      presetReasonId,
+      presetText,
+      recordsUpdated: result.rowCount,
+    });
+
+    return result.rowCount || 0;
+  });
 }

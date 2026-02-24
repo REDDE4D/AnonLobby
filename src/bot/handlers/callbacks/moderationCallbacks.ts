@@ -19,8 +19,8 @@ import { sendMessageRateLimited } from "../../services/rateLimit";
 import {
   safeAnswerCallback,
   hasModerationPermission,
-  sendLobbyNotification,
 } from "./shared/helpers";
+import { sendLobbyNotification } from "../moderation/shared";
 
 export const moderationCallbacks = new Composer<BotContext>();
 

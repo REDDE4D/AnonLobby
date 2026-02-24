@@ -4,6 +4,10 @@ import {
   getUserById,
 } from "../../services/user";
 import { logger } from "../../../utils/logger";
+import {
+  hasPermission,
+  hasAnyPermission,
+} from "../../services/roleService";
 
 /**
  * Send a moderation notification to all lobby members (queued)
@@ -36,28 +40,36 @@ export async function sendLobbyNotification(
 }
 
 /**
- * Check if user is mod or admin
+ * Check if user has moderation permissions
  */
 export function isMod(ctx: BotContext): boolean {
-  return ctx.dbUser?.role === "mod" || ctx.dbUser?.role === "admin";
+  if (!ctx.dbUser) return false;
+  return hasAnyPermission(ctx.dbUser, [
+    "warn_users",
+    "kick_users",
+    "ban_users",
+    "mute_users",
+  ]);
 }
 
 /**
- * Check if user is admin
+ * Check if user has admin permissions
  */
 export function isAdmin(ctx: BotContext): boolean {
-  return ctx.dbUser?.role === "admin";
+  if (!ctx.dbUser) return false;
+  return hasPermission(ctx.dbUser, "manage_settings");
 }
 
 /**
  * Check if user is owner (the initial admin configured in env)
  */
 export function isOwner(ctx: BotContext): boolean {
+  if (!ctx.dbUser) return false;
   const { config } = require("../../../utils/config");
   return (
-    ctx.dbUser?.role === "admin" &&
+    hasPermission(ctx.dbUser, "manage_roles") &&
     config.initialAdminTelegramId &&
-    ctx.dbUser?.telegram_id === config.initialAdminTelegramId
+    ctx.dbUser.telegram_id === config.initialAdminTelegramId
   );
 }
 
@@ -121,18 +133,35 @@ export async function getAliasFromReply(
   });
   // === END DIAGNOSTIC LOGGING ===
 
-  // getOriginalMessageId checks cache first (populated optimistically) then DB
-  const dbMessageId = await getOriginalMessageId(
-    user.telegram_id,
-    replyMsg.message_id,
-    user.id
-  );
+  // getOriginalMessageId checks Redis cache first (populated optimistically), then LRU, then DB.
+  // Retry with backoff to handle race conditions with async mapping persistence.
+  const retryDelays = [200, 500, 1000];
+  let dbMessageId: number | undefined;
+
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    dbMessageId = await getOriginalMessageId(
+      user.telegram_id,
+      replyMsg.message_id,
+      user.id
+    );
+
+    if (dbMessageId) {
+      if (attempt > 0) {
+        logger.info(`[MODERATION] Found mapping after ${attempt} retries`);
+      }
+      break;
+    }
+
+    if (attempt < retryDelays.length) {
+      logger.debug(`[MODERATION] Lookup retry ${attempt + 1}/${retryDelays.length}, waiting ${retryDelays[attempt]}ms...`);
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+    }
+  }
 
   logger.info(`[MODERATION] getOriginalMessageId returned: ${dbMessageId || 'undefined'}`);
 
-  // No retry needed - optimistic cache population makes mapping instantly available
   if (!dbMessageId) {
-    logger.warn(`[MODERATION] Message mapping NOT FOUND`, {
+    logger.warn(`[MODERATION] Message mapping NOT FOUND after ${retryDelays.length} retries`, {
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
     });
@@ -141,7 +170,7 @@ export async function getAliasFromReply(
       errorMessage:
         "❌ Cannot identify the user from this message.\n\n" +
         "This may happen if:\n" +
-        "• The message is too old (mappings expire after 4 hours)\n" +
+        "• The message is too old (mappings expire after 24 hours in cache)\n" +
         "• The message was not sent through the lobby\n" +
         "• The bot was restarted and lost cached mappings\n\n" +
         "Please use the command with the user's alias instead:\n" +

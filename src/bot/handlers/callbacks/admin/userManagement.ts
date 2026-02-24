@@ -15,12 +15,10 @@ import {
 } from "../shared/helpers";
 import { auditAdminAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
-import {
-  createProgressBar,
-  shouldUpdateProgress,
-} from "../../../../utils/progressBar";
 import { query, queryOne, queryMany } from "../../../../db";
 import { getRankEmoji } from "../../../services/rankService";
+import { getTotalBannedCount } from "../../../services/user";
+import { roleCache } from "../../../services/roleService";
 
 export const userManagementCallbacks = new Composer<BotContext>();
 
@@ -197,7 +195,7 @@ userManagementCallbacks.action(/^usermgmt:select:(\d+)$/, async (ctx) => {
 
   // Get target user info
   const targetUser = await queryOne<any>(
-    "SELECT id, alias, role, reputation, is_whitelisted FROM users WHERE id = $1",
+    "SELECT id, alias, role, role_id, reputation, is_whitelisted FROM users WHERE id = $1",
     [targetUserId]
   );
 
@@ -281,7 +279,7 @@ userManagementCallbacks.action(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/,
 
   try {
     const targetUser = await queryOne<any>(
-      "SELECT alias, role FROM users WHERE id = $1",
+      "SELECT alias, role, role_id FROM users WHERE id = $1",
       [targetUserId]
     );
 
@@ -290,8 +288,16 @@ userManagementCallbacks.action(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/,
       return;
     }
 
-    // Update role
-    await query("UPDATE users SET role = $1 WHERE id = $2", [newRole, targetUserId]);
+    // Look up the role_id for the new role name
+    const newRoleObj = roleCache.getByName(newRole);
+    const newRoleId = newRoleObj?.id;
+
+    // Dual-write: update both role (legacy enum) and role_id (new FK)
+    if (newRoleId) {
+      await query("UPDATE users SET role = $1, role_id = $3 WHERE id = $2", [newRole, targetUserId, newRoleId]);
+    } else {
+      await query("UPDATE users SET role = $1 WHERE id = $2", [newRole, targetUserId]);
+    }
 
     // Audit log
     await auditAdminAction(
@@ -694,9 +700,7 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
   const inactiveCount = await queryOne<any>(
     "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL"
   );
-  const bannedCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE is_banned = true"
-  );
+  const bannedCount = await getTotalBannedCount();
 
   await safeEditMessageText(
     ctx,
@@ -704,7 +708,7 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
       `<b>Member Statistics:</b>\n` +
       `• Active members: ${activeCount?.count || 0}\n` +
       `• Inactive members: ${inactiveCount?.count || 0}\n` +
-      `• Banned members: ${bannedCount?.count || 0}\n\n` +
+      `• Banned members: ${bannedCount}\n\n` +
       `To view the full interactive member list with search and pagination, use:\n` +
       `<code>/members</code>`,
     {
@@ -720,7 +724,7 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
 });
 
 /**
- * Check Blocked Users - scan for blocked/deleted/deactivated users
+ * Check Blocked Users - enqueue background scan for blocked/deleted/deactivated users
  */
 userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
   const user = ctx.dbUser!;
@@ -730,113 +734,50 @@ userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
     return;
   }
 
-  await safeAnswerCallback(ctx, "Starting check...");
+  try {
+    const { enqueueAdminOpsJob } = await import("../../../../queue");
 
-  // Update message to show progress
-  await safeEditMessageText(
-    ctx,
-    "🔍 <b>Checking for Blocked/Deleted Users...</b>\n\nLoading users...",
-    { parse_mode: "HTML" }
-  );
+    const result = await enqueueAdminOpsJob({
+      adminUserId: user.id,
+      adminChatId: ctx.chat!.id,
+      adminAlias: user.alias!,
+      operation: "checkBlocked",
+      createdAt: Date.now(),
+    });
 
-  // Run the check blocked users logic
-  const users = await queryMany<any>(
-    "SELECT id, telegram_id, alias, first_name, last_name, username FROM users WHERE joined_at IS NOT NULL ORDER BY id"
-  );
+    if (result.success) {
+      await safeEditMessageText(
+        ctx,
+        `✅ <b>Check Blocked Users - Queued</b>\n\n` +
+          `The scan is processing in the background.\n` +
+          `You will receive the results shortly.\n\n` +
+          `Job ID: <code>${result.jobId}</code>`,
+        {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback("⬅️ Back", "admin_action:users"),
+              Markup.button.callback("❌ Close", "admin_action:close"),
+            ],
+          ]).reply_markup,
+        }
+      );
 
-  const blockedOrDeleted: Array<{
-    name: string;
-    username: string | null;
-    telegramId: number;
-    alias: string | null;
-    status: "blocked" | "deleted" | "deactivated" | "unreachable";
-  }> = [];
-  let checked = 0;
-  let lastUpdate = 0;
-  const startTime = Date.now();
+      await safeAnswerCallback(ctx, "Scan queued...");
 
-  for (const checkUser of users) {
-    checked++;
-
-    // Update progress with visual progress bar
-    if (shouldUpdateProgress(checked, users.length, lastUpdate)) {
-      lastUpdate = checked;
-      try {
-        const progressBar = createProgressBar(
-          checked,
-          users.length,
-          15,
-          true,
-          startTime
-        );
-
-        await safeEditMessageText(
-          ctx,
-          `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
-            `${progressBar}\n` +
-            `Found: ${blockedOrDeleted.length} inaccessible`,
-          { parse_mode: "HTML" }
-        );
-      } catch (error) {
-        // Ignore edit errors
-      }
-    }
-
-    try {
-      await ctx.telegram.sendChatAction(checkUser.telegram_id, "typing");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    } catch (error: any) {
-      // Determine the type of error
-      let status: "blocked" | "deleted" | "deactivated" | "unreachable" =
-        "blocked";
-      const errorMsg = (
-        error instanceof Error ? error.message : String(error)
-      ).toLowerCase();
-      const errorDescription = error.response?.description?.toLowerCase() || "";
-
-      if (
-        errorMsg.includes("user is deactivated") ||
-        errorDescription.includes("user is deactivated")
-      ) {
-        status = "deactivated";
-      } else if (
-        errorMsg.includes("user not found") ||
-        errorMsg.includes("chat not found") ||
-        errorDescription.includes("user not found") ||
-        errorDescription.includes("chat not found")
-      ) {
-        status = "deleted";
-      } else if (
-        errorMsg.includes("bot was blocked") ||
-        errorDescription.includes("bot was blocked")
-      ) {
-        status = "blocked";
-      } else {
-        status = "unreachable";
-      }
-
-      // Construct name from available data
-      const nameParts = [];
-      if (checkUser.first_name) nameParts.push(checkUser.first_name);
-      if (checkUser.last_name) nameParts.push(checkUser.last_name);
-      const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
-
-      blockedOrDeleted.push({
-        name,
-        username: checkUser.username || null,
-        telegramId: checkUser.telegram_id,
-        alias: checkUser.alias,
-        status,
+      logger.info(`Admin ${user.alias} queued checkBlocked from inline menu`, {
+        jobId: result.jobId,
       });
+    } else {
+      throw new Error(result.error || "Failed to enqueue job");
     }
-  }
+  } catch (error) {
+    logger.error("Error enqueueing checkBlocked job from inline menu", { error });
 
-  if (blockedOrDeleted.length === 0) {
     await safeEditMessageText(
       ctx,
-      `✅ <b>Check Complete</b>\n\n` +
-        `No blocked, deleted, or deactivated users found.\n` +
-        `All ${users.length} users are reachable.`,
+      `❌ <b>Failed to Queue Scan</b>\n\n` +
+        `An error occurred. Check the logs for details.`,
       {
         parse_mode: "HTML",
         reply_markup: Markup.inlineKeyboard([
@@ -847,112 +788,7 @@ userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
         ]).reply_markup,
       }
     );
-    return;
+
+    await safeAnswerCallback(ctx, "❌ Failed to queue scan", true);
   }
-
-  // Store scan results in cache for deletion callbacks
-  const { storeCheckBlockedResults } = await import(
-    "../checkBlockedCallbacks"
-  );
-  const scanId = await storeCheckBlockedResults(
-    user.telegram_id,
-    blockedOrDeleted
-  );
-
-  // Group by status
-  const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
-  const deleted = blockedOrDeleted.filter((u) => u.status === "deleted");
-  const deactivated = blockedOrDeleted.filter(
-    (u) => u.status === "deactivated"
-  );
-  const unreachable = blockedOrDeleted.filter(
-    (u) => u.status === "unreachable"
-  );
-
-  let message = `⚠️ <b>Found ${blockedOrDeleted.length} Inaccessible Users</b>\n\n`;
-
-  if (blocked.length > 0) message += `🚫 Blocked: ${blocked.length}\n`;
-  if (deleted.length > 0) message += `❌ Deleted: ${deleted.length}\n`;
-  if (deactivated.length > 0)
-    message += `⚠️ Deactivated: ${deactivated.length}\n`;
-  if (unreachable.length > 0)
-    message += `📵 Unreachable: ${unreachable.length}\n`;
-  message += `\n`;
-
-  const displayLimit = 10;
-  const usersToDisplay = blockedOrDeleted.slice(0, displayLimit);
-
-  for (const blockedUser of usersToDisplay) {
-    const aliasStr = blockedUser.alias
-      ? `${escapeHtml(blockedUser.alias)} - `
-      : "";
-    const statusEmoji = {
-      blocked: "🚫",
-      deleted: "❌",
-      deactivated: "⚠️",
-      unreachable: "📵",
-    }[blockedUser.status];
-    message += `${statusEmoji} ${aliasStr}${escapeHtml(
-      blockedUser.name
-    )} (ID: ${blockedUser.telegramId})\n`;
-  }
-
-  if (blockedOrDeleted.length > displayLimit) {
-    message += `\n<i>...and ${
-      blockedOrDeleted.length - displayLimit
-    } more</i>\n`;
-  }
-
-  // Create buttons for deletion options
-  const buttons: any[][] = [];
-
-  if (blocked.length > 0) {
-    buttons.push([
-      Markup.button.callback(
-        `🗑️ Delete Blocked (${blocked.length})`,
-        `delete_blocked:${scanId}:blocked`
-      ),
-    ]);
-  }
-  if (deleted.length > 0) {
-    buttons.push([
-      Markup.button.callback(
-        `🗑️ Delete Deleted (${deleted.length})`,
-        `delete_blocked:${scanId}:deleted`
-      ),
-    ]);
-  }
-  if (deactivated.length > 0) {
-    buttons.push([
-      Markup.button.callback(
-        `🗑️ Delete Deactivated (${deactivated.length})`,
-        `delete_blocked:${scanId}:deactivated`
-      ),
-    ]);
-  }
-  if (unreachable.length > 0) {
-    buttons.push([
-      Markup.button.callback(
-        `🗑️ Delete Unreachable (${unreachable.length})`,
-        `delete_blocked:${scanId}:unreachable`
-      ),
-    ]);
-  }
-
-  buttons.push([
-    Markup.button.callback(
-      `🗑️ Delete All (${blockedOrDeleted.length})`,
-      `delete_blocked:${scanId}:all`
-    ),
-  ]);
-
-  buttons.push([
-    Markup.button.callback("⬅️ Back", "admin_action:users"),
-    Markup.button.callback("❌ Close", "admin_action:close"),
-  ]);
-
-  await safeEditMessageText(ctx, message, {
-    parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
-  });
 });

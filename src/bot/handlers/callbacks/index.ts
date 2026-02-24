@@ -3,11 +3,11 @@ import { BotContext } from "../../middleware/auth";
 
 // Import all callback modules
 import { userCallbacks } from "./userCallbacks";
-import { moderationCallbacks } from "./moderationCallbacks";
+import { moderationCallbacks } from "./moderation";
 import { approvalCallbacks } from "./approval";
-import { memberListCallbacks } from "./memberListCallbacks";
+import { memberListCallbacks } from "./memberList";
 import { leaderboardCallbacks } from "./leaderboardCallbacks";
-import { flagCallbacks } from "./flagCallbacks";
+import { flagCallbacks } from "./flag";
 import { rulesCallbacks } from "./rulesCallbacks";
 import { welcomeCallbacks } from "./welcomeCallbacks";
 import { topicCleanupCallbacks } from "./topicCleanupCallbacks";
@@ -18,15 +18,21 @@ import { pollCreationMenuCallbacks } from "./admin/pollCreationMenu";
 import { pollVoteCallbacks } from "./pollVoteCallbacks";
 import { quickModerationCallbacks } from "./admin/quickModeration";
 import { systemControlCallbacks } from "./admin/systemControl";
+import { systemPanelCallbacks } from "./admin/systemPanel";
 import { pollManagementCallbacks } from "./admin/pollManagement";
 import { userManagementCallbacks } from "./admin/userManagement";
 import { warningManagementCallbacks } from "./admin/warningManagement";
-import { ticketCallbacks } from "./ticketCallbacks";
+import { inactiveCallbacks } from "./admin/inactiveCallbacks";
+import { purgeCallbacks } from "./admin/purgeCallbacks";
+import { purgeUserCallbacks } from "./admin/purgeUserCallbacks";
 import { archiveCallbacks } from "./archiveCallbacks";
 import { paymentCallbacks } from "./paymentCallbacks";
 import { voucherCallbacks } from "./voucherCallbacks";
 import { ratingCallbacks } from "./ratingCallbacks";
 import { warningCallbacks } from "./warningCallbacks";
+import { quotaWarningCallbacks } from "./quotaWarningCallbacks";
+import { helpCallbacks } from "./help";
+import { inviteCallbacks } from "./admin/inviteCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -50,7 +56,6 @@ import { warningCallbacks } from "./warningCallbacks";
  * - Poll management callbacks (view poll history, results, close polls)
  * - User management callbacks (promote, whitelist, unwhitelist with interactive flows)
  * - Warning management callbacks (view warnings, clear warnings with breadcrumbs)
- * - Ticket callbacks (create, continue, assign, resolve, close support tickets)
  * - Rating callbacks (like, dislike, flag buttons on media messages)
  * - Warning callbacks (accept, reject interactive warnings)
  */
@@ -73,12 +78,18 @@ callbacksHandler.use(pollCreationMenuCallbacks);
 callbacksHandler.use(pollVoteCallbacks);
 callbacksHandler.use(quickModerationCallbacks);
 callbacksHandler.use(systemControlCallbacks);
+callbacksHandler.use(systemPanelCallbacks);
 callbacksHandler.use(pollManagementCallbacks);
 callbacksHandler.use(userManagementCallbacks);
 callbacksHandler.use(warningManagementCallbacks);
-callbacksHandler.use(ticketCallbacks);
+callbacksHandler.use(inactiveCallbacks);
+callbacksHandler.use(purgeCallbacks);
+callbacksHandler.use(purgeUserCallbacks);
 callbacksHandler.use(archiveCallbacks);
 callbacksHandler.use(paymentCallbacks);
 callbacksHandler.use(voucherCallbacks);
 callbacksHandler.use(ratingCallbacks);
 callbacksHandler.use(warningCallbacks);
+callbacksHandler.use(quotaWarningCallbacks);
+callbacksHandler.use(helpCallbacks);
+callbacksHandler.use(inviteCallbacks);

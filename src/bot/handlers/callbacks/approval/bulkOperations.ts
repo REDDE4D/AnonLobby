@@ -5,8 +5,10 @@ import { escapeHtml } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
 import {
   updateApprovalStatus,
+  approveUserWithCapacityCheck,
 } from "../../../services/approvalService";
-import { getUserById } from "../../../services/user";
+import { getUserById, getActiveUserCount } from "../../../services/user";
+import { settingsManager } from "../../../../utils/settingsManager";
 import {
   safeAnswerCallback,
   safeEditMessageText,
@@ -254,6 +256,33 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
       return;
     }
 
+    // Check lobby capacity
+    const activeCount = await getActiveUserCount();
+    const maxLobbySize = settingsManager.getMaxLobbySize();
+
+    // 0 means unlimited
+    if (maxLobbySize > 0 && activeCount >= maxLobbySize) {
+      await safeAnswerCallback(ctx, `❌ Lobby is full (${activeCount}/${maxLobbySize})`);
+      const { Markup } = await import("telegraf");
+      await safeEditMessageText(
+        ctx,
+        `⚠️ <b>Cannot Approve Users</b>\n\n` +
+          `Lobby is full (${activeCount}/${maxLobbySize} users).\n` +
+          `Cannot approve new members until space is available.\n\n` +
+          `<b>${pendingApprovals.length}</b> approval${pendingApprovals.length > 1 ? "s" : ""} remain pending.`,
+        {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback("⬅️ Back", "admin_action:pending"),
+              Markup.button.callback("❌ Close", "admin_action:close"),
+            ],
+          ]).reply_markup,
+        }
+      );
+      return;
+    }
+
     // Update message to show progress
     const { Markup } = await import("telegraf");
     await safeEditMessageText(
@@ -270,6 +299,7 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
 
     let approvedCount = 0;
     let failedCount = 0;
+    let skippedForCapacity = 0;
     const failedUsers: string[] = [];
     const totalCount = pendingApprovals.length;
     let processed = 0;
@@ -311,13 +341,58 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
           continue;
         }
 
-        // Log audit
+        // Atomically check capacity AND set is_approved flag
+        // This prevents race conditions where concurrent approvals exceed capacity
+        const approvalResult = await approveUserWithCapacityCheck(approval.user_id);
+
+        if (!approvalResult.success) {
+          if (approvalResult.reason === "capacity_full") {
+            // Capacity full - revert approval status back to pending
+            const { query } = await import("../../../../db");
+            await query(
+              `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+              [approval.id]
+            );
+            // Skip remaining approvals due to capacity
+            skippedForCapacity = totalCount - processed;
+            logger.info(
+              `Bulk approve stopped at capacity: ${approvedCount} approved, ${skippedForCapacity} skipped`
+            );
+            break;
+          }
+          // already_approved - verify it's actually true
+          logger.debug(`User ${approval.user_id} reported as already approved - verifying`);
+        }
+
+        // CRITICAL: Re-fetch user and verify is_approved = TRUE
+        // This catches cases where the approval silently failed
+        const verifiedUser = await getUserById(approval.user_id);
+        if (!verifiedUser?.is_approved) {
+          logger.error(
+            `[BULK-APPROVAL] CRITICAL: User ${approval.user_id} does not have is_approved=TRUE after approval! ` +
+            `approvalResult.success=${approvalResult.success}, reason=${approvalResult.reason}`
+          );
+
+          // Revert the approval status
+          const { query } = await import("../../../../db");
+          await query(
+            `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+            [approval.id]
+          );
+
+          failedCount++;
+          failedUsers.push(approvalUser.alias || `User #${approval.user_id}`);
+          processed++;
+          continue;
+        }
+
+        // Log audit - use verifiedUser which has the updated is_approved state
         await auditApprovalAction(
           user.alias!,
-          approvalUser.id,
+          verifiedUser.id,
           "approved",
-          approvalUser.alias || undefined,
-          approvalUser.telegram_id
+          verifiedUser.alias || undefined,
+          verifiedUser.telegram_id
         );
 
         approvedCount++;
@@ -339,12 +414,14 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
         }
 
         // Notify user and relay media asynchronously (don't block)
+        // Use verifiedUser which has confirmed is_approved = TRUE
+        const approvedUser = verifiedUser;
         (async () => {
           try {
             // Send welcome message with rules
             await sendApprovalWelcomeMessage(
               ctx.telegram,
-              approvalUser.telegram_id
+              approvedUser.telegram_id
             );
 
             // Relay user's initial media to the lobby
@@ -360,20 +437,20 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
             const messages = await getMessagesByIds(messageIds);
 
             if (messages.length > 0) {
-              const recipients = await getRecipientsForRelay(approvalUser.id);
-              const rankEmoji = getRankEmoji(approvalUser.reputation);
+              const recipients = await getRecipientsForRelay(approvedUser.id);
+              const rankEmoji = getRankEmoji(approvedUser.reputation);
 
               await relayInitialMediaToLobby(
                 ctx.telegram,
                 messages,
-                approvalUser,
+                approvedUser,
                 recipients,
                 rankEmoji
               );
             }
           } catch (error) {
             logger.error("Failed to relay initial media for approved user", {
-              userId: approvalUser.id,
+              userId: approvedUser.id,
               error: error instanceof Error ? error.message : error,
             });
           }
@@ -398,8 +475,15 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
     }
 
     logger.info(
-      `Bulk approve completed: ${approvedCount} approved, ${failedCount} failed by ${user.alias}`
+      `Bulk approve completed: ${approvedCount} approved, ${failedCount} failed, ${skippedForCapacity} skipped (capacity) by ${user.alias}`
     );
+
+    // Invalidate recipient cache so newly approved users can participate in relay immediately
+    if (approvedCount > 0) {
+      const { invalidateRecipientCache } = await import("../../../services/user");
+      invalidateRecipientCache();
+      logger.debug(`Invalidated recipient cache after bulk approving ${approvedCount} users`);
+    }
 
     // Build success message
     let message = `✅ <b>Bulk Approval Complete</b>\n\n`;
@@ -407,13 +491,17 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
       approvedCount !== 1 ? "s" : ""
     }\n`;
     if (failedCount > 0) {
-      message += `❌ Failed: ${failedCount} user${failedCount !== 1 ? "s" : ""}\n\n`;
+      message += `❌ Failed: ${failedCount} user${failedCount !== 1 ? "s" : ""}\n`;
       if (failedUsers.length > 0) {
         message += `<b>Failed users:</b>\n`;
         failedUsers.forEach((userAlias) => {
           message += `• ${escapeHtml(userAlias)}\n`;
         });
       }
+    }
+    if (skippedForCapacity > 0) {
+      message += `\n⚠️ <b>Skipped: ${skippedForCapacity}</b> (lobby at capacity)\n`;
+      message += `<i>These approvals remain pending.</i>\n`;
     }
     message += `\nApproved by: @${ctx.from?.username || ctx.from?.id}`;
 

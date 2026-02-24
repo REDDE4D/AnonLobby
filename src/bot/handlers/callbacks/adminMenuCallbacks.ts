@@ -53,7 +53,7 @@ adminMenuCallbacks.action("admin_action:close", async (ctx) => {
 });
 
 /**
- * Pending Items submenu
+ * Approvals & Flags submenu
  */
 adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
   const user = ctx.dbUser!;
@@ -65,25 +65,14 @@ adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
 
   await safeEditMessageText(
     ctx,
-    "📋 <b>Pending Items</b>\n\n" +
-      "Select an action:\n\n" +
-      "• <b>Pending Approvals</b> - View users awaiting media approval\n" +
-      "• <b>Incomplete Users</b> - View users who never set an alias\n" +
-      "• <b>View Flags</b> - View all flagged content",
+    "🔧 Admin / 📋 Approvals\n\n" +
+      "Select an item:",
     {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
-          Markup.button.callback(
-            "📝 Pending Approvals",
-            "admin_action:pendingapprovals"
-          ),
-        ],
-        [
-          Markup.button.callback(
-            "❓ Incomplete Users",
-            "admin_action:incompleteusers"
-          ),
+          Markup.button.callback("📝 Pending Approvals", "admin_action:pendingapprovals"),
+          Markup.button.callback("❓ Incomplete Users", "admin_action:incompleteusers"),
         ],
         [Markup.button.callback("🚩 View Flags", "admin_action:flags")],
         [
@@ -110,20 +99,12 @@ adminMenuCallbacks.action("admin_action:lobby", async (ctx) => {
 
   await safeEditMessageText(
     ctx,
-    "📢 <b>Lobby Configuration</b>\n\n" +
-      "Select an action:\n\n" +
-      "• <b>Send Announcement</b> - Broadcast message to active users\n" +
-      "• <b>Edit Rules</b> - Manage lobby rules\n" +
-      "• <b>Edit Welcome Message</b> - Customize welcome message",
+    "🔧 Admin / 📢 Lobby\n\n" +
+      "Select an action:",
     {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "📢 Send Announcement",
-            "admin_action:announce"
-          ),
-        ],
+        [Markup.button.callback("📢 Send Announcement", "admin_action:announce")],
         [
           Markup.button.callback("📜 Edit Rules", "admin_action:editrules"),
           Markup.button.callback("👋 Edit Welcome", "admin_action:editwelcome"),
@@ -152,13 +133,8 @@ adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
 
   await safeEditMessageText(
     ctx,
-    "🧹 <b>Topic Cleanup</b>\n\n" +
-      "Select a topic to clear:\n\n" +
-      "• <b>Bot Log</b> - Clear bot log topic\n" +
-      "• <b>Approvals</b> - Clear approvals topic\n" +
-      "• <b>Audit Log</b> - Clear audit log topic\n" +
-      "• <b>Flags</b> - Clear flag topic\n" +
-      "• <b>Clear Queues</b> - Clear all message queues",
+    "🔧 Admin / 🔧 System / 🧹 Cleanup\n\n" +
+      "Select a topic to clear:",
     {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
@@ -172,7 +148,7 @@ adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
         ],
         [Markup.button.callback("🗑️ Clear Queues", "admin_action:clearqueues")],
         [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
+          Markup.button.callback("⬅️ Back", "admin:system"),
           Markup.button.callback("❌ Close", "admin_action:close"),
         ],
       ]).reply_markup,
@@ -216,55 +192,30 @@ adminMenuCallbacks.action("admin_action:back", async (ctx) => {
 
   await safeEditMessageText(
     ctx,
-    "🔧 <b>Admin Command Panel</b>\n\n" +
-      "Quick access to admin commands and actions:\n\n" +
-      "👥 <b>User Management</b>\n" +
-      "• Promote users to mod/admin\n" +
-      "• Whitelist/unwhitelist users\n" +
-      "• View all members\n" +
-      "• Check blocked users\n\n" +
-      "⚡ <b>Quick Moderation</b>\n" +
-      "• Warn, mute, kick, or ban users\n" +
-      "• View active mutes\n" +
-      "• Interactive user picker\n\n" +
-      "📋 <b>Pending Items</b>\n" +
-      "• View pending approvals\n" +
-      "• View incomplete users\n" +
-      "• View flagged content\n\n" +
-      "📊 <b>Poll Management</b>\n" +
-      "• View poll history\n" +
-      "• View results with charts\n" +
-      "• Create and close polls\n\n" +
-      "🚫 <b>Rate Limits</b>\n" +
-      "• View auto-blocked users\n" +
-      "• Manage rate limit violations\n\n" +
-      "📢 <b>Lobby Management</b>\n" +
-      "• Send announcements\n" +
-      "• Edit rules & welcome message\n\n" +
-      "🧹 <b>Topic Cleanup</b>\n" +
-      "• Clear bot log, approvals, audit, flags\n" +
-      "• View queue statistics\n" +
-      "• Clear message queues",
+    "🔧 <b>Admin Panel</b>\n\n" +
+      "Manage the lobby:\n" +
+      "• <b>Users</b> - Promote, whitelist, view members\n" +
+      "• <b>Moderation</b> - Warn, mute, kick, ban, view warnings\n" +
+      "• <b>Approvals</b> - Pending approvals, incomplete users, flags\n" +
+      "• <b>Polls</b> - Create and manage polls\n" +
+      "• <b>Lobby</b> - Announcements, rules, welcome message\n" +
+      "• <b>System</b> - Control, stats, cleanup, rate limits",
     {
       parse_mode: "HTML",
       reply_markup: Markup.inlineKeyboard([
         [
-          Markup.button.callback("👥 User Management", "admin_action:users"),
-          Markup.button.callback("⚡ Quick Moderation", "admin:quickmod"),
+          Markup.button.callback("👥 Users", "admin_action:users"),
+          Markup.button.callback("⚡ Moderation", "admin:moderation"),
         ],
         [
-          Markup.button.callback("📋 Pending Items", "admin_action:pending"),
-          Markup.button.callback("📊 Poll Management", "admin:polls:0"),
+          Markup.button.callback("📋 Approvals", "admin_action:pending"),
+          Markup.button.callback("📊 Polls", "admin:polls:0"),
         ],
         [
-          Markup.button.callback("🚫 Rate Limits", "admin_action:ratelimits"),
-          Markup.button.callback("📢 Lobby Config", "admin_action:lobby"),
+          Markup.button.callback("📢 Lobby", "admin_action:lobby"),
+          Markup.button.callback("🔧 System", "admin:system"),
         ],
-        [
-          Markup.button.callback("🧹 Topic Cleanup", "admin_action:cleanup"),
-          Markup.button.callback("📈 Queue Stats", "admin_action:queuestats"),
-        ],
-        [Markup.button.callback("❌ Close Menu", "admin_action:close")],
+        [Markup.button.callback("❌ Close", "admin_action:close")],
       ]).reply_markup,
     }
   );

@@ -42,8 +42,8 @@ export async function processLobbyNotificationOperation(
     // Get all users
     const users = await getAllUsers();
 
-    // Filter to active users (have alias, not banned)
-    const activeUsers = users.filter((u) => u.alias && !u.is_banned);
+    // Filter to active users (have alias, not banned, approved)
+    const activeUsers = users.filter((u) => u.alias && !u.is_banned && u.is_approved);
 
     logger.info(`Sending lobby notification to ${activeUsers.length} active users`);
 
@@ -132,12 +132,13 @@ export async function processDeleteMessageOperation(
   const data = job.data;
   const telegram = getWorkerBotClient();
 
-  if ((!data.data?.messageDbId && !data.data?.messageDbIds) || !data.data?.senderTelegramId) {
-    throw new Error("Message DB ID(s) and sender Telegram ID are required");
+  if (!data.data?.messageDbId && !data.data?.messageDbIds) {
+    throw new Error("Message DB ID(s) are required");
   }
 
   // Support both single message and media group deletion
   const messageDbIds = data.data.messageDbIds || [data.data.messageDbId!];
+  // senderTelegramId is optional - when not provided (e.g., bulk purge), skip sender deletion
   const senderTelegramId = data.data.senderTelegramId;
   const reason = data.data.reason;
 
@@ -206,10 +207,15 @@ export async function processDeleteMessageOperation(
     const isText = messageType === "text";
     const isNonEditable = ["sticker", "voice", "video_note"].includes(messageType);
     const hasImage = deletedImageFileId !== null && deletedImageFileId !== 'null';
+    const isMediaGroup = messageDbIds.length > 1;
 
     let strategy: "replace_text" | "replace_caption" | "delete";
     if (!hasImage) {
       strategy = "delete"; // No image configured, fall back to deletion
+    } else if (isMediaGroup) {
+      // Telegram doesn't allow editing individual media items in a media group (album)
+      // to become standalone messages, so we must delete the entire group
+      strategy = "delete";
     } else if (isText) {
       strategy = "replace_text";
     } else if (isNonEditable) {
@@ -219,7 +225,7 @@ export async function processDeleteMessageOperation(
     }
 
     logger.info(
-      `Using strategy "${strategy}" for message type "${messageType}" (has image: ${hasImage})`
+      `Using strategy "${strategy}" for message type "${messageType}" (has image: ${hasImage}, is media group: ${isMediaGroup})`
     );
 
     // Format placeholder text
@@ -325,57 +331,60 @@ export async function processDeleteMessageOperation(
     }
 
     // Also replace/delete sender's original messages (handles media groups)
-    const senderMessages = await query<{ original_message_id: number }>(
-      `SELECT original_message_id FROM messages WHERE id = ANY($1)`,
-      [messageDbIds]
-    );
+    // Skip this step for bulk purge operations where senderTelegramId is not provided
+    if (senderTelegramId) {
+      const senderMessages = await query<{ original_message_id: number }>(
+        `SELECT original_message_id FROM messages WHERE id = ANY($1)`,
+        [messageDbIds]
+      );
 
-    if (senderMessages.rows.length > 0) {
-      for (const senderMessage of senderMessages.rows) {
-        try {
-          if (strategy === "replace_text") {
-            await telegram.editMessageText(
-              senderTelegramId,
-              senderMessage.original_message_id,
-              undefined,
-              placeholder,
-              { parse_mode: "HTML" }
-            );
-          } else if (strategy === "replace_caption") {
-            await telegram.editMessageMedia(
-              senderTelegramId,
-              senderMessage.original_message_id,
-              undefined,
-              {
-                type: "photo",
-                media: deletedImageFileId!,
-                caption: placeholder,
-                parse_mode: "HTML",
-              }
-            );
-          } else {
-            await telegram.deleteMessage(
-              senderTelegramId,
-              senderMessage.original_message_id
-            );
-          }
-        } catch (error) {
-          // Try delete as fallback
-          if (strategy !== "delete") {
-            try {
+      if (senderMessages.rows.length > 0) {
+        for (const senderMessage of senderMessages.rows) {
+          try {
+            if (strategy === "replace_text") {
+              await telegram.editMessageText(
+                senderTelegramId,
+                senderMessage.original_message_id,
+                undefined,
+                placeholder,
+                { parse_mode: "HTML" }
+              );
+            } else if (strategy === "replace_caption") {
+              await telegram.editMessageMedia(
+                senderTelegramId,
+                senderMessage.original_message_id,
+                undefined,
+                {
+                  type: "photo",
+                  media: deletedImageFileId!,
+                  caption: placeholder,
+                  parse_mode: "HTML",
+                }
+              );
+            } else {
               await telegram.deleteMessage(
                 senderTelegramId,
                 senderMessage.original_message_id
               );
-            } catch (deleteError) {
-              logger.debug("Failed to replace/delete message from sender", { error, deleteError });
             }
-          } else {
-            logger.debug("Failed to delete message from sender", { error });
+          } catch (error) {
+            // Try delete as fallback
+            if (strategy !== "delete") {
+              try {
+                await telegram.deleteMessage(
+                  senderTelegramId,
+                  senderMessage.original_message_id
+                );
+              } catch (deleteError) {
+                logger.debug("Failed to replace/delete message from sender", { error, deleteError });
+              }
+            } else {
+              logger.debug("Failed to delete message from sender", { error });
+            }
           }
         }
+        logger.info(`Processed ${senderMessages.rows.length} original message(s) for sender`);
       }
-      logger.info(`Processed ${senderMessages.rows.length} original message(s) for sender`);
     }
 
     logger.info(

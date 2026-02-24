@@ -7,15 +7,10 @@ import {
   getLastArchivePurchase,
   getArchiveFileCountsSince,
   createVoucherPurchase,
-  completePurchase,
   updatePurchaseStatus,
 } from "../../services/paymentService";
 import { getArchiveFileCounts } from "../../services/archiveService";
-import {
-  getArchiveMessagesForPurchase,
-  deliverArchiveFiles,
-} from "../../services/archiveDeliveryService";
-import { logVoucherRedeemed } from "../../../utils/auditLog";
+import { enqueueArchiveDeliveryJob } from "../../../queue";
 
 export const voucherCallbacks = new Composer<BotContext>();
 
@@ -485,29 +480,6 @@ voucherCallbacks.action(/^voucher:redeem:(\d+):(full|incremental|category)(?::(.
       voucherEntrySessionsMap.delete(userId);
     }
 
-    // Send confirmation
-    await ctx.editMessageText(
-      "✅ <b>Voucher Redeemed!</b>\n\n" +
-        `📦 Preparing your archive download...\n` +
-        `<i>This may take a few moments.</i>`,
-      { parse_mode: "HTML" }
-    );
-
-    // Fetch messages
-    const messages = await getArchiveMessagesForPurchase(
-      timestampFilter,
-      categoryFilter
-    );
-
-    if (messages.length === 0) {
-      await updatePurchaseStatus(purchase.id, "failed", "No files found");
-      await ctx.reply(
-        "❌ No files found to deliver. Please contact support.",
-        { parse_mode: "HTML" }
-      );
-      return;
-    }
-
     // Determine purchase type label
     let purchaseTypeLabel = "";
     if (purchaseType === "full") {
@@ -529,56 +501,49 @@ voucherCallbacks.action(/^voucher:redeem:(\d+):(full|incremental|category)(?::(.
       purchaseTypeLabel = `${categoryLabel} Only`;
     }
 
-    // Send header message
-    await ctx.reply(
-      `📁 <b>Archive Download</b>\n\n` +
-        `📊 Total files: ${messages.length}\n` +
-        `🎯 Type: ${purchaseTypeLabel}\n` +
-        `🎟️ Voucher: ${redeemedVoucher.code}\n\n` +
-        `⬇️ <i>Sending files below...</i>`,
+    // Send confirmation
+    await ctx.editMessageText(
+      "✅ <b>Voucher Redeemed!</b>\n\n" +
+        `📦 Preparing your archive download...\n` +
+        `<i>This will be delivered as a ZIP file shortly.</i>`,
       { parse_mode: "HTML" }
     );
 
-    // Deliver files
-    const { successCount, failedCount } = await deliverArchiveFiles(
-      ctx,
-      messages
-    );
+    // Enqueue archive delivery job (processed by background worker)
+    const enqueueResult = await enqueueArchiveDeliveryJob({
+      purchaseId: purchase.id,
+      userId: user.id,
+      userTelegramId: ctx.chat!.id,
+      userAlias: user.alias || "Unknown",
+      purchaseType,
+      purchaseTypeLabel,
+      timestampFilter: timestampFilter?.getTime(),
+      categoryFilter,
+      voucherCode: redeemedVoucher.code,
+      createdAt: Date.now(),
+    });
 
-    // Send summary
-    let summaryMsg = `✅ <b>Archive Download Complete</b>\n\n`;
-    summaryMsg += `📊 <b>Results:</b>\n`;
-    summaryMsg += `  • Successfully sent: ${successCount} file${successCount !== 1 ? "s" : ""}\n`;
-
-    if (failedCount > 0) {
-      summaryMsg += `  • Failed: ${failedCount} file${failedCount !== 1 ? "s" : ""}\n`;
+    if (!enqueueResult.success) {
+      logger.error("Failed to enqueue archive delivery job for voucher", {
+        purchaseId: purchase.id,
+        userId: user.id,
+        error: enqueueResult.error,
+      });
+      await updatePurchaseStatus(purchase.id, "failed", "Failed to enqueue delivery job");
+      await ctx.reply(
+        "❌ Failed to start archive delivery. Please contact support.",
+        { parse_mode: "HTML" }
+      );
+      return;
     }
 
-    summaryMsg += `\n<i>💡 Thank you for using your voucher!</i>`;
-
-    await ctx.reply(summaryMsg, { parse_mode: "HTML" });
-
-    // Complete purchase
-    await completePurchase(purchase.id, ""); // Empty charge ID for voucher
-
-    logger.info(`Voucher redeemed successfully by ${user.alias}`, {
+    logger.info(`Voucher archive delivery job enqueued for ${user.alias}`, {
       userId: user.id,
       voucherId,
       purchaseId: purchase.id,
       purchaseType,
-      totalFiles: messages.length,
-      successCount,
-      failedCount,
+      jobId: enqueueResult.jobId,
     });
-
-    // Log to audit trail
-    await logVoucherRedeemed(
-      user.alias || "Unknown",
-      user.id,
-      redeemedVoucher.code,
-      purchaseTypeLabel,
-      successCount
-    );
   } catch (error) {
     logger.error("Error redeeming voucher", {
       error,

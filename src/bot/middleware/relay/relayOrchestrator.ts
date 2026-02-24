@@ -15,19 +15,85 @@ import { logger } from "../../../utils/logger";
  * - Before: 5-7 queries per recipient (500-700 queries for 100 recipients)
  * - After: 2-3 queries total regardless of recipient count
  *
- * BALANCED TUNING (prioritize reliability over raw speed):
- * - Telegram rate limits: ~30 msg/sec broadcast, 429 errors cause major delays
- * - Previous aggressive settings (4 parallel × 200 batch) caused too many 429s
- * - Jobs were stalling because rate limit retries extended processing time
- * - Current conservative: 2 parallel batches × 50 batch size with 100ms delays
- * - This keeps us under Telegram's rate limits while maintaining reasonable throughput
- * - With 3 workers × 3 concurrent jobs = 9 parallel relay operations
- * - Each operation sends 100 msgs (2 batches × 50) with breathing room
- * - Total theoretical: ~900 msgs before delays, well under 30/sec threshold
+ * TUNING (conservative rate limit handling):
+ * - Telegram rate limits: ~30 msg/sec broadcast, 429 errors cause delays
+ * - 2 parallel batches × 30 batch size = 60 msgs per group
+ * - 100ms delay provides more breathing room between groups
+ * - Effective rate: ~60 msgs per 100ms = ~600/sec theoretical max
+ * - With workers processing jobs, stays well under rate limits
+ * - Reduced from 3×75=225 to prevent 429 rate limit spikes
  */
-export const RELAY_BATCH_SIZE = 50; // Smaller batches = more control over rate
-export const RELAY_BATCH_DELAY_MS = 100; // 100ms between batch groups for rate limiting
-export const PARALLEL_BATCHES = 2; // Conservative parallelism to avoid 429 storms
+export const RELAY_BATCH_SIZE = 30; // Smaller batches to stay under rate limits
+export const RELAY_BATCH_DELAY_MS = 100; // 100ms between batch groups (increased from 50ms)
+export const PARALLEL_BATCHES = 2; // Reduced parallelism to prevent rate limit hits
+
+/**
+ * Adaptive backoff configuration for 429 rate limit errors
+ */
+export const RATE_LIMIT_BACKOFF = {
+  initialDelayMs: 500, // Start with 500ms delay after first 429
+  maxDelayMs: 10000, // Max 10 second delay
+  multiplier: 2, // Double delay on each consecutive 429
+  resetAfterMs: 30000, // Reset backoff after 30s without 429
+};
+
+/**
+ * Track rate limit backoff state
+ */
+let currentBackoffDelayMs = 0;
+let lastRateLimitTime = 0;
+
+/**
+ * Handle a 429 rate limit error by increasing backoff delay
+ * @returns The delay in ms to wait before retrying
+ */
+export function handleRateLimitError(): number {
+  const now = Date.now();
+
+  // Reset backoff if enough time has passed
+  if (now - lastRateLimitTime > RATE_LIMIT_BACKOFF.resetAfterMs) {
+    currentBackoffDelayMs = RATE_LIMIT_BACKOFF.initialDelayMs;
+  } else {
+    // Increase backoff exponentially
+    currentBackoffDelayMs = Math.min(
+      currentBackoffDelayMs === 0
+        ? RATE_LIMIT_BACKOFF.initialDelayMs
+        : currentBackoffDelayMs * RATE_LIMIT_BACKOFF.multiplier,
+      RATE_LIMIT_BACKOFF.maxDelayMs
+    );
+  }
+
+  lastRateLimitTime = now;
+
+  logger.warn(`[RELAY] Rate limit hit, backing off for ${currentBackoffDelayMs}ms`, {
+    currentBackoffDelayMs,
+    lastRateLimitTime,
+  });
+
+  return currentBackoffDelayMs;
+}
+
+/**
+ * Reset rate limit backoff (call after successful batch)
+ */
+export function resetRateLimitBackoff(): void {
+  if (currentBackoffDelayMs > 0) {
+    logger.debug(`[RELAY] Resetting rate limit backoff from ${currentBackoffDelayMs}ms`);
+    currentBackoffDelayMs = 0;
+  }
+}
+
+/**
+ * Get current backoff delay (0 if not in backoff mode)
+ */
+export function getCurrentBackoffDelay(): number {
+  const now = Date.now();
+  // Auto-reset if enough time has passed
+  if (now - lastRateLimitTime > RATE_LIMIT_BACKOFF.resetAfterMs) {
+    currentBackoffDelayMs = 0;
+  }
+  return currentBackoffDelayMs;
+}
 
 /**
  * Process an array of promises in batches to prevent overwhelming the system

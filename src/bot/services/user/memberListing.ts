@@ -1,10 +1,9 @@
-import { queryMany } from "../../../db";
+import { queryMany, queryOne } from "../../../db";
 import { User } from "../../../types/database";
-import { settingsManager } from "../../../utils/settingsManager";
 
 /**
  * Get active members for member list (users who can receive messages)
- * These are users who are fully onboarded, not banned, not awaiting approval, and have met quotas
+ * These are users who are fully onboarded (is_approved = TRUE), not banned, and not awaiting approval
  */
 export async function getActiveMembersForList(): Promise<User[]> {
   return queryMany<User>(
@@ -15,15 +14,14 @@ export async function getActiveMembersForList(): Promise<User[]> {
        AND u.alias IS NOT NULL
        AND pa_pending.id IS NULL
        AND pa_rejected.id IS NULL
-       AND (u.initial_media_count >= $1 OR u.is_whitelisted = TRUE)
-     ORDER BY u.alias ASC`,
-    [settingsManager.getInitialMediaRequirement()]
+       AND u.is_approved = TRUE
+     ORDER BY u.alias ASC`
   );
 }
 
 /**
- * Get inactive members for member list (users who were onboarded but no longer qualify as active)
- * Includes users with pending/rejected approval or who haven't met initial quota (excluding banned)
+ * Get inactive members for member list (users who are not yet approved or have pending/rejected approval)
+ * Includes users with pending/rejected approval or who haven't been approved yet (excluding banned)
  */
 export async function getInactiveMembersForList(): Promise<User[]> {
   return queryMany<User>(
@@ -35,10 +33,9 @@ export async function getInactiveMembersForList(): Promise<User[]> {
        AND (
          pa_pending.id IS NOT NULL
          OR pa_rejected.id IS NOT NULL
-         OR (u.initial_media_count < $1 AND u.is_whitelisted = FALSE)
+         OR u.is_approved = FALSE
        )
-     ORDER BY u.alias ASC`,
-    [settingsManager.getInitialMediaRequirement()]
+     ORDER BY u.alias ASC`
   );
 }
 
@@ -51,4 +48,18 @@ export async function getBannedMembers(): Promise<User[]> {
      WHERE is_banned = TRUE
      ORDER BY alias ASC NULLS LAST`
   );
+}
+
+/**
+ * Get total banned count including archived users
+ * Archived users are removed from the users table but their ban status is preserved
+ */
+export async function getTotalBannedCount(): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT
+       (SELECT COUNT(*) FROM users WHERE is_banned = TRUE) +
+       (SELECT COUNT(*) FROM archived_users WHERE is_banned = TRUE)
+     AS count`
+  );
+  return parseInt(result?.count || "0");
 }

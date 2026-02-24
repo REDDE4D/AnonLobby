@@ -18,6 +18,9 @@ import {
   clearPendingRejectionAction,
 } from "../shared/utilities";
 import { cleanupApprovalMedia } from "./helpers";
+import { emitApprovalProcessed, telegramSource } from "../../../../events";
+import { createUserRemoval } from "../../../services/removalService";
+import { settingsManager } from "../../../../utils/settingsManager";
 
 export const rejectFlow = new Composer<BotContext>();
 
@@ -262,6 +265,27 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
       });
     }
 
+    // Create removal record BEFORE deleting user (persists by telegram_id for future returns)
+    const cooldownMinutes = settingsManager.getRejectionCooldownMinutes();
+    try {
+      await createUserRemoval(
+        targetUser.telegram_id,
+        'rejected',
+        reason,
+        targetUser.alias,
+        targetUser.id,
+        cooldownMinutes,
+        ctx.from?.id || null,
+        adminAlias
+      );
+      logger.debug(`Created removal record for rejected user ${targetUser.id}`);
+    } catch (e) {
+      logger.error("Failed to create removal record", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
     // Delete user from database
     const { deleteUser } = await import("../../../services/user");
     try {
@@ -328,6 +352,19 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
     logger.info(
       `Successfully rejected user ${targetUser.id} with preset reason ${reasonId}`
     );
+
+    // Emit dashboard event for real-time updates
+    emitApprovalProcessed(
+      "rejected",
+      approvalId,
+      targetUser.id,
+      targetUser.alias || "Unknown",
+      adminAlias,
+      telegramSource(user.id, user.alias || "Unknown"),
+      reason
+    ).catch((error) => {
+      logger.error("Failed to emit rejection event", { error });
+    });
   } catch (error) {
     logger.error("Error in preset rejection callback", {
       error: error instanceof Error ? error.message : error,
@@ -488,6 +525,27 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       });
     }
 
+    // Create removal record BEFORE deleting user (persists by telegram_id for future returns)
+    const cooldownMinutes = settingsManager.getRejectionCooldownMinutes();
+    try {
+      await createUserRemoval(
+        targetUser.telegram_id,
+        'rejected',
+        reason,
+        targetUser.alias,
+        targetUser.id,
+        cooldownMinutes,
+        ctx.from?.id || null,
+        adminAlias
+      );
+      logger.debug(`Created removal record for rejected user ${targetUser.id}`);
+    } catch (e) {
+      logger.error("Failed to create removal record", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
     // Delete user from database (AFTER cleanup to prevent cascade delete)
     const { deleteUser } = await import("../../../services/user");
     try {
@@ -572,6 +630,19 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
 
     // Clear pending action
     clearPendingRejectionAction(user.telegram_id);
+
+    // Emit dashboard event for real-time updates
+    emitApprovalProcessed(
+      "rejected",
+      approvalId,
+      targetUser.id,
+      targetUser.alias || "Unknown",
+      ctx.dbUser?.alias || ctx.from?.username || `User ${ctx.from?.id}`,
+      telegramSource(user.id, user.alias || "Unknown"),
+      reason
+    ).catch((error) => {
+      logger.error("Failed to emit rejection event", { error });
+    });
   } catch (error) {
     logger.error("Error in reject confirmation callback", {
       error: error instanceof Error ? error.message : error,

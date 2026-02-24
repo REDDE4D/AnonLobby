@@ -173,7 +173,7 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
     await safeEditMessageText(
       ctx,
       `⚡ <b>Restarting bot...</b>\n\n` +
-        `Executing: <code>pm2 restart NutHouse</code>\n\n` +
+        `Executing: <code>pm2 restart ecosystem.config.cjs</code>\n\n` +
         `The bot will be back online in a few seconds.`,
       {
         parse_mode: "HTML",
@@ -200,7 +200,7 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
     // Execute restart in background
     setTimeout(async () => {
       try {
-        await execAsync("pm2 restart NutHouse");
+        await execAsync("pm2 restart ecosystem.config.cjs");
       } catch (error) {
         logger.error("PM2 restart failed", { error });
       }

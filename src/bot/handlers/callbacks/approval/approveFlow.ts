@@ -6,6 +6,7 @@ import { logger } from "../../../../utils/logger";
 import {
   getPendingApproval,
   updateApprovalStatus,
+  approveUserWithCapacityCheck,
 } from "../../../services/approvalService";
 import { getUserById } from "../../../services/user";
 import {
@@ -18,6 +19,7 @@ import {
   sendApprovalWelcomeMessage,
 } from "../shared/mediaRelay";
 import { cleanupApprovalMedia } from "./helpers";
+import { emitApprovalProcessed, telegramSource } from "../../../../events";
 
 export const approveFlow = new Composer<BotContext>();
 
@@ -60,7 +62,7 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
     }
 
     // Update approval status with optimistic locking FIRST (race condition protection)
-    // This must be done before getting the user to handle cases where the user
+    // This must be done before the capacity check to handle cases where the user
     // was deleted by another admin action (e.g., reject or block flow)
     const updatedApproval = await updateApprovalStatus(approvalId, "approved");
     if (!updatedApproval) {
@@ -73,7 +75,54 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
     }
     logger.debug(`Updated approval ${approvalId} status to approved`);
 
-    // Get user AFTER locking the approval
+    // Atomically check lobby capacity AND set is_approved flag
+    // This prevents race conditions where multiple concurrent approvals exceed capacity
+    const approvalResult = await approveUserWithCapacityCheck(approval.user_id);
+
+    if (!approvalResult.success) {
+      if (approvalResult.reason === "capacity_full") {
+        // Capacity full - revert approval status back to pending
+        const { query } = await import("../../../../db");
+        await query(
+          `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+          [approvalId]
+        );
+        logger.info(`Reverted approval ${approvalId} to pending - lobby at capacity`);
+
+        await safeAnswerCallback(
+          ctx,
+          `❌ Lobby is full (${approvalResult.activeCount}/${approvalResult.maxLobbySize})`
+        );
+        await safeEditMessageText(
+          ctx,
+          `⚠️ <b>Cannot Approve</b>\n\n` +
+            `Lobby is full (${approvalResult.activeCount}/${approvalResult.maxLobbySize} users).\n` +
+            `Cannot approve new members until space is available.\n\n` +
+            `<i>This approval will remain pending.</i>`,
+          { parse_mode: "HTML" }
+        );
+
+        // Emit failure event to dashboard
+        emitApprovalProcessed(
+          "failed",
+          approvalId,
+          approval.user_id,
+          "Unknown",
+          ctx.dbUser?.alias || "Admin",
+          telegramSource(ctx.dbUser!.id, ctx.dbUser!.alias || "Unknown")
+        ).catch((error) => {
+          logger.error("Failed to emit approval failure event", { error });
+        });
+
+        return;
+      }
+      // already_approved - verify the user is actually approved before continuing
+      logger.debug(`User ${approval.user_id} reported as already approved - verifying`);
+    } else {
+      logger.info(`[APPROVAL] Set is_approved=TRUE for user ${approval.user_id}`);
+    }
+
+    // Get user AFTER attempting to set is_approved
     const user = await getUserById(approval.user_id);
     if (!user) {
       logger.warn(
@@ -83,7 +132,52 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
       return;
     }
 
-    logger.info(`Processing approval for user ${user.id} (${user.alias})`);
+    // CRITICAL: Verify the user actually has is_approved = TRUE
+    // This catches cases where the approval silently failed
+    if (!user.is_approved) {
+      logger.error(
+        `[APPROVAL] CRITICAL: User ${user.id} (${user.alias}) does not have is_approved=TRUE after approval! ` +
+        `approvalResult.success=${approvalResult.success}, reason=${approvalResult.reason}`
+      );
+
+      // Revert the approval status since the user isn't actually approved
+      const { query } = await import("../../../../db");
+      await query(
+        `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+        [approvalId]
+      );
+
+      await safeAnswerCallback(ctx, "❌ Error: Approval failed to complete");
+      await safeEditMessageText(
+        ctx,
+        `⚠️ <b>Approval Error</b>\n\n` +
+          `Failed to complete approval for user ${user.id}.\n` +
+          `The user's is_approved flag was not set correctly.\n\n` +
+          `<i>This approval has been reverted to pending. Please try again or check logs.</i>`,
+        { parse_mode: "HTML" }
+      );
+
+      // Emit failure event to dashboard
+      emitApprovalProcessed(
+        "failed",
+        approvalId,
+        user.id,
+        user.alias || "Unknown",
+        ctx.dbUser?.alias || "Admin",
+        telegramSource(ctx.dbUser!.id, ctx.dbUser!.alias || "Unknown")
+      ).catch((error) => {
+        logger.error("Failed to emit approval failure event", { error });
+      });
+
+      return;
+    }
+
+    logger.info(`Processing approval for user ${user.id} (${user.alias}) - is_approved verified`);
+
+    // Invalidate recipient cache so the newly approved user can participate in relay immediately
+    const { invalidateRecipientCache } = await import("../../../services/user");
+    invalidateRecipientCache();
+    logger.debug(`Invalidated recipient cache after approving user ${user.id}`);
 
     // Log audit
     const adminAlias =
@@ -129,6 +223,18 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
         ctx.from?.username || ctx.from?.id
       }`
     );
+
+    // Emit dashboard event for real-time updates
+    emitApprovalProcessed(
+      "approved",
+      approvalId,
+      user.id,
+      user.alias || "Unknown",
+      adminAlias,
+      telegramSource(ctx.dbUser!.id, ctx.dbUser!.alias || "Unknown")
+    ).catch((error) => {
+      logger.error("Failed to emit approval event", { error });
+    });
 
     // Cleanup media messages
     await cleanupApprovalMedia(ctx, approvalId);

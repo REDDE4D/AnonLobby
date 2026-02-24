@@ -10,7 +10,7 @@
 
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "../queue/jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData } from "../queue/jobSchemas";
 import { defaultWorkerOptions } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
@@ -18,10 +18,15 @@ import { processAdminOpsJob } from "./processors/admin";
 import { processApprovalOpsJob } from "./processors/approvalOpsJobProcessor";
 import { processRatingUpdateJob } from "./processors/ratingUpdateJobProcessor";
 import { processBackupInviteOperation } from "./processors/backupInviteProcessor";
+import { processMessageMappingPersistJob } from "./processors/messageMappingPersistProcessor";
+import { processArchiveDeliveryJob } from "./processors/archiveDeliveryProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
 import { settingsManager } from "../utils/settingsManager";
+import { closeLockClient } from "../utils/redisLock";
+import { closeBlockedCacheClient } from "../utils/blockedUsersCache";
+import { closeMappingCacheClient } from "../utils/messageMappingCache";
 
 /**
  * Worker instances
@@ -32,6 +37,8 @@ let adminOpsWorker: Worker<AdminOpsJobData> | null = null;
 let approvalOpsWorker: Worker<ApprovalOpsJobData> | null = null;
 let ratingUpdateWorker: Worker<RatingUpdateJobData> | null = null;
 let backupInviteWorker: Worker<BackupInviteJobData> | null = null;
+let messageMappingPersistWorker: Worker<MessageMappingPersistJobData> | null = null;
+let archiveDeliveryWorker: Worker<ArchiveDeliveryJobData> | null = null;
 
 /**
  * Graceful shutdown flag
@@ -48,6 +55,12 @@ async function startWorker() {
     // Initialize settings manager
     logger.info("[RELAY_WORKER] Initializing settings manager...");
     await settingsManager.initialize();
+
+    // Initialize role cache (custom roles system)
+    const { roleCache } = await import("../bot/services/roleService");
+    await roleCache.initialize();
+    roleCache.startAutoRefresh(5 * 60 * 1000);
+    logger.info("[RELAY_WORKER] Role cache initialized");
 
     // Apply log level from settings
     const logLevel = settingsManager.getLogLevel();
@@ -106,6 +119,34 @@ async function startWorker() {
         await processBackupInviteOperation(job);
       },
       defaultWorkerOptions
+    );
+
+    // Create BullMQ Worker for message mapping persistence queue
+    // Low concurrency (1) to allow natural batching and reduce DB load
+    messageMappingPersistWorker = new Worker<MessageMappingPersistJobData>(
+      QueueNames.MESSAGE_MAPPING_PERSIST,
+      async (job) => {
+        await processMessageMappingPersistJob(job);
+      },
+      {
+        ...defaultWorkerOptions,
+        concurrency: 1, // Single worker for batching efficiency
+      }
+    );
+
+    // Create BullMQ Worker for archive delivery queue
+    // Low concurrency (1) since ZIP creation is I/O heavy
+    // Longer lock duration (30 min) for large archives
+    archiveDeliveryWorker = new Worker<ArchiveDeliveryJobData>(
+      QueueNames.ARCHIVE_DELIVERY,
+      async (job) => {
+        await processArchiveDeliveryJob(job);
+      },
+      {
+        ...defaultWorkerOptions,
+        concurrency: 1,
+        lockDuration: 30 * 60 * 1000, // 30 minutes
+      }
     );
 
     // Set up event handlers for relay worker
@@ -300,6 +341,70 @@ async function startWorker() {
       logger.warn(`[BACKUP_INVITE_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    // Set up event handlers for message mapping persist worker
+    messageMappingPersistWorker.on("completed", (job) => {
+      logger.debug(
+        `[MAPPING_PERSIST_WORKER] Job ${job.id} completed successfully (${job.data.mappings.length} mappings)`
+      );
+    });
+
+    messageMappingPersistWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[MAPPING_PERSIST_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (${job.data.mappings.length} mappings): ${error.message}`,
+          { error }
+        );
+      } else {
+        logger.error(`[MAPPING_PERSIST_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    messageMappingPersistWorker.on("error", (error) => {
+      logger.error(`[MAPPING_PERSIST_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    messageMappingPersistWorker.on("active", (job) => {
+      logger.debug(
+        `[MAPPING_PERSIST_WORKER] Processing job ${job.id} (${job.data.mappings.length} mappings, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    messageMappingPersistWorker.on("stalled", (jobId) => {
+      logger.warn(`[MAPPING_PERSIST_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
+    // Set up event handlers for archive delivery worker
+    archiveDeliveryWorker.on("completed", (job) => {
+      logger.info(
+        `[ARCHIVE_DELIVERY_WORKER] Job ${job.id} completed successfully (user ${job.data.userAlias}, purchase ${job.data.purchaseId})`
+      );
+    });
+
+    archiveDeliveryWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[ARCHIVE_DELIVERY_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (user ${job.data.userAlias}, purchase ${job.data.purchaseId}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[ARCHIVE_DELIVERY_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    archiveDeliveryWorker.on("error", (error) => {
+      logger.error(`[ARCHIVE_DELIVERY_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    archiveDeliveryWorker.on("active", (job) => {
+      logger.info(
+        `[ARCHIVE_DELIVERY_WORKER] Processing job ${job.id} (user ${job.data.userAlias}, purchase ${job.data.purchaseId}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    archiveDeliveryWorker.on("stalled", (jobId) => {
+      logger.warn(`[ARCHIVE_DELIVERY_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -370,6 +475,26 @@ async function shutdown(signal: string) {
       await backupInviteWorker.close();
       logger.info("[BACKUP_INVITE_WORKER] Backup invite worker closed");
     }
+
+    if (messageMappingPersistWorker) {
+      logger.info("[MAPPING_PERSIST_WORKER] Closing message mapping persist worker (waiting for active jobs)...");
+      await messageMappingPersistWorker.close();
+      logger.info("[MAPPING_PERSIST_WORKER] Message mapping persist worker closed");
+    }
+
+    if (archiveDeliveryWorker) {
+      logger.info("[ARCHIVE_DELIVERY_WORKER] Closing archive delivery worker (waiting for active jobs)...");
+      await archiveDeliveryWorker.close();
+      logger.info("[ARCHIVE_DELIVERY_WORKER] Archive delivery worker closed");
+    }
+
+    // Close Redis clients
+    logger.info("[RELAY_WORKER] Closing Redis lock client...");
+    await closeLockClient();
+    logger.info("[RELAY_WORKER] Closing blocked users cache client...");
+    await closeBlockedCacheClient();
+    logger.info("[RELAY_WORKER] Closing message mapping cache client...");
+    await closeMappingCacheClient();
 
     // Close bot client
     logger.info("[RELAY_WORKER] Closing bot client...");

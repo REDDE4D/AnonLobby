@@ -4,8 +4,12 @@ export type { User, UserRole } from "../../../types/database";
 // Re-export all functions from submodules
 export {
   getUserByTelegramId,
+  getUserByTelegramIdForAuth,
   getUserById,
+  getUserByIdForRelay,
+  getUsersByIdsForRelay,
   getUserByAlias,
+  getUserByUsername,
   createUser,
   updateLastActive,
   updateTelegramInfo,
@@ -13,10 +17,20 @@ export {
   deleteUser,
   deleteUserWithReason,
   getActiveUsers,
+  getActiveUserCount,
+  getActiveUsersForList,
   getAllUsers,
+  getAllUsersForList,
   getAllAdmins,
   getAllMods,
   getAllWhitelistedUsers,
+  getInactiveUsersWithMissedQuota,
+} from "./userCrud";
+
+export type {
+  UserRelayFields,
+  UserAuthFields,
+  UserListFields,
 } from "./userCrud";
 
 export {
@@ -27,7 +41,7 @@ export {
   findSimilarAliases,
 } from "./aliasManagement";
 
-export { setUserRole, setWhitelist } from "./roleManagement";
+export { setUserRole, setUserRoleById, setWhitelist } from "./roleManagement";
 
 export {
   banUser,
@@ -39,10 +53,14 @@ export {
 export {
   getRecipientsForRelay,
   invalidateRecipientCache,
+  invalidateRecipientCacheForSender,
+  invalidateRecipientCacheForBlockedUser,
+  invalidateRecipientCacheForSenders,
 } from "./recipientFilter";
 
 export {
   getActiveMembersForList,
   getInactiveMembersForList,
   getBannedMembers,
+  getTotalBannedCount,
 } from "./memberListing";

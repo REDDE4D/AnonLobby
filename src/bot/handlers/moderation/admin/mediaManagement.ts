@@ -55,22 +55,21 @@ mediaManagementHandler.command("blockmedia", async (ctx) => {
       return;
     }
 
-    // Get original message ID
-    let dbMessageId = await getOriginalMessageId(
-      user.telegram_id,
-      replyMsg.message_id,
-      user.id
-    );
+    // Get original message ID with retry for race conditions with async mapping persistence
+    const retryDelays = [200, 500, 1000];
+    let dbMessageId: number | undefined;
 
-    // Retry logic for race conditions
-    if (!dbMessageId) {
-      logger.debug("First lookup failed, retrying after 2s...");
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
       dbMessageId = await getOriginalMessageId(
         user.telegram_id,
         replyMsg.message_id,
         user.id
       );
+      if (dbMessageId) break;
+      if (attempt < retryDelays.length) {
+        logger.debug(`[BLOCKMEDIA] Lookup retry ${attempt + 1}/${retryDelays.length}, waiting ${retryDelays[attempt]}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      }
     }
 
     if (!dbMessageId) {

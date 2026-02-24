@@ -91,6 +91,16 @@ export async function updateSetting(
     }
   }
 
+  // Validate approval_mode setting
+  if (key === "approval_mode") {
+    const validModes = ["media", "text", "instant", "hybrid"];
+    if (!validModes.includes(value)) {
+      throw new Error(
+        `Invalid approval mode '${value}'. Valid modes: ${validModes.join(", ")}`
+      );
+    }
+  }
+
   // Convert value to JSONB-compatible format
   let jsonbValue: string;
   if (setting.type === "json") {
@@ -164,6 +174,60 @@ export async function updateSetting(
       `🛡️ Spam detection ${action}`,
       `An admin has ${action} spam detection for user messages.`
     );
+  }
+
+  // Log audit event for invite-only mode toggle
+  if (key === "invite_only_enabled") {
+    const isEnabled = parseSettingValue(updated) === true;
+    await auditSystemEvent(
+      `🔒 Invite-Only Mode ${isEnabled ? "Enabled" : "Disabled"}`,
+      isEnabled
+        ? "New users now require an invite link from an existing member to join."
+        : "New users can join without an invite link."
+    );
+  }
+
+  // Log audit event for approval mode changes
+  if (key === "approval_mode") {
+    const modeLabels: Record<string, string> = {
+      media: "📸 Media Submission",
+      text: "✍️ Text Introduction",
+      instant: "⚡ Instant Approval",
+      hybrid: "🔀 Hybrid (Media + Text)",
+    };
+    const modeLabel = modeLabels[value] || value;
+    await auditSystemEvent(
+      "✅ Approval Mode Changed",
+      `Approval mode has been changed to: ${modeLabel}`
+    );
+  }
+
+  // Handle retroactive cooldown updates for removal settings
+  if (key === "quota_failure_cooldown_minutes") {
+    const { updateCooldownsByReason } = await import("./removalService");
+    const newCooldown = parseSettingValue(updated) as number;
+    const updatedCount = await updateCooldownsByReason(
+      ["quota_weekly", "quota_initial"],
+      newCooldown
+    );
+    if (updatedCount > 0) {
+      await auditSystemEvent(
+        "⏱️ Quota Cooldown Updated Retroactively",
+        `Updated cooldown for ${updatedCount} existing quota failure removal${updatedCount !== 1 ? "s" : ""} to ${newCooldown === 0 ? "no cooldown" : `${newCooldown} minutes`}.`
+      );
+    }
+  }
+
+  if (key === "rejection_cooldown_minutes") {
+    const { updateCooldownsByReason } = await import("./removalService");
+    const newCooldown = parseSettingValue(updated) as number;
+    const updatedCount = await updateCooldownsByReason(["rejected"], newCooldown);
+    if (updatedCount > 0) {
+      await auditSystemEvent(
+        "⏱️ Rejection Cooldown Updated Retroactively",
+        `Updated cooldown for ${updatedCount} existing rejection${updatedCount !== 1 ? "s" : ""} to ${newCooldown === 0 ? "no cooldown" : `${newCooldown} minutes`}.`
+      );
+    }
   }
 
   return updated;

@@ -29,8 +29,6 @@ import { deletedMessageImageHandler } from "./handlers/deletedMessageImageHandle
 import { moderationTextHandler } from "./handlers/textInput";
 import { introductionHandler } from "./handlers/introductionHandler";
 import { pollCreationTextHandler } from "./handlers/pollCreationTextHandler";
-import { ticketTextHandler } from "./handlers/ticketTextHandler";
-import { handleAdminTicketReply } from "./middleware/ticketReplyDetector";
 import { reactionHandler } from "./handlers/reactionHandler";
 
 /**
@@ -98,14 +96,6 @@ export function createBot(): Telegraf<BotContext> {
   // Poll creation text handler (for poll builder text input)
   // PRIORITY: Poll creation input processed BEFORE relay
   bot.use(pollCreationTextHandler.middleware());
-
-  // Ticket text handler (for support ticket message relay)
-  // PRIORITY: Ticket messages processed BEFORE lobby relay to route to correct topic
-  bot.use(ticketTextHandler.middleware());
-
-  // Admin ticket reply detector (for admin replies in ticket topics)
-  // Detects admin messages in ticket forum topics and relays them to users
-  bot.on("message", handleAdminTicketReply);
 
   // Reaction handler (for message reactions)
   // PRIORITY: Process reactions before relay to capture emoji reactions

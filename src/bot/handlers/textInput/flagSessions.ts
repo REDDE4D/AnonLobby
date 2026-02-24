@@ -60,6 +60,11 @@ export async function handleFlagWarningSession(
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
 
+    // Delete flagged message from all recipients (fire-and-forget)
+    const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
+    enqueueFlaggedMessageDeletion(session.flagId, moderator.id, moderator.alias || "Moderator", text)
+      .catch(err => logger.error("Flag message deletion failed", { err, flagId: session.flagId }));
+
     // Notify target user using unified notification system
     await sendWarningNotification(
       ctx.telegram,
@@ -191,6 +196,11 @@ export async function handleFlagBanSession(
     // Delete preview message if it exists
     const chatId = parseInt(config.adminGroupChatId);
     await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
+
+    // Delete flagged message from all recipients (fire-and-forget)
+    const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
+    enqueueFlaggedMessageDeletion(session.flagId, moderator.id, moderator.alias || "Moderator", reason)
+      .catch(err => logger.error("Flag message deletion failed", { err, flagId: session.flagId }));
 
     // Notify target user using unified notification system
     await sendBanNotification(

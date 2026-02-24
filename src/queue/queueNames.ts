@@ -66,6 +66,20 @@ export const QueueNames = {
    * Sends one-time backup group invites to users reaching configured reputation threshold
    */
   BACKUP_INVITE: prefixedQueueName("backup-invite"),
+
+  /**
+   * Queue for message mapping persistence
+   * Handles write-behind persistence of message mappings from Redis to PostgreSQL
+   * Uses low concurrency (1) to allow natural batching of writes
+   */
+  MESSAGE_MAPPING_PERSIST: prefixedQueueName("message-mapping-persist"),
+
+  /**
+   * Queue for archive delivery jobs
+   * Downloads files, bundles into ZIP, and sends to user
+   * Uses low concurrency (1) since ZIP creation is I/O heavy
+   */
+  ARCHIVE_DELIVERY: prefixedQueueName("archive-delivery"),
 } as const;
 
 /**

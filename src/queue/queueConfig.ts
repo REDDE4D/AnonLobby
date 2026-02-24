@@ -72,14 +72,19 @@ export const defaultQueueOptions: QueueOptions = {
  * CRITICAL SETTINGS FOR LARGE-SCALE RELAY (1000+ users):
  * - lockDuration: Must be longer than worst-case relay time (15 min for 1000 users)
  * - lockRenewTime: Frequent renewals keep jobs alive during long operations
- * - stalledInterval: Check less frequently to reduce overhead and false stalls
- * - maxStalledCount: Higher to tolerate temporary slowdowns from rate limiting
+ * - stalledInterval: Check frequency for stalled jobs
+ * - maxStalledCount: Set to 0 to DISABLE automatic stalled job retries
  *
  * STALL PREVENTION STRATEGY:
- * - Jobs call updateProgress() during processing which extends the lock
- * - Reduced parallelism means less 429 rate limiting delays
- * - Higher maxStalledCount provides safety margin for edge cases
- * - Lower concurrency per worker prevents job pile-up
+ * - maxStalledCount: 0 prevents BullMQ from automatically retrying "stalled" jobs
+ *   This was causing duplicate relays ~20 minutes after original when:
+ *   1. Relay takes 15-20+ min for large user bases
+ *   2. Lock expires (15 min default)
+ *   3. BullMQ marks job as stalled and retries it
+ *   4. Message gets relayed again, causing duplicates
+ * - Redis-based deduplication in relayJobProcessor handles actual failures
+ * - The regular `attempts: 3` retry mechanism handles genuine job failures
+ * - Stalled job detection causes false positives on long-running relays
  */
 export const defaultWorkerOptions: WorkerOptions = {
   connection: redisConnection,
@@ -90,8 +95,8 @@ export const defaultWorkerOptions: WorkerOptions = {
   },
   lockDuration: config.queueJobTimeout, // Job timeout (configurable, default 15 minutes)
   lockRenewTime: 15000, // Renew lock every 15 seconds (more frequent to prevent stalls during slow processing)
-  stalledInterval: 600000, // Check for stalled jobs every 10 minutes (increased to reduce false positives during rate limiting)
-  maxStalledCount: 5, // Retry stalled jobs 5 times (increased from 3 for better rate limit tolerance)
+  stalledInterval: 300000, // Check for stalled jobs every 5 minutes (reduced from 10 for faster detection)
+  maxStalledCount: 0, // DISABLED: Do NOT retry stalled jobs - prevents duplicate relays after lock expiry
 };
 
 /**

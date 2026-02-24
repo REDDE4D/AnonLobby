@@ -10,6 +10,7 @@ import {
 } from "../bot/services/settingsService";
 import { logger } from "./logger";
 import { config } from "./config";
+import { roleCache } from "../bot/services/roleService";
 
 class SettingsManager {
   private cache: Map<string, any> = new Map();
@@ -166,6 +167,9 @@ class SettingsManager {
     this.cache.set("approval_text_min_length", 50);
     this.cache.set("approval_text_max_length", 500);
     this.cache.set("approval_hybrid_require_both", true);
+    this.cache.set("registration_open", true);
+    this.cache.set("registration_allowed_ids", []);
+    this.cache.set("max_lobby_size", 500);
 
     // Moderation
     this.cache.set("auto_ban_warning_threshold", 3);
@@ -186,6 +190,10 @@ class SettingsManager {
     this.cache.set("max_repeated_chars", 15);
     this.cache.set("max_repeated_chars_percent", 0.6);
     this.cache.set("username_blocking_enabled", true);
+    this.cache.set("protect_content", false);
+    this.cache.set("protect_content_exempt_admins", true);
+    this.cache.set("protect_content_exempt_mods", true);
+    this.cache.set("protect_content_exempt_whitelisted", true);
 
     // Aliases
     this.cache.set("alias_min_length", 3);
@@ -215,13 +223,16 @@ class SettingsManager {
     this.cache.set("command_rate_block_per_minute", 10);
     this.cache.set("command_rate_user_per_minute", 20);
 
+    // Invite system
+    this.cache.set("invite_only_enabled", false);
+    this.cache.set("invite_link_expiry_hours", 168);
+    this.cache.set("max_pending_invites", 3);
+    this.cache.set("invite_strike_threshold", 3);
+
     // System
-    this.cache.set("maintenance_mode", config.maintenanceMode || false);
-    this.cache.set(
-      "cache_default_max_size",
-      config.cacheDefaultMaxSize || 50000
-    );
-    this.cache.set("cache_small_max_size", config.cacheSmallMaxSize || 10000);
+    this.cache.set("maintenance_mode", false);
+    this.cache.set("cache_default_max_size", 50000);
+    this.cache.set("cache_small_max_size", 10000);
     this.cache.set(
       "log_level",
       config.nodeEnv === "development" ? "debug" : "info"
@@ -336,6 +347,52 @@ class SettingsManager {
 
   getUsernameBlockingEnabled(): boolean {
     return this.getOrDefault("username_blocking_enabled", true);
+  }
+
+  // Content Protection Settings
+  getProtectContent(): boolean {
+    return this.getOrDefault("protect_content", false);
+  }
+
+  getProtectContentExemptAdmins(): boolean {
+    return this.getOrDefault("protect_content_exempt_admins", true);
+  }
+
+  getProtectContentExemptMods(): boolean {
+    return this.getOrDefault("protect_content_exempt_mods", true);
+  }
+
+  getProtectContentExemptWhitelisted(): boolean {
+    return this.getOrDefault("protect_content_exempt_whitelisted", true);
+  }
+
+  /**
+   * Determine if protect_content should be applied for a specific recipient.
+   * Returns true if the message should be protected (non-forwardable).
+   *
+   * Supports both the new role_id-based lookup (preferred) and the legacy
+   * role string for backward compatibility during the transition period.
+   *
+   * @param recipientRole - Legacy role string ('admin', 'mod', 'user')
+   * @param recipientWhitelisted - Whether the recipient is whitelisted
+   * @param roleId - The recipient's role_id (FK to roles table). When provided,
+   *                 the role's protect_content_exempt flag takes precedence.
+   */
+  shouldProtectContent(recipientRole?: string, recipientWhitelisted?: boolean, roleId?: number): boolean {
+    if (!this.getProtectContent()) return false;
+
+    // New path: use role_id to check protect_content_exempt on the Role object
+    if (roleId !== undefined) {
+      const role = roleCache.getById(roleId);
+      if (role?.protect_content_exempt) return false;
+    } else {
+      // Legacy path: fall back to role string when role_id is not provided
+      if (recipientRole === "admin" && this.getProtectContentExemptAdmins()) return false;
+      if (recipientRole === "mod" && this.getProtectContentExemptMods()) return false;
+    }
+
+    if (recipientWhitelisted && this.getProtectContentExemptWhitelisted()) return false;
+    return true;
   }
 
   // Alias Settings
@@ -469,17 +526,44 @@ class SettingsManager {
     return this.getOrDefault("deleted_message_image_file_id", null);
   }
 
+  // Dashboard Connection Settings
+  getDashboardUrl(): string | null {
+    const value = this.get("dashboard_url");
+    return value === "null" || value === null ? null : value;
+  }
+
+  getDashboardApiKey(): string | null {
+    const value = this.get("dashboard_api_key");
+    return value === "null" || value === null ? null : value;
+  }
+
+  getDashboardBotId(): string | null {
+    const value = this.get("dashboard_bot_id");
+    return value === "null" || value === null ? null : value;
+  }
+
+  /**
+   * Check if the bot is connected to a dashboard
+   */
+  isDashboardConnected(): boolean {
+    return this.getDashboardUrl() !== null && this.getDashboardApiKey() !== null;
+  }
+
   // Approval Settings
   getApprovalEnabled(): boolean {
     return this.getOrDefault("approval_enabled", true);
   }
 
   getApprovalMode(): "media" | "text" | "instant" | "hybrid" {
-    return this.getOrDefault("approval_mode", "media") as
-      | "media"
-      | "text"
-      | "instant"
-      | "hybrid";
+    const value = this.get("approval_mode");
+    const validModes = ["media", "text", "instant", "hybrid"];
+
+    if (value && !validModes.includes(value)) {
+      logger.warn(`Invalid approval_mode in cache: '${value}', using default 'media'`);
+      return "media";
+    }
+
+    return (value ?? "media") as "media" | "text" | "instant" | "hybrid";
   }
 
   getApprovalTextMinLength(): number {
@@ -492,6 +576,31 @@ class SettingsManager {
 
   getApprovalHybridRequireBoth(): boolean {
     return this.getOrDefault("approval_hybrid_require_both", true);
+  }
+
+  getRegistrationOpen(): boolean {
+    return this.getOrDefault("registration_open", true);
+  }
+
+  getRegistrationAllowedIds(): number[] {
+    return this.getOrDefault("registration_allowed_ids", []);
+  }
+
+  getMaxLobbySize(): number {
+    return this.getOrDefault("max_lobby_size", 500);
+  }
+
+  /**
+   * Check if a Telegram ID is allowed to register when registration is closed
+   */
+  isRegistrationAllowed(telegramId: number | string): boolean {
+    if (this.getRegistrationOpen()) {
+      return true;
+    }
+    const allowedIds = this.getRegistrationAllowedIds();
+    // Convert to Number for comparison - telegram_id may come from database as string (BIGINT)
+    const numericId = Number(telegramId);
+    return allowedIds.includes(numericId);
   }
 
   /**
@@ -516,6 +625,58 @@ class SettingsManager {
       textMaxLength: this.getApprovalTextMaxLength(),
       hybridRequireBoth: this.getApprovalHybridRequireBoth(),
     };
+  }
+
+  // ==================== Cooldown Settings ====================
+
+  /**
+   * Get cooldown minutes for quota failure rejoins
+   * Default: 10080 (7 days)
+   */
+  getQuotaFailureCooldownMinutes(): number {
+    return this.getOrDefault("quota_failure_cooldown_minutes", 10080);
+  }
+
+  /**
+   * Get cooldown minutes for rejection rejoins
+   * Default: 0 (can reapply immediately after acknowledgment)
+   */
+  getRejectionCooldownMinutes(): number {
+    return this.getOrDefault("rejection_cooldown_minutes", 0);
+  }
+
+  // ==================== Invite System Settings ====================
+
+  /**
+   * Whether invite-only mode is enabled
+   * When enabled, new users must have a valid invite link to join
+   */
+  getInviteOnlyEnabled(): boolean {
+    return this.getOrDefault("invite_only_enabled", false);
+  }
+
+  /**
+   * Number of hours before an approved invite link expires
+   * Default: 168 (7 days)
+   */
+  getInviteLinkExpiryHours(): number {
+    return this.getOrDefault("invite_link_expiry_hours", 168);
+  }
+
+  /**
+   * Maximum number of pending/approved (unused) invitations a user can have
+   * Default: 3
+   */
+  getMaxPendingInvites(): number {
+    return this.getOrDefault("max_pending_invites", 3);
+  }
+
+  /**
+   * Number of strikes before a user permanently loses invite privileges
+   * Default: 3
+   */
+  getInviteStrikeThreshold(): number {
+    return this.getOrDefault("invite_strike_threshold", 3);
   }
 
   // ==================== Debug/Admin Methods ====================

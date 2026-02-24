@@ -1,5 +1,7 @@
 import { query, queryOne, queryMany } from "../../db";
 import { Warning, Ban, Kick, Mute } from "../../types/database";
+import { parseDuration } from "../../utils/duration";
+import { logger } from "../../utils/logger";
 
 /**
  * Issue a warning to a user
@@ -28,6 +30,29 @@ export async function issueWarning(
   // Check if user has reached 3 warnings
   const warningCount = await getActiveWarningsCount(userId);
   let autoBanned = false;
+
+  // Check if this triggers an invitation strike for the inviter (2nd+ warning)
+  if (warningCount >= 2) {
+    try {
+      const { checkAndIssueStrike } = await import("./invitationService");
+      const strikeResult = await checkAndIssueStrike(userId, warning.id, warningCount);
+
+      if (strikeResult.strikeIssued) {
+        logger.info(
+          `Invitation strike issued to inviter ${strikeResult.inviterUserId} ` +
+            `for warned user ${userId} (warning #${warningCount})` +
+            (strikeResult.inviterBanned ? " - INVITE PRIVILEGES REVOKED" : "")
+        );
+      }
+    } catch (error) {
+      // Non-critical - log but don't fail the warning
+      logger.error("Failed to check/issue invitation strike", {
+        error,
+        userId,
+        warningId: warning.id,
+      });
+    }
+  }
 
   if (warningCount >= 3) {
     // Permanent ban for accumulating 3 warnings
@@ -62,18 +87,49 @@ export async function getActiveWarningsCount(userId: number): Promise<number> {
  */
 export async function deleteLastWarning(userId: number): Promise<boolean> {
   const result = await query(
-    `UPDATE warnings 
-     SET is_deleted = TRUE 
+    `UPDATE warnings
+     SET is_deleted = TRUE
      WHERE id = (
-       SELECT id FROM warnings 
-       WHERE user_id = $1 AND is_deleted = FALSE 
-       ORDER BY created_at DESC 
+       SELECT id FROM warnings
+       WHERE user_id = $1 AND is_deleted = FALSE
+       ORDER BY created_at DESC
        LIMIT 1
      )`,
     [userId]
   );
 
   return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Delete (mark as deleted) a specific warning by ID
+ * Verifies the warning belongs to the given user
+ */
+export async function deleteWarningById(
+  warningId: number,
+  userId: number
+): Promise<boolean> {
+  const result = await query(
+    `UPDATE warnings
+     SET is_deleted = TRUE
+     WHERE id = $1 AND user_id = $2 AND is_deleted = FALSE`,
+    [warningId, userId]
+  );
+
+  return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Delete (mark as deleted) all active warnings for a user
+ * Returns the number of warnings deleted
+ */
+export async function deleteAllWarnings(userId: number): Promise<number> {
+  const result = await query(
+    `UPDATE warnings SET is_deleted = TRUE WHERE user_id = $1 AND is_deleted = FALSE`,
+    [userId]
+  );
+
+  return result.rowCount || 0;
 }
 
 /**
@@ -142,6 +198,15 @@ export async function issueBan(
         `issued_by=${issuedBy}, reason="${reason}". ` +
         `Database returned null. Check constraints.`
     );
+  }
+
+  // Cancel any pending invitation recommendations from this user
+  try {
+    const { cancelPendingInvitationsForUser } = await import("./invitationService");
+    await cancelPendingInvitationsForUser(userId);
+  } catch (error) {
+    // Non-critical
+    logger.error("Failed to cancel pending invitations on ban", { error, userId });
   }
 
   return ban;
@@ -374,4 +439,97 @@ export async function clearExpiredPendingWarning(pendingWarningId: number): Prom
     `DELETE FROM pending_warnings WHERE id = $1`,
     [pendingWarningId]
   );
+}
+
+/**
+ * Warn a user (wrapper for issueWarning for dashboard API)
+ */
+export async function warnUser(
+  userId: number,
+  issuedBy: number,
+  reason: string
+): Promise<{ warning: Warning; autoBanned: boolean }> {
+  return issueWarning(userId, issuedBy, reason);
+}
+
+/**
+ * Mute a user with duration string (e.g., "5m", "2h", "1d")
+ */
+export async function muteUser(
+  userId: number,
+  issuedBy: number,
+  reason: string,
+  duration: string
+): Promise<Mute> {
+  const durationMinutes = parseDuration(duration);
+  return issueMute(userId, issuedBy, reason, durationMinutes);
+}
+
+/**
+ * Get full moderation history for a user
+ */
+export interface ModerationHistoryItem {
+  type: "warning" | "kick" | "ban" | "mute";
+  id: number;
+  reason: string;
+  createdAt: Date;
+  issuedByUserId: number | null;
+}
+
+export async function getModerationHistory(
+  userId: number
+): Promise<ModerationHistoryItem[]> {
+  const [warnings, kicks, bans, mutes] = await Promise.all([
+    getUserWarnings(userId),
+    getUserKicks(userId),
+    getUserBans(userId),
+    getUserMutes(userId),
+  ]);
+
+  const history: ModerationHistoryItem[] = [];
+
+  for (const w of warnings) {
+    history.push({
+      type: "warning",
+      id: w.id,
+      reason: w.reason,
+      createdAt: new Date(w.created_at),
+      issuedByUserId: w.issued_by_user_id,
+    });
+  }
+
+  for (const k of kicks) {
+    history.push({
+      type: "kick",
+      id: k.id,
+      reason: k.reason,
+      createdAt: new Date(k.created_at),
+      issuedByUserId: k.issued_by_user_id,
+    });
+  }
+
+  for (const b of bans) {
+    history.push({
+      type: "ban",
+      id: b.id,
+      reason: b.reason,
+      createdAt: new Date(b.created_at),
+      issuedByUserId: b.issued_by_user_id,
+    });
+  }
+
+  for (const m of mutes) {
+    history.push({
+      type: "mute",
+      id: m.id,
+      reason: m.reason,
+      createdAt: new Date(m.created_at),
+      issuedByUserId: m.issued_by_user_id,
+    });
+  }
+
+  // Sort by date descending
+  history.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+  return history;
 }

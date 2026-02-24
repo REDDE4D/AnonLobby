@@ -3,7 +3,26 @@ import { addMinutes } from "../../../utils/time";
 import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
 import { User } from "../../../types/database";
-import { archiveUser, type DeletionReason } from "../userArchiveService";
+import { logger } from "../../../utils/logger";
+import { roleCache } from "../roleService";
+import {
+  archiveUser,
+  findArchivedUser,
+  markArchiveAsRestored,
+  isRestorableReason,
+  isReapprovableReason,
+  type DeletionReason
+} from "../userArchiveService";
+
+/**
+ * Minimal user fields for relay operations (id, telegram_id, alias)
+ */
+export type UserRelayFields = Pick<User, 'id' | 'telegram_id' | 'alias'>;
+
+/**
+ * Core user fields for auth/permission checks
+ */
+export type UserAuthFields = Pick<User, 'id' | 'telegram_id' | 'alias' | 'role' | 'is_banned' | 'is_whitelisted'>;
 
 /**
  * Get user by Telegram ID
@@ -19,6 +38,20 @@ export async function getUserByTelegramId(
 }
 
 /**
+ * Get user by Telegram ID - optimized for auth checks (fewer columns)
+ * Use this for middleware auth checks where full user data isn't needed
+ */
+export async function getUserByTelegramIdForAuth(
+  telegramId: number
+): Promise<UserAuthFields | null> {
+  return queryOne<UserAuthFields>(
+    `SELECT id, telegram_id, alias, role, is_banned, is_whitelisted
+     FROM users WHERE telegram_id = $1`,
+    [telegramId]
+  );
+}
+
+/**
  * Get user by database ID
  * @param id - The internal database ID of the user
  * @returns Promise resolving to User object or null if not found
@@ -26,6 +59,29 @@ export async function getUserByTelegramId(
  */
 export async function getUserById(id: number): Promise<User | null> {
   return queryOne<User>("SELECT * FROM users WHERE id = $1", [id]);
+}
+
+/**
+ * Get user by database ID - optimized for relay operations (fewer columns)
+ * Use this for relay message mapping where full user data isn't needed
+ */
+export async function getUserByIdForRelay(id: number): Promise<UserRelayFields | null> {
+  return queryOne<UserRelayFields>(
+    `SELECT id, telegram_id, alias FROM users WHERE id = $1`,
+    [id]
+  );
+}
+
+/**
+ * Get multiple users by IDs - optimized batch lookup for relay operations
+ * Significantly more efficient than multiple single queries
+ */
+export async function getUsersByIdsForRelay(ids: number[]): Promise<UserRelayFields[]> {
+  if (ids.length === 0) return [];
+  return queryMany<UserRelayFields>(
+    `SELECT id, telegram_id, alias FROM users WHERE id = ANY($1)`,
+    [ids]
+  );
 }
 
 /**
@@ -57,11 +113,26 @@ export async function getUserByAlias(alias: string): Promise<User | null> {
 }
 
 /**
+ * Get user by their Telegram username (case-insensitive)
+ * @param username - The Telegram username to search for (without @ prefix)
+ * @returns Promise resolving to User object or null if not found
+ */
+export async function getUserByUsername(username: string): Promise<User | null> {
+  return queryOne<User>(
+    "SELECT * FROM users WHERE LOWER(username) = LOWER($1)",
+    [username]
+  );
+}
+
+/**
  * Create a new user or update existing user on reconnect
  *
  * Uses ON CONFLICT to handle race conditions when the same user connects multiple times simultaneously.
  * For the initial admin (configured via INITIAL_ADMIN_TELEGRAM_ID), automatically sets role to 'admin'.
  * On reconnect, updates last_active_at and user profile fields while preserving elevated roles.
+ *
+ * IMPORTANT: If the user was previously archived (e.g., removed for quota failure), this function
+ * will restore their data from the archive, preserving their reputation and other earned attributes.
  *
  * @param telegramId - The user's Telegram ID
  * @param firstName - Optional first name from Telegram profile
@@ -91,8 +162,239 @@ export async function createUser(
 
   const role = isInitialAdmin ? "admin" : "user";
 
+  // Check if user has an archived record that can be restored
+  const archivedUser = await findArchivedUser(telegramId);
+
+  if (archivedUser && isRestorableReason(archivedUser.deletionReason)) {
+    // User was previously removed (e.g., quota failure) - restore from archive
+    logger.info(
+      `Restoring user from archive: telegram_id=${telegramId}, ` +
+      `previous_alias=${archivedUser.alias}, reputation=${archivedUser.reputation}, ` +
+      `archived_reason=${archivedUser.deletionReason}`
+    );
+
+    // Determine the role: preserve admin/mod roles, use archived role if it was elevated
+    let restoredRole = role; // Default to current role calculation
+    if (archivedUser.role === 'admin' || archivedUser.role === 'mod') {
+      restoredRole = archivedUser.role;
+    }
+
+    // Look up role_id for dual-write
+    const restoredRoleObj = roleCache.getByName(restoredRole);
+    const restoredRoleId = restoredRoleObj?.id ?? null;
+
+    // Create user with restored data
+    // Note: We restore reputation and some attributes but reset quota counters
+    // so the user starts fresh with their weekly requirement
+    const user = await queryOne<User>(
+      `INSERT INTO users (
+        telegram_id,
+        alias,
+        created_at,
+        last_active_at,
+        joined_at,
+        initial_window_expires_at,
+        weekly_period_start,
+        weekly_media_count,
+        initial_media_count,
+        role,
+        role_id,
+        reputation,
+        is_whitelisted,
+        is_approved,
+        profile_bio,
+        custom_reactions,
+        first_name,
+        last_name,
+        username,
+        language_code
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+      ON CONFLICT (telegram_id) DO UPDATE
+      SET last_active_at = EXCLUDED.last_active_at,
+          alias = EXCLUDED.alias,
+          joined_at = EXCLUDED.joined_at,
+          initial_window_expires_at = EXCLUDED.initial_window_expires_at,
+          weekly_period_start = EXCLUDED.weekly_period_start,
+          weekly_media_count = EXCLUDED.weekly_media_count,
+          initial_media_count = EXCLUDED.initial_media_count,
+          role = CASE
+            WHEN users.role IN ('admin', 'mod') THEN users.role
+            ELSE EXCLUDED.role
+          END,
+          role_id = CASE
+            WHEN users.role IN ('admin', 'mod') THEN users.role_id
+            ELSE EXCLUDED.role_id
+          END,
+          reputation = EXCLUDED.reputation,
+          is_whitelisted = EXCLUDED.is_whitelisted,
+          is_approved = EXCLUDED.is_approved,
+          profile_bio = EXCLUDED.profile_bio,
+          custom_reactions = EXCLUDED.custom_reactions,
+          first_name = EXCLUDED.first_name,
+          last_name = EXCLUDED.last_name,
+          username = EXCLUDED.username,
+          language_code = EXCLUDED.language_code
+      RETURNING *`,
+      [
+        telegramId,
+        archivedUser.alias, // Restore their previous alias
+        now,
+        now,
+        archivedUser.joinedAt, // Restore their original joined_at timestamp
+        null, // No initial window - they already completed onboarding before
+        now, // Fresh weekly period start
+        0, // Reset weekly count to 0
+        settingsManager.getInitialMediaRequirement(), // Already met initial requirement
+        restoredRole,
+        restoredRoleId,
+        archivedUser.reputation, // Preserve reputation!
+        archivedUser.isWhitelisted,
+        true, // Restored users were previously approved
+        archivedUser.profileBio,
+        archivedUser.customReactions,
+        firstName || null,
+        lastName || null,
+        username || null,
+        languageCode || null,
+      ]
+    );
+
+    if (!user) {
+      throw new Error(
+        `Failed to restore user from archive with telegram_id=${telegramId}. ` +
+          `Database returned null. Check for constraint violations or connection issues.`
+      );
+    }
+
+    // Mark the archive record as restored
+    await markArchiveAsRestored(archivedUser.archiveId);
+
+    logger.info(
+      `Successfully restored user from archive: id=${user.id}, alias=${user.alias}, ` +
+      `reputation=${user.reputation}, role=${user.role}`
+    );
+
+    return user;
+  }
+
+  if (archivedUser && isReapprovableReason(archivedUser.deletionReason)) {
+    // Quota failure user returning - restore alias + reputation but require re-approval
+    logger.info(
+      `Restoring quota-failed user for re-approval: telegram_id=${telegramId}, ` +
+      `previous_alias=${archivedUser.alias}, reputation=${archivedUser.reputation}, ` +
+      `archived_reason=${archivedUser.deletionReason}`
+    );
+
+    let restoredRole = role;
+    if (archivedUser.role === 'admin' || archivedUser.role === 'mod') {
+      restoredRole = archivedUser.role;
+    }
+
+    // Look up role_id for dual-write
+    const reapprovalRoleObj = roleCache.getByName(restoredRole);
+    const reapprovalRoleId = reapprovalRoleObj?.id ?? null;
+
+    const user = await queryOne<User>(
+      `INSERT INTO users (
+        telegram_id,
+        alias,
+        created_at,
+        last_active_at,
+        joined_at,
+        initial_window_expires_at,
+        weekly_period_start,
+        weekly_media_count,
+        initial_media_count,
+        role,
+        role_id,
+        reputation,
+        is_whitelisted,
+        is_approved,
+        needs_reapproval,
+        profile_bio,
+        custom_reactions,
+        first_name,
+        last_name,
+        username,
+        language_code
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+      ON CONFLICT (telegram_id) DO UPDATE
+      SET last_active_at = EXCLUDED.last_active_at,
+          alias = EXCLUDED.alias,
+          joined_at = EXCLUDED.joined_at,
+          initial_window_expires_at = EXCLUDED.initial_window_expires_at,
+          weekly_period_start = EXCLUDED.weekly_period_start,
+          weekly_media_count = EXCLUDED.weekly_media_count,
+          initial_media_count = EXCLUDED.initial_media_count,
+          role = CASE
+            WHEN users.role IN ('admin', 'mod') THEN users.role
+            ELSE EXCLUDED.role
+          END,
+          role_id = CASE
+            WHEN users.role IN ('admin', 'mod') THEN users.role_id
+            ELSE EXCLUDED.role_id
+          END,
+          reputation = EXCLUDED.reputation,
+          is_whitelisted = EXCLUDED.is_whitelisted,
+          needs_reapproval = TRUE,
+          is_approved = FALSE,
+          profile_bio = EXCLUDED.profile_bio,
+          custom_reactions = EXCLUDED.custom_reactions,
+          first_name = EXCLUDED.first_name,
+          last_name = EXCLUDED.last_name,
+          username = EXCLUDED.username,
+          language_code = EXCLUDED.language_code
+      RETURNING *`,
+      [
+        telegramId,
+        archivedUser.alias,
+        now,
+        now,
+        archivedUser.joinedAt,
+        null, // No initial window yet - will be set during re-approval flow
+        now,
+        0,
+        0, // Reset initial media count - they need to redo approval
+        restoredRole,
+        reapprovalRoleId,
+        archivedUser.reputation,
+        archivedUser.isWhitelisted,
+        false, // NOT approved - needs re-approval
+        true,  // needs_reapproval flag triggers re-approval flow in /start
+        archivedUser.profileBio,
+        archivedUser.customReactions,
+        firstName || null,
+        lastName || null,
+        username || null,
+        languageCode || null,
+      ]
+    );
+
+    if (!user) {
+      throw new Error(
+        `Failed to restore user from archive for re-approval with telegram_id=${telegramId}. ` +
+          `Database returned null. Check for constraint violations or connection issues.`
+      );
+    }
+
+    await markArchiveAsRestored(archivedUser.archiveId);
+
+    logger.info(
+      `Restored quota-failed user for re-approval: id=${user.id}, alias=${user.alias}, ` +
+      `reputation=${user.reputation}, needs_reapproval=true`
+    );
+
+    return user;
+  }
+
+  // No archive to restore - create new user normally
   // Use ON CONFLICT to handle race conditions
   // Role logic: Only upgrade from 'user' to 'admin' for initial admin, never downgrade
+
+  // Look up role_id from roleCache for dual-write
+  const roleObj = roleCache.getByName(role);
+  const roleId = roleObj?.id ?? null;
+
   const user = await queryOne<User>(
     `INSERT INTO users (
       telegram_id,
@@ -101,11 +403,12 @@ export async function createUser(
       initial_window_expires_at,
       weekly_period_start,
       role,
+      role_id,
       first_name,
       last_name,
       username,
       language_code
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ON CONFLICT (telegram_id) DO UPDATE
     SET last_active_at = EXCLUDED.last_active_at,
         first_name = EXCLUDED.first_name,
@@ -116,6 +419,11 @@ export async function createUser(
           WHEN users.role IN ('admin', 'mod') THEN users.role
           WHEN EXCLUDED.role = 'admin' THEN 'admin'
           ELSE users.role
+        END,
+        role_id = CASE
+          WHEN users.role IN ('admin', 'mod') THEN users.role_id
+          WHEN EXCLUDED.role = 'admin' THEN EXCLUDED.role_id
+          ELSE users.role_id
         END
     RETURNING *`,
     [
@@ -125,6 +433,7 @@ export async function createUser(
       initialWindowExpires,
       now,
       role,
+      roleId,
       firstName || null,
       lastName || null,
       username || null,
@@ -217,8 +526,14 @@ export async function deleteUserWithReason(
   reason: DeletionReason,
   deletedByAdminId: number | null = null
 ): Promise<boolean> {
-  // Archive first
-  await archiveUser(userId, reason, deletedByAdminId);
+  // Archive first - MUST succeed before deletion to prevent data loss
+  const archived = await archiveUser(userId, reason, deletedByAdminId);
+  if (!archived) {
+    throw new Error(
+      `Cannot delete user ${userId}: archiving failed (reason: ${reason}). ` +
+        `User record preserved to prevent data loss.`
+    );
+  }
 
   // Then delete
   const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
@@ -239,6 +554,33 @@ export async function getActiveUsers(): Promise<User[]> {
 }
 
 /**
+ * Get count of active users (not banned, has alias, approved)
+ * More efficient than fetching all users when only count is needed
+ * Used for lobby capacity checks
+ */
+export async function getActiveUserCount(): Promise<number> {
+  const result = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) as count FROM users
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+  );
+  return parseInt(result?.count || '0', 10);
+}
+
+/**
+ * Get active users - minimal fields for member list displays
+ */
+export type UserListFields = Pick<User, 'id' | 'telegram_id' | 'alias' | 'role' | 'reputation' | 'is_whitelisted' | 'last_active_at'>;
+
+export async function getActiveUsersForList(): Promise<UserListFields[]> {
+  return queryMany<UserListFields>(
+    `SELECT id, telegram_id, alias, role, reputation, is_whitelisted, last_active_at
+     FROM users
+     WHERE is_banned = FALSE AND alias IS NOT NULL
+     ORDER BY last_active_at DESC`
+  );
+}
+
+/**
  * Get all users for admin/mod panel
  */
 export async function getAllUsers(): Promise<User[]> {
@@ -246,24 +588,39 @@ export async function getAllUsers(): Promise<User[]> {
 }
 
 /**
+ * Get all users - minimal fields for admin list displays
+ */
+export async function getAllUsersForList(): Promise<UserListFields[]> {
+  return queryMany<UserListFields>(
+    `SELECT id, telegram_id, alias, role, reputation, is_whitelisted, last_active_at
+     FROM users
+     ORDER BY created_at DESC`
+  );
+}
+
+/**
  * Get all admin users
+ * Queries by both legacy role ENUM and role_id (via roles table) for compatibility
  */
 export async function getAllAdmins(): Promise<User[]> {
   return queryMany<User>(
-    `SELECT * FROM users
-     WHERE role IN ('admin')
-     ORDER BY last_active_at DESC`
+    `SELECT u.* FROM users u
+     LEFT JOIN roles r ON u.role_id = r.id
+     WHERE u.role = 'admin' OR r.name = 'admin'
+     ORDER BY u.last_active_at DESC`
   );
 }
 
 /**
  * Get all moderators
+ * Queries by both legacy role ENUM and role_id (via roles table) for compatibility
  */
 export async function getAllMods(): Promise<User[]> {
   return queryMany<User>(
-    `SELECT * FROM users
-     WHERE role IN ('mod')
-     ORDER BY last_active_at DESC`
+    `SELECT u.* FROM users u
+     LEFT JOIN roles r ON u.role_id = r.id
+     WHERE u.role = 'mod' OR r.name = 'mod'
+     ORDER BY u.last_active_at DESC`
   );
 }
 
@@ -275,5 +632,29 @@ export async function getAllWhitelistedUsers(): Promise<User[]> {
     `SELECT * FROM users
      WHERE is_whitelisted = TRUE
      ORDER BY last_active_at DESC`
+  );
+}
+
+/**
+ * Get inactive users who have missed their weekly quota.
+ * Excludes admins, mods, and whitelisted users.
+ * @param inactiveDays - Number of days of inactivity (default: 7)
+ * @returns Promise resolving to array of inactive users with missed quota
+ */
+export async function getInactiveUsersWithMissedQuota(
+  inactiveDays: number = 7
+): Promise<User[]> {
+  const weeklyRequirement = settingsManager.getWeeklyMediaRequirement();
+
+  return queryMany<User>(
+    `SELECT * FROM users
+     WHERE is_banned = FALSE
+     AND alias IS NOT NULL
+     AND role = 'user'
+     AND is_whitelisted = FALSE
+     AND last_active_at < NOW() - INTERVAL '1 day' * $1
+     AND weekly_media_count < $2
+     ORDER BY last_active_at ASC`,
+    [inactiveDays, weeklyRequirement]
   );
 }

@@ -87,6 +87,7 @@ export async function getLeaderboard(
         params = [limit];
       } else {
         // Time-filtered media count (daily/weekly/monthly)
+        // Using parameterized interval to prevent SQL injection
         sql = `
           SELECT
             u.id as user_id,
@@ -101,13 +102,13 @@ export async function getLeaderboard(
             AND u.is_banned = FALSE
             AND m.type != 'text'
             AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
-            AND m.created_at >= NOW() - INTERVAL '${timeInterval}'
+            AND m.created_at >= NOW() - $2::interval
           GROUP BY u.id, u.alias, u.reputation, u.role, u.is_whitelisted
           HAVING COUNT(m.id) > 0
           ORDER BY score DESC, u.alias ASC
           LIMIT $1
         `;
-        params = [limit];
+        params = [limit, timeInterval];
       }
     }
 

@@ -92,19 +92,35 @@ export async function getUsersWhoBlocked(
 }
 
 /**
- * Toggle block status
+ * Toggle block status - atomic operation in a single query
+ * Returns true if user is now blocked, false if user is now unblocked
+ *
+ * Uses a CTE that either deletes the existing block or inserts a new one,
+ * and returns the final state in a single round-trip to the database.
  */
 export async function toggleBlock(
   blockerUserId: number,
   blockedUserId: number
 ): Promise<boolean> {
-  const blocked = await isBlocked(blockerUserId, blockedUserId);
+  // Atomic toggle using a CTE:
+  // 1. Try to delete existing block
+  // 2. If nothing was deleted, insert new block
+  // 3. Return whether we inserted (blocked) or deleted (unblocked)
+  const result = await queryOne<{ is_blocked: boolean }>(
+    `WITH deleted AS (
+       DELETE FROM blocks
+       WHERE blocker_user_id = $1 AND blocked_user_id = $2
+       RETURNING 1
+     ),
+     inserted AS (
+       INSERT INTO blocks (blocker_user_id, blocked_user_id, created_at)
+       SELECT $1, $2, NOW()
+       WHERE NOT EXISTS (SELECT 1 FROM deleted)
+       RETURNING 1
+     )
+     SELECT EXISTS (SELECT 1 FROM inserted) AS is_blocked`,
+    [blockerUserId, blockedUserId]
+  );
 
-  if (blocked) {
-    await unblockUser(blockerUserId, blockedUserId);
-    return false;
-  } else {
-    await blockUser(blockerUserId, blockedUserId);
-    return true;
-  }
+  return result?.is_blocked ?? false;
 }

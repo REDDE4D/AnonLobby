@@ -8,9 +8,12 @@ import { BotContext } from "./middleware/auth";
 import { logger } from "../utils/logger";
 import { logBotShutdown } from "../utils/auditLog";
 import { closePool, stopPoolMonitoring } from "../db";
-import { stopHealthCheckServer } from "../utils/healthCheck";
+import { stopDashboardServer } from "../api";
 import { stopBullBoard } from "../queue/bullBoard";
 import { settingsManager } from "../utils/settingsManager";
+import { closeLockClient } from "../utils/redisLock";
+import { closeBlockedCacheClient } from "../utils/blockedUsersCache";
+import { closeMappingCacheClient } from "../utils/messageMappingCache";
 
 /**
  * Register graceful shutdown handlers for process signals
@@ -24,10 +27,14 @@ export function registerShutdownHandlers(bot: Telegraf<BotContext>): void {
     try {
       stopPoolMonitoring();
       settingsManager.stopAutoRefresh();
-      await stopHealthCheckServer();
+      await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("Manual restart or Ctrl+C");
       bot.stop("SIGINT");
+      // Close Redis clients before database pool
+      await closeLockClient();
+      await closeBlockedCacheClient();
+      await closeMappingCacheClient();
       await closePool();
       process.exit(0);
     } catch (error) {
@@ -42,10 +49,14 @@ export function registerShutdownHandlers(bot: Telegraf<BotContext>): void {
     try {
       stopPoolMonitoring();
       settingsManager.stopAutoRefresh();
-      await stopHealthCheckServer();
+      await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("System shutdown or deployment");
       bot.stop("SIGTERM");
+      // Close Redis clients before database pool
+      await closeLockClient();
+      await closeBlockedCacheClient();
+      await closeMappingCacheClient();
       await closePool();
       process.exit(0);
     } catch (error) {

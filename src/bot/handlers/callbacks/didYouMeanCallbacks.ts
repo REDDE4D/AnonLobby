@@ -8,58 +8,10 @@ import { deleteLastWarning, deleteLastKick, deleteLastBan } from "../../services
 import { escapeHtml } from "../../../utils/telegram";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { auditAdminAction, logCriticalError } from "../../../utils/auditLog";
+import { safeAnswerCallback } from "./shared/helpers";
+import { parseDuration } from "../../../utils/duration";
 
 export const didYouMeanCallbacks = new Composer<BotContext>();
-
-/**
- * Safely answer a callback query, handling timeout errors gracefully
- */
-async function safeAnswerCallback(
-  ctx: BotContext,
-  text?: string,
-  showAlert = false
-): Promise<void> {
-  try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    if (
-      errorMessage.includes("query is too old") ||
-      errorMessage.includes("query ID is invalid")
-    ) {
-      logger.debug("Callback query expired, skipping answer");
-      return;
-    }
-    throw error;
-  }
-}
-
-/**
- * Parse duration string (e.g., "5m", "2h", "1d", "1w") to minutes
- */
-function parseDuration(durationStr: string): number {
-  const match = durationStr.match(/^(\d+)([mhdw])$/);
-
-  if (!match) {
-    return 60; // Default to 1 hour if invalid format
-  }
-
-  const amount = parseInt(match[1]);
-  const unit = match[2];
-
-  switch (unit) {
-    case "m":
-      return amount;
-    case "h":
-      return amount * 60;
-    case "d":
-      return amount * 60 * 24;
-    case "w":
-      return amount * 60 * 24 * 7;
-    default:
-      return 60; // Default to 1 hour
-  }
-}
 
 /**
  * Cancel "did you mean" action
@@ -116,6 +68,13 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           }
 
           await setUserRole(targetUser.id, role);
+
+          // Invalidate recipient cache so the promoted user starts receiving messages immediately
+          const { invalidateRecipientCache: invalidateRecipientCachePromote } = await import(
+            "../../services/user/recipientFilter"
+          );
+          invalidateRecipientCachePromote();
+
           await ctx.reply(`✅ ${escapeHtml(alias)} is now a ${role}.`);
 
           await sendMessageRateLimited(

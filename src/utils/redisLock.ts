@@ -11,10 +11,67 @@
  * - Atomic lock acquisition with TTL (auto-expires if worker crashes)
  * - Safe lock release (only owner can release)
  * - Fail-safe behavior (errors block relay rather than risk duplicates)
+ * - Singleton Redis client to prevent connection leaks under high load
  */
 
-import { createRedisClient } from '../queue/queueConfig';
+import Redis from 'ioredis';
+import { redisConnection } from '../queue/queueConfig';
 import { logger } from './logger';
+
+/**
+ * Singleton Redis client for lock operations
+ * Reuses the same connection instead of creating/destroying per call
+ */
+let lockClient: Redis | null = null;
+let isShuttingDown = false;
+
+/**
+ * Get or create the singleton Redis client for lock operations
+ */
+function getLockClient(): Redis {
+  if (lockClient && lockClient.status === 'ready') {
+    return lockClient;
+  }
+
+  if (isShuttingDown) {
+    throw new Error('Redis lock client is shutting down');
+  }
+
+  lockClient = new Redis(redisConnection);
+
+  lockClient.on('connect', () => {
+    logger.debug('[REDIS_LOCK] Lock client connected');
+  });
+
+  lockClient.on('error', (error) => {
+    logger.error(`[REDIS_LOCK] Lock client error: ${error.message}`, { error });
+  });
+
+  lockClient.on('close', () => {
+    logger.debug('[REDIS_LOCK] Lock client connection closed');
+    if (!isShuttingDown) {
+      lockClient = null; // Allow reconnection on next use
+    }
+  });
+
+  return lockClient;
+}
+
+/**
+ * Gracefully close the lock client (call on process shutdown)
+ */
+export async function closeLockClient(): Promise<void> {
+  isShuttingDown = true;
+  if (lockClient) {
+    try {
+      await lockClient.quit();
+      logger.info('[REDIS_LOCK] Lock client closed gracefully');
+    } catch (error) {
+      logger.error('[REDIS_LOCK] Error closing lock client', { error });
+    }
+    lockClient = null;
+  }
+}
 
 /**
  * Acquire a distributed lock using Redis SETNX
@@ -32,9 +89,9 @@ export async function acquireRedisLock(
   ttlSeconds: number = 900,
   workerId: string
 ): Promise<boolean> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getLockClient();
+
     // SETNX with expiry - atomic operation
     // SET key value EX ttl NX
     // EX = Set expiry in seconds
@@ -61,8 +118,6 @@ export async function acquireRedisLock(
     // Fail-safe: On Redis error, return false (don't allow relay)
     // Better to block one message than risk duplicate to all users
     return false;
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -79,9 +134,9 @@ export async function releaseRedisLock(
   key: string,
   workerId: string
 ): Promise<void> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getLockClient();
+
     // Lua script for atomic check-and-delete
     // Only delete if value matches workerId
     const script = `
@@ -104,8 +159,6 @@ export async function releaseRedisLock(
   } catch (error) {
     logger.error(`[REDIS_LOCK] Error releasing lock: ${key}`, { error });
     // Non-critical error: lock will auto-expire via TTL
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -118,17 +171,14 @@ export async function releaseRedisLock(
  * @returns true if locked, false if available
  */
 export async function isLocked(key: string): Promise<boolean> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getLockClient();
     const value = await redis.get(key);
     return value !== null;
   } catch (error) {
     logger.error(`[REDIS_LOCK] Error checking lock: ${key}`, { error });
     // Fail-safe: On error, assume locked (prevents duplicate enqueueing)
     return true;
-  } finally {
-    redis.disconnect();
   }
 }
 
@@ -143,9 +193,8 @@ export async function isLocked(key: string): Promise<boolean> {
 export async function getLockInfo(
   key: string
 ): Promise<{ workerId: string; ttl: number } | null> {
-  const redis = createRedisClient();
-
   try {
+    const redis = getLockClient();
     const workerId = await redis.get(key);
     if (!workerId) {
       return null;
@@ -157,7 +206,5 @@ export async function getLockInfo(
   } catch (error) {
     logger.error(`[REDIS_LOCK] Error getting lock info: ${key}`, { error });
     return null;
-  } finally {
-    redis.disconnect();
   }
 }

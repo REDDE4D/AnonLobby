@@ -1,7 +1,7 @@
 import { Markup } from "telegraf";
-import { UserRole } from "../types/database";
 import { logger } from "./logger";
 import { getRankPerks } from "../bot/services/rankService";
+import { roleCache } from "../bot/services/roleService";
 
 /**
  * Telegram utility functions for message formatting and keyboards
@@ -9,20 +9,32 @@ import { getRankPerks } from "../bot/services/rankService";
 
 /**
  * Add role suffix to alias (helper function to avoid duplication)
+ * Note: This function returns HTML-safe output. The alias is escaped internally.
+ *
+ * Uses roleId to look up the role's display_tag and emoji from the roleCache.
+ * Falls back to [VIP] for whitelisted users when the role has no display_tag.
  */
 function addRoleSuffix(
   alias: string,
-  role?: UserRole,
+  roleId?: number,
   isWhitelisted?: boolean
 ): string {
-  if (role === "admin") {
-    return `${alias} | <b>[ADMIN]</b>`;
-  } else if (role === "mod") {
-    return `${alias} | <b>[MOD]</b>`;
-  } else if (isWhitelisted) {
-    return `${alias} | <b>[VIP]</b>`;
+  // Escape the alias to prevent XSS, but keep the role suffix HTML intact
+  const escapedAlias = escapeHtml(alias);
+
+  if (roleId !== undefined) {
+    const role = roleCache.getById(roleId);
+    if (role?.display_tag) {
+      const emojiPrefix = role.emoji ? `${role.emoji} ` : "";
+      return `${escapedAlias} | <b>${emojiPrefix}${escapeHtml(role.display_tag)}</b>`;
+    }
   }
-  return alias;
+
+  // Fallback: no display_tag on role, check whitelisted
+  if (isWhitelisted) {
+    return `${escapedAlias} | <b>[VIP]</b>`;
+  }
+  return escapedAlias;
 }
 
 /**
@@ -77,18 +89,18 @@ function applyRankStyling(alias: string, reputation: number): string {
  *
  * @param rankEmoji - Rank emoji to display
  * @param alias - User's alias
- * @param role - User's role (optional)
+ * @param roleId - User's role_id for display tag lookup (optional)
  * @param isWhitelisted - Whether user is whitelisted (optional)
  * @param reputation - User's reputation score for rank styling (optional)
  */
 export function formatAlias(
   rankEmoji: string,
   alias: string,
-  role?: UserRole,
+  roleId?: number,
   isWhitelisted?: boolean,
   reputation?: number
 ): string {
-  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
 
   // Apply rank styling if reputation is provided
   const styledAlias =
@@ -107,7 +119,7 @@ export function formatAlias(
  * @param alias - User's alias
  * @param text - Message text content
  * @param replyToAlias - Alias being replied to (optional)
- * @param role - User's role (optional)
+ * @param roleId - User's role_id for display tag lookup (optional)
  * @param isWhitelisted - Whether user is whitelisted (optional)
  * @param reputation - User's reputation score for rank styling (optional)
  */
@@ -116,17 +128,18 @@ export function formatTextMessage(
   alias: string,
   text: string,
   replyToAlias?: string,
-  role?: UserRole,
+  roleId?: number,
   isWhitelisted?: boolean,
   reputation?: number
 ): string {
-  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
+  // addRoleSuffix handles HTML escaping of the alias internally
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
 
-  // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
+  // Apply rank styling if reputation is provided
   const styledAlias =
     reputation !== undefined
       ? applyRankStyling(displayAlias, reputation)
-      : escapeHtml(displayAlias);
+      : displayAlias;
 
   let header = `${rankEmoji} ${styledAlias}`;
 
@@ -147,7 +160,7 @@ export function formatTextMessage(
  * @param alias - User's alias
  * @param originalCaption - Original media caption text (optional)
  * @param replyToAlias - Alias being replied to (optional)
- * @param role - User's role (optional)
+ * @param roleId - User's role_id for display tag lookup (optional)
  * @param isWhitelisted - Whether user is whitelisted (optional)
  * @param reputation - User's reputation score for rank styling (optional)
  */
@@ -156,7 +169,7 @@ export function formatMediaCaption(
   alias: string,
   originalCaption?: string,
   replyToAlias?: string,
-  role?: UserRole,
+  roleId?: number,
   isWhitelisted?: boolean,
   reputation?: number
 ): string {
@@ -186,13 +199,14 @@ export function formatMediaCaption(
     return `[System Error]\n\n${originalCaption || ""}`;
   }
 
-  const displayAlias = addRoleSuffix(alias, role, isWhitelisted);
+  // addRoleSuffix handles HTML escaping of the alias internally
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
 
-  // Apply rank styling if reputation is provided (HTML entities already handled by applyRankStyling)
+  // Apply rank styling if reputation is provided
   const styledAlias =
     reputation !== undefined
       ? applyRankStyling(displayAlias, reputation)
-      : escapeHtml(displayAlias);
+      : displayAlias;
 
   let header = `${rankEmoji} ${styledAlias}`;
 
@@ -283,7 +297,7 @@ export function createMemberListKeyboard(
   members: Array<{
     id: number;
     alias: string;
-    role?: UserRole;
+    role_id?: number;
     is_whitelisted?: boolean;
   }>,
   page: number,
@@ -300,11 +314,15 @@ export function createMemberListKeyboard(
     const member = members[i];
     let displayAlias = member.alias;
 
-    // Add role suffix
-    if (member.role === "admin") {
-      displayAlias += " - ADMIN";
-    } else if (member.role === "mod") {
-      displayAlias += " - MOD";
+    // Add role suffix from roleCache
+    if (member.role_id !== undefined) {
+      const memberRole = roleCache.getById(member.role_id);
+      if (memberRole?.display_tag) {
+        const emojiPrefix = memberRole.emoji ? `${memberRole.emoji} ` : "";
+        displayAlias += ` - ${emojiPrefix}${memberRole.display_tag}`;
+      } else if (member.is_whitelisted) {
+        displayAlias += " - VIP";
+      }
     } else if (member.is_whitelisted) {
       displayAlias += " - VIP";
     }
@@ -718,4 +736,63 @@ export async function deleteMessageWithRetry(
     error: errorMessage,
     isPermanent: false,
   };
+}
+
+/**
+ * Safely delete a message, silently ignoring expected failures
+ *
+ * Use this for UI cleanup where failure is acceptable (e.g., deleting menu messages,
+ * confirmation dialogs). For critical deletions where failure should be tracked,
+ * use deleteMessageWithRetry instead.
+ *
+ * Expected failures that are silently ignored:
+ * - Message already deleted (404/400 "message to delete not found")
+ * - Message too old to delete
+ * - No permission to delete
+ *
+ * @param telegram - Telegram API instance
+ * @param chatId - Chat ID where the message is located
+ * @param messageId - Message ID to delete
+ * @returns true if deleted successfully, false if deletion failed (silently)
+ */
+export async function safeDeleteMessage(
+  telegram: any,
+  chatId: number,
+  messageId: number
+): Promise<boolean> {
+  try {
+    await telegram.deleteMessage(chatId, messageId);
+    return true;
+  } catch (error) {
+    const err = error as {
+      message?: string;
+      description?: string;
+      response?: { error_code?: number; description?: string };
+    };
+    const errorMessage =
+      err.response?.description || err.message || err.description || String(error);
+    const errorCode = err.response?.error_code;
+
+    // These are expected failures that should be silently ignored
+    const isExpectedFailure =
+      errorMessage.includes("message to delete not found") ||
+      errorMessage.includes("message can't be deleted") ||
+      errorMessage.includes("MESSAGE_DELETE_FORBIDDEN") ||
+      errorMessage.includes("message is too old") ||
+      errorCode === 400 ||
+      errorCode === 403;
+
+    if (!isExpectedFailure) {
+      // Log unexpected errors for debugging
+      const { logger } = await import("./logger");
+      logger.warn("Unexpected error deleting message", {
+        chatId,
+        messageId,
+        errorMessage,
+        errorCode,
+      });
+    }
+
+    return false;
+  }
 }

@@ -1,0 +1,216 @@
+/**
+ * Proxy Routes
+ * Proxies API requests to registered bots
+ */
+
+import { Router, Request, Response, NextFunction } from 'express';
+import { Readable } from 'stream';
+import { requireAuth, optionalAuth } from '../middleware/auth.js';
+import { getBotById } from '../services/botRegistry.js';
+
+const router = Router();
+
+/**
+ * Check if this is a media request that can use optional auth
+ * Media requests are authenticated by the downstream bot via API key,
+ * so we don't require session auth for them.
+ * This fixes issues where browsers retry image requests without cookies.
+ */
+function isMediaRequest(req: Request): boolean {
+  return req.path.includes('/moderation/media/') && !req.path.includes('/debug');
+}
+
+/**
+ * Conditional auth middleware
+ * - Media requests: optional auth (bot authenticates via API key)
+ * - All other requests: require auth
+ */
+function conditionalAuth(req: Request, res: Response, next: NextFunction): void {
+  if (isMediaRequest(req)) {
+    // Media requests don't require session auth since the bot authenticates via API key
+    // This fixes browser retry issues where cookies aren't sent
+    optionalAuth(req, res, next);
+  } else {
+    // All other proxy requests require session auth
+    requireAuth(req, res, next);
+  }
+}
+
+router.use(conditionalAuth);
+
+/**
+ * Get bot ID from request
+ * Checks X-Bot-Id header first, then query parameter
+ */
+function getBotIdFromRequest(req: Request): string | undefined {
+  return (req.headers['x-bot-id'] as string) || (req.query.botId as string);
+}
+
+/**
+ * Check if a path is for media content that should be streamed
+ */
+function isMediaPath(path: string): boolean {
+  return path.includes('/moderation/media/') && !path.includes('/debug');
+}
+
+/**
+ * Check if content type is binary/streamable
+ */
+function isBinaryContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  return (
+    contentType.startsWith('image/') ||
+    contentType.startsWith('video/') ||
+    contentType.startsWith('audio/') ||
+    contentType.startsWith('application/octet-stream') ||
+    contentType.startsWith('application/pdf')
+  );
+}
+
+/**
+ * Proxy handler for all bot API requests
+ * Routes: /api/proxy/*
+ */
+router.all('/*', async (req: Request, res: Response) => {
+  const botId = getBotIdFromRequest(req);
+
+  if (!botId) {
+    res.status(400).json({ error: 'Bot ID required (X-Bot-Id header or botId query parameter)' });
+    return;
+  }
+
+  const bot = getBotById(botId);
+
+  if (!bot) {
+    res.status(404).json({ error: 'Bot not found' });
+    return;
+  }
+
+  if (bot.status === 'disconnected') {
+    res.status(503).json({ error: 'Bot is disconnected' });
+    return;
+  }
+
+  // Get the path after /api/proxy and prepend /api for bot routes
+  const targetPath = `/api${req.path}`;
+
+  // Create the target URL
+  const targetUrl = new URL(targetPath, bot.apiUrl);
+
+  // Copy query parameters
+  for (const [key, value] of Object.entries(req.query)) {
+    if (key !== 'botId') { // Don't forward botId query param
+      targetUrl.searchParams.set(key, String(value));
+    }
+  }
+
+  // Get the user's Telegram ID from the session for audit purposes
+  const userTelegramId = req.dashboardUser?.telegramId;
+
+  try {
+    // Forward the request using fetch
+    const response = await fetch(targetUrl.toString(), {
+      method: req.method,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Dashboard-API-Key': bot.apiKey,
+        // Forward the user's Telegram ID for audit purposes
+        ...(userTelegramId ? { 'X-Dashboard-User-Id': String(userTelegramId) } : {}),
+        // Forward the original session cookie for bot-side auth
+        ...(req.headers.cookie ? { 'Cookie': req.headers.cookie } : {}),
+      },
+      body: ['GET', 'HEAD'].includes(req.method) ? undefined : JSON.stringify(req.body),
+    });
+
+    const contentType = response.headers.get('content-type');
+
+    // Forward status
+    res.status(response.status);
+
+    // Forward relevant headers
+    const headersToForward = ['content-type', 'cache-control', 'etag', 'content-length'];
+    for (const header of headersToForward) {
+      const value = response.headers.get(header);
+      if (value) {
+        res.setHeader(header, value);
+      }
+    }
+
+    // Handle SSE streams (text/event-stream) - pipe through without buffering
+    if (contentType?.includes('text/event-stream') && response.body) {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      // Remove content-length to allow streaming
+      res.removeHeader('content-length');
+      const reader = response.body.getReader();
+      const stream = new Readable({
+        async read() {
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              this.push(null);
+            } else {
+              this.push(Buffer.from(value));
+            }
+          } catch (err) {
+            this.destroy(err as Error);
+          }
+        },
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    // Handle binary content (images, videos, audio) by streaming
+    if (isBinaryContentType(contentType) || (isMediaPath(req.path) && response.ok)) {
+      // Stream the response body directly
+      if (response.body) {
+        const reader = response.body.getReader();
+        const stream = new Readable({
+          async read() {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                this.push(null);
+              } else {
+                this.push(Buffer.from(value));
+              }
+            } catch (err) {
+              this.destroy(err as Error);
+            }
+          },
+        });
+        stream.pipe(res);
+      } else {
+        // Fallback: get as arrayBuffer and send
+        const buffer = Buffer.from(await response.arrayBuffer());
+        res.send(buffer);
+      }
+      return;
+    }
+
+    // Handle JSON and text responses
+    let data: any;
+    if (contentType?.includes('application/json')) {
+      data = await response.json();
+      res.json(data);
+    } else {
+      data = await response.text();
+      res.send(data);
+    }
+  } catch (error: any) {
+    console.error('[Proxy] Error proxying request:', error);
+
+    if (error.code === 'ECONNREFUSED') {
+      res.status(503).json({ error: 'Bot is not responding' });
+    } else if (error.code === 'ETIMEDOUT') {
+      res.status(504).json({ error: 'Request to bot timed out' });
+    } else {
+      res.status(502).json({ error: 'Failed to proxy request to bot' });
+    }
+  }
+});
+
+export default router;

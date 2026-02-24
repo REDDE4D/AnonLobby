@@ -1,5 +1,7 @@
-import { queryOne, queryMany } from "../../db";
+import { query, queryOne, queryMany } from "../../db";
 import { Flag, FlagStatus } from "../../types/database";
+import { logger } from "../../utils/logger";
+import { config } from "../../utils/config";
 
 /**
  * Create a flag for a message
@@ -96,10 +98,118 @@ export async function hasUserFlaggedMessage(
   messageId: number
 ): Promise<boolean> {
   const result = await queryOne<{ count: string }>(
-    `SELECT COUNT(*) as count FROM flags 
+    `SELECT COUNT(*) as count FROM flags
      WHERE flagged_by_user_id = $1 AND message_id = $2`,
     [userId, messageId]
   );
 
   return parseInt(result?.count || "0") > 0;
+}
+
+/**
+ * Update the notification message ID for a flag
+ * This is called after sending the flag notification to track the message for editing later
+ */
+export async function updateFlagNotificationMessageId(
+  flagId: number,
+  messageId: number
+): Promise<void> {
+  await query(
+    `UPDATE flags SET notification_message_id = $1 WHERE id = $2`,
+    [messageId, flagId]
+  );
+}
+
+/**
+ * Delete/replace the flagged message from all recipients' chats.
+ * Called as a fire-and-forget side effect when a flag is resolved via warning or ban.
+ *
+ * This function never throws — errors are logged but swallowed so that
+ * the flag resolution itself always succeeds.
+ */
+export async function enqueueFlaggedMessageDeletion(
+  flagId: number,
+  moderatorUserId: number,
+  moderatorAlias: string,
+  reason: string
+): Promise<void> {
+  try {
+    const flag = await getFlagById(flagId);
+    if (!flag) {
+      logger.warn(`Cannot delete flagged message: flag ${flagId} not found`);
+      return;
+    }
+
+    const { getMessageById, getMessagesByMediaGroup, deleteMessage, deleteMediaGroup } =
+      await import("./mediaService");
+    const { getUserById } = await import("./user");
+
+    const message = await getMessageById(flag.message_id);
+    if (!message) {
+      logger.warn(`Cannot delete flagged message: message ${flag.message_id} not found for flag ${flagId}`);
+      return;
+    }
+
+    if (message.is_deleted) {
+      logger.info(`Flagged message ${flag.message_id} already deleted, skipping (flag ${flagId})`);
+      return;
+    }
+
+    // Determine all message IDs to delete (handles media groups / albums)
+    let messageIdsToDelete: number[];
+    if (message.media_group_id) {
+      const groupMessages = await getMessagesByMediaGroup(message.media_group_id);
+      messageIdsToDelete = groupMessages.map((m) => m.id);
+    } else {
+      messageIdsToDelete = [message.id];
+    }
+
+    // Soft-delete in database
+    if (message.media_group_id) {
+      await deleteMediaGroup(message.media_group_id, moderatorUserId);
+    } else {
+      await deleteMessage(message.id, moderatorUserId);
+    }
+
+    // Invalidate caches
+    try {
+      const { invalidateRecipientCache } = await import("./user/recipientFilter");
+      invalidateRecipientCache();
+      const { invalidateMessageMappings } = await import("../middleware/relay/messageMapper");
+      await invalidateMessageMappings(messageIdsToDelete);
+    } catch (cacheError) {
+      logger.error("Failed to invalidate caches after flag message deletion", { cacheError, flagId });
+    }
+
+    // Get sender info for the deletion job
+    const sender = await getUserById(message.sender_user_id);
+
+    // Enqueue deletion job — omit statusMessageId so the worker won't send completion messages
+    const { enqueueAdminOpsJob } = await import("../../queue");
+    await enqueueAdminOpsJob({
+      adminUserId: moderatorUserId,
+      adminChatId: parseInt(config.adminGroupChatId),
+      adminAlias: moderatorAlias,
+      operation: "deleteMessage",
+      data: {
+        messageDbId: message.id,
+        messageDbIds: messageIdsToDelete,
+        senderTelegramId: sender?.telegram_id,
+        senderAlias: sender?.alias || "Unknown",
+        reason,
+      },
+      createdAt: Date.now(),
+    });
+
+    logger.info(`Enqueued deletion of flagged message ${flag.message_id} for flag ${flagId}`, {
+      messageIdsToDelete,
+      moderatorUserId,
+    });
+  } catch (error) {
+    logger.error("Failed to enqueue flagged message deletion (non-fatal)", {
+      error,
+      flagId,
+      moderatorUserId,
+    });
+  }
 }

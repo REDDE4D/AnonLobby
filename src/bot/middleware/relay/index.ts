@@ -17,6 +17,7 @@ import { logger, logError } from "../../../utils/logger";
 import { config } from "../../../utils/config";
 import { withTimeout, TimeoutError } from "../../../utils/time";
 import { settingsManager } from "../../../utils/settingsManager";
+import { getUserRole } from "../../services/roleService";
 
 // Import modular components
 import {
@@ -74,7 +75,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   }
 
   // PRIORITY #2: Skip messages from group chats (admin/mod group messages should not be relayed)
-  // This includes ticket replies in admin group forum topics
+  // This includes admin group forum topic messages
   if (ctx.chat?.type !== "private") {
     return next();
   }
@@ -198,9 +199,10 @@ async function relayMessageWithHandling(
   const userId = ctx.dbUser!.id;
 
   // Check maintenance mode - block all messages for regular users
-  // Mods and admins can bypass maintenance mode
-  if (config.maintenanceMode) {
-    const isBypassAllowed = ctx.dbUser!.role === 'mod' || ctx.dbUser!.role === 'admin';
+  // Roles with bypass_maintenance can bypass maintenance mode
+  const maintenanceMode = settingsManager.getMaintenanceMode();
+  if (maintenanceMode) {
+    const isBypassAllowed = getUserRole(ctx.dbUser!)?.bypass_maintenance ?? false;
 
     if (!isBypassAllowed) {
       const reason = settingsManager.getMaintenanceReason();
@@ -235,14 +237,14 @@ async function relayMessageWithHandling(
       return;
     }
 
-    // Mods/admins bypass - log for audit
-    logger.info(`[Maintenance] ${ctx.dbUser!.role} ${ctx.dbUser!.alias} bypassed maintenance mode`);
+    // Privileged role bypass - log for audit
+    const roleName = getUserRole(ctx.dbUser!)?.name ?? ctx.dbUser!.role;
+    logger.info(`[Maintenance] ${roleName} ${ctx.dbUser!.alias} bypassed maintenance mode`);
   }
 
   // Check global content restrictions
   const canBypass =
-    ctx.dbUser!.role === "admin" ||
-    ctx.dbUser!.role === "mod" ||
+    (getUserRole(ctx.dbUser!)?.bypass_content_restrictions ?? false) ||
     ctx.dbUser!.is_whitelisted;
 
   if (!canBypass) {
@@ -275,11 +277,13 @@ async function relayMessageWithHandling(
   }
 
   // Log incoming message details for debugging
+  const hasReplyToMessage = "reply_to_message" in msg && !!(msg as any).reply_to_message;
   logger.info(
     `[RELAY] Incoming message: user=${userId}, type=${messageType}, ` +
       `hasMediaGroupId=${"media_group_id" in msg}, ` +
       `mediaGroupId=${(msg as any).media_group_id || "none"}, ` +
-      `messageId=${msg.message_id}`
+      `messageId=${msg.message_id}, ` +
+      `hasReplyTo=${hasReplyToMessage}${hasReplyToMessage ? `, replyToMsgId=${(msg as any).reply_to_message.message_id}` : ""}`
   );
 
   // Check if sender should be throttled (has pending messages in queue)

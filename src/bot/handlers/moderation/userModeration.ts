@@ -26,6 +26,7 @@ import {
   extractAliasAndArgs,
   getAliasFromReply,
 } from "./shared";
+import { canModerate } from "../../services/roleService";
 import {
   formatNotificationHeader,
   formatModerator,
@@ -122,11 +123,9 @@ userModerationHandler.command("warn", async (ctx) => {
     return;
   }
 
-  if (targetUser.role === "mod" || targetUser.role === "admin") {
-    if (user.role !== "admin") {
-      await ctx.reply("❌ You cannot warn moderators or admins.");
-      return;
-    }
+  if (!canModerate(user, targetUser)) {
+    await ctx.reply("❌ You cannot moderate users with equal or higher authority.");
+    return;
   }
 
   try {
@@ -273,11 +272,9 @@ userModerationHandler.command("kick", async (ctx) => {
     return;
   }
 
-  if (targetUser.role === "mod" || targetUser.role === "admin") {
-    if (user.role !== "admin") {
-      await ctx.reply("❌ You cannot kick moderators or admins.");
-      return;
-    }
+  if (!canModerate(user, targetUser)) {
+    await ctx.reply("❌ You cannot moderate users with equal or higher authority.");
+    return;
   }
 
   try {
@@ -361,10 +358,11 @@ userModerationHandler.command("ban", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Ban User</b>\n\n" +
-          "Usage: `/ban <alias|telegram_id> [reason]` or reply to a message with `/ban [reason]`\n\n" +
+          "Usage: `/ban <alias|@username|telegram_id> [reason]` or reply to a message with `/ban [reason]`\n\n" +
           "Permanently bans a user from the lobby.\n\n" +
           "You can ban by:\n" +
           "• Alias: `/ban JohnDoe spamming`\n" +
+          "• Username: `/ban @johndoe spamming`\n" +
           "• Telegram ID: `/ban 123456789 preemptive ban`",
         { parse_mode: "HTML" }
       );
@@ -378,29 +376,51 @@ userModerationHandler.command("ban", async (ctx) => {
       const telegramId = parseInt(identifier);
       reason = parts.slice(2).join(" ") || "No reason provided";
 
-      // Import getUserByTelegramId and createUser
-      const { getUserByTelegramId, createUser } = await import("../../services/user");
+      // Import getUserByTelegramId
+      const { getUserByTelegramId } = await import("../../services/user");
 
       // Check if user exists by Telegram ID
       targetUser = await getUserByTelegramId(telegramId);
 
       if (!targetUser) {
-        // User doesn't exist yet - create a minimal user record for preemptive ban
+        // User doesn't exist yet - create a preban archive record
+        // This stores the ban in archived_users instead of creating an active user record,
+        // preventing prebanned users from polluting the active users list and the checkblocked scan
         try {
-          // Generate a temporary alias for the prebanned user
           const tempAlias = `PreBanned_${telegramId}`;
+          const { createPrebanArchive } = await import("../../services/userArchiveService");
 
-          // Create the user record
-          targetUser = await createUser(telegramId);
+          const archiveId = await createPrebanArchive(
+            telegramId,
+            reason,
+            user.id
+          );
 
-          // Set the temporary alias
-          const { setUserAlias } = await import("../../services/user");
-          targetUser = await setUserAlias(targetUser.id, tempAlias);
+          if (!archiveId) {
+            await ctx.reply(`❌ Failed to create preemptive ban record for Telegram ID ${telegramId}.`);
+            return;
+          }
 
           isPreemptiveBan = true;
           targetAlias = tempAlias;
 
-          logger.info(`Created preemptive ban record for Telegram ID ${telegramId}`);
+          // Send confirmation and audit log directly, then return
+          // (skip the normal ban flow below since user isn't in the users table)
+          await ctx.reply(
+            `✅ ${tempAlias} has been banned. (Preemptive ban for Telegram ID ${telegramId})`
+          );
+
+          logModAction(user.telegram_id, telegramId, "ban", reason);
+
+          await auditModAction(
+            user.alias || "Moderator",
+            tempAlias,
+            "Preemptively banned",
+            reason
+          );
+
+          logger.info(`Created preemptive ban archive for Telegram ID ${telegramId}`);
+          return;
         } catch (error) {
           logger.error("Error creating preemptive ban record", { error, telegramId });
           await ctx.reply(
@@ -411,6 +431,23 @@ userModerationHandler.command("ban", async (ctx) => {
       } else {
         targetAlias = targetUser.alias || `TelegramID_${telegramId}`;
       }
+    } else if (identifier.startsWith("@")) {
+      // Username-based ban
+      const username = identifier.slice(1);
+      reason = parts.slice(2).join(" ") || "No reason provided";
+
+      const { getUserByUsername } = await import("../../services/user");
+      targetUser = await getUserByUsername(username);
+
+      if (!targetUser) {
+        await ctx.reply(
+          `❌ No user with username @${escapeHtml(username)} found.\n\n` +
+            `Use a Telegram ID for preemptive bans: \`/ban 123456789 reason\``,
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+      targetAlias = targetUser.alias || `@${username}`;
     } else {
       // Standard alias-based ban
       const {
@@ -466,11 +503,9 @@ userModerationHandler.command("ban", async (ctx) => {
     return;
   }
 
-  if (targetUser.role === "mod" || targetUser.role === "admin") {
-    if (user.role !== "admin") {
-      await ctx.reply("❌ You cannot ban moderators or admins.");
-      return;
-    }
+  if (!canModerate(user, targetUser)) {
+    await ctx.reply("❌ You cannot moderate users with equal or higher authority.");
+    return;
   }
 
   try {
@@ -522,6 +557,7 @@ userModerationHandler.command("ban", async (ctx) => {
 
 /**
  * /unban command
+ * Supports unbanning by alias or Telegram ID (for prebanned users)
  */
 userModerationHandler.command("unban", async (ctx) => {
   if (!isMod(ctx)) {
@@ -537,14 +573,106 @@ userModerationHandler.command("unban", async (ctx) => {
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Unban User</b>\n\n" +
-        "Usage: `/unban <alias>`\n\n" +
-        "Removes a ban from a user."
+        "Usage: `/unban <alias|@username|telegram_id>`\n\n" +
+        "Removes a ban from a user.\n" +
+        "Use a Telegram ID to unban preemptively banned users.",
+      { parse_mode: "HTML" }
     );
     return;
   }
 
-  const targetAlias = parts.slice(1).join(" ");
+  const identifier = parts.slice(1).join(" ");
 
+  // Check if it's a numeric Telegram ID (for prebanned users)
+  if (/^\d+$/.test(identifier)) {
+    const telegramId = parseInt(identifier);
+
+    // First check active users
+    const { getUserByTelegramId } = await import("../../services/user");
+    const targetUser = await getUserByTelegramId(telegramId);
+
+    if (targetUser) {
+      // User exists in active table - standard unban
+      try {
+        await unbanUser(targetUser.id);
+        const displayAlias = targetUser.alias || `TelegramID_${telegramId}`;
+        await ctx.reply(`✅ ${displayAlias} has been unbanned.`);
+        logModAction(user.telegram_id, targetUser.telegram_id, "unban");
+        await auditModAction(
+          user.alias || "Moderator",
+          displayAlias,
+          "Unbanned",
+          undefined,
+          targetUser.id
+        );
+      } catch (error) {
+        logger.error("Error unbanning user", { error });
+        await ctx.reply("❌ An error occurred.");
+      }
+      return;
+    }
+
+    // Check for preban in archive
+    const { findActivePreban, markArchiveAsRestored } = await import("../../services/userArchiveService");
+    const preban = await findActivePreban(telegramId);
+
+    if (preban) {
+      try {
+        await markArchiveAsRestored(preban.archiveId);
+        await ctx.reply(`✅ Preemptive ban for Telegram ID ${telegramId} has been removed.`);
+        logModAction(user.telegram_id, telegramId, "unban");
+        await auditModAction(
+          user.alias || "Moderator",
+          `PreBanned_${telegramId}`,
+          "Preemptive ban removed",
+          undefined
+        );
+      } catch (error) {
+        logger.error("Error removing preban", { error, telegramId });
+        await ctx.reply("❌ An error occurred.");
+      }
+      return;
+    }
+
+    await ctx.reply(`❌ No banned user found with Telegram ID ${telegramId}.`, { parse_mode: "HTML" });
+    return;
+  }
+
+  // Username-based unban
+  if (identifier.startsWith("@")) {
+    const username = identifier.slice(1);
+    const { getUserByUsername } = await import("../../services/user");
+    const targetUser = await getUserByUsername(username);
+
+    if (!targetUser) {
+      await ctx.reply(
+        `❌ No user with username @${escapeHtml(username)} found.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    try {
+      await unbanUser(targetUser.id);
+      const displayAlias = targetUser.alias || `@${username}`;
+      await ctx.reply(`✅ ${displayAlias} has been unbanned.`);
+      logModAction(user.telegram_id, targetUser.telegram_id, "unban");
+      await auditModAction(
+        user.alias || "Moderator",
+        displayAlias,
+        "Unbanned",
+        undefined,
+        targetUser.id
+      );
+    } catch (error) {
+      logger.error("Error unbanning user", { error });
+      await ctx.reply("❌ An error occurred.");
+    }
+    return;
+  }
+
+  // Standard alias-based unban
+  const targetAlias = identifier;
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
     const suggestions = await findSimilarAliases(targetAlias);
@@ -785,11 +913,9 @@ userModerationHandler.command("mute", async (ctx) => {
     return;
   }
 
-  if (targetUser.role === "mod" || targetUser.role === "admin") {
-    if (user.role !== "admin") {
-      await ctx.reply("❌ You cannot mute moderators or admins.");
-      return;
-    }
+  if (!canModerate(user, targetUser)) {
+    await ctx.reply("❌ You cannot moderate users with equal or higher authority.");
+    return;
   }
 
   try {

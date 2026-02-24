@@ -13,7 +13,10 @@ import {
   auditModAction,
   logCriticalError,
 } from "../../../utils/auditLog";
-import { isMod, isAdmin } from "./shared";
+import { isMod, isAdmin, extractAliasAndArgs, getAliasFromReply } from "./shared";
+import { canModerate } from "../../services/roleService";
+import { Markup } from "telegraf";
+import { queryMany } from "../../../db";
 
 export const contentManagementHandler = new Composer<BotContext>();
 
@@ -113,17 +116,12 @@ contentManagementHandler.command("delete", async (ctx) => {
   // getOriginalMessageId now queries database as fallback
   logger.info(`[DELETE] Looking up message mapping: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}, adminAlias=${user.alias}`);
 
-  let dbMessageId = await getOriginalMessageId(
-    user.telegram_id,
-    replyMsg.message_id,
-    user.id
-  );
+  // Exponential backoff retry for race condition with async mapping persistence
+  // Delays: 200ms, 500ms, 1000ms, 2000ms, 5000ms (total ~8.7s max wait)
+  const retryDelays = [200, 500, 1000, 2000, 5000];
+  let dbMessageId: number | undefined;
 
-  // Retry once if not found (race condition with relay job)
-  if (!dbMessageId) {
-    logger.info(`[DELETE] First lookup failed, waiting 2s for relay to complete...`);
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     dbMessageId = await getOriginalMessageId(
       user.telegram_id,
       replyMsg.message_id,
@@ -131,12 +129,20 @@ contentManagementHandler.command("delete", async (ctx) => {
     );
 
     if (dbMessageId) {
-      logger.info(`[DELETE] Found after retry - relay completed during wait`);
+      if (attempt > 0) {
+        logger.info(`[DELETE] Found after ${attempt} retries`);
+      }
+      break;
+    }
+
+    if (attempt < retryDelays.length) {
+      logger.info(`[DELETE] Lookup failed (attempt ${attempt + 1}), waiting ${retryDelays[attempt]}ms...`);
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
     }
   }
 
   if (!dbMessageId) {
-    logger.warn(`[DELETE] Message mapping NOT FOUND after retry: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}`);
+    logger.warn(`[DELETE] Message mapping NOT FOUND after ${retryDelays.length} retries: adminTelegramId=${user.telegram_id}, adminUserId=${user.id}, replyMessageId=${replyMsg.message_id}`);
     await ctx.reply(
       "❌ <b>Cannot Delete This Message</b>\n\n" +
         "This may happen if:\n" +
@@ -303,6 +309,101 @@ contentManagementHandler.command("delete", async (ctx) => {
 });
 
 /**
+ * /purge command - Delete multiple messages in a range (admin only)
+ *
+ * Workflow:
+ * 1. Admin sends /purge to enter purge mode
+ * 2. Admin replies "start" to the oldest message they want to delete
+ * 3. Admin replies "end" to the newest message they want to delete
+ * 4. Bot shows confirmation with message count
+ * 5. Admin confirms -> all messages in range are deleted from all recipients
+ */
+contentManagementHandler.command("purge", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const {
+      getPurgeSession,
+      storePurgeSession,
+    } = await import("../callbacks/shared/utilities");
+
+    // Check if user already has an active session
+    const existingSession = getPurgeSession(user.telegram_id);
+    if (existingSession) {
+      await ctx.reply(
+        "⚠️ <b>Purge Session Already Active</b>\n\n" +
+          "You already have an active purge session.\n\n" +
+          "• Reply <code>start</code> to the oldest message to delete\n" +
+          "• Reply <code>end</code> to the newest message to delete\n\n" +
+          "Use /cancel_purge to cancel the current session.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Create new purge session
+    storePurgeSession(user.telegram_id, {
+      adminUserId: user.id,
+      adminTelegramId: user.telegram_id,
+      startedAt: Date.now(),
+    });
+
+    await ctx.reply(
+      "🗑️ <b>Purge Mode Activated</b>\n\n" +
+        "To delete a range of messages:\n\n" +
+        "1️⃣ Reply to the <b>oldest</b> message you want to delete with the word <code>start</code>\n\n" +
+        "2️⃣ Reply to the <b>newest</b> message you want to delete with the word <code>end</code>\n\n" +
+        "All messages between start and end (inclusive) will be deleted from all recipients.\n\n" +
+        "⏰ Session expires in 10 minutes.\n" +
+        "Use /cancel_purge to abort.",
+      { parse_mode: "HTML" }
+    );
+
+    logger.info(`Admin ${user.alias} (${user.id}) started purge session`);
+  } catch (error) {
+    logger.error("Error starting purge session", { error, userId: user.id });
+    await ctx.reply("❌ An error occurred while starting purge mode.");
+  }
+});
+
+/**
+ * /cancel_purge command - Cancel an active purge session
+ */
+contentManagementHandler.command("cancel_purge", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getPurgeSession, clearPurgeSession } = await import(
+      "../callbacks/shared/utilities"
+    );
+
+    const existingSession = getPurgeSession(user.telegram_id);
+    if (!existingSession) {
+      await ctx.reply("ℹ️ No active purge session to cancel.");
+      return;
+    }
+
+    clearPurgeSession(user.telegram_id);
+    await ctx.reply("✅ Purge session cancelled.");
+
+    logger.info(`Admin ${user.alias} (${user.id}) cancelled purge session`);
+  } catch (error) {
+    logger.error("Error cancelling purge session", { error, userId: user.id });
+    await ctx.reply("❌ An error occurred while cancelling purge mode.");
+  }
+});
+
+/**
  * /msglink command - Generate a message link for a specific user (admin only)
  */
 contentManagementHandler.command("msglink", async (ctx) => {
@@ -457,5 +558,353 @@ contentManagementHandler.command("msglink", async (ctx) => {
       }
     ).catch(() => {});
     await ctx.reply("❌ An error occurred while generating the message link.");
+  }
+});
+
+/**
+ * /purge_user command - Delete N most recent messages from a specific user (admin only)
+ *
+ * Usage:
+ *   /purge_user <alias> <count>
+ *   /purge_user <count>  (when replying to a user's message)
+ *
+ * Shows confirmation with type breakdown before executing.
+ */
+contentManagementHandler.command("purge_user", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const {
+      getPurgeUserSession,
+      storePurgeUserSession,
+    } = await import("../callbacks/shared/utilities");
+
+    // Check for existing session
+    const existingSession = getPurgeUserSession(user.telegram_id);
+    if (existingSession) {
+      await ctx.reply(
+        "⚠️ <b>Purge User Session Already Active</b>\n\n" +
+          `You already have an active purge session targeting <b>${escapeHtml(existingSession.targetAlias)}</b>.\n\n` +
+          "Use /cancel_purge_user to cancel the current session.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    const messageText = (ctx.message as Message.TextMessage).text || "";
+    const parts = messageText.split(/\s+/).slice(1); // Remove /purge_user
+
+    let targetAlias: string | null = null;
+    let count: number | undefined;
+
+    // Check if replying to a message
+    const replyResult = await getAliasFromReply(ctx);
+
+    if (replyResult.alias) {
+      // Reply mode: /purge_user <count>
+      targetAlias = replyResult.alias;
+
+      if (parts.length === 0) {
+        await ctx.reply(
+          "❓ <b>Purge User Messages</b>\n\n" +
+            "Usage when replying to a message:\n" +
+            "<code>/purge_user &lt;count&gt;</code>\n\n" +
+            "Example: <code>/purge_user 50</code>",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      count = parseInt(parts[0], 10);
+    } else if (replyResult.errorMessage && parts.length === 1 && /^\d+$/.test(parts[0])) {
+      // Replying but couldn't resolve — show error
+      await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
+      return;
+    } else {
+      // Non-reply mode: /purge_user <alias> <count>
+      if (parts.length < 2) {
+        await ctx.reply(
+          "❓ <b>Purge User Messages</b>\n\n" +
+            "Delete the N most recent messages from a specific user.\n\n" +
+            "<b>Usage:</b>\n" +
+            "<code>/purge_user &lt;alias&gt; &lt;count&gt;</code>\n" +
+            "<code>/purge_user &lt;count&gt;</code> (reply to a message)\n\n" +
+            "<b>Examples:</b>\n" +
+            "<code>/purge_user JohnDoe 50</code>\n" +
+            "<code>/purge_user 100</code> (replying to a user's message)\n\n" +
+            "Maximum: 500 messages per purge.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // Use extractAliasAndArgs for greedy alias matching
+      const { alias, remainingArgs, searchedAlias } = await extractAliasAndArgs(parts);
+
+      if (!alias) {
+        const suggestions = await findSimilarAliases(searchedAlias || parts.join(" "));
+        let message = `❌ User with alias "${escapeHtml(searchedAlias || parts.join(" "))}" not found.`;
+
+        if (suggestions.length > 0) {
+          message += "\n\n<b>Did you mean:</b>\n";
+          suggestions.forEach((s) => {
+            message += `• ${escapeHtml(s)}\n`;
+          });
+        }
+
+        message += "\n<i>Usage: <code>/purge_user &lt;alias&gt; &lt;count&gt;</code></i>";
+        await ctx.reply(message, { parse_mode: "HTML" });
+        return;
+      }
+
+      targetAlias = alias;
+
+      if (remainingArgs.length === 0) {
+        await ctx.reply(
+          `❌ Missing message count.\n\n` +
+            `Usage: <code>/purge_user ${escapeHtml(alias)} &lt;count&gt;</code>`,
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      count = parseInt(remainingArgs[0], 10);
+    }
+
+    // Validate count
+    if (!count || isNaN(count) || count < 1) {
+      await ctx.reply("❌ Count must be a positive number (1–500).");
+      return;
+    }
+
+    if (count > 500) {
+      await ctx.reply("❌ Maximum purge count is 500 messages.");
+      return;
+    }
+
+    // Resolve target user
+    const targetUser = await getUserByAlias(targetAlias);
+    if (!targetUser) {
+      const suggestions = await findSimilarAliases(targetAlias);
+      let message = `❌ User "${escapeHtml(targetAlias)}" not found.`;
+      if (suggestions.length > 0) {
+        message += "\n\n<b>Did you mean:</b>\n";
+        suggestions.forEach((s) => {
+          message += `• ${escapeHtml(s)}\n`;
+        });
+      }
+      await ctx.reply(message, { parse_mode: "HTML" });
+      return;
+    }
+
+    // Block purging users with equal or higher authority
+    if (!canModerate(user, targetUser)) {
+      await ctx.reply("❌ You cannot moderate users with equal or higher authority.");
+      return;
+    }
+
+    // Query N most recent non-deleted messages from target
+    const messages = await queryMany<{
+      id: number;
+      type: string;
+      media_group_id: string | null;
+      created_at: Date;
+    }>(
+      `SELECT id, type, media_group_id, created_at FROM messages
+       WHERE sender_user_id = $1
+         AND (is_deleted IS NULL OR is_deleted = FALSE)
+       ORDER BY created_at DESC
+       LIMIT $2`,
+      [targetUser.id, count]
+    );
+
+    if (messages.length === 0) {
+      await ctx.reply(
+        `ℹ️ No non-deleted messages found for <b>${escapeHtml(targetAlias)}</b>.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    const initialCount = messages.length;
+
+    // Expand media groups
+    const mediaGroupIds = new Set(
+      messages
+        .filter((m) => m.media_group_id)
+        .map((m) => m.media_group_id!)
+    );
+
+    const allMessageIds = new Set(messages.map((m) => m.id));
+    const allMessages = [...messages];
+
+    if (mediaGroupIds.size > 0) {
+      const expandedMessages = await queryMany<{
+        id: number;
+        type: string;
+        media_group_id: string | null;
+        created_at: Date;
+      }>(
+        `SELECT id, type, media_group_id, created_at FROM messages
+         WHERE media_group_id = ANY($1)
+           AND (is_deleted IS NULL OR is_deleted = FALSE)`,
+        [Array.from(mediaGroupIds)]
+      );
+
+      for (const m of expandedMessages) {
+        if (!allMessageIds.has(m.id)) {
+          allMessageIds.add(m.id);
+          allMessages.push(m);
+        }
+      }
+    }
+
+    // Compute type breakdown
+    const typeBreakdown: Record<string, number> = {};
+    for (const m of allMessages) {
+      typeBreakdown[m.type] = (typeBreakdown[m.type] || 0) + 1;
+    }
+
+    // Compute time range
+    const timestamps = allMessages.map((m) => new Date(m.created_at).getTime());
+    const oldestMessageAt = new Date(Math.min(...timestamps));
+    const newestMessageAt = new Date(Math.max(...timestamps));
+
+    // Calculate time span
+    const timeSpanMs = newestMessageAt.getTime() - oldestMessageAt.getTime();
+    const timeSpanMinutes = Math.floor(timeSpanMs / 60000);
+    const timeSpanHours = Math.floor(timeSpanMinutes / 60);
+    const timeSpanDays = Math.floor(timeSpanHours / 24);
+
+    let timeSpanStr = "";
+    if (timeSpanDays > 0) {
+      timeSpanStr = `${timeSpanDays} day(s)`;
+    } else if (timeSpanHours > 0) {
+      timeSpanStr = `${timeSpanHours} hour(s)`;
+    } else {
+      timeSpanStr = `${timeSpanMinutes} minute(s)`;
+    }
+
+    const typeEmoji: Record<string, string> = {
+      text: "💬",
+      photo: "📷",
+      video: "🎬",
+      document: "📁",
+      audio: "🎵",
+      voice: "🎤",
+      animation: "🎞️",
+      sticker: "🏷️",
+      video_note: "⭕",
+    };
+
+    const breakdownStr = Object.entries(typeBreakdown)
+      .sort(([, a], [, b]) => b - a)
+      .map(([type, c]) => `  ${typeEmoji[type] || "📦"} ${type}: ${c}`)
+      .join("\n");
+
+    const expansionWarning =
+      allMessages.length > initialCount
+        ? `\n\n⚠️ Media groups expanded count from ${initialCount} → ${allMessages.length}`
+        : "";
+
+    // Store session
+    storePurgeUserSession(user.telegram_id, {
+      adminUserId: user.id,
+      adminTelegramId: user.telegram_id,
+      targetUserId: targetUser.id,
+      targetTelegramId: targetUser.telegram_id,
+      targetAlias: targetAlias,
+      requestedCount: count,
+      messageIds: Array.from(allMessageIds),
+      expandedFromCount: initialCount,
+      typeBreakdown,
+      oldestMessageAt,
+      newestMessageAt,
+      startedAt: Date.now(),
+    });
+
+    // Show confirmation
+    const statusMsg = await ctx.reply(
+      `⚠️ <b>Confirm User Purge</b>\n\n` +
+        `👤 <b>Target:</b> ${escapeHtml(targetAlias)}\n` +
+        `📊 <b>Messages to delete:</b> ${allMessages.length}\n` +
+        breakdownStr + "\n\n" +
+        `📅 <b>Oldest:</b> ${oldestMessageAt.toLocaleString()}\n` +
+        `📅 <b>Newest:</b> ${newestMessageAt.toLocaleString()}\n` +
+        `⏱️ <b>Time span:</b> ${timeSpanStr}` +
+        expansionWarning + "\n\n" +
+        "This will remove these messages from <b>ALL</b> recipients.\n" +
+        "<b>This action cannot be undone.</b>",
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [
+            Markup.button.callback("✅ Confirm Purge", `purge_user:confirm:${user.telegram_id}`),
+            Markup.button.callback("❌ Cancel", `purge_user:cancel:${user.telegram_id}`),
+          ],
+        ]).reply_markup,
+      }
+    );
+
+    // Store status message ID
+    const { getPurgeUserSession: getSession, storePurgeUserSession: storeSession } =
+      await import("../callbacks/shared/utilities");
+    const currentSession = getSession(user.telegram_id);
+    if (currentSession) {
+      storeSession(user.telegram_id, {
+        ...currentSession,
+        statusMessageId: statusMsg.message_id,
+      });
+    }
+
+    logger.info(
+      `Admin ${user.alias} (${user.id}) initiated user purge: ${allMessages.length} messages from ${targetAlias}`,
+      {
+        targetUserId: targetUser.id,
+        requestedCount: count,
+        actualCount: allMessages.length,
+        initialCount,
+      }
+    );
+  } catch (error) {
+    logger.error("Error starting purge_user command", { error, userId: user.id });
+    await ctx.reply("❌ An error occurred. Please try again.");
+  }
+});
+
+/**
+ * /cancel_purge_user command - Cancel an active purge user session
+ */
+contentManagementHandler.command("cancel_purge_user", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const { getPurgeUserSession, clearPurgeUserSession } = await import(
+      "../callbacks/shared/utilities"
+    );
+
+    const existingSession = getPurgeUserSession(user.telegram_id);
+    if (!existingSession) {
+      await ctx.reply("ℹ️ No active purge user session to cancel.");
+      return;
+    }
+
+    clearPurgeUserSession(user.telegram_id);
+    await ctx.reply("✅ Purge user session cancelled.");
+
+    logger.info(`Admin ${user.alias} (${user.id}) cancelled purge user session`);
+  } catch (error) {
+    logger.error("Error cancelling purge user session", { error, userId: user.id });
+    await ctx.reply("❌ An error occurred while cancelling.");
   }
 });

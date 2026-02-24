@@ -18,7 +18,6 @@ import {
   incrementInitialMediaCount,
   isAwaitingApproval,
 } from "../../services/quotaService";
-import { hasBeenRejected } from "../../services/approvalService";
 import { updateLastMediaAt, updateLastActive } from "../../services/user";
 import { checkApprovalRequirements } from "../../services/approvalRequirementService";
 import { logger } from "../../../utils/logger";
@@ -253,6 +252,21 @@ export async function checkUserMessagePermission(
     }
   }
 
+  // Check if user has pending quota warning (must acknowledge before sending)
+  const { getUserPendingQuotaWarning } = await import(
+    "../../services/quotaService"
+  );
+  const pendingQuotaWarning = await getUserPendingQuotaWarning(userId);
+
+  if (pendingQuotaWarning) {
+    return (
+      `⚠️ <b>Quota Warning - Acknowledgment Required</b>\n\n` +
+      `You have an unacknowledged quota warning.\n` +
+      `Please check your messages and tap the Acknowledge button.\n\n` +
+      `You cannot send or receive messages until you acknowledge the warning.`
+    );
+  }
+
   // Check if user needs re-approval (e.g., after being kicked)
   const { queryOne } = await import("../../../db");
   const needsReapproval = await queryOne<{ needs_reapproval: boolean }>(
@@ -268,14 +282,8 @@ export async function checkUserMessagePermission(
     );
   }
 
-  // Check if user was rejected
-  if (await hasBeenRejected(userId)) {
-    return (
-      `❌ <b>Application Rejected</b>\n\n` +
-      `Your previous submission was rejected.\n` +
-      `Please review the rules with /rules and contact an admin.`
-    );
-  }
+  // Note: Rejection check removed - now handled by is_approved flag in /start command
+  // Users who were rejected get a removal record by telegram_id, shown on next /start
 
   // Check if user is awaiting approval
   if (await isAwaitingApproval(userId)) {
@@ -283,6 +291,22 @@ export async function checkUserMessagePermission(
       `⏳ <b>Awaiting Approval</b>\n\n` +
       `Your submission is still pending admin review.\n` +
       `You cannot send messages until you are approved.`
+    );
+  }
+
+  // Final safety gate: check is_approved flag
+  // This catches edge cases where none of the above specific conditions match
+  // but the user still hasn't been approved (e.g., approval disabled bug, stale data)
+  const userApproved = await queryOne<{ is_approved: boolean }>(
+    `SELECT is_approved FROM users WHERE id = $1`,
+    [userId]
+  );
+
+  if (userApproved && !userApproved.is_approved) {
+    return (
+      `⚠️ <b>Account Not Yet Approved</b>\n\n` +
+      `You need to complete the onboarding process before you can send messages.\n` +
+      `Please send /start to begin.`
     );
   }
 

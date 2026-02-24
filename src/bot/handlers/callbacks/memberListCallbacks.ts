@@ -20,6 +20,7 @@ import {
   getActiveMembersForList,
   getInactiveMembersForList,
   getBannedMembers,
+  getTotalBannedCount,
 } from "../../services/user";
 import { getUserInfoForMod } from "../../services/statsService";
 import { getPendingApproval } from "../../services/approvalService";
@@ -90,16 +91,16 @@ async function getMemberCountsForCallbacks(): Promise<{
   inactive: number;
   banned: number;
 }> {
-  const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
+  const [activeMembers, inactiveMembers, bannedCount] = await Promise.all([
     getActiveMembersForList(),
     getInactiveMembersForList(),
-    getBannedMembers(),
+    getTotalBannedCount(),
   ]);
 
   return {
     active: activeMembers.length,
     inactive: inactiveMembers.length,
-    banned: bannedMembers.length,
+    banned: bannedCount,
   };
 }
 

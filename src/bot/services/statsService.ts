@@ -5,8 +5,9 @@ import {
   getUserMediaCountByType,
   getUserMediaCount,
 } from "./mediaService";
-import { getRankInfo, getNextRankInfo, getRankPerks } from "./rankService";
+import { getRankInfo, getNextRankInfo, getRankPerks, getQuotaForRank } from "./rankService";
 import { getWeeklyQuotaForUser } from "./quotaService";
+import { getUserRole } from "./roleService";
 
 export interface UserStats {
   alias: string;
@@ -21,6 +22,11 @@ export interface UserStats {
   warningsCount: number;
   isWhitelisted: boolean;
   role: string;
+  inviteStrikeCount?: number;
+  inviteStrikeThreshold?: number;
+  invitedUsersCount?: number;
+  inviteBanned?: boolean;
+  invitedByAlias?: string | null;
 }
 
 /**
@@ -40,6 +46,20 @@ export async function getUserStats(userId: number): Promise<UserStats | null> {
   const rankInfo = getRankInfo(user.reputation);
   const weeklyQuota = getWeeklyQuotaForUser(user);
 
+  // Get invite system stats
+  const { getStrikeCount, getInvitedUserCount } = await import("./invitationService");
+  const { settingsManager } = await import("../../utils/settingsManager");
+
+  const inviteStrikeCount = await getStrikeCount(userId);
+  const invitedUsersCount = await getInvitedUserCount(userId);
+
+  // Get who invited this user
+  let invitedByAlias: string | null = null;
+  if (user.invited_by_user_id) {
+    const inviter = await getUserById(user.invited_by_user_id);
+    invitedByAlias = inviter?.alias || null;
+  }
+
   return {
     alias: user.alias,
     rank: rankInfo.emoji,
@@ -52,7 +72,12 @@ export async function getUserStats(userId: number): Promise<UserStats | null> {
     weeklyMediaRequired: weeklyQuota,
     warningsCount,
     isWhitelisted: user.is_whitelisted,
-    role: user.role,
+    role: getUserRole(user)?.display_tag || getUserRole(user)?.name || user.role,
+    inviteStrikeCount,
+    inviteStrikeThreshold: settingsManager.getInviteStrikeThreshold(),
+    invitedUsersCount,
+    inviteBanned: user.invite_banned,
+    invitedByAlias,
   };
 }
 
@@ -189,11 +214,14 @@ export function formatStats(stats: UserStats): string {
       newPerks.push(`${nextPerks.archiveDiscountPercent}% discount`);
     }
 
-    if (nextPerks.weeklyMediaRequirement < perks.weeklyMediaRequirement) {
+    // Compare calculated quotas (based on global setting * rank multiplier)
+    const currentQuota = getQuotaForRank(stats.reputation);
+    const nextQuota = getQuotaForRank(nextRank.rank.minReputation);
+    if (nextQuota < currentQuota) {
       if (nextPerks.quotaExempt) {
         newPerks.push(`quota exemption`);
       } else {
-        newPerks.push(`${nextPerks.weeklyMediaRequirement} media/week quota`);
+        newPerks.push(`${nextQuota} media/week quota`);
       }
     }
 
@@ -215,8 +243,35 @@ export function formatStats(stats: UserStats): string {
     lines.push("✅ Whitelisted (quota bypass)");
   }
 
-  if (stats.role !== "user") {
-    lines.push(`👤 Role: ${stats.role}`);
+  lines.push(`👤 Role: ${stats.role}`);
+
+  // Show invite system info when invite-only mode is on or user has invite activity
+  if (
+    stats.invitedUsersCount !== undefined &&
+    (stats.invitedUsersCount > 0 ||
+      (stats.inviteStrikeCount !== undefined && stats.inviteStrikeCount > 0) ||
+      stats.invitedByAlias)
+  ) {
+    lines.push("");
+    lines.push("<b>🎟 Invite Info:</b>");
+
+    if (stats.invitedByAlias) {
+      lines.push(`  Invited by: ${stats.invitedByAlias}`);
+    }
+
+    if (stats.invitedUsersCount > 0) {
+      lines.push(`  Users invited: ${stats.invitedUsersCount}`);
+    }
+
+    if (stats.inviteStrikeCount !== undefined && stats.inviteStrikeThreshold !== undefined) {
+      lines.push(
+        `  Invite strikes: ${stats.inviteStrikeCount}/${stats.inviteStrikeThreshold}`
+      );
+    }
+
+    if (stats.inviteBanned) {
+      lines.push(`  ⚠️ Invite privileges revoked`);
+    }
   }
 
   lines.push("");
@@ -296,7 +351,7 @@ export async function getUserInfoForMod(
     `  • Username: ${usernameDisplay}`,
     `  • User ID: <code>${userId}</code>`,
     `  • Telegram ID: <code>${user.telegram_id}</code>`,
-    `  • Role: ${stats.role}`,
+    `  • Role: ${getUserRole(user)?.display_tag || getUserRole(user)?.name || user.role}`,
     `  • Rank: ${rankInfo.name}`,
     `  • Reputation: ${stats.reputation} points`,
     "",

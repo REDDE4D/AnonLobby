@@ -88,71 +88,63 @@ userCallbacks.action("noop", async (ctx) => {
 });
 
 /**
- * Handle admin help button
+ * Handle removal acknowledgment callback
+ * Format: ack_removal:removalId
+ *
+ * When a user returns after being removed (rejected, quota failure, etc.),
+ * they must acknowledge they've seen the reason before proceeding.
  */
-userCallbacks.action("admin_help", async (ctx) => {
-  const user = ctx.dbUser!;
+userCallbacks.action(/^ack_removal:(\d+)$/, async (ctx) => {
+  const removalId = parseInt(ctx.match[1]);
+  // ctx.dbUser may be undefined for deleted/archived users who haven't been
+  // re-created yet, so fall back to ctx.from for identification
+  const telegramId = ctx.dbUser?.telegram_id ?? ctx.from!.id;
 
-  if (user.role !== "admin" && user.role !== "mod") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
-    return;
+  try {
+    const { acknowledgeRemoval, canUserReapply, formatCooldownMessage } = await import(
+      "../../services/removalService"
+    );
+
+    // Mark the removal as acknowledged
+    await acknowledgeRemoval(removalId);
+    logger.info(`User ${telegramId} acknowledged removal ${removalId}`);
+
+    // Check if there's a cooldown
+    const reapplyStatus = await canUserReapply(telegramId);
+    if (!reapplyStatus.canReapply && reapplyStatus.waitUntil) {
+      const waitMessage = formatCooldownMessage(reapplyStatus.waitUntil);
+      await safeAnswerCallback(ctx, "Acknowledged");
+      await safeEditMessageText(
+        ctx,
+        `⏳ <b>Cooldown Active</b>\n\n` +
+          `${waitMessage}\n\n` +
+          `Please try again later.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    await safeAnswerCallback(ctx, "✅ Acknowledged - you can now continue");
+
+    // Delete the acknowledgment message and prompt to /start
+    try {
+      await ctx.deleteMessage();
+    } catch (e) {
+      // Ignore deletion errors
+    }
+
+    await ctx.reply(
+      `✅ <b>Ready to Continue</b>\n\n` +
+        `Send /start to begin your new application.`,
+      { parse_mode: "HTML" }
+    );
+  } catch (error) {
+    logger.error("Error acknowledging removal", {
+      error,
+      removalId,
+      telegramId,
+    });
+    await safeAnswerCallback(ctx, "❌ An error occurred", true);
   }
-
-  const adminHelpText =
-    `🔧 <b>Admin & Moderator Commands</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `<b>👥 User Management</b>\n` +
-    `  /user &lt;alias&gt; - View user info + mod actions\n` +
-    `  /warn &lt;alias&gt; [reason] - Issue warning\n` +
-    `  /kick &lt;alias&gt; [reason] - Kick user\n` +
-    `  /mute &lt;alias&gt; &lt;duration&gt; [reason] - Mute user\n` +
-    `  /unmute &lt;alias&gt; - Unmute user\n` +
-    `  /ban &lt;alias&gt; [reason] - Ban user\n` +
-    `  /unban &lt;alias&gt; - Unban user\n\n` +
-    `<b>🔇 Mute Durations</b>\n` +
-    `  • 5m, 10m, 30m - Minutes\n` +
-    `  • 1h, 2h, 12h - Hours\n` +
-    `  • 1d, 3d, 7d - Days\n` +
-    `  • 1w, 2w - Weeks\n\n` +
-    `<b>🗑️ Action Management</b>\n` +
-    `  /delwarn &lt;alias&gt; - Delete last warning\n` +
-    `  /delkick &lt;alias&gt; - Delete last kick\n` +
-    `  /delban &lt;alias&gt; - Delete last ban\n` +
-    `  <i>Note: Use these in reply or with alias</i>\n\n` +
-    `<b>🏛️ Lobby Management</b>\n` +
-    `  /members - View all members (search available)\n` +
-    `  /flags - View all open flags\n` +
-    `  /announce &lt;message&gt; - Send pinned announcement to active users${
-      user.role === "admin"
-        ? "\n  /promote &lt;alias&gt; &lt;role&gt; - Change user role\n" +
-          "  /whitelist &lt;alias&gt; - Add to whitelist\n" +
-          "  /unwhitelist &lt;alias&gt; - Remove from whitelist\n" +
-          "  /editrules - Manage lobby rules\n" +
-          "  /editwelcome - Manage welcome message\n" +
-          "  /delete - Delete a message (reply to msg)\n" +
-          "  /msglink &lt;alias&gt; - Generate clickable link to message\n" +
-          "  /checkblocked - Check for blocked/deleted users\n\n" +
-          "<b>🧹 Topic Management (Admin Only)</b>\n" +
-          "  /clearbotlog - Clear bot log topic\n" +
-          "  /clearapprovals - Clear approvals topic\n" +
-          "  /clearaudit - Clear audit log topic\n" +
-          "  /clearflag - Clear flag topic\n\n" +
-          "<b>📊 Poll Management (Admin Only)</b>\n" +
-          "  /createpoll - Create interactive poll with options\n" +
-          "  /repostpoll &lt;id&gt; - Manually repost a poll\n\n" +
-          "<b>💳 Voucher Management (Admin Only)</b>\n" +
-          "  /generatevoucher [count] [days] [notes] - Generate archive vouchers\n" +
-          "  /listvouchers [status] - View all vouchers\n" +
-          "  /voucherinfo &lt;code&gt; - View voucher details\n" +
-          "  /revokevoucher &lt;code&gt; - Revoke unused voucher\n" +
-          "  /voucherhistory [limit] - View redemption history"
-        : ""
-    }\n\n` +
-    `<b>💡 Tips</b>\n` +
-    `  • Use inline buttons for quick actions\n` +
-    `  • Use search in /members to find users\n` +
-    `  • All actions are logged automatically`;
-
-  await safeEditMessageText(ctx, adminHelpText, { parse_mode: "HTML" });
-  await safeAnswerCallback(ctx);
 });
+

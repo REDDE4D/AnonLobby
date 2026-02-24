@@ -6,6 +6,7 @@
  */
 
 import { User } from "../../../types/database";
+import { getUserRole } from "../../services/roleService";
 
 /**
  * Detect if a message contains links/URLs
@@ -23,8 +24,8 @@ export function containsLinks(text: string | undefined): boolean {
 
 /**
  * Check if user has permission to post links
- * Only mods and admins can post links
+ * Uses the can_post_links flag from the user's role
  */
 export function canPostLinks(user: User): boolean {
-  return user.role === "mod" || user.role === "admin";
+  return getUserRole(user)?.can_post_links ?? false;
 }

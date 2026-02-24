@@ -214,6 +214,14 @@ export async function handleMediaGroupItem(
     // and handled through relayMediaGroupToRecipient function
     // let quotedMessagePrefix: string | undefined = undefined;
 
+    // DEBUG: Log reply_to_message detection for media groups
+    const hasReplyProperty = "reply_to_message" in msg;
+    const replyValue = (msg as any).reply_to_message;
+    logger.info(`[REPLY_DEBUG_MG] Checking for reply: hasProperty=${hasReplyProperty}, value=${replyValue ? 'present' : 'missing'}, msgId=${msg.message_id}, mediaGroupId=${mediaGroupId}`);
+    if (replyValue) {
+      logger.info(`[REPLY_DEBUG_MG] reply_to_message details: message_id=${replyValue.message_id}, from=${JSON.stringify(replyValue.from)}`);
+    }
+
     if ("reply_to_message" in msg && msg.reply_to_message) {
       // Retry logic to handle race condition with batch storage
       // CHANGED: Match single message retry timing for consistency
@@ -779,7 +787,7 @@ async function processMediaGroupInternal(
           mediaGroupId,
           messageIds: dbMessageIds,
           senderAlias: user.alias!,
-          senderRole: user.role,
+          senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
           createdAt: Date.now(),

@@ -11,6 +11,7 @@ import { escapeHtml } from "../../utils/telegram";
 import { getMessageById } from "./mediaService";
 import { getUserById } from "./user";
 import { saveTopicMessage } from "../../db";
+import { updateFlagNotificationMessageId } from "./flagService";
 import {
   formatNotificationHeader,
   formatFooter,
@@ -18,6 +19,7 @@ import {
   NotificationTypes,
   FieldEmojis,
 } from "../../utils/notificationFormatting";
+import { emitFlagCreated, systemSource } from "../../events";
 
 interface FlagRecord {
   id: number;
@@ -105,6 +107,9 @@ export async function sendFlagNotification(
       sendOptions
     );
 
+    // Store the notification message ID for later editing (when flag is resolved)
+    await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
+
     // Track the flag notification message for cleanup
     if (config.flagTopicId) {
       await saveTopicMessage(
@@ -119,6 +124,20 @@ export async function sendFlagNotification(
       flagId: flag.id,
       messageId,
       flaggerAlias,
+      notificationMessageId: sentMessage.message_id,
+    });
+
+    // Emit dashboard event for real-time updates
+    emitFlagCreated(
+      flag.id,
+      sender.id,
+      sender.alias || "Unknown",
+      flag.flagged_by_user_id,
+      flaggerAlias,
+      reason,
+      systemSource()
+    ).catch((error) => {
+      logger.error("Failed to emit flag created event", { error });
     });
   } catch (error) {
     logger.error("Failed to send flag notification", {

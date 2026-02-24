@@ -7,7 +7,7 @@
 
 import { Queue } from "bullmq";
 import { QueueNames } from "./queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "./jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData } from "./jobSchemas";
 import { defaultQueueOptions } from "./queueConfig";
 import {
   canEnqueueJob,
@@ -16,6 +16,34 @@ import {
 import { logger } from "../utils/logger";
 import { formatJobId, formatLockKey } from "../bot/middleware/relay/dedupKey";
 import { isLocked as isRedisLocked } from "../utils/redisLock";
+import { roleCache } from "../bot/services/roleService";
+
+/**
+ * Calculate BullMQ job priority based on sender role and whitelist status.
+ * Lower number = higher priority. Uses role's relay_priority from roleCache.
+ * Falls back to hierarchy_level-based priority if relay_priority is default.
+ *
+ * - Higher hierarchy_level = higher priority (lower number)
+ * - Whitelisted (non-staff): 3
+ * - Regular user: 5
+ */
+function getRelayJobPriority(roleId: number, isWhitelisted: boolean): number {
+  const role = roleCache.getById(roleId);
+  if (role) {
+    // Use relay_priority from role definition (lower = higher priority)
+    // Default relay_priority is 100, so check if it's been customized
+    if (role.relay_priority !== 100) {
+      return role.relay_priority;
+    }
+    // Fall back to hierarchy-based priority
+    // hierarchy_level 100 (admin) -> priority 1
+    // hierarchy_level 50 (mod) -> priority 2
+    if (role.hierarchy_level >= 100) return 1;
+    if (role.hierarchy_level >= 50) return 2;
+  }
+  if (isWhitelisted) return 3;
+  return 5;
+}
 
 /**
  * BullMQ queue for single message relay jobs
@@ -66,6 +94,24 @@ export const backupInviteQueue = new Queue<BackupInviteJobData>(
 );
 
 /**
+ * BullMQ queue for message mapping persistence
+ * Handles write-behind persistence from Redis to PostgreSQL
+ */
+export const messageMappingPersistQueue = new Queue<MessageMappingPersistJobData>(
+  QueueNames.MESSAGE_MAPPING_PERSIST,
+  defaultQueueOptions
+);
+
+/**
+ * BullMQ queue for archive delivery jobs
+ * Downloads files, bundles into ZIP, and sends to user
+ */
+export const archiveDeliveryQueue = new Queue<ArchiveDeliveryJobData>(
+  QueueNames.ARCHIVE_DELIVERY,
+  defaultQueueOptions
+);
+
+/**
  * Queue statistics
  */
 export interface QueueStats {
@@ -100,6 +146,12 @@ export interface QueueStats {
     failed: number;
   };
   backupInvite: {
+    waiting: number;
+    active: number;
+    completed: number;
+    failed: number;
+  };
+  archiveDelivery: {
     waiting: number;
     active: number;
     completed: number;
@@ -226,16 +278,18 @@ export async function enqueueRelayJob(
     // Layer 2: BullMQ job ID deduplication
     // Using dedup key as job ID makes it idempotent (same message = same job ID)
     // BullMQ will reject if job with same ID already exists in waiting/active state
+    const priority = getRelayJobPriority(data.senderRoleId, data.senderIsWhitelisted);
     const job = await relayQueue.add(
       "relay-message", // Job name
       data,
       {
         jobId, // Idempotent job ID (no timestamp/nonce)
+        priority,
       }
     );
 
     logger.info(
-      `[QUEUE] Enqueued: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, type: ${data.messageType})`
+      `[QUEUE] Enqueued: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, type: ${data.messageType}, priority: ${priority})`
     );
 
     return {
@@ -307,16 +361,18 @@ export async function enqueueMediaGroupRelayJob(
     // Layer 2: BullMQ job ID deduplication
     // Using dedup key as job ID makes it idempotent (same media group = same job ID)
     // BullMQ will reject if job with same ID already exists in waiting/active state
+    const priority = getRelayJobPriority(data.senderRoleId, data.senderIsWhitelisted);
     const job = await mediaGroupRelayQueue.add(
       "relay-media-group", // Job name
       data,
       {
         jobId, // Idempotent job ID (no timestamp/nonce)
+        priority,
       }
     );
 
     logger.info(
-      `[QUEUE] Enqueued media group: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, items: ${data.messageIds.length})`
+      `[QUEUE] Enqueued media group: ${jobId} (dedupKey: ${data.dedupKey}, user: ${data.userId}, items: ${data.messageIds.length}, priority: ${priority})`
     );
 
     return {
@@ -511,6 +567,105 @@ export async function enqueueBackupInviteJob(
 }
 
 /**
+ * Enqueue a message mapping persistence job
+ *
+ * Used for write-behind persistence: mappings are first written to Redis
+ * for immediate cross-process availability, then this job persists them
+ * to PostgreSQL for long-term storage.
+ *
+ * @param data - Message mapping persistence job data
+ * @returns EnqueueResult with success status (no rate limiting)
+ */
+export async function enqueueMessageMappingPersistJob(
+  data: MessageMappingPersistJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  // Skip empty batches
+  if (data.mappings.length === 0) {
+    return { success: true };
+  }
+
+  try {
+    // Enqueue job with unique ID (timestamp-based, allows multiple batches)
+    const job = await messageMappingPersistQueue.add(
+      "persist-mappings", // Job name
+      data,
+      {
+        jobId: `mapping-persist-${data.createdAt}-${data.mappings.length}`, // Unique ID
+        // Higher priority to ensure mappings are available for deletion quickly
+        priority: 3,
+      }
+    );
+
+    logger.debug(
+      `[QUEUE] Enqueued message mapping persist job ${job.id} with ${data.mappings.length} mappings`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue message mapping persist job:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
+ * Enqueue an archive delivery job
+ *
+ * Downloads files, bundles into ZIP archive, and sends to user.
+ * Runs in a background worker to avoid blocking the main bot process.
+ *
+ * @param data - Archive delivery job data
+ * @returns EnqueueResult with success status (no rate limiting)
+ */
+export async function enqueueArchiveDeliveryJob(
+  data: ArchiveDeliveryJobData
+): Promise<Omit<EnqueueResult, "rateLimit">> {
+  try {
+    const job = await archiveDeliveryQueue.add(
+      "deliver-archive",
+      data,
+      {
+        jobId: `archive-delivery-${data.purchaseId}`, // Deduplicate by purchase ID
+        attempts: 5,
+        backoff: { type: "exponential", delay: 5000 },
+      }
+    );
+
+    logger.info(
+      `[QUEUE] Enqueued archive delivery job ${job.id} for user ${data.userAlias} (purchase ${data.purchaseId}, type: ${data.purchaseType})`
+    );
+
+    return {
+      success: true,
+      jobId: job.id,
+    };
+  } catch (error) {
+    logger.error(
+      `[QUEUE] Failed to enqueue archive delivery job for user ${data.userAlias}:`,
+      error
+    );
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Unknown error enqueueing job",
+    };
+  }
+}
+
+/**
  * Get queue statistics
  *
  * @returns QueueStats with counts for all queues
@@ -585,6 +740,18 @@ export async function getQueueStats(): Promise<QueueStats> {
       backupInviteQueue.getFailedCount(),
     ]);
 
+    const [
+      archiveDeliveryWaiting,
+      archiveDeliveryActive,
+      archiveDeliveryCompleted,
+      archiveDeliveryFailed,
+    ] = await Promise.all([
+      archiveDeliveryQueue.getWaitingCount(),
+      archiveDeliveryQueue.getActiveCount(),
+      archiveDeliveryQueue.getCompletedCount(),
+      archiveDeliveryQueue.getFailedCount(),
+    ]);
+
     return {
       relay: {
         waiting: relayWaiting,
@@ -622,6 +789,12 @@ export async function getQueueStats(): Promise<QueueStats> {
         completed: backupInviteCompleted,
         failed: backupInviteFailed,
       },
+      archiveDelivery: {
+        waiting: archiveDeliveryWaiting,
+        active: archiveDeliveryActive,
+        completed: archiveDeliveryCompleted,
+        failed: archiveDeliveryFailed,
+      },
     };
   } catch (error) {
     logger.error("[QUEUE] Failed to get queue stats:", error);
@@ -633,6 +806,7 @@ export async function getQueueStats(): Promise<QueueStats> {
       approvalOps: { waiting: 0, active: 0, completed: 0, failed: 0 },
       ratingUpdate: { waiting: 0, active: 0, completed: 0, failed: 0 },
       backupInvite: { waiting: 0, active: 0, completed: 0, failed: 0 },
+      archiveDelivery: { waiting: 0, active: 0, completed: 0, failed: 0 },
     };
   }
 }
@@ -653,6 +827,8 @@ export async function cleanupQueues(): Promise<void> {
       approvalOpsQueue.obliterate({ force: true }),
       ratingUpdateQueue.obliterate({ force: true }),
       backupInviteQueue.obliterate({ force: true }),
+      messageMappingPersistQueue.obliterate({ force: true }),
+      archiveDeliveryQueue.obliterate({ force: true }),
     ]);
     logger.info("[QUEUE] All queues obliterated successfully");
   } catch (error) {
@@ -737,6 +913,8 @@ export async function closeQueues(): Promise<void> {
       approvalOpsQueue.close(),
       ratingUpdateQueue.close(),
       backupInviteQueue.close(),
+      messageMappingPersistQueue.close(),
+      archiveDeliveryQueue.close(),
     ]);
     logger.info("[QUEUE] All queues closed successfully");
   } catch (error) {
@@ -745,6 +923,6 @@ export async function closeQueues(): Promise<void> {
 }
 
 // Re-export types and utilities
-export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData } from "./jobSchemas";
+export { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData } from "./jobSchemas";
 export { QueueNames } from "./queueNames";
 export { RateLimitResult } from "./rateLimiter";

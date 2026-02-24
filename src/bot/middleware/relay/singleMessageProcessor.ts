@@ -30,9 +30,10 @@ import {
   getRelayedMessageId,
   getRelayedMessageIdsBatch,
   storeMessageMapping,
-  storeMessageMappingBatch,
   addMappingToCache,
+  addMappingsToCacheBatch,
 } from "./messageMapper";
+import { enqueueMessageMappingPersistJob } from "../../../queue";
 import {
   updateUserQuota,
   canSendTextMessage,
@@ -177,6 +178,14 @@ export async function handleSingleMessage(
     let replyToMessageId: number | undefined = undefined;
     let repliedToAlias: string | undefined = undefined;
     let quotedMessagePrefix: string | undefined = undefined;
+
+    // DEBUG: Log reply_to_message detection
+    const hasReplyProperty = "reply_to_message" in msg;
+    const replyValue = (msg as any).reply_to_message;
+    logger.info(`[REPLY_DEBUG] Checking for reply: hasProperty=${hasReplyProperty}, value=${replyValue ? 'present' : 'missing'}, msgId=${msg.message_id}`);
+    if (replyValue) {
+      logger.info(`[REPLY_DEBUG] reply_to_message details: message_id=${replyValue.message_id}, from=${JSON.stringify(replyValue.from)}`);
+    }
 
     if ("reply_to_message" in msg && msg.reply_to_message) {
       // Retry logic to handle race condition with batch storage
@@ -517,7 +526,7 @@ export async function handleSingleMessage(
           quotedMessagePrefix,
           senderAlias: user.alias!,
           dedupKey, // NEW: Add dedup key for Redis locking and job ID
-          senderRole: user.role,
+          senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
           createdAt: Date.now(),
@@ -660,6 +669,67 @@ export async function handleSingleMessage(
       }
     }
 
+    // ===== SENDER-FIRST RELAY =====
+    // Relay to sender BEFORE recipients for instant feedback
+    try {
+      let senderReplyToMessageId: number | undefined = undefined;
+      let senderQuotedPrefix: string | undefined = undefined;
+      if (replyToMessageId) {
+        const relayedMsgId = await getRelayedMessageId(replyToMessageId, user.id);
+        if (relayedMsgId) {
+          senderReplyToMessageId = relayedMsgId;
+        } else if (quotedMessagePrefix) {
+          senderQuotedPrefix = quotedMessagePrefix;
+          logger.debug(
+            `[RELAY] Sender ${user.id} missing reply message ID for original message ${replyToMessageId} - using quoted fallback`
+          );
+        }
+      }
+
+      const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
+      const senderMsg = await relaySenderSingleMessage(
+        ctx,
+        msg,
+        messageType,
+        rankEmoji,
+        user.alias!,
+        repliedToAlias,
+        senderReplyToMessageId,
+        user.role_id,
+        user.is_whitelisted,
+        senderQuotedPrefix,
+        user.reputation,
+        dbMessage.id,
+        senderProtectContent
+      );
+
+      if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
+        await addMappingToCache(user.telegram_id, senderMsg.message.message_id, dbMessage.id);
+        await storeMessageMapping(
+          user.telegram_id,
+          senderMsg.message.message_id,
+          dbMessage.id,
+          user.id
+        );
+      }
+
+      // Delete status message now that sender has their relayed message
+      if (statusMessageId) {
+        try {
+          await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+          statusMessageId = undefined; // Prevent double-deletion later
+        } catch (e) {
+          // Ignore deletion errors
+        }
+      }
+    } catch (senderRelayError) {
+      // Log but don't fail - recipient relay should still proceed
+      logger.error("Failed to relay message to sender (sender-first)", {
+        userId: user.id,
+        error: senderRelayError,
+      });
+    }
+
     // Relay to all recipients using batched processing for scalability
     logger.info(
       `[RELAY] Starting relay to ${recipients.length} recipients for user ${user.id}`
@@ -702,6 +772,7 @@ export async function handleSingleMessage(
             messageType,
           });
 
+          const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relaySingleMessageToRecipient(
             ctx,
             recipient.telegram_id,
@@ -712,11 +783,12 @@ export async function handleSingleMessage(
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
-            user.role,
+            user.role_id,
             user.is_whitelisted,
             quotedPrefixForRecipient, // Pass quoted fallback for recipients missing original
             user.reputation, // Pass reputation for cosmetic perks
-            dbMessage.id // Pass database message ID for rating buttons
+            dbMessage.id, // Pass database message ID for rating buttons
+            recipientProtectContent
           );
 
           // Check if user is deactivated/blocked
@@ -771,49 +843,56 @@ export async function handleSingleMessage(
       PARALLEL_BATCHES
     );
 
-    // OPTIMISTIC CACHE: Populate cache immediately for fast mod actions, then batch store to DB
-    const mappingsToStore = [];
-    const chunkSize = 50;
-    let totalStored = 0;
-    let totalCached = 0;
+    // OPTIMISTIC CACHE + WRITE-BEHIND PERSISTENCE:
+    // 1. Collect all successful mappings
+    // 2. Write to Redis cache in batch (shared across all processes - instant availability)
+    // 3. Enqueue async job for PostgreSQL persistence (write-behind pattern)
+    const mappingsToCache: Array<{
+      recipientTelegramId: number;
+      relayedMessageId: number;
+      originalMessageDbId: number;
+    }> = [];
+    const mappingsToPersist: Array<{
+      messageId: number;
+      recipientUserId: number;
+      telegramMessageId: number;
+    }> = [];
 
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
         const mapping = result.value.mapping;
 
-        // OPTIMISTIC CACHE: Populate cache immediately (before DB write)
-        addMappingToCache(
-          mapping.recipientTelegramId,
-          mapping.relayedMessageId,
-          mapping.originalMessageDbId
-        );
-        totalCached++;
+        // Collect for Redis cache
+        mappingsToCache.push({
+          recipientTelegramId: mapping.recipientTelegramId,
+          relayedMessageId: mapping.relayedMessageId,
+          originalMessageDbId: mapping.originalMessageDbId,
+        });
 
-        mappingsToStore.push(mapping);
-
-        // Store in chunks to make mappings available sooner in DB
-        if (mappingsToStore.length >= chunkSize) {
-          await storeMessageMappingBatch(mappingsToStore);
-          totalStored += mappingsToStore.length;
-          logger.debug(
-            `Batch stored ${mappingsToStore.length} message mappings (total: ${totalStored}/${totalCached} cached)`
-          );
-          mappingsToStore.length = 0;
-        }
+        // Collect for PostgreSQL persistence
+        mappingsToPersist.push({
+          messageId: mapping.originalMessageDbId,
+          recipientUserId: mapping.recipientUserId,
+          telegramMessageId: mapping.relayedMessageId,
+        });
       }
     }
 
-    // Store remaining mappings
-    if (mappingsToStore.length > 0) {
-      await storeMessageMappingBatch(mappingsToStore);
-      totalStored += mappingsToStore.length;
-      logger.debug(
-        `Batch stored ${mappingsToStore.length} remaining message mappings (total: ${totalStored}/${totalCached} cached)`
-      );
+    // Batch write to Redis cache (fast, shared across all processes)
+    if (mappingsToCache.length > 0) {
+      await addMappingsToCacheBatch(mappingsToCache);
+    }
+
+    // Enqueue async job for PostgreSQL persistence (write-behind pattern)
+    if (mappingsToPersist.length > 0) {
+      await enqueueMessageMappingPersistJob({
+        mappings: mappingsToPersist,
+        createdAt: Date.now(),
+      });
     }
 
     logger.info(
-      `[RELAY] Optimistically cached ${totalCached} mappings, persisted ${totalStored} to DB`
+      `[RELAY] Cached ${mappingsToCache.length} mappings to Redis, enqueued ${mappingsToPersist.length} for DB persistence`
     );
 
     // Remove deactivated users from database
@@ -838,7 +917,7 @@ export async function handleSingleMessage(
       `[RELAY] Completed relay: ${successfulRelays}/${recipients.length} recipients (${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${user.id}`
     );
 
-    // Delete status message if it was sent
+    // Delete status message if it wasn't already deleted after sender relay
     if (statusMessageId) {
       try {
         await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
@@ -872,51 +951,7 @@ export async function handleSingleMessage(
       }
     }
 
-    // NOTE: Message already deleted early to prevent duplicates
-
-    // Relay back to sender
-    let senderReplyToMessageId: number | undefined = undefined;
-    let senderQuotedPrefix: string | undefined = undefined;
-    if (replyToMessageId) {
-      const relayedMsgId = await getRelayedMessageId(replyToMessageId, user.id);
-      if (relayedMsgId) {
-        senderReplyToMessageId = relayedMsgId;
-      } else if (quotedMessagePrefix) {
-        // Sender doesn't have the reply link either - use quoted fallback
-        senderQuotedPrefix = quotedMessagePrefix;
-        logger.debug(
-          `[RELAY] Sender ${user.id} missing reply message ID for original message ${replyToMessageId} - using quoted fallback`
-        );
-      }
-    }
-
-    const senderMsg = await relaySenderSingleMessage(
-      ctx,
-      msg,
-      messageType,
-      rankEmoji,
-      user.alias!,
-      repliedToAlias,
-      senderReplyToMessageId,
-      user.role,
-      user.is_whitelisted,
-      senderQuotedPrefix, // NEW: Pass quoted fallback if sender doesn't have reply link
-      user.reputation, // Pass reputation for cosmetic perks
-      dbMessage.id // Pass database message ID for rating buttons
-    );
-    if (senderMsg && senderMsg.message_id) {
-      // OPTIMISTIC CACHE: Add to cache immediately for instant mod actions
-      addMappingToCache(user.telegram_id, senderMsg.message_id, dbMessage.id);
-
-      await storeMessageMapping(
-        user.telegram_id,
-        senderMsg.message_id,
-        dbMessage.id,
-        user.id
-      );
-    }
-
-    // Confirmation already sent immediately after storing message
+    // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
   } catch (error) {
     logError(error as Error, { userId: user.id });
 

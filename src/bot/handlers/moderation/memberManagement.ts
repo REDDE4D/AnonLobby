@@ -5,6 +5,7 @@ import {
   getActiveMembersForList,
   getInactiveMembersForList,
   getBannedMembers,
+  getTotalBannedCount,
   findSimilarAliases,
 } from "../../services/user";
 import { getUserInfoForMod } from "../../services/statsService";
@@ -27,16 +28,16 @@ async function getMemberCounts(): Promise<{
   inactive: number;
   banned: number;
 }> {
-  const [activeMembers, inactiveMembers, bannedMembers] = await Promise.all([
+  const [activeMembers, inactiveMembers, bannedCount] = await Promise.all([
     getActiveMembersForList(),
     getInactiveMembersForList(),
-    getBannedMembers(),
+    getTotalBannedCount(),
   ]);
 
   return {
     active: activeMembers.length,
     inactive: inactiveMembers.length,
-    banned: bannedMembers.length,
+    banned: bannedCount,
   };
 }
 

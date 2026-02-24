@@ -6,12 +6,14 @@ import {
   getRankEmoji,
   getAllRanks,
   getRankPerks,
+  getQuotaForRank,
 } from "../../services/rankService";
 import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
 import { getAliasInputMode } from "./aliasHandler";
+import { hasAnyPermission, hasPermission } from "../../services/roleService";
 
 export const userCommands = new Composer<BotContext>();
 
@@ -19,10 +21,138 @@ export const userCommands = new Composer<BotContext>();
  * /start command - onboarding flow
  */
 userCommands.command("start", async (ctx) => {
-  const user = ctx.dbUser!;
+  // Handle case where user wasn't created due to cooldown
+  // (authMiddleware skips user creation for users on cooldown to prevent clutter)
+  if (!ctx.dbUser) {
+    const {
+      canUserReapply,
+      getUnacknowledgedRemoval,
+      formatRemovalReason,
+      formatCooldownMessage,
+    } = await import("../../services/removalService");
+    const { Markup } = await import("telegraf");
 
-  // Check for deep link parameters (e.g., /start msg_base64data)
+    // Check for unacknowledged removal first
+    const unacknowledgedRemoval = await getUnacknowledgedRemoval(ctx.from!.id);
+    if (unacknowledgedRemoval) {
+      const reasonDisplay = formatRemovalReason(unacknowledgedRemoval);
+      await ctx.reply(
+        `⚠️ <b>Previous Removal</b>\n\n` +
+          `${reasonDisplay}\n\n` +
+          `Please acknowledge this before continuing.`,
+        {
+          parse_mode: "HTML",
+          reply_markup: Markup.inlineKeyboard([
+            [
+              Markup.button.callback(
+                "✅ I understand",
+                `ack_removal:${unacknowledgedRemoval.id}`
+              ),
+            ],
+          ]).reply_markup,
+        }
+      );
+      return;
+    }
+
+    // Check cooldown
+    const reapplyStatus = await canUserReapply(ctx.from!.id);
+    if (!reapplyStatus.canReapply && reapplyStatus.waitUntil) {
+      const waitMessage = formatCooldownMessage(reapplyStatus.waitUntil);
+      await ctx.reply(
+        `⏳ <b>Cooldown Active</b>\n\n` +
+          `${waitMessage}\n\n` +
+          `Please try again later.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Shouldn't reach here, but handle gracefully
+    await ctx.reply(
+      "⚠️ Something went wrong. Please try /start again.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const user = ctx.dbUser;
+
+  // Check for deep link parameters
   const startPayload = ctx.message.text.split(" ")[1];
+
+  // Handle invite deep link: /start invite_<code>
+  if (startPayload && startPayload.startsWith("invite_")) {
+    const inviteCode = startPayload.substring(7); // Remove "invite_" prefix
+
+    // Validate code format
+    if (!inviteCode || inviteCode.length > 32 || !/^[A-Za-z0-9_-]+$/.test(inviteCode)) {
+      await ctx.reply("❌ Invalid invite link format.", { parse_mode: "HTML" });
+      return;
+    }
+
+    const { getInvitationByCode, setInviteSession } = await import(
+      "../../services/invitationService"
+    );
+
+    const invitation = await getInvitationByCode(inviteCode);
+
+    if (!invitation) {
+      await ctx.reply("❌ This invite link is invalid or does not exist.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    if (invitation.status === "used") {
+      await ctx.reply("❌ This invite link has already been used.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    if (invitation.status !== "approved") {
+      await ctx.reply("❌ This invite link is not valid.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    if (new Date(invitation.expires_at) < new Date()) {
+      await ctx.reply("❌ This invite link has expired.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // Prevent user from using their own invite code
+    if (invitation.recommender_user_id === user.id) {
+      await ctx.reply("❌ You cannot use your own invite link.", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // For returning approved users, they're already in the lobby
+    if (user.alias && user.is_approved) {
+      await ctx.reply("ℹ️ You're already a member of the lobby!", {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // Store the invite code in session for consumption during alias setup
+    setInviteSession(user.telegram_id, inviteCode);
+
+    logger.info(`User ${user.telegram_id} initiated onboarding with invite code`, {
+      inviteCode,
+      invitationId: invitation.id,
+    });
+
+    // Fall through to normal /start flow (don't return)
+  }
+
+  // Handle message link deep link (e.g., /start msg_base64data)
   if (startPayload && startPayload.startsWith("msg_")) {
     // Handle message link deep link
     try {
@@ -171,18 +301,96 @@ userCommands.command("start", async (ctx) => {
     }
   }
 
+  // Check for previous removal (rejection, quota failure, etc.)
+  // This shows the reason and allows acknowledgment before proceeding
+  const {
+    getUnacknowledgedRemoval,
+    canUserReapply,
+    formatRemovalReason,
+    formatCooldownMessage,
+  } = await import("../../services/removalService");
+  const { getActiveUserCount } = await import("../../services/user");
+  const { Markup } = await import("telegraf");
+
+  const unacknowledgedRemoval = await getUnacknowledgedRemoval(user.telegram_id);
+  if (unacknowledgedRemoval) {
+    // Show the removal reason and ask for acknowledgment
+    const reasonDisplay = formatRemovalReason(unacknowledgedRemoval);
+    await ctx.reply(
+      `⚠️ <b>Previous Removal</b>\n\n` +
+        `${reasonDisplay}\n\n` +
+        `Please acknowledge this before continuing.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: Markup.inlineKeyboard([
+          [Markup.button.callback("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`)],
+        ]).reply_markup,
+      }
+    );
+    return;
+  }
+
+  // Check cooldown for returning users who were previously removed
+  const reapplyStatus = await canUserReapply(user.telegram_id);
+  if (!reapplyStatus.canReapply && reapplyStatus.waitUntil) {
+    const waitMessage = formatCooldownMessage(reapplyStatus.waitUntil);
+    await ctx.reply(
+      `⏳ <b>Cooldown Active</b>\n\n` +
+        `${waitMessage}\n\n` +
+        `Please try again later.`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  // Check lobby capacity for new/returning users (before any approval)
+  const activeCount = await getActiveUserCount();
+  const maxLobbySize = settingsManager.getMaxLobbySize();
+  const isNewUser = !user.alias;
+  const needsCapacityCheck = isNewUser || user.needs_reapproval;
+
+  if (needsCapacityCheck && maxLobbySize > 0 && activeCount >= maxLobbySize) {
+    await ctx.reply(
+      `🚫 <b>Lobby Full</b>\n\n` +
+        `The lobby is currently at maximum capacity (${activeCount}/${maxLobbySize} members).\n\n` +
+        `Please try again later when space becomes available.`,
+      { parse_mode: "HTML" }
+    );
+    logger.info(`Blocked user ${user.telegram_id} from joining - lobby at capacity`, {
+      activeCount,
+      maxLobbySize,
+    });
+    return;
+  }
+
   // Check if user needs re-approval (e.g., after being kicked)
   if (user.needs_reapproval) {
-    const approvalMode = settingsManager.getApprovalMode();
+    const approvalConfig = settingsManager.getApprovalConfiguration();
+    const approvalMode = approvalConfig.mode;
     const { query } = await import("../../../db");
-    const { createPendingApprovalEnhanced } = await import(
+    const { createPendingApprovalEnhanced, approveUserWithCapacityCheck } = await import(
       "../../services/approvalService"
     );
 
-    // Reset the flag
-    await query(`UPDATE users SET needs_reapproval = FALSE WHERE id = $1`, [
-      user.id,
-    ]);
+    // If approval system is disabled, auto-approve immediately
+    if (!approvalConfig.enabled) {
+      const { invalidateRecipientCache } = await import("../../services/user");
+      await query(
+        `UPDATE users SET needs_reapproval = FALSE, is_approved = TRUE, joined_at = COALESCE(joined_at, NOW()),
+         weekly_period_start = NOW(), weekly_media_count = 0 WHERE id = $1`,
+        [user.id]
+      );
+      invalidateRecipientCache();
+      logger.info(`Auto-approved re-approval user ${user.telegram_id} (approval disabled)`);
+
+      const rankEmoji = getRankEmoji(user.reputation);
+      await ctx.reply(
+        `✅ <b>Welcome back to ${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
+          `You have been re-approved and can now send messages to the lobby.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
 
     if (approvalMode === "instant") {
       // Instant approval - create and auto-approve
@@ -198,6 +406,54 @@ userCommands.command("start", async (ctx) => {
         );
         await updateApprovalStatus(pending.id, "approved");
       }
+
+      // Atomically check capacity AND set is_approved flag
+      // This prevents race conditions where concurrent approvals exceed capacity
+      const approvalResult = await approveUserWithCapacityCheck(user.id);
+
+      if (!approvalResult.success && approvalResult.reason === "capacity_full") {
+        // Revert the pending approval status - keep needs_reapproval TRUE so they can try again
+        if (pending) {
+          await query(
+            `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+            [pending.id]
+          );
+        }
+        await ctx.reply(
+          `🚫 <b>Lobby Full</b>\n\n` +
+            `The lobby reached maximum capacity (${approvalResult.activeCount}/${approvalResult.maxLobbySize} members) while processing your request.\n\n` +
+            `Please try again later when space becomes available.`,
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // CRITICAL: Verify is_approved was actually set
+      const { getUserById } = await import("../../services/user");
+      const verifiedUser = await getUserById(user.id);
+      if (!verifiedUser?.is_approved) {
+        logger.error(
+          `[INSTANT-APPROVAL] CRITICAL: User ${user.id} (${user.alias}) does not have is_approved=TRUE after instant approval! ` +
+          `approvalResult.success=${approvalResult.success}, reason=${approvalResult.reason}`
+        );
+
+        // Keep needs_reapproval TRUE so they can retry
+        if (pending) {
+          await query(
+            `UPDATE pending_approvals SET status = 'pending', updated_at = NOW() WHERE id = $1`,
+            [pending.id]
+          );
+        }
+
+        await ctx.reply(
+          `⚠️ <b>Approval Error</b>\n\n` +
+            `There was an error completing your re-approval. Please try again or contact an administrator.`,
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+
+      // needs_reapproval is cleared and weekly quota reset by approveUserWithCapacityCheck
 
       const rankEmoji = getRankEmoji(user.reputation);
       await ctx.reply(
@@ -270,6 +526,40 @@ userCommands.command("start", async (ctx) => {
       { parse_mode: "HTML" }
     );
     return;
+  }
+
+  // Check if registration is open for new users (or if user is on allowlist)
+  if (!settingsManager.isRegistrationAllowed(user.telegram_id)) {
+    await ctx.reply(
+      `🚫 <b>Registration Closed</b>\n\n` +
+        `New registrations are currently not being accepted.\n\n` +
+        `Please check back later or contact an administrator for more information.`,
+      { parse_mode: "HTML" }
+    );
+    logger.info(`Blocked new user registration (registration closed)`, {
+      telegramId: user.telegram_id,
+    });
+    return;
+  }
+
+  // Check if invite-only mode is enabled and user doesn't have a valid invite
+  if (settingsManager.getInviteOnlyEnabled()) {
+    const { getInviteSession } = await import("../../services/invitationService");
+    const pendingInviteCode = getInviteSession(user.telegram_id);
+
+    if (!pendingInviteCode) {
+      await ctx.reply(
+        `🔒 <b>Invite Only</b>\n\n` +
+          `${config.lobbyName} is currently invite-only.\n\n` +
+          `You need a valid invite link from an existing member to join.\n\n` +
+          `<i>If you have an invite link, please use it to access the lobby.</i>`,
+        { parse_mode: "HTML" }
+      );
+      logger.info(`Blocked new user - invite-only mode active`, {
+        telegramId: user.telegram_id,
+      });
+      return;
+    }
   }
 
   // New user - display rules first
@@ -370,11 +660,12 @@ userCommands.command("start", async (ctx) => {
 });
 
 /**
- * /help command
+ * /help command - Interactive help menu with button navigation
  */
 userCommands.command("help", async (ctx) => {
   const user = ctx.dbUser!;
-  const isAdmin = user.role === "admin" || user.role === "mod";
+  const isMod = hasAnyPermission(user, ["warn_users", "kick_users", "ban_users", "mute_users"]);
+  const isAdmin = hasPermission(user, "manage_settings");
 
   const helpText =
     `📚 <b>${config.lobbyName} Help</b>\n` +
@@ -383,50 +674,44 @@ userCommands.command("help", async (ctx) => {
     `• Messages are relayed anonymously to all members\n` +
     `• Your alias and rank emoji are shown instead of your name\n` +
     `• Rank-based quotas and perks reward active members\n\n` +
-    `⚡ <b>BASIC COMMANDS</b>\n` +
-    `/start - Start or restart the bot\n` +
-    `/help - Show this help message\n` +
-    `/stats - View your statistics and rank progress\n` +
-    `/perks - View all rank tiers and benefits\n` +
-    `/leaderboard - View top contributors\n` +
-    `/alias - Change your display name\n` +
-    `/welcome - View welcome message\n` +
-    `/version - Show bot version\n\n` +
-    `👥 <b>SOCIAL COMMANDS</b>\n` +
-    `/block &lt;alias&gt; - Block/unblock a user\n` +
-    `/flag - Report content (reply to message)\n\n` +
-    `🎫 <b>SUPPORT</b>\n` +
-    `/ticket - Open a support ticket\n` +
-    `/mytickets - View your tickets\n\n` +
-    `📋 <b>RULES & INFO</b>\n` +
-    `/rules - View lobby rules\n` +
-    `/leave - Leave the lobby permanently\n\n` +
-    `📊 <b>QUOTAS</b>\n` +
-    `• Initial: ${settingsManager.getInitialMediaRequirement()} media in ${settingsManager.getInitialMediaWindowMinutes()} minutes\n` +
-    `• Weekly: Rank-based (use /stats to see yours)\n\n` +
-    `🏆 <b>RANK SYSTEM (12 TIERS)</b>\n` +
-    `🔰 Newcomer → 📗 Regular → 🥉 Bronze → 🥈 Silver\n` +
-    `🥇 Gold → 🏆 Platinum → 💎 Diamond → 👑 Master\n` +
-    `⭐ Legend → 🌟 Mythic → 💫 Divine → ♾️ Immortal\n\n` +
-    `<b>🎁 Unlock Perks:</b> Badges, discounts, cooldowns, quota reductions\n` +
-    `<i>💡 Use /perks to see detailed benefits for each rank!</i>`;
+    `<i>Select a category below to learn more:</i>`;
 
   const { Markup } = await import("telegraf");
-  if (isAdmin) {
-    await ctx.reply(helpText, {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🔧 Admin Commands", "admin_help")],
-      ]).reply_markup,
-    });
-  } else {
-    await ctx.reply(helpText, {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🎫 Create Support Ticket", "ticket_start")],
-      ]).reply_markup,
-    });
+
+  // Build keyboard rows based on user role
+  const rows = [
+    [
+      Markup.button.callback("⚡ Basic", "help:basic"),
+      Markup.button.callback("👥 Social", "help:social"),
+    ],
+    [
+      Markup.button.callback("🎫 Support", "help:support"),
+      Markup.button.callback("🏆 Ranks", "help:ranks"),
+    ],
+    [
+      Markup.button.callback("📋 Info", "help:info"),
+      Markup.button.callback("📦 Archive", "help:archive"),
+    ],
+  ];
+
+  // Add mod/admin buttons if applicable
+  if (isMod || isAdmin) {
+    const modAdminRow = [];
+    if (isMod) {
+      modAdminRow.push(Markup.button.callback("🔧 Mod", "help:mod"));
+    }
+    if (isAdmin) {
+      modAdminRow.push(Markup.button.callback("⚙️ Admin", "help:admin"));
+    }
+    if (modAdminRow.length > 0) {
+      rows.push(modAdminRow);
+    }
   }
+
+  await ctx.reply(helpText, {
+    parse_mode: "HTML",
+    reply_markup: Markup.inlineKeyboard(rows).reply_markup,
+  });
 });
 
 /**
@@ -494,10 +779,13 @@ userCommands.command("perks", async (ctx) => {
     // Show key perks for this rank
     const rankPerks = [];
 
-    if (perks.weeklyMediaRequirement === 0) {
+    // Calculate quota for this rank (based on global setting * rank multiplier)
+    const rankQuota = getQuotaForRank(rank.minReputation);
+    const globalQuota = settingsManager.getWeeklyMediaRequirement();
+    if (rankQuota === 0) {
       rankPerks.push("Quota exempt");
-    } else if (perks.weeklyMediaRequirement < 25) {
-      rankPerks.push(`${perks.weeklyMediaRequirement} media/week`);
+    } else if (rankQuota < globalQuota) {
+      rankPerks.push(`${rankQuota} media/week`);
     }
 
     if (perks.archiveDiscountPercent > 0) {
@@ -593,132 +881,6 @@ userCommands.command("leaderboard", async (ctx) => {
   } catch (error) {
     logger.error("Error in /leaderboard command", { error, userId: user.id });
     await ctx.reply("❌ Could not load leaderboard. Please try again later.");
-  }
-});
-
-/**
- * /ticket command - Create support ticket
- */
-userCommands.command("ticket", async (ctx) => {
-  const user = ctx.dbUser!;
-
-  if (!user.alias) {
-    await ctx.reply("Please set your alias first with /start");
-    return;
-  }
-
-  // Check if user has existing open tickets
-  const { getUserActiveTickets } = await import("../../services/ticketService");
-  const activeTickets = await getUserActiveTickets(user.id);
-
-  // Limit: Max 3 open tickets per user
-  if (activeTickets.length >= 3) {
-    await ctx.reply(
-      `⚠️ <b>Ticket Limit Reached</b>\n\n` +
-        `You already have ${activeTickets.length} open ticket(s).\n` +
-        `Please wait for a response or close existing tickets before creating a new one.\n\n` +
-        `Use /mytickets to view your tickets.`,
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
-  // Display category selection
-  const { Markup } = await import("telegraf");
-  const { TICKET_CATEGORIES } = await import("../../../types/ticket");
-
-  const buttons = Object.entries(TICKET_CATEGORIES).map(([key, cat]) => [
-    Markup.button.callback(`${cat.icon} ${cat.label}`, `ticket_create:${key}`),
-  ]);
-
-  buttons.push([Markup.button.callback("❌ Cancel", "ticket_cancel")]);
-
-  await ctx.reply(
-    `🎫 <b>Create Support Ticket</b>\n\n` +
-      `Select a category for your ticket:`,
-    {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
-    }
-  );
-});
-
-/**
- * /mytickets or /tickets command - View user's tickets
- */
-userCommands.command(["mytickets", "tickets"], async (ctx) => {
-  const user = ctx.dbUser!;
-
-  if (!user.alias) {
-    await ctx.reply("Please set your alias first with /start");
-    return;
-  }
-
-  const { getUserTickets } = await import("../../services/ticketService");
-  const { TICKET_CATEGORIES } = await import("../../../types/ticket");
-  const tickets = await getUserTickets(user.id);
-
-  if (tickets.length === 0) {
-    await ctx.reply(
-      `📭 <b>No Support Tickets</b>\n\n` +
-        `You don't have any support tickets.\n\n` +
-        `Create one with /ticket`,
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
-  // Group by status
-  const openTickets = tickets.filter(
-    (t) => t.status === "open" || t.status === "assigned"
-  );
-  const closedTickets = tickets.filter(
-    (t) => t.status === "closed" || t.status === "resolved"
-  );
-
-  let message = `🎫 <b>Your Support Tickets</b>\n\n`;
-
-  if (openTickets.length > 0) {
-    message += `<b>📂 Active Tickets (${openTickets.length}):</b>\n`;
-    for (const ticket of openTickets) {
-      const category = TICKET_CATEGORIES[ticket.category];
-      const status = ticket.status === "assigned" ? "👤 Assigned" : "🆕 Open";
-      message += `\n${category.icon} #${ticket.ticket_number} - ${category.label}\n`;
-      message += `   Status: ${status}\n`;
-      message += `   Created: ${new Date(
-        ticket.created_at
-      ).toLocaleDateString()}\n`;
-    }
-  }
-
-  if (closedTickets.length > 0) {
-    message += `\n<b>📁 Closed Tickets (${closedTickets.length}):</b>\n`;
-    // Show last 5 closed tickets
-    for (const ticket of closedTickets.slice(0, 5)) {
-      const category = TICKET_CATEGORIES[ticket.category];
-      message += `\n${category.icon} #${ticket.ticket_number} - ${category.label}\n`;
-      message += `   Closed: ${new Date(
-        ticket.closed_at!
-      ).toLocaleDateString()}\n`;
-    }
-  }
-
-  // Add buttons to view/continue tickets
-  const { Markup } = await import("telegraf");
-  const buttons = openTickets.map((ticket) => [
-    Markup.button.callback(
-      `📝 Continue #${ticket.ticket_number}`,
-      `ticket_continue:${ticket.id}`
-    ),
-  ]);
-
-  if (buttons.length === 0) {
-    await ctx.reply(message, { parse_mode: "HTML" });
-  } else {
-    await ctx.reply(message, {
-      parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
-    });
   }
 });
 

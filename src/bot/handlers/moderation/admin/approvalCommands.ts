@@ -5,6 +5,8 @@ import { isAdmin } from "../shared";
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAllPendingApprovals } from "../../../services/approvalService";
 import { getUserById } from "../../../services/user";
+import { settingsManager } from "../../../../utils/settingsManager";
+import { updateSetting } from "../../../services/settingsService";
 
 export const approvalCommandsHandler = new Composer<BotContext>();
 
@@ -337,5 +339,162 @@ approvalCommandsHandler.command("recreateapprovals", async (ctx) => {
       "❌ An error occurred while queueing the operation. Check the logs for details.",
       { parse_mode: "HTML" }
     );
+  }
+});
+
+/**
+ * /allowregister <telegram_id> - Allow a specific Telegram ID to register when registration is closed (admin only)
+ */
+approvalCommandsHandler.command("allowregister", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const args = ctx.message.text.split(" ").slice(1);
+
+  if (args.length === 0) {
+    await ctx.reply(
+      "❌ <b>Usage:</b> <code>/allowregister &lt;telegram_id&gt;</code>\n\n" +
+        "This allows a specific Telegram ID to register even when registration is closed.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const telegramId = parseInt(args[0], 10);
+
+  if (isNaN(telegramId) || telegramId <= 0) {
+    await ctx.reply("❌ Invalid Telegram ID. Please provide a valid numeric ID.");
+    return;
+  }
+
+  try {
+    const currentAllowed = settingsManager.getRegistrationAllowedIds();
+
+    if (currentAllowed.includes(telegramId)) {
+      await ctx.reply(
+        `ℹ️ Telegram ID <code>${telegramId}</code> is already on the registration allowlist.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    const newAllowed = [...currentAllowed, telegramId];
+
+    await updateSetting("registration_allowed_ids", newAllowed, user.telegram_id);
+    await settingsManager.refresh();
+
+    await ctx.reply(
+      `✅ <b>Registration Allowlist Updated</b>\n\n` +
+        `Telegram ID <code>${telegramId}</code> can now register even when registration is closed.\n\n` +
+        `Total allowed IDs: ${newAllowed.length}`,
+      { parse_mode: "HTML" }
+    );
+
+    logger.info(`Admin ${user.alias} added ${telegramId} to registration allowlist`);
+  } catch (error) {
+    logger.error("Error adding to registration allowlist", { error, telegramId });
+    await ctx.reply("❌ An error occurred while updating the allowlist.");
+  }
+});
+
+/**
+ * /denyregister <telegram_id> - Remove a Telegram ID from the registration allowlist (admin only)
+ */
+approvalCommandsHandler.command("denyregister", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+  const args = ctx.message.text.split(" ").slice(1);
+
+  if (args.length === 0) {
+    await ctx.reply(
+      "❌ <b>Usage:</b> <code>/denyregister &lt;telegram_id&gt;</code>\n\n" +
+        "This removes a Telegram ID from the registration allowlist.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const telegramId = parseInt(args[0], 10);
+
+  if (isNaN(telegramId) || telegramId <= 0) {
+    await ctx.reply("❌ Invalid Telegram ID. Please provide a valid numeric ID.");
+    return;
+  }
+
+  try {
+    const currentAllowed = settingsManager.getRegistrationAllowedIds();
+
+    if (!currentAllowed.includes(telegramId)) {
+      await ctx.reply(
+        `ℹ️ Telegram ID <code>${telegramId}</code> is not on the registration allowlist.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    const newAllowed = currentAllowed.filter((id: number) => id !== telegramId);
+
+    await updateSetting("registration_allowed_ids", newAllowed, user.telegram_id);
+    await settingsManager.refresh();
+
+    await ctx.reply(
+      `✅ <b>Registration Allowlist Updated</b>\n\n` +
+        `Telegram ID <code>${telegramId}</code> has been removed from the allowlist.\n\n` +
+        `Remaining allowed IDs: ${newAllowed.length}`,
+      { parse_mode: "HTML" }
+    );
+
+    logger.info(`Admin ${user.alias} removed ${telegramId} from registration allowlist`);
+  } catch (error) {
+    logger.error("Error removing from registration allowlist", { error, telegramId });
+    await ctx.reply("❌ An error occurred while updating the allowlist.");
+  }
+});
+
+/**
+ * /viewallowlist - View all Telegram IDs on the registration allowlist (admin only)
+ */
+approvalCommandsHandler.command("viewallowlist", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply("❌ This command is only available to admins.");
+    return;
+  }
+
+  const user = ctx.dbUser!;
+
+  try {
+    const allowedIds = settingsManager.getRegistrationAllowedIds();
+    const registrationOpen = settingsManager.getRegistrationOpen();
+
+    let message = `📋 <b>Registration Allowlist</b>\n\n`;
+    message += `Registration Status: ${registrationOpen ? "✅ Open" : "🚫 Closed"}\n\n`;
+
+    if (allowedIds.length === 0) {
+      message += `<i>No Telegram IDs on the allowlist.</i>\n\n`;
+    } else {
+      message += `<b>Allowed IDs (${allowedIds.length}):</b>\n`;
+      for (const id of allowedIds) {
+        message += `• <code>${id}</code>\n`;
+      }
+      message += `\n`;
+    }
+
+    message += `<b>Commands:</b>\n`;
+    message += `• <code>/allowregister &lt;id&gt;</code> - Add ID to allowlist\n`;
+    message += `• <code>/denyregister &lt;id&gt;</code> - Remove ID from allowlist`;
+
+    await ctx.reply(message, { parse_mode: "HTML" });
+
+    logger.info(`Registration allowlist viewed by ${user.alias}`);
+  } catch (error) {
+    logger.error("Error viewing registration allowlist", { error });
+    await ctx.reply("❌ An error occurred while fetching the allowlist.");
   }
 });
