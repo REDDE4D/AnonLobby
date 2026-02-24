@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -53,7 +53,7 @@ userModerationHandler.command("warn", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   // Check if this is a reply to a message
   const replyResult = await getAliasFromReply(ctx);
@@ -139,7 +139,7 @@ userModerationHandler.command("warn", async (ctx) => {
     } = await import("../../services/moderationNotificationService");
 
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
@@ -202,7 +202,7 @@ userModerationHandler.command("kick", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   // Check if this is a reply to a message
   const replyResult = await getAliasFromReply(ctx);
@@ -294,7 +294,7 @@ userModerationHandler.command("kick", async (ctx) => {
       sendKickLobbyNotification,
     } = await import("../../services/moderationNotificationService");
 
-    await sendKickNotification(ctx.telegram, targetUser, user, reason, kickCount);
+    await sendKickNotification(ctx.api, targetUser, user, reason, kickCount);
 
     // Send unified lobby notification
     await sendKickLobbyNotification(targetAlias, user, reason);
@@ -336,7 +336,7 @@ userModerationHandler.command("ban", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   // Check if this is a reply to a message
   const replyResult = await getAliasFromReply(ctx);
@@ -519,7 +519,7 @@ userModerationHandler.command("ban", async (ctx) => {
     } = await import("../../services/moderationNotificationService");
 
     if (!isPreemptiveBan) {
-      await sendBanNotification(ctx.telegram, targetUser, user, reason);
+      await sendBanNotification(ctx.api, targetUser, user, reason);
     }
 
     // Send unified lobby notification
@@ -569,7 +569,7 @@ userModerationHandler.command("unban", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Unban User</b>\n\n" +
@@ -728,7 +728,7 @@ userModerationHandler.command("mute", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   // Check if this is a reply to a message
   const replyResult = await getAliasFromReply(ctx);
@@ -953,7 +953,7 @@ userModerationHandler.command("mute", async (ctx) => {
     const expiresAt = formatTimestamp(new Date(mute.muted_until));
 
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       targetUser.telegram_id,
       `${NotificationTypes.MUTE.emoji} <b>${NotificationTypes.MUTE.title}</b>\n\n` +
         `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
@@ -1019,7 +1019,7 @@ userModerationHandler.command("unmute", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Unmute User</b>\n\n" +
@@ -1067,7 +1067,7 @@ userModerationHandler.command("unmute", async (ctx) => {
       const timestamp = formatTimestamp(new Date());
 
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         targetUser.telegram_id,
         `${NotificationTypes.UNMUTE.emoji} <b>${NotificationTypes.UNMUTE.title}</b>\n\n` +
           `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +

@@ -4,7 +4,7 @@
  * Handles relaying individual messages to recipients with retry logic
  */
 
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { BotContext } from "../../auth";
 import { isUserDeactivatedError, isRateLimitError } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
@@ -80,7 +80,7 @@ export async function relaySingleMessageToRecipient(
       // Route to appropriate handler based on message type
       if (messageType === "text" && "text" in msg) {
         result = await sendTextToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.TextMessage,
           rankEmoji,
@@ -95,7 +95,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.PhotoMessage,
           rankEmoji,
@@ -111,7 +111,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.VideoMessage,
           rankEmoji,
@@ -127,7 +127,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.DocumentMessage,
           rankEmoji,
@@ -143,7 +143,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.AudioMessage,
           rankEmoji,
@@ -159,7 +159,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.VoiceMessage,
           rankEmoji,
@@ -175,7 +175,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.AnimationMessage,
           rankEmoji,
@@ -191,7 +191,7 @@ export async function relaySingleMessageToRecipient(
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.StickerMessage,
           rankEmoji,
@@ -307,7 +307,7 @@ export async function relaySingleMediaGroupMessage(
       // Route to appropriate handler based on message type (no reply parameters for media group items)
       if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.PhotoMessage,
           rankEmoji,
@@ -323,7 +323,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.VideoMessage,
           rankEmoji,
@@ -339,7 +339,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.DocumentMessage,
           rankEmoji,
@@ -355,7 +355,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.AudioMessage,
           rankEmoji,
@@ -371,7 +371,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.AnimationMessage,
           rankEmoji,
@@ -387,7 +387,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.VoiceMessage,
           rankEmoji,
@@ -403,7 +403,7 @@ export async function relaySingleMediaGroupMessage(
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
-          ctx.telegram,
+          ctx.api,
           recipientTelegramId,
           msg as TelegramMessage.StickerMessage,
           rankEmoji,

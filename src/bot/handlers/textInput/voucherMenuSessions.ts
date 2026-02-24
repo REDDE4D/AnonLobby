@@ -1,6 +1,6 @@
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import {
   getVoucherByCode,
   createVouchers,
@@ -45,10 +45,10 @@ export async function handleVoucherInfoLookup(
           `<i>This voucher does not exist.</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🔍 Try Again", "voucher_menu:info")],
-            [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🔍 Try Again", "voucher_menu:info")
+            .row()
+            .text("« Back to Menu", "voucher_menu:back"),
         }
       );
       voucherInfoSessions.delete(userId);
@@ -95,22 +95,21 @@ export async function handleVoucherInfoLookup(
       }
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (voucher.status === "unused") {
-      buttons.push([
-        Markup.button.callback("🚫 Revoke This Voucher", `voucher_menu:revoke_confirm:${voucher.id}`)
-      ]);
+      keyboard
+        .text("🚫 Revoke This Voucher", `voucher_menu:revoke_confirm:${voucher.id}`)
+        .row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔍 View Another", "voucher_menu:info"),
-      Markup.button.callback("« Back to Menu", "voucher_menu:back"),
-    ]);
+    keyboard
+      .text("🔍 View Another", "voucher_menu:info")
+      .text("« Back to Menu", "voucher_menu:back");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`Admin ${user.alias} viewed voucher info`, {
@@ -157,10 +156,10 @@ export async function handleVoucherRevocation(
           `Code: <code>${text}</code>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🚫 Try Again", "voucher_menu:revoke")],
-            [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🚫 Try Again", "voucher_menu:revoke")
+            .row()
+            .text("« Back to Menu", "voucher_menu:back"),
         }
       );
       voucherRevokeSessions.delete(userId);
@@ -175,10 +174,10 @@ export async function handleVoucherRevocation(
           `<i>Only unused vouchers can be revoked.</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🚫 Try Another", "voucher_menu:revoke")],
-            [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🚫 Try Another", "voucher_menu:revoke")
+            .row()
+            .text("« Back to Menu", "voucher_menu:back"),
         }
       );
       voucherRevokeSessions.delete(userId);
@@ -196,13 +195,11 @@ export async function handleVoucherRevocation(
         `<i>Are you sure you want to revoke this voucher?\nThis action cannot be undone.</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("✅ Yes, Revoke", `voucher_menu:revoke_confirm:${voucher.id}`)],
-          [
-            Markup.button.callback("🚫 Revoke Another", "voucher_menu:revoke"),
-            Markup.button.callback("« Back to Menu", "voucher_menu:back"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Yes, Revoke", `voucher_menu:revoke_confirm:${voucher.id}`)
+          .row()
+          .text("🚫 Revoke Another", "voucher_menu:revoke")
+          .text("« Back to Menu", "voucher_menu:back"),
       }
     );
 
@@ -281,10 +278,10 @@ export async function handleVoucherGenerationNotes(
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🎟️ Generate More", "voucher_menu:generate")],
-        [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🎟️ Generate More", "voucher_menu:generate")
+        .row()
+        .text("« Back to Menu", "voucher_menu:back"),
     });
 
     logger.info(`Admin ${user.alias} generated ${vouchers.length} vouchers`, {

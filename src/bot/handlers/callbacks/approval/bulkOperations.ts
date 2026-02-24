@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -26,7 +26,7 @@ export const bulkOperations = new Composer<BotContext>();
  * Handle remove single approval callback
  * Format: remove_approval:approvalId
  */
-bulkOperations.action(/^remove_approval:(\d+)$/, async (ctx) => {
+bulkOperations.callbackQuery(/^remove_approval:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -64,30 +64,26 @@ bulkOperations.action(/^remove_approval:(\d+)$/, async (ctx) => {
       logger.info(`Approval ${approvalId} removed by ${user.alias}`);
 
       // Update the message to remove the deleted approval from the list
-      await ctx.answerCbQuery();
+      await ctx.answerCallbackQuery();
 
       // Refresh the list
       const { getAllPendingApprovals } = await import(
         "../../../services/approvalService"
       );
-      const { Markup } = await import("telegraf");
+      const { InlineKeyboard } = await import("grammy");
       const { escapeHtml } = await import("../../../../utils/telegram");
 
       const pendingApprovals = await getAllPendingApprovals();
 
       if (pendingApprovals.length === 0) {
-        const { Markup } = await import("telegraf");
         await safeEditMessageText(
           ctx,
           "✅ No pending approval requests found.",
           {
             parse_mode: "HTML",
-            reply_markup: Markup.inlineKeyboard([
-              [
-                Markup.button.callback("⬅️ Back", "admin_action:pending"),
-                Markup.button.callback("❌ Close", "admin_action:close"),
-              ],
-            ]).reply_markup,
+            reply_markup: new InlineKeyboard()
+              .text("⬅️ Back", "admin_action:pending")
+              .text("❌ Close", "admin_action:close"),
           }
         );
         return;
@@ -98,7 +94,7 @@ bulkOperations.action(/^remove_approval:(\d+)$/, async (ctx) => {
         pendingApprovals.length > 1 ? "s" : ""
       }:\n\n`;
 
-      const buttons = [];
+      const keyboard = new InlineKeyboard();
 
       for (const approval of pendingApprovals) {
         const aUser = await getUserById(approval.user_id);
@@ -110,27 +106,21 @@ bulkOperations.action(/^remove_approval:(\d+)$/, async (ctx) => {
           messageIds.length
         } media (${timeAgo})\n`;
 
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Remove ${aUserAlias}`,
-            `remove_approval:${approval.id}`
-          ),
-        ]);
+        keyboard
+          .text(`🗑️ Remove ${aUserAlias}`, `remove_approval:${approval.id}`)
+          .row();
       }
 
-      buttons.push([
-        Markup.button.callback("✅ Accept All", "approve_all_approvals"),
-        Markup.button.callback("🗑️ Remove All", "remove_all_approvals"),
-      ]);
-
-      buttons.push([
-        Markup.button.callback("⭅️ Back", "admin_action:pending"),
-        Markup.button.callback("❌ Close", "admin_action:close"),
-      ]);
+      keyboard
+        .text("✅ Accept All", "approve_all_approvals")
+        .text("🗑️ Remove All", "remove_all_approvals")
+        .row()
+        .text("⭅️ Back", "admin_action:pending")
+        .text("❌ Close", "admin_action:close");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       });
     } else {
       await safeAnswerCallback(ctx, "❌ Failed to remove approval");
@@ -144,7 +134,7 @@ bulkOperations.action(/^remove_approval:(\d+)$/, async (ctx) => {
 /**
  * Handle remove all approvals callback
  */
-bulkOperations.action("remove_all_approvals", async (ctx) => {
+bulkOperations.callbackQuery("remove_all_approvals", async (ctx) => {
   const user = ctx.dbUser!;
 
   // Authorization check: mods and admins can remove all approvals
@@ -166,15 +156,12 @@ bulkOperations.action("remove_all_approvals", async (ctx) => {
 
     if (pendingApprovals.length === 0) {
       await safeAnswerCallback(ctx, "✅ No pending approvals to remove");
-      const { Markup } = await import("telegraf");
+      const { InlineKeyboard: IK1 } = await import("grammy");
       await safeEditMessageText(ctx, "✅ No pending approval requests found.", {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:pending"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new IK1()
+          .text("⬅️ Back", "admin_action:pending")
+          .text("❌ Close", "admin_action:close"),
       });
       return;
     }
@@ -195,7 +182,7 @@ bulkOperations.action("remove_all_approvals", async (ctx) => {
       `All ${deletedCount} pending approvals removed by ${user.alias}`
     );
 
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard: IK2 } = await import("grammy");
     await safeEditMessageText(
       ctx,
       `✅ <b>All Pending Approvals Removed</b>\n\n` +
@@ -204,12 +191,9 @@ bulkOperations.action("remove_all_approvals", async (ctx) => {
         } removed by @${ctx.from?.username || ctx.from?.id}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:pending"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new IK2()
+          .text("⬅️ Back", "admin_action:pending")
+          .text("❌ Close", "admin_action:close"),
       }
     );
   } catch (error) {
@@ -221,7 +205,7 @@ bulkOperations.action("remove_all_approvals", async (ctx) => {
 /**
  * Handle approve all approvals callback
  */
-bulkOperations.action("approve_all_approvals", async (ctx) => {
+bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
   const user = ctx.dbUser!;
 
   // Authorization check: mods and admins can approve all approvals
@@ -243,15 +227,12 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
 
     if (pendingApprovals.length === 0) {
       await safeAnswerCallback(ctx, "✅ No pending approvals to accept");
-      const { Markup } = await import("telegraf");
+      const { InlineKeyboard: IK3 } = await import("grammy");
       await safeEditMessageText(ctx, "✅ No pending approval requests found.", {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:pending"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new IK3()
+          .text("⬅️ Back", "admin_action:pending")
+          .text("❌ Close", "admin_action:close"),
       });
       return;
     }
@@ -263,7 +244,7 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
     // 0 means unlimited
     if (maxLobbySize > 0 && activeCount >= maxLobbySize) {
       await safeAnswerCallback(ctx, `❌ Lobby is full (${activeCount}/${maxLobbySize})`);
-      const { Markup } = await import("telegraf");
+      const { InlineKeyboard: IK4 } = await import("grammy");
       await safeEditMessageText(
         ctx,
         `⚠️ <b>Cannot Approve Users</b>\n\n` +
@@ -272,19 +253,16 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
           `<b>${pendingApprovals.length}</b> approval${pendingApprovals.length > 1 ? "s" : ""} remain pending.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:pending"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new IK4()
+            .text("⬅️ Back", "admin_action:pending")
+            .text("❌ Close", "admin_action:close"),
         }
       );
       return;
     }
 
     // Update message to show progress
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard: IK5 } = await import("grammy");
     await safeEditMessageText(
       ctx,
       `⏳ <b>Approving All Users...</b>\n\n` +
@@ -420,7 +398,7 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
           try {
             // Send welcome message with rules
             await sendApprovalWelcomeMessage(
-              ctx.telegram,
+              ctx.api,
               approvedUser.telegram_id
             );
 
@@ -441,7 +419,7 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
               const rankEmoji = getRankEmoji(approvedUser.reputation);
 
               await relayInitialMediaToLobby(
-                ctx.telegram,
+                ctx.api,
                 messages,
                 approvedUser,
                 recipients,
@@ -507,18 +485,15 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:pending"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new IK5()
+        .text("⬅️ Back", "admin_action:pending")
+        .text("❌ Close", "admin_action:close"),
     });
   } catch (error) {
     logger.error("Error in approve all callback", { error });
     await safeAnswerCallback(ctx, "❌ Error approving users");
 
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard: IK6 } = await import("grammy");
     await safeEditMessageText(
       ctx,
       `❌ <b>Bulk Approval Failed</b>\n\n` +
@@ -526,12 +501,9 @@ bulkOperations.action("approve_all_approvals", async (ctx) => {
         `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:pending"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new IK6()
+          .text("⬅️ Back", "admin_action:pending")
+          .text("❌ Close", "admin_action:close"),
       }
     );
   }

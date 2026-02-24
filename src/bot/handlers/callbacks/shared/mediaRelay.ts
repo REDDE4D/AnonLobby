@@ -3,13 +3,13 @@
  * Extracted from approvalCallbacks.ts to reduce massive code duplication
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import {
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
   Message,
-} from "telegraf/types";
+} from "grammy/types";
 import { logger } from "../../../../utils/logger";
 import { User } from "../../../../types/database";
 import { getFileDataForMessage } from "../../../services/mediaService";
@@ -36,7 +36,7 @@ interface MediaMessage {
  * - Creating message mappings for deletion/reaction support
  */
 export async function relayInitialMediaToLobby(
-  telegram: Telegram,
+  telegram: Api,
   messages: MediaMessage[],
   sender: User,
   recipients: User[],
@@ -326,7 +326,7 @@ export async function relayInitialMediaToLobby(
  * Send welcome message with rules to newly approved user
  */
 export async function sendApprovalWelcomeMessage(
-  telegram: Telegram,
+  telegram: Api,
   userId: number
 ): Promise<void> {
   try {

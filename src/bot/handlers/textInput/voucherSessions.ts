@@ -1,6 +1,6 @@
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { validateVoucher } from "../../services/voucherService";
 import { voucherEntrySessionsMap } from "../callbacks/voucherCallbacks";
 
@@ -54,10 +54,10 @@ export async function handleVoucherCodeEntry(
           `<i>💡 Please check your code and try again.</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🔄 Try Again", "voucher:enter")],
-            [Markup.button.callback("❌ Cancel", "voucher:cancel")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🔄 Try Again", "voucher:enter")
+            .row()
+            .text("❌ Cancel", "voucher:cancel"),
         }
       );
 
@@ -87,15 +87,13 @@ export async function handleVoucherCodeEntry(
         `Click the button below to continue.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              "📦 Continue to Download Options",
-              `voucher:select:${validation.voucher.id}`
-            ),
-          ],
-          [Markup.button.callback("❌ Cancel", "voucher:cancel")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text(
+            "📦 Continue to Download Options",
+            `voucher:select:${validation.voucher.id}`
+          )
+          .row()
+          .text("❌ Cancel", "voucher:cancel"),
       }
     );
 
@@ -114,10 +112,10 @@ export async function handleVoucherCodeEntry(
       "❌ An error occurred while processing your voucher code. Please try again.",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("🔄 Try Again", "voucher:enter")],
-          [Markup.button.callback("❌ Cancel", "voucher:cancel")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("🔄 Try Again", "voucher:enter")
+          .row()
+          .text("❌ Cancel", "voucher:cancel"),
       }
     );
 

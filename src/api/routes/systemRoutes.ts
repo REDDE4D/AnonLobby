@@ -42,7 +42,7 @@ router.get("/health", async (_req: Request, res: Response) => {
     const bot = getDashboardBot();
     if (bot) {
       try {
-        await bot.telegram.getMe();
+        await bot.api.getMe();
         telegramStatus = "ok";
       } catch {
         telegramStatus = "error";
@@ -188,7 +188,7 @@ router.get("/info", async (_req: Request, res: Response) => {
     const bot = getDashboardBot();
     if (bot) {
       try {
-        const me = await bot.telegram.getMe();
+        const me = await bot.api.getMe();
         botInfo = {
           username: me.username,
           firstName: me.first_name,
@@ -331,7 +331,7 @@ router.post("/check-blocked", async (req: Request, res: Response) => {
 
     for (const checkUser of users) {
       try {
-        await bot.telegram.sendChatAction(checkUser.telegram_id, "typing");
+        await bot.api.sendChatAction(checkUser.telegram_id, "typing");
         await new Promise((resolve) => setTimeout(resolve, 50));
       } catch (error: unknown) {
         const status = classifyTelegramError(error);
@@ -427,7 +427,7 @@ router.post("/check-blocked/recheck", async (req: Request, res: Response) => {
     }
 
     try {
-      await bot.telegram.sendChatAction(telegramId, "typing");
+      await bot.api.sendChatAction(telegramId, "typing");
       res.json({ telegramId, status: "accessible" });
     } catch (error: unknown) {
       const status = classifyTelegramError(error);

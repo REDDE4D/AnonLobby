@@ -1,5 +1,5 @@
-import { Composer } from "telegraf";
-import { Message } from "telegraf/types";
+import { Composer } from "grammy";
+import { Message } from "grammy/types";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -15,7 +15,7 @@ import {
 } from "../../../utils/auditLog";
 import { isMod, isAdmin, extractAliasAndArgs, getAliasFromReply } from "./shared";
 import { canModerate } from "../../services/roleService";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { queryMany } from "../../../db";
 
 export const contentManagementHandler = new Composer<BotContext>();
@@ -275,10 +275,9 @@ contentManagementHandler.command("delete", async (ctx) => {
 
     if (!result.success) {
       // Update status message to show error
-      await ctx.telegram.editMessageText(
+      await ctx.api.editMessageText(
         ctx.chat!.id,
         statusMsg.message_id,
-        undefined,
         `❌ <b>Failed to Queue Deletion</b>\n\n${result.error || "Unknown error"}`,
         { parse_mode: "HTML" }
       );
@@ -432,7 +431,7 @@ contentManagementHandler.command("msglink", async (ctx) => {
   }
 
   // Get target user alias from command
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❌ Please specify the user alias.\n\n" +
@@ -513,7 +512,7 @@ contentManagementHandler.command("msglink", async (ctx) => {
     // Format: base64(messageId:userId)
     const linkData = `${dbMessageId}:${targetUser.id}`;
     const encodedData = Buffer.from(linkData).toString("base64url");
-    const botUsername = (await ctx.telegram.getMe()).username;
+    const botUsername = (await ctx.api.getMe()).username;
     const deepLink = `https://t.me/${botUsername}?start=msg_${encodedData}`;
 
     await ctx.reply(
@@ -842,12 +841,9 @@ contentManagementHandler.command("purge_user", async (ctx) => {
         "<b>This action cannot be undone.</b>",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Confirm Purge", `purge_user:confirm:${user.telegram_id}`),
-            Markup.button.callback("❌ Cancel", `purge_user:cancel:${user.telegram_id}`),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Confirm Purge", `purge_user:confirm:${user.telegram_id}`)
+          .text("❌ Cancel", `purge_user:cancel:${user.telegram_id}`),
       }
     );
 

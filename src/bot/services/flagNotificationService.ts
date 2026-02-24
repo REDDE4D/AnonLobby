@@ -4,7 +4,7 @@
  * Sends flag notifications to admin group with action buttons
  */
 
-import { Telegram, Markup } from "telegraf";
+import { Api, InlineKeyboard } from "grammy";
 import { logger } from "../../utils/logger";
 import { config } from "../../utils/config";
 import { escapeHtml } from "../../utils/telegram";
@@ -34,7 +34,7 @@ interface FlagRecord {
  * Send flag notification to admin group with action buttons
  */
 export async function sendFlagNotification(
-  telegram: Telegram,
+  telegram: Api,
   flag: FlagRecord,
   messageId: number,
   flaggerAlias: string,
@@ -68,32 +68,22 @@ export async function sendFlagNotification(
       `<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
       `${formatFooter(FieldEmojis.review, 'Review content and take appropriate action.')}`;
 
-    const keyboard = Markup.inlineKeyboard([
-      [
-        Markup.button.callback("👁️ View Content", `view_flag:${flag.id}`),
-        Markup.button.callback("✅ Dismiss", `dismiss_flag:${flag.id}`),
-      ],
-      [
-        Markup.button.callback(
-          "⚠️ Warn",
-          `flag_warn_menu:${sender.id}:${flag.id}`
-        ),
-        Markup.button.callback(
-          "🚫 Ban",
-          `flag_ban_menu:${sender.id}:${flag.id}`
-        ),
-      ],
-    ]);
+    const keyboard = new InlineKeyboard()
+      .text("👁️ View Content", `view_flag:${flag.id}`)
+      .text("✅ Dismiss", `dismiss_flag:${flag.id}`)
+      .row()
+      .text("⚠️ Warn", `flag_warn_menu:${sender.id}:${flag.id}`)
+      .text("🚫 Ban", `flag_ban_menu:${sender.id}:${flag.id}`);
 
     interface SendOptions {
       parse_mode: "HTML";
-      reply_markup: typeof keyboard.reply_markup;
+      reply_markup: InlineKeyboard;
       message_thread_id?: number;
     }
 
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     };
 
     // Use flag topic ID if configured

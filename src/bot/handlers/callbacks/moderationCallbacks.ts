@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logCriticalError } from "../../../utils/auditLog";
 import { getUserByAlias, getUserById } from "../../services/user";
@@ -27,7 +27,7 @@ export const moderationCallbacks = new Composer<BotContext>();
 /**
  * Handle warn callback - prompts for reason
  */
-moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^warn:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -56,19 +56,16 @@ moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `⚠️ <b>Warn User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this warning, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `warn_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `warn_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("No Reason", `warn_confirm:${userId}:none`)
+        .text("❌ Cancel", `warn_cancel:${userId}`),
     }
   );
 
@@ -85,7 +82,7 @@ moderationCallbacks.action(/^warn:(\d+)$/, async (ctx) => {
 /**
  * Handle warn confirmation with no reason
  */
-moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^warn_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -115,7 +112,7 @@ moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
       await import("../../services/moderationNotificationService");
 
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
@@ -180,7 +177,7 @@ moderationCallbacks.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle warn cancellation
  */
-moderationCallbacks.action(/^warn_cancel:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^warn_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Warning cancelled");
@@ -202,7 +199,7 @@ moderationCallbacks.action(/^warn_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle kick callback - prompts for reason
  */
-moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^kick:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -231,19 +228,16 @@ moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard: InlineKb } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `👢 <b>Kick User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this kick, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `kick_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `kick_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKb()
+        .text("No Reason", `kick_confirm:${userId}:none`)
+        .text("❌ Cancel", `kick_cancel:${userId}`),
     }
   );
 
@@ -260,7 +254,7 @@ moderationCallbacks.action(/^kick:(\d+)$/, async (ctx) => {
 /**
  * Handle kick confirmation with no reason
  */
-moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^kick_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -292,7 +286,7 @@ moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
     );
 
     await sendKickNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
@@ -334,7 +328,7 @@ moderationCallbacks.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle kick cancellation
  */
-moderationCallbacks.action(/^kick_cancel:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^kick_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Kick cancelled");
@@ -356,7 +350,7 @@ moderationCallbacks.action(/^kick_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle ban callback - prompts for reason
  */
-moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^ban:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -385,19 +379,16 @@ moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard: InlineKb2 } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `🚫 <b>Ban User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this ban, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `ban_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `ban_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKb2()
+        .text("No Reason", `ban_confirm:${userId}:none`)
+        .text("❌ Cancel", `ban_cancel:${userId}`),
     }
   );
 
@@ -414,7 +405,7 @@ moderationCallbacks.action(/^ban:(\d+)$/, async (ctx) => {
 /**
  * Handle ban confirmation with no reason
  */
-moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^ban_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -444,7 +435,7 @@ moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
       "../../services/moderationNotificationService"
     );
 
-    await sendBanNotification(ctx.telegram, targetUser, user, reason);
+    await sendBanNotification(ctx.api, targetUser, user, reason);
 
     // Send unified lobby notification
     await sendBanLobbyNotification(alias, user, reason);
@@ -481,7 +472,7 @@ moderationCallbacks.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle ban cancellation
  */
-moderationCallbacks.action(/^ban_cancel:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^ban_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Ban cancelled");
@@ -503,7 +494,7 @@ moderationCallbacks.action(/^ban_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle mute callback - prompts for duration and reason
  */
-moderationCallbacks.action(/^mute:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^mute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -531,7 +522,7 @@ moderationCallbacks.action(/^mute:(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  await ctx.answerCbQuery();
+  await ctx.answerCallbackQuery();
 
   await ctx.reply(
     `🔇 <b>Mute User: ${alias}</b>\n\n` +
@@ -549,7 +540,7 @@ moderationCallbacks.action(/^mute:(\d+)$/, async (ctx) => {
 /**
  * Handle unmute callback
  */
-moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^unmute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -601,7 +592,7 @@ moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
       // Notify target user
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           targetUser.telegram_id,
           `🔊 <b>You Have Been Unmuted</b>\n\n` +
             `You can now send messages to the lobby again.`,
@@ -649,7 +640,7 @@ moderationCallbacks.action(/^unmute:(\d+)$/, async (ctx) => {
 /**
  * Handle block/unblock callback
  */
-moderationCallbacks.action(/^block:(\d+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^block:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -693,7 +684,7 @@ moderationCallbacks.action(/^block:(\d+)$/, async (ctx) => {
 /**
  * Handle delete warning callback
  */
-moderationCallbacks.action(/^delwarn:(.+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^delwarn:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
 
   const targetUser = await getUserByAlias(alias);
@@ -719,7 +710,7 @@ moderationCallbacks.action(/^delwarn:(.+)$/, async (ctx) => {
 /**
  * Handle delete kick callback
  */
-moderationCallbacks.action(/^delkick:(.+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^delkick:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
 
   const targetUser = await getUserByAlias(alias);
@@ -745,7 +736,7 @@ moderationCallbacks.action(/^delkick:(.+)$/, async (ctx) => {
 /**
  * Handle delete ban callback
  */
-moderationCallbacks.action(/^delban:(.+)$/, async (ctx) => {
+moderationCallbacks.callbackQuery(/^delban:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
 
   const targetUser = await getUserByAlias(alias);

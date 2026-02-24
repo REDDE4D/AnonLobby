@@ -3,7 +3,7 @@
  * Handlers for removing inactive users who missed their weekly quota
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -26,7 +26,7 @@ export const inactiveCallbacks = new Composer<BotContext>();
 /**
  * Remove single inactive user
  */
-inactiveCallbacks.action(/^inactive:remove:(\d+)$/, async (ctx) => {
+inactiveCallbacks.callbackQuery(/^inactive:remove:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -86,7 +86,7 @@ inactiveCallbacks.action(/^inactive:remove:(\d+)$/, async (ctx) => {
 /**
  * Remove all inactive users (bulk operation)
  */
-inactiveCallbacks.action(/^inactive:removeall:(\d+)$/, async (ctx) => {
+inactiveCallbacks.callbackQuery(/^inactive:removeall:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -153,10 +153,10 @@ inactiveCallbacks.action(/^inactive:removeall:(\d+)$/, async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🔄 Refresh", `inactive:refresh:${inactiveDays}`)],
-        [Markup.button.callback("❌ Close", "admin_action:close")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`)
+        .row()
+        .text("❌ Close", "admin_action:close"),
     });
   } catch (error) {
     logger.error("Error in bulk removal of inactive users", { error });
@@ -171,7 +171,7 @@ inactiveCallbacks.action(/^inactive:removeall:(\d+)$/, async (ctx) => {
 /**
  * Refresh inactive users list
  */
-inactiveCallbacks.action(/^inactive:refresh:(\d+)$/, async (ctx) => {
+inactiveCallbacks.callbackQuery(/^inactive:refresh:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -201,10 +201,10 @@ async function refreshInactiveList(ctx: BotContext, inactiveDays: number): Promi
           `No users are inactive for ${inactiveDays}+ days with missed quota (below ${weeklyRequirement} media).`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🔄 Refresh", `inactive:refresh:${inactiveDays}`)],
-            [Markup.button.callback("❌ Close", "admin_action:close")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`)
+            .row()
+            .text("❌ Close", "admin_action:close"),
         }
       );
       return;
@@ -235,32 +235,31 @@ async function refreshInactiveList(ctx: BotContext, inactiveDays: number): Promi
     message += `\n<b>Total: ${inactiveUsers.length} user${inactiveUsers.length !== 1 ? "s" : ""}</b>`;
 
     // Create inline buttons for actions
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Individual remove buttons for first 5 users
     const buttonLimit = 5;
     for (let i = 0; i < Math.min(usersToShow.length, buttonLimit); i++) {
       const u = usersToShow[i];
-      buttons.push([
-        Markup.button.callback(
+      keyboard
+        .text(
           `🗑️ Remove ${escapeHtml(u.alias || "Unknown").substring(0, 20)}`,
           `inactive:remove:${u.id}`
-        ),
-      ]);
+        )
+        .row();
     }
 
     // Bulk action buttons
-    buttons.push([
-      Markup.button.callback(
+    keyboard
+      .text(
         `🗑️ Remove All (${inactiveUsers.length})`,
         `inactive:removeall:${inactiveDays}`
-      ),
-      Markup.button.callback("🔄 Refresh", `inactive:refresh:${inactiveDays}`),
-    ]);
+      )
+      .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`);
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error refreshing inactive users list", { error });

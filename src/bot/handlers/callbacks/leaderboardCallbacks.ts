@@ -4,7 +4,7 @@
  * Created: 2026-01-05
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 import {
@@ -26,7 +26,7 @@ export const leaderboardCallbacks = new Composer<BotContext>();
  * Pattern: leaderboard:period:category:page
  * Example: leaderboard:daily:all_media:0
  */
-leaderboardCallbacks.action(
+leaderboardCallbacks.callbackQuery(
   /^leaderboard:([^:]+):([^:]+):(\d+)$/,
   async (ctx) => {
     const period = ctx.match[1] as LeaderboardPeriod;
@@ -64,7 +64,7 @@ leaderboardCallbacks.action(
       // Update message
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard,
       });
 
       await safeAnswerCallback(ctx);
@@ -86,7 +86,7 @@ leaderboardCallbacks.action(
  * Clears cache for specific leaderboard and reloads from database
  * Pattern: leaderboard_refresh:period:category:page
  */
-leaderboardCallbacks.action(
+leaderboardCallbacks.callbackQuery(
   /^leaderboard_refresh:([^:]+):([^:]+):(\d+)$/,
   async (ctx) => {
     const period = ctx.match[1] as LeaderboardPeriod;
@@ -131,7 +131,7 @@ leaderboardCallbacks.action(
       // Update message
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard,
       });
 
       await safeAnswerCallback(ctx, "✅ Refreshed");
@@ -152,6 +152,6 @@ leaderboardCallbacks.action(
  * No-op callback for disabled buttons
  * Used for page indicator button that shouldn't do anything
  */
-leaderboardCallbacks.action("noop", async (ctx) => {
+leaderboardCallbacks.callbackQuery("noop", async (ctx) => {
   await safeAnswerCallback(ctx);
 });

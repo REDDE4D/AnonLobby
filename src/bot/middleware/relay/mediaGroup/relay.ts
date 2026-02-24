@@ -6,7 +6,8 @@
  */
 
 import { BotContext } from "../../auth";
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType, User } from "../../../../types/database";
 import { getMessageById } from "../../../services/mediaService";
 import { getUserById, getRecipientsForRelay } from "../../../services/user";
@@ -46,7 +47,7 @@ export async function relayMediaGroupToUsers(
   messageType: MessageType,
   user: User,
   dbMessageIds: number[],
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   mediaGroupId: string
 ) {

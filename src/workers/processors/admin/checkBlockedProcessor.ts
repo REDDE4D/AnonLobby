@@ -14,7 +14,7 @@ import {
   shouldUpdateProgress,
 } from "../../../utils/progressBar";
 import { escapeHtml } from "../../../utils/telegram";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 
 /**
  * Process checkBlocked operation
@@ -70,7 +70,6 @@ export async function processCheckBlockedOperation(
           await telegram.editMessageText(
             data.adminChatId,
             statusMsg.message_id,
-            undefined,
             `🔍 <b>Checking for Blocked/Deleted Users...</b>\n\n` +
               `${progressBar}\n` +
               `Found: ${blockedOrDeleted.length} inaccessible`,
@@ -239,7 +238,7 @@ export async function processCheckBlockedOperation(
     );
 
     // Create inline keyboard with delete options
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Group counts
     const blocked = blockedOrDeleted.filter((u) => u.status === "blocked");
@@ -254,53 +253,41 @@ export async function processCheckBlockedOperation(
     if (blockedOrDeleted.length > 0) {
       // Individual category buttons
       if (blocked.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Blocked (${blocked.length})`,
-            `delete_blocked:${scanId}:blocked`
-          ),
-        ]);
+        keyboard.text(
+          `🗑️ Delete Blocked (${blocked.length})`,
+          `delete_blocked:${scanId}:blocked`
+        ).row();
       }
       if (deleted.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Deleted (${deleted.length})`,
-            `delete_blocked:${scanId}:deleted`
-          ),
-        ]);
+        keyboard.text(
+          `🗑️ Delete Deleted (${deleted.length})`,
+          `delete_blocked:${scanId}:deleted`
+        ).row();
       }
       if (deactivated.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Deactivated (${deactivated.length})`,
-            `delete_blocked:${scanId}:deactivated`
-          ),
-        ]);
+        keyboard.text(
+          `🗑️ Delete Deactivated (${deactivated.length})`,
+          `delete_blocked:${scanId}:deactivated`
+        ).row();
       }
       if (unreachable.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            `🗑️ Delete Unreachable (${unreachable.length})`,
-            `delete_blocked:${scanId}:unreachable`
-          ),
-        ]);
+        keyboard.text(
+          `🗑️ Delete Unreachable (${unreachable.length})`,
+          `delete_blocked:${scanId}:unreachable`
+        ).row();
       }
 
       // Delete all button
-      buttons.push([
-        Markup.button.callback(
-          `🗑️ Delete All Inaccessible (${blockedOrDeleted.length})`,
-          `delete_blocked:${scanId}:all`
-        ),
-      ]);
+      keyboard.text(
+        `🗑️ Delete All Inaccessible (${blockedOrDeleted.length})`,
+        `delete_blocked:${scanId}:all`
+      ).row();
 
       // Archive for Migration button
-      buttons.push([
-        Markup.button.callback(
-          `📦 Archive for Migration (${blockedOrDeleted.length})`,
-          `archive_migration:${scanId}`
-        ),
-      ]);
+      keyboard.text(
+        `📦 Archive for Migration (${blockedOrDeleted.length})`,
+        `archive_migration:${scanId}`
+      );
     }
 
     // Split report if it's too long (Telegram has a 4096 character limit)
@@ -320,6 +307,7 @@ export async function processCheckBlockedOperation(
       if (currentPart) parts.push(currentPart);
 
       // Send each part (only add buttons to last part)
+      const hasButtons = keyboard.inline_keyboard.length > 0;
       for (let i = 0; i < parts.length; i++) {
         const isLastPart = i === parts.length - 1;
         await telegram.sendMessage(
@@ -331,17 +319,18 @@ export async function processCheckBlockedOperation(
               })</b>\n\n${parts[i]}`,
           {
             parse_mode: "HTML",
-            ...(isLastPart && buttons.length > 0
-              ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
+            ...(isLastPart && hasButtons
+              ? { reply_markup: keyboard }
               : {}),
           }
         );
       }
     } else {
+      const hasButtons = keyboard.inline_keyboard.length > 0;
       await telegram.sendMessage(data.adminChatId, report, {
         parse_mode: "HTML",
-        ...(buttons.length > 0
-          ? { reply_markup: Markup.inlineKeyboard(buttons).reply_markup }
+        ...(hasButtons
+          ? { reply_markup: keyboard }
           : {}),
       });
     }

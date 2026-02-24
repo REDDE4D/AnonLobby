@@ -93,7 +93,7 @@ export async function handleMessageReaction(
 
     // Update ALL relayed message copies with new reaction counts
     await updateAllRelayedMessagesWithReactions(
-      ctx.telegram,
+      ctx.api,
       originalMessageId,
       reactionCounts
     );

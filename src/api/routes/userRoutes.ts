@@ -30,6 +30,7 @@ import {
 } from "../../bot/services/moderationService";
 import { query, queryOne, queryMany } from "../../db";
 import { getDashboardBot } from "../index";
+import { config } from "../../utils/config";
 
 const router = Router();
 
@@ -886,7 +887,7 @@ router.post("/archived/:archiveId/restore", requireAdmin, async (req: Request, r
       const bot = getDashboardBot();
       if (bot) {
         const { config } = await import("../../utils/config");
-        await bot.telegram.sendMessage(
+        await bot.api.sendMessage(
           archived.telegram_id,
           `✅ <b>Account Restored</b>\n\n` +
             `Your account has been restored by an administrator.\n\n` +
@@ -1848,7 +1849,7 @@ router.get("/:id/telegram-info", async (req: Request, res: Response) => {
     };
 
     try {
-      const chat = await bot.telegram.getChat(user.telegram_id);
+      const chat = await bot.api.getChat(user.telegram_id);
       if ("bio" in chat) result.bio = (chat as any).bio || null;
       if ("has_private_forwards" in chat) result.hasPrivateForwards = !!(chat as any).has_private_forwards;
       if ("is_premium" in chat) result.isPremium = !!(chat as any).is_premium;
@@ -1857,11 +1858,20 @@ router.get("/:id/telegram-info", async (req: Request, res: Response) => {
     }
 
     try {
-      const photos = await bot.telegram.getUserProfilePhotos(user.telegram_id, 0, 1);
+      const photos = await bot.api.getUserProfilePhotos(user.telegram_id, { offset: 0, limit: 1 });
       if (photos.total_count > 0 && photos.photos[0]?.[0]) {
         const fileId = photos.photos[0][photos.photos[0].length - 1].file_id;
-        const fileLink = await bot.telegram.getFileLink(fileId);
-        result.profilePhotoUrl = fileLink.href || fileLink.toString();
+        const file = await bot.api.getFile(fileId);
+        if (file.file_path) {
+          const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
+          if (config.telegramFilesRoot && file.file_path.startsWith('/')) {
+            result.profilePhotoUrl = `${config.telegramFilesRoot}${file.file_path}`;
+          } else if (file.file_path.startsWith('/')) {
+            result.profilePhotoUrl = `${telegramApiRoot}${file.file_path}`;
+          } else {
+            result.profilePhotoUrl = `${telegramApiRoot}/file/bot${config.botToken}/${file.file_path}`;
+          }
+        }
       }
     } catch {
       // Profile photo not accessible
@@ -2036,7 +2046,7 @@ router.post("/:id/send-message", requireAdmin, async (req: Request, res: Respons
       return;
     }
 
-    await bot.telegram.sendMessage(user.telegram_id, message, { parse_mode: "HTML" });
+    await bot.api.sendMessage(user.telegram_id, message, { parse_mode: "HTML" });
 
     logger.info("[API] Message sent to user via dashboard", {
       userId,
@@ -2081,7 +2091,7 @@ router.post("/:id/check-status", async (req: Request, res: Response) => {
     }
 
     try {
-      await bot.telegram.sendChatAction(user.telegram_id, "typing");
+      await bot.api.sendChatAction(user.telegram_id, "typing");
       res.json({ status: "active", message: "User account is active and bot is not blocked" });
     } catch (error: any) {
       const errorCode = error?.response?.error_code;

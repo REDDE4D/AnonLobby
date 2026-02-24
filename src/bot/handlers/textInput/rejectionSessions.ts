@@ -23,7 +23,7 @@ export async function handlePendingRejection(
   }
 
   // User provided a reason for the rejection
-  const messageText = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+  const messageText = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '') : '';
   const reason = messageText.trim();
 
   if (reason.length === 0) {
@@ -137,7 +137,7 @@ export async function handlePendingRejection(
 
       for (const messageId of previewMessageIds) {
         try {
-          await ctx.telegram.deleteMessage(chatId, messageId);
+          await ctx.api.deleteMessage(chatId, messageId);
           successfullyDeleted.push(messageId);
           logger.info(`[CLEANUP] ✅ Deleted preview message ${messageId} for rejection`);
         } catch (error) {
@@ -186,7 +186,7 @@ export async function handlePendingRejection(
     // Notify user before deletion
     try {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         targetUser.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
           `Reason: ${escapeHtml(reason)}\n\n` +
@@ -243,10 +243,9 @@ export async function handlePendingRejection(
     if (approval.notification_message_id) {
       try {
         const chatId = parseInt(config.adminGroupChatId);
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
           `❌ <b>Rejected</b>\n\n` +
             `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
             `🆔 User ID: ${targetUser.id}\n` +
@@ -281,7 +280,7 @@ export async function handlePendingRejection(
     const promptMsgId = (pendingRejection as any).promptMessageId;
     if (promptMsgId) {
       try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, promptMsgId);
+        await ctx.api.deleteMessage(ctx.chat!.id, promptMsgId);
       } catch (e) {
         logger.debug("Could not delete rejection prompt message", { error: e });
       }
@@ -316,7 +315,7 @@ export async function handleRejectionReasonEdit(
   session: { action: "add" | "edit"; reasonId?: number }
 ): Promise<void> {
   // Type guard to ensure we have a text message
-  if (!ctx.message || !("text" in ctx.message)) {
+  if (!ctx.message || !("text" in ctx.message) || !ctx.message.text) {
     await ctx.reply("❌ Please send a text message.");
     return;
   }
@@ -414,7 +413,7 @@ export async function handleRejectionReasonEdit(
     clearRejectionReasonEditSession(user.telegram_id);
 
     // Show updated rejection reasons menu
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     const reasons = await getAllRejectionReasons();
     const activeCount = await getActiveReasonCount();
 
@@ -432,26 +431,24 @@ export async function handleRejectionReasonEdit(
       message += `\n`;
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (activeCount < 10) {
-      buttons.push([
-        Markup.button.callback("➕ Add New Reason", "rejection_reasons:add"),
-      ]);
+      keyboard.text("➕ Add New Reason", "rejection_reasons:add").row();
     }
 
     if (reasons.length > 0) {
-      buttons.push([
-        Markup.button.callback("✏️ Manage Reasons", "rejection_reasons:manage"),
-        Markup.button.callback("📊 View Statistics", "rejection_reasons:stats"),
-      ]);
+      keyboard
+        .text("✏️ Manage Reasons", "rejection_reasons:manage")
+        .text("📊 View Statistics", "rejection_reasons:stats")
+        .row();
     }
 
-    buttons.push([Markup.button.callback("🔙 Back", "admin_menu")]);
+    keyboard.text("🔙 Back", "admin_menu");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error handling rejection reason edit", {

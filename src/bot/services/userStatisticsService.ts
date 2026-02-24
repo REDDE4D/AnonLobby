@@ -4,7 +4,7 @@
  */
 
 import { query, queryOne } from "../../db";
-import { Telegram } from "telegraf";
+import { Api, GrammyError } from "grammy";
 import { logger } from "../../utils/logger";
 import { delay } from "../../utils/time";
 
@@ -61,7 +61,7 @@ const DELAY_MS = parseInt(process.env.USER_CHECK_DELAY_MS || "1000", 10);
  * Uses sendChatAction as a lightweight probe (doesn't send actual messages)
  */
 export async function checkUserStatus(
-  telegram: Telegram,
+  telegram: Api,
   userId: number,
   telegramId: number,
   alias: string | null
@@ -78,14 +78,23 @@ export async function checkUserStatus(
       checkedAt: new Date(),
     };
   } catch (error: any) {
-    const errorMessage = error.message || error.description || String(error);
-    const errorCode = error.response?.error_code;
+    // Extract error details from GrammyError or legacy error shapes
+    let errorMessage: string;
+    let errorCode: number | undefined;
+
+    if (error instanceof GrammyError) {
+      errorMessage = error.description;
+      errorCode = error.error_code;
+    } else {
+      errorMessage = error.message || error.description || String(error);
+      errorCode = error.response?.error_code;
+    }
 
     // Check for bot blocked (403 Forbidden)
     if (
       errorMessage.includes("bot was blocked by the user") ||
       errorMessage.includes("bot can't initiate conversation with a user") ||
-      (errorCode === 403 && errorMessage.includes("Forbidden"))
+      errorCode === 403
     ) {
       return {
         userId,
@@ -129,7 +138,7 @@ export async function checkUserStatus(
  * Check multiple users in batches with rate limiting
  */
 export async function batchCheckUsers(
-  telegram: Telegram,
+  telegram: Api,
   users: any[]
 ): Promise<CheckSummary> {
   const results: UserCheckResult[] = [];

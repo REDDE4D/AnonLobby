@@ -49,7 +49,7 @@ export async function sendApprovalRequest(
 
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `🚫 <b>Registration Closed</b>\n\n` +
             `New registrations are currently not being accepted.\n\n` +
@@ -82,7 +82,7 @@ export async function sendApprovalRequest(
 
         try {
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             ctx.chat!.id,
             `🚫 <b>Lobby at Capacity</b>\n\n` +
               `The lobby is currently full (${activeCount} active members + ${pendingCount} pending applications).\n\n` +
@@ -143,7 +143,7 @@ export async function sendApprovalRequest(
       userMessage += `<i>⏳ Please wait for admin review</i>`;
 
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         userMessage,
         { parse_mode: "HTML" }
@@ -225,7 +225,7 @@ export async function sendApprovalRequest(
       // Notify user that there was an error
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `⚠️ <b>Error</b>\n\n` +
             `We couldn't submit your approval request to the admins.\n` +

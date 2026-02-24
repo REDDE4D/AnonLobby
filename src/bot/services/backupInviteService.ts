@@ -1,6 +1,6 @@
 import { query, queryOne, queryCount } from "../../db";
 import { config } from "../../utils/config";
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 
 /**
  * Backup Invite Service
@@ -49,7 +49,7 @@ export async function markBackupInviteSent(userId: number): Promise<void> {
  * @returns Promise resolving to invite link URL
  * @throws Error if BACKUP_GROUP_CHAT_ID not configured
  */
-export async function generateBackupInviteLink(telegram: Telegram): Promise<string> {
+export async function generateBackupInviteLink(telegram: Api): Promise<string> {
   if (!config.backupGroupChatId) {
     throw new Error("BACKUP_GROUP_CHAT_ID not configured");
   }

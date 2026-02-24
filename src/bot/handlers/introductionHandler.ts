@@ -5,7 +5,7 @@
  * Provides /intro command and captures text message submissions.
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { settingsManager } from "../../utils/settingsManager";
 import {
@@ -65,7 +65,7 @@ introductionHandler.command("intro", async (ctx) => {
 /**
  * Text message handler - Captures introduction submissions
  */
-introductionHandler.on("text", async (ctx, next) => {
+introductionHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
   const text = ctx.message.text;
 

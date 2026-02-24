@@ -93,7 +93,6 @@ export async function processAnnounceOperation(
             await telegram.editMessageText(
               data.adminChatId,
               statusMsg.message_id,
-              undefined,
               `📢 <b>Sending Announcement...</b>\n\n` +
                 `${progressBar}\n\n` +
                 `📊 <b>Statistics:</b>\n` +
@@ -126,7 +125,6 @@ export async function processAnnounceOperation(
     await telegram.editMessageText(
       data.adminChatId,
       statusMsg.message_id,
-      undefined,
       `✅ <b>Announcement Delivered!</b>\n\n` +
         `📊 <b>Statistics:</b>\n` +
         `  • Total active users: ${activeUsers.length}\n` +

@@ -3,7 +3,7 @@
  * Creates and configures the Telegraf bot instance with all middleware
  */
 
-import { Telegraf } from "telegraf";
+import { Bot, BotError } from "grammy";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";
 import { isBlockedByUserError } from "../utils/telegram";
@@ -36,12 +36,23 @@ import { reactionHandler } from "./handlers/reactionHandler";
  *
  * @returns Configured Telegraf bot instance
  */
-export function createBot(): Telegraf<BotContext> {
-  const bot = new Telegraf<BotContext>(config.botToken, {
-    handlerTimeout: 480000, // 8 minutes timeout for self-hosted Bot API
-    telegram: {
+export function createBot(): Bot<BotContext> {
+  const bot = new Bot<BotContext>(config.botToken, {
+    client: {
       apiRoot: config.telegramApiRoot,
     },
+  });
+
+  // Handler timeout middleware (grammY has no built-in handlerTimeout)
+  bot.use(async (ctx, next) => {
+    const t = setTimeout(() => {
+      logger.error("Handler timeout exceeded (480s)", { updateId: ctx.update.update_id });
+    }, 480000);
+    try {
+      await next();
+    } finally {
+      clearTimeout(t);
+    }
   });
 
   // ============================================================================
@@ -108,7 +119,10 @@ export function createBot(): Telegraf<BotContext> {
   bot.use(relayMiddleware);
 
   // Error handling
-  bot.catch(async (err, ctx) => {
+  bot.catch((botError: BotError<BotContext>) => {
+    const ctx = botError.ctx;
+    const err = botError.error;
+
     // Handle "user blocked the bot" errors silently
     if (isBlockedByUserError(err)) {
       logger.info("User has blocked the bot", {
@@ -133,18 +147,16 @@ export function createBot(): Telegraf<BotContext> {
       stack: err instanceof Error ? err.stack : undefined,
     };
 
-    await logCriticalError(`Unhandled bot error: ${errorMessage}`, errorContext).catch((logErr) => {
+    logCriticalError(`Unhandled bot error: ${errorMessage}`, errorContext).catch((logErr) => {
       logger.error("Failed to log error to botlog", { logErr });
     });
 
     // Try to send error message to user (if they haven't blocked the bot)
-    try {
-      await ctx.reply("❌ An error occurred. Please try again later.");
-    } catch (replyError) {
+    ctx.reply("❌ An error occurred. Please try again later.").catch((replyError) => {
       if (!isBlockedByUserError(replyError)) {
         logger.error("Failed to send error message to user", { replyError });
       }
-    }
+    });
   });
 
   return bot;

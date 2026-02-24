@@ -184,7 +184,6 @@ export async function processDeleteMessageOperation(
         await telegram.editMessageText(
           data.adminChatId,
           data.statusMessageId,
-          undefined,
           `⚠️ <b>Deletion Skipped</b>\n\nMessage ${messageDbIds[0]} is no longer marked as deleted. The deletion job was cancelled.`,
           { parse_mode: "HTML" }
         );
@@ -262,7 +261,6 @@ export async function processDeleteMessageOperation(
           await telegram.editMessageText(
             relayed.recipient_telegram_id,
             relayed.telegram_message_id,
-            undefined,
             placeholder,
             { parse_mode: "HTML" }
           );
@@ -272,7 +270,6 @@ export async function processDeleteMessageOperation(
           await telegram.editMessageMedia(
             relayed.recipient_telegram_id,
             relayed.telegram_message_id,
-            undefined,
             {
               type: "photo",
               media: deletedImageFileId!,
@@ -345,7 +342,6 @@ export async function processDeleteMessageOperation(
               await telegram.editMessageText(
                 senderTelegramId,
                 senderMessage.original_message_id,
-                undefined,
                 placeholder,
                 { parse_mode: "HTML" }
               );
@@ -353,7 +349,6 @@ export async function processDeleteMessageOperation(
               await telegram.editMessageMedia(
                 senderTelegramId,
                 senderMessage.original_message_id,
-                undefined,
                 {
                   type: "photo",
                   media: deletedImageFileId!,
@@ -432,7 +427,6 @@ export async function processDeleteMessageOperation(
         await telegram.editMessageText(
           data.adminChatId,
           data.statusMessageId,
-          undefined,
           statusMessage,
           { parse_mode: "HTML" }
         );

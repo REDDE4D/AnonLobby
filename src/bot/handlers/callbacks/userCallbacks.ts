@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 import { logger } from "../../../utils/logger";
@@ -9,7 +9,7 @@ export const userCallbacks = new Composer<BotContext>();
 /**
  * Handle leave confirmation callback
  */
-userCallbacks.action("confirm_leave", async (ctx) => {
+userCallbacks.callbackQuery("confirm_leave", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!user.alias) {
@@ -70,7 +70,7 @@ userCallbacks.action("confirm_leave", async (ctx) => {
 /**
  * Handle leave cancellation callback
  */
-userCallbacks.action("cancel_leave", async (ctx) => {
+userCallbacks.callbackQuery("cancel_leave", async (ctx) => {
   await safeAnswerCallback(ctx, "Leave cancelled");
 
   await safeEditMessageText(
@@ -83,7 +83,7 @@ userCallbacks.action("cancel_leave", async (ctx) => {
 /**
  * Handle noop (for display-only buttons)
  */
-userCallbacks.action("noop", async (ctx) => {
+userCallbacks.callbackQuery("noop", async (ctx) => {
   await safeAnswerCallback(ctx);
 });
 
@@ -94,7 +94,7 @@ userCallbacks.action("noop", async (ctx) => {
  * When a user returns after being removed (rejected, quota failure, etc.),
  * they must acknowledge they've seen the reason before proceeding.
  */
-userCallbacks.action(/^ack_removal:(\d+)$/, async (ctx) => {
+userCallbacks.callbackQuery(/^ack_removal:(\d+)$/, async (ctx) => {
   const removalId = parseInt(ctx.match[1]);
   // ctx.dbUser may be undefined for deleted/archived users who haven't been
   // re-created yet, so fall back to ctx.from for identification

@@ -1,9 +1,9 @@
 /**
  * Telegram message type definitions and type guards
- * These provide type-safe access to Telegraf message properties
+ * These provide type-safe access to grammY message properties
  */
 
-import { Message } from "telegraf/types";
+import { Message } from "grammy/types";
 
 /**
  * Type guard to check if message has text

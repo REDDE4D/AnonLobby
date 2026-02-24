@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { safeAnswerCallback } from "./shared/helpers";
@@ -18,7 +18,7 @@ export const paymentCallbacks = new Composer<BotContext>();
  * Handle "Buy Full Archive" button
  * Pattern: buy_archive:full
  */
-paymentCallbacks.action("buy_archive:full", async (ctx) => {
+paymentCallbacks.callbackQuery("buy_archive:full", async (ctx) => {
   const user = ctx.dbUser!;
 
   try {
@@ -61,19 +61,20 @@ paymentCallbacks.action("buy_archive:full", async (ctx) => {
     // Send invoice with Telegram Stars
     // Currency: XTR (Telegram Stars)
     // Provider token: empty string for Telegram Stars
-    await ctx.telegram.sendInvoice(user.telegram_id, {
-      title: `${config.lobbyName} - Full Archive`,
-      description: `Download all ${totalFiles} files from the lobby archive.\n\nBreakdown: ${priceLines}`,
-      payload: invoicePayload,
-      provider_token: "", // Empty for Telegram Stars
-      currency: "XTR", // Telegram Stars currency code
-      prices: [
+    await ctx.api.sendInvoice(
+      user.telegram_id,
+      `${config.lobbyName} - Full Archive`,
+      `Download all ${totalFiles} files from the lobby archive.\n\nBreakdown: ${priceLines}`,
+      invoicePayload,
+      "XTR", // Telegram Stars currency code
+      [
         {
           label: "Full Archive Access",
           amount: total, // Amount in stars (no conversion needed for XTR)
         },
       ],
-    });
+      { provider_token: "" } // Empty for Telegram Stars
+    );
 
     logger.info(`Archive purchase invoice sent to user ${user.alias}`, {
       userId: user.id,
@@ -104,7 +105,7 @@ paymentCallbacks.action("buy_archive:full", async (ctx) => {
  * Handle "Buy Incremental Archive" button
  * Pattern: buy_archive:incremental
  */
-paymentCallbacks.action("buy_archive:incremental", async (ctx) => {
+paymentCallbacks.callbackQuery("buy_archive:incremental", async (ctx) => {
   const user = ctx.dbUser!;
 
   try {
@@ -163,19 +164,20 @@ paymentCallbacks.action("buy_archive:incremental", async (ctx) => {
       .join(", ");
 
     // Send invoice
-    await ctx.telegram.sendInvoice(user.telegram_id, {
-      title: `${config.lobbyName} - Incremental Archive`,
-      description: `Download ${totalFiles} new files added since ${cutoffTimestamp.toLocaleDateString()}.\n\nBreakdown: ${priceLines}`,
-      payload: invoicePayload,
-      provider_token: "",
-      currency: "XTR",
-      prices: [
+    await ctx.api.sendInvoice(
+      user.telegram_id,
+      `${config.lobbyName} - Incremental Archive`,
+      `Download ${totalFiles} new files added since ${cutoffTimestamp.toLocaleDateString()}.\n\nBreakdown: ${priceLines}`,
+      invoicePayload,
+      "XTR",
+      [
         {
           label: "Incremental Archive Access",
           amount: total,
         },
       ],
-    });
+      { provider_token: "" }
+    );
 
     logger.info(`Archive purchase invoice sent to user ${user.alias}`, {
       userId: user.id,
@@ -211,7 +213,7 @@ paymentCallbacks.action("buy_archive:incremental", async (ctx) => {
  * Pattern: buy_archive:category:<type>
  * Examples: buy_archive:category:photo, buy_archive:category:video
  */
-paymentCallbacks.action(/^buy_archive:category:(.+)$/, async (ctx) => {
+paymentCallbacks.callbackQuery(/^buy_archive:category:(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const category = ctx.match[1]; // e.g., "photo", "video", "document"
 
@@ -268,19 +270,20 @@ paymentCallbacks.action(/^buy_archive:category:(.+)$/, async (ctx) => {
     const categoryLabel = categoryLabels[category] || category;
 
     // Send invoice
-    await ctx.telegram.sendInvoice(user.telegram_id, {
-      title: `${config.lobbyName} - ${categoryLabel}`,
-      description: `Download ${categoryCount} ${categoryLabel.toLowerCase()} from the lobby archive.\n\nPrice: ${total} ⭐`,
-      payload: invoicePayload,
-      provider_token: "",
-      currency: "XTR",
-      prices: [
+    await ctx.api.sendInvoice(
+      user.telegram_id,
+      `${config.lobbyName} - ${categoryLabel}`,
+      `Download ${categoryCount} ${categoryLabel.toLowerCase()} from the lobby archive.\n\nPrice: ${total} ⭐`,
+      invoicePayload,
+      "XTR",
+      [
         {
           label: `${categoryLabel} Archive`,
           amount: total,
         },
       ],
-    });
+      { provider_token: "" }
+    );
 
     logger.info(`Category archive invoice sent to user ${user.alias}`, {
       userId: user.id,

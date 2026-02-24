@@ -3,7 +3,7 @@
  * Handles ban-related callbacks
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logCriticalError } from "../../../../utils/auditLog";
 import { getUserById } from "../../../services/user";
@@ -25,7 +25,7 @@ export const moderationBanActions = new Composer<BotContext>();
 /**
  * Handle ban callback - prompts for reason
  */
-moderationBanActions.action(/^ban:(\d+)$/, async (ctx) => {
+moderationBanActions.callbackQuery(/^ban:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -54,19 +54,16 @@ moderationBanActions.action(/^ban:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `🚫 <b>Ban User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this ban, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `ban_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `ban_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("No Reason", `ban_confirm:${userId}:none`)
+        .text("❌ Cancel", `ban_cancel:${userId}`),
     }
   );
 
@@ -82,7 +79,7 @@ moderationBanActions.action(/^ban:(\d+)$/, async (ctx) => {
 /**
  * Handle ban confirmation with no reason
  */
-moderationBanActions.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
+moderationBanActions.callbackQuery(/^ban_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -112,7 +109,7 @@ moderationBanActions.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
       "../../../services/moderationNotificationService"
     );
 
-    await sendBanNotification(ctx.telegram, targetUser, user, reason);
+    await sendBanNotification(ctx.api, targetUser, user, reason);
 
     // Send unified lobby notification
     await sendBanLobbyNotification(alias, user, reason);
@@ -147,7 +144,7 @@ moderationBanActions.action(/^ban_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle ban cancellation
  */
-moderationBanActions.action(/^ban_cancel:(\d+)$/, async (ctx) => {
+moderationBanActions.callbackQuery(/^ban_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Ban cancelled");
@@ -167,7 +164,7 @@ moderationBanActions.action(/^ban_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle delete ban callback
  */
-moderationBanActions.action(/^delban:(.+)$/, async (ctx) => {
+moderationBanActions.callbackQuery(/^delban:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
   const { getUserByAlias } = await import("../../../services/user");
 

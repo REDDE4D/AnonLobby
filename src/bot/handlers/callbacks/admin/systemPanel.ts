@@ -4,7 +4,7 @@
  * under a single admin submenu
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
 
@@ -13,7 +13,7 @@ export const systemPanelCallbacks = new Composer<BotContext>();
 /**
  * Main System Panel (from /admin)
  */
-systemPanelCallbacks.action("admin:system", async (ctx) => {
+systemPanelCallbacks.callbackQuery("admin:system", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -27,20 +27,15 @@ systemPanelCallbacks.action("admin:system", async (ctx) => {
       "Select an action:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("🔄 System Control", "settings_menu:control"),
-          Markup.button.callback("📈 Queue Stats", "admin_action:queuestats"),
-        ],
-        [
-          Markup.button.callback("🧹 Topic Cleanup", "admin_action:cleanup"),
-          Markup.button.callback("🚫 Rate Limits", "admin_action:ratelimits"),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔄 System Control", "settings_menu:control")
+        .text("📈 Queue Stats", "admin_action:queuestats")
+        .row()
+        .text("🧹 Topic Cleanup", "admin_action:cleanup")
+        .text("🚫 Rate Limits", "admin_action:ratelimits")
+        .row()
+        .text("⬅️ Back", "admin_action:back")
+        .text("❌ Close", "admin_action:close"),
     }
   );
 

@@ -1,8 +1,8 @@
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { config } from "./config";
 import { logger } from "./logger";
 
-let botInstance: Telegraf | null = null;
+let botInstance: Bot | null = null;
 
 /**
  * Get the project root directory (working directory)
@@ -37,7 +37,7 @@ function stripAbsolutePathsFromObject(obj: Record<string, unknown>): Record<stri
 /**
  * Set the bot instance for audit logging
  */
-export function setAuditBotInstance(bot: Telegraf): void {
+export function setAuditBotInstance(bot: Bot): void {
   botInstance = bot;
 }
 
@@ -75,7 +75,7 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
       sendOptions.message_thread_id = config.auditLogTopicId;
     }
 
-    const sentMessage = await botInstance.telegram.sendMessage(
+    const sentMessage = await botInstance.api.sendMessage(
       config.adminGroupChatId,
       auditMessage,
       sendOptions
@@ -274,7 +274,7 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
       message_thread_id: config.botLogTopicId,
     };
 
-    const sentMessage = await botInstance.telegram.sendMessage(
+    const sentMessage = await botInstance.api.sendMessage(
       config.adminGroupChatId,
       logMessage,
       sendOptions
@@ -449,7 +449,7 @@ export async function sendPurchaseLog(message: string, context?: Record<string, 
       message_thread_id: config.purchaseTopicId,
     };
 
-    const sentMessage = await botInstance.telegram.sendMessage(
+    const sentMessage = await botInstance.api.sendMessage(
       config.adminGroupChatId,
       logMessage,
       sendOptions

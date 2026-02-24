@@ -6,7 +6,7 @@
  * to define a range of messages to delete.
  */
 
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import {
@@ -50,7 +50,7 @@ export async function handlePurgeSession(
     return false;
   }
 
-  const text = ctx.message.text.trim().toLowerCase();
+  const text = ctx.message.text!.trim().toLowerCase();
 
   // Only handle "start" or "end" keywords
   if (text !== "start" && text !== "end") {
@@ -302,12 +302,9 @@ async function showPurgeConfirmation(
         `<b>This action cannot be undone.</b>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Confirm Purge", `purge:confirm:${user.telegram_id}`),
-            Markup.button.callback("❌ Cancel", `purge:cancel:${user.telegram_id}`),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Confirm Purge", `purge:confirm:${user.telegram_id}`)
+          .text("❌ Cancel", `purge:cancel:${user.telegram_id}`),
       }
     );
 

@@ -9,7 +9,7 @@ import {
   WelcomeEditSession,
 } from "./types";
 import { User } from "../../../../types/database";
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import {
   hasPermission as roleHasPermission,
   hasAnyPermission as roleHasAnyPermission,
@@ -59,7 +59,7 @@ export async function safeAnswerCallback(
   showAlert = false
 ): Promise<void> {
   try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
+    await ctx.answerCallbackQuery({ text, show_alert: showAlert });
   } catch (error) {
     // Check if this is a "query is too old" error
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -102,10 +102,9 @@ export async function safeEditMessageText(
 
   try {
     await editMessageTextRateLimited(
-      ctx.telegram,
+      ctx.api,
       chatId,
       messageId,
-      undefined,
       text,
       extra
     );
@@ -193,7 +192,7 @@ flagPreviewMessages.startAutoCleanup();
  * Delete flag preview messages after moderation action
  */
 export async function deleteFlagPreviewMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   flagId: number
 ): Promise<void> {

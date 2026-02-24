@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
@@ -16,7 +16,7 @@ import { auditAdminAction } from "../../utils/auditLog";
  */
 export const deletedMessageImageHandler = new Composer<BotContext>();
 
-deletedMessageImageHandler.on("photo", async (ctx, next) => {
+deletedMessageImageHandler.on("message:photo", async (ctx, next) => {
   const user = ctx.dbUser;
 
   // User not loaded yet (e.g., new user or auth middleware didn't run)
@@ -34,7 +34,7 @@ deletedMessageImageHandler.on("photo", async (ctx, next) => {
 
   // User is editing the deleted message image setting
   try {
-    const photos = ctx.message.photo;
+    const photos = ctx.message!.photo;
     if (!photos || photos.length === 0) {
       await ctx.reply("❌ No photo found in message.");
       return;
@@ -95,7 +95,7 @@ deletedMessageImageHandler.on("photo", async (ctx, next) => {
  * Document handler for deleted message image setting (optional, for flexibility)
  * Allows admins to upload the image as a document/file
  */
-deletedMessageImageHandler.on("document", async (ctx, next) => {
+deletedMessageImageHandler.on("message:document", async (ctx, next) => {
   const user = ctx.dbUser;
 
   // User not loaded yet (e.g., new user or auth middleware didn't run)
@@ -113,7 +113,7 @@ deletedMessageImageHandler.on("document", async (ctx, next) => {
 
   // User is editing the deleted message image setting
   try {
-    const document = ctx.message.document;
+    const document = ctx.message!.document;
     if (!document) {
       await ctx.reply("❌ No document found in message.");
       return;

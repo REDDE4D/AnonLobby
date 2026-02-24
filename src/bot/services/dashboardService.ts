@@ -3,7 +3,7 @@
  * Handles communication with the multi-bot dashboard server
  */
 
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { config } from "../../utils/config";
 import { logger } from "../../utils/logger";
 import { settingsManager } from "../../utils/settingsManager";
@@ -20,12 +20,12 @@ try {
 }
 
 // Bot instance for getting bot info
-let botInstance: Telegraf | null = null;
+let botInstance: Bot | null = null;
 
 /**
  * Set the bot instance for dashboard service
  */
-export function setDashboardBotInstance(bot: Telegraf): void {
+export function setDashboardBotInstance(bot: Bot): void {
   botInstance = bot;
 }
 
@@ -136,7 +136,7 @@ export async function registerWithDashboard(
     // We'll skip this if it's not available
     try {
       if (botInstance) {
-        const botInfo = await botInstance.telegram.getMe();
+        const botInfo = await botInstance.api.getMe();
         registrationData.botUsername = botInfo.username;
       }
     } catch {

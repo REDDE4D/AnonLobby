@@ -6,7 +6,8 @@
  */
 
 import { BotContext } from "../../auth";
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType, User } from "../../../../types/database";
 import {
   storeMessage,
@@ -40,7 +41,7 @@ import { relayMediaGroupToUsers } from "./relay";
  * Reduces log spam when many deletions fail
  */
 async function deleteMessagesWithBatchedLogging(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   messages: TelegramMessage[]
 ): Promise<void> {
@@ -76,7 +77,7 @@ async function deleteMessagesWithBatchedLogging(
  * @returns message_id of the progress message, or undefined if failed
  */
 async function sendOrUpdateProgressMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   itemCount: number,
   existingMessageId?: number
@@ -139,7 +140,7 @@ async function sendOrUpdateProgressMessage(
  * Send final "PROCESSING" message with job ID
  */
 async function sendProcessingMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   itemCount: number,
   jobId?: string,
@@ -316,7 +317,7 @@ export async function handleMediaGroupItem(
         messageType,
         userId: user.id,
         dbMessageIds: [],
-        telegram: ctx.telegram as any,
+        telegram: ctx.api as any,
         chatId: ctx.chat!.id,
         isProcessing: false,
         cancelled: false,
@@ -388,7 +389,7 @@ export async function handleMediaGroupItem(
           messageType,
           userId: user.id,
           dbMessageIds: [],
-          telegram: ctx.telegram as any,
+          telegram: ctx.api as any,
           chatId: ctx.chat!.id,
           isProcessing: false,
           cancelled: false,
@@ -490,7 +491,7 @@ export async function handleMediaGroupItem(
     const maxSize = config.maxMediaGroupSize;
     if (buffer!.messages.length >= maxSize) {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `⚠️ <b>Media Group Too Large</b>\n\n` +
           `This media group has reached the maximum size of ${maxSize} items. ` +
@@ -520,7 +521,7 @@ export async function handleMediaGroupItem(
         }.</i>`;
       }
 
-      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, {
+      await sendMessageRateLimited(ctx.api, ctx.chat!.id, message, {
         parse_mode: "HTML",
       });
       logger.warn(
@@ -542,7 +543,7 @@ export async function handleMediaGroupItem(
     // Update or send progress message showing item count
     buffer!.itemCount = buffer!.messages.length;
     const updatedMessageId = await sendOrUpdateProgressMessage(
-      ctx.telegram as any,
+      ctx.api as any,
       ctx.chat!.id,
       buffer!.itemCount,
       buffer!.progressMessageId
@@ -679,7 +680,7 @@ async function processMediaGroupInternal(
   userId: number,
   user: User,
   dbMessageIds: number[],
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   mediaGroupId: string,
   itemCount: number,

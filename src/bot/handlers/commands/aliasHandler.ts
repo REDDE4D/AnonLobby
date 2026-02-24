@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { setUserAlias, validateAlias, isAliasTaken } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
@@ -30,7 +30,7 @@ export function getAliasInputMode(): LRUCache<number, boolean> {
 /**
  * Handle alias input from users
  */
-aliasHandler.on("text", async (ctx, next) => {
+aliasHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
 
   // Check if user is in alias input mode

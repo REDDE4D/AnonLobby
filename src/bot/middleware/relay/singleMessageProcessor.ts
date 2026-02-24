@@ -6,7 +6,7 @@
  */
 
 import { BotContext } from "../auth";
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { MessageType } from "../../../types/database";
 import {
   storeMessage,
@@ -137,7 +137,6 @@ async function finalizeUserProgress(
     await telegram.editMessageText(
       chatId,
       tracker.progressMessageId,
-      undefined,
       finalText
     );
   } catch (error) {
@@ -315,7 +314,7 @@ export async function handleSingleMessage(
     // We have all the data we need (file_id, caption, etc.) stored in the database
     const { deleteMessageWithRetry } = await import("../../../utils/telegram");
     const deleteResult = await deleteMessageWithRetry(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       msg.message_id
     );
@@ -352,17 +351,16 @@ export async function handleSingleMessage(
 
         // Update the progress message
         try {
-          await ctx.telegram.editMessageText(
+          await ctx.api.editMessageText(
             ctx.chat!.id,
             confirmationMessageId,
-            undefined,
             `📤 Uploading ${existingTracker.itemCount} media items...`
           );
         } catch (e) {
           logger.warn(`Failed to update progress message: ${e}`);
           // If edit fails, send new message
           try {
-            const confirmMsg = await ctx.telegram.sendMessage(
+            const confirmMsg = await ctx.api.sendMessage(
               ctx.chat!.id,
               "📤 Uploading media..."
             );
@@ -376,7 +374,7 @@ export async function handleSingleMessage(
         clearTimeout(existingTracker.timeout);
         existingTracker.timeout = setTimeout(() => {
           // Timeout fired - finalize the message
-          finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+          finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
         }, SINGLE_MEDIA_BATCH_WINDOW_MS);
 
         logger.debug(
@@ -385,7 +383,7 @@ export async function handleSingleMessage(
       } else {
         // No active tracker - create new progress message
         try {
-          const confirmMsg = await ctx.telegram.sendMessage(
+          const confirmMsg = await ctx.api.sendMessage(
             ctx.chat!.id,
             "📤 Uploading media..."
           );
@@ -403,7 +401,7 @@ export async function handleSingleMessage(
             lastUpdateTime: now,
             jobIds: [],
             timeout: setTimeout(() => {
-              finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+              finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
             }, SINGLE_MEDIA_BATCH_WINDOW_MS),
           };
           userProgressTrackers.set(user.id, tracker);
@@ -418,10 +416,10 @@ export async function handleSingleMessage(
     } else {
       // For text: brief checkmark that auto-deletes
       try {
-        const confirmMsg = await ctx.telegram.sendMessage(ctx.chat!.id, "✓");
+        const confirmMsg = await ctx.api.sendMessage(ctx.chat!.id, "✓");
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+            await ctx.api.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
           } catch (e) {
             // Ignore deletion errors
           }
@@ -446,7 +444,7 @@ export async function handleSingleMessage(
       if (quotaResult.rejectionReason) {
         // Media type was rejected during initial collection
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           quotaResult.rejectionReason,
           { parse_mode: "HTML" }
@@ -457,7 +455,7 @@ export async function handleSingleMessage(
         return;
       } else if (quotaResult.newCount !== undefined) {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `📸 Media ${
             quotaResult.newCount
@@ -478,7 +476,7 @@ export async function handleSingleMessage(
         `User ${user.id} tried to send text before completing initial quota`
       );
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
           `You need to send ${settingsManager.getInitialMediaRequirement()} media items (photos, videos, etc.) before you can send text messages.\n` +
@@ -494,7 +492,7 @@ export async function handleSingleMessage(
     const permissionError = await checkUserMessagePermission(user.id);
     if (permissionError) {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         permissionError,
         { parse_mode: "HTML" }
@@ -536,7 +534,7 @@ export async function handleSingleMessage(
           // Rate limit exceeded
           if (enqueueResult.rateLimit && !enqueueResult.rateLimit.allowed) {
             await sendMessageRateLimited(
-              ctx.telegram,
+              ctx.api,
               ctx.chat!.id,
               `⚠️ <b>Slow Down</b>\n\n${enqueueResult.rateLimit.reason}`,
               { parse_mode: "HTML" }
@@ -589,14 +587,13 @@ export async function handleSingleMessage(
       if (tracker) {
         // Finalize immediately for legacy relay
         clearTimeout(tracker.timeout);
-        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
       } else {
         // Fallback if no tracker exists
         try {
-          await ctx.telegram.editMessageText(
+          await ctx.api.editMessageText(
             ctx.chat!.id,
             confirmationMessageId,
-            undefined,
             "✅ Media received - PROCESSING please wait"
           );
         } catch (error) {
@@ -635,7 +632,7 @@ export async function handleSingleMessage(
     if (recipients.length > 200) {
       try {
         const statusMsg = await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
@@ -716,7 +713,7 @@ export async function handleSingleMessage(
       // Delete status message now that sender has their relayed message
       if (statusMessageId) {
         try {
-          await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+          await ctx.api.deleteMessage(ctx.chat!.id, statusMessageId);
           statusMessageId = undefined; // Prevent double-deletion later
         } catch (e) {
           // Ignore deletion errors
@@ -920,7 +917,7 @@ export async function handleSingleMessage(
     // Delete status message if it wasn't already deleted after sender relay
     if (statusMessageId) {
       try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+        await ctx.api.deleteMessage(ctx.chat!.id, statusMessageId);
       } catch (e) {
         // Ignore deletion errors
       }
@@ -936,7 +933,7 @@ export async function handleSingleMessage(
     if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
             recipients.length - failedRelays - deactivatedRelays
@@ -972,7 +969,7 @@ export async function handleSingleMessage(
     // Notify user that relay failed
     try {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `❌ <b>Message Relay Failed</b>\n\n` +
           `There was an error processing your message. This has been logged for review.\n\n` +

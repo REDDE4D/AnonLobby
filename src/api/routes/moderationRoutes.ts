@@ -218,10 +218,9 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
       if (approval.notification_message_id) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
             approval.notification_message_id,
-            undefined,
             `✅ <b>Approved</b>\n\n` +
               `👤 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
               `🆔 <b>User ID:</b> ${user.id}\n` +
@@ -248,7 +247,7 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
       (async () => {
         try {
           // Send welcome message with rules
-          await sendApprovalWelcomeMessage(bot.telegram, user.telegram_id);
+          await sendApprovalWelcomeMessage(bot.api, user.telegram_id);
 
           // Relay user's initial media to the lobby
           const messageIds = JSON.parse(approval.message_ids) as number[];
@@ -259,7 +258,7 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
             const rankEmoji = getRankEmoji(user.reputation);
 
             await relayInitialMediaToLobby(
-              bot.telegram,
+              bot.api,
               messages,
               user,
               recipients,
@@ -376,7 +375,7 @@ router.post("/approvals/:id/reject", async (req: Request, res: Response) => {
         const message = finalReasonText
           ? `❌ Your membership application was rejected.\n\nReason: ${finalReasonText}`
           : "❌ Your membership application was rejected.";
-        await bot.telegram.sendMessage(user.telegram_id, message);
+        await bot.api.sendMessage(user.telegram_id, message);
       } catch (telegramError) {
         logger.warn("[API] Failed to send rejection notification", { telegramError });
       }
@@ -385,10 +384,9 @@ router.post("/approvals/:id/reject", async (req: Request, res: Response) => {
       if (approval.notification_message_id) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
             approval.notification_message_id,
-            undefined,
             `❌ <b>Rejected</b>\n\n` +
               `👤 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
               `🆔 <b>User ID:</b> ${user.id}\n` +
@@ -573,10 +571,9 @@ router.post("/flags/:id/resolve", async (req: Request, res: Response) => {
 
     if (bot && flag.notification_message_id) {
       try {
-        await bot.telegram.editMessageText(
+        await bot.api.editMessageText(
           config.adminGroupChatId,
           flag.notification_message_id,
-          undefined,
           resolvedMessage,
           { parse_mode: "HTML" }
         );
@@ -592,7 +589,7 @@ router.post("/flags/:id/resolve", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, resolvedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
@@ -603,7 +600,7 @@ router.post("/flags/:id/resolve", async (req: Request, res: Response) => {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.telegram.sendMessage(config.adminGroupChatId, resolvedMessage, {
+        await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -696,10 +693,9 @@ router.post("/flags/:id/dismiss", async (req: Request, res: Response) => {
 
     if (bot && flag.notification_message_id) {
       try {
-        await bot.telegram.editMessageText(
+        await bot.api.editMessageText(
           config.adminGroupChatId,
           flag.notification_message_id,
-          undefined,
           dismissedMessage,
           { parse_mode: "HTML" }
         );
@@ -715,7 +711,7 @@ router.post("/flags/:id/dismiss", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, dismissedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
@@ -726,7 +722,7 @@ router.post("/flags/:id/dismiss", async (req: Request, res: Response) => {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.telegram.sendMessage(config.adminGroupChatId, dismissedMessage, {
+        await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -840,7 +836,7 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
     if (bot) {
       // Notify target user
       await sendWarningNotification(
-        bot.telegram,
+        bot.api,
         targetUser,
         req.user!,
         warnReason,
@@ -874,10 +870,9 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
 
       if (flag.notification_message_id) {
         try {
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
             flag.notification_message_id,
-            undefined,
             resolvedMessage,
             { parse_mode: "HTML" }
           );
@@ -897,7 +892,7 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
 
           // Fallback: Send a new message if edit fails (message too old or deleted)
           try {
-            await bot.telegram.sendMessage(
+            await bot.api.sendMessage(
               config.adminGroupChatId,
               resolvedMessage,
               {
@@ -916,7 +911,7 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
-          await bot.telegram.sendMessage(
+          await bot.api.sendMessage(
             config.adminGroupChatId,
             resolvedMessage,
             {
@@ -1059,7 +1054,7 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
     if (bot) {
       // Notify target user
       await sendBanNotification(
-        bot.telegram,
+        bot.api,
         targetUser,
         req.user!,
         banReason
@@ -1087,10 +1082,9 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
 
       if (flag.notification_message_id) {
         try {
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
             flag.notification_message_id,
-            undefined,
             bannedMessage,
             { parse_mode: "HTML" }
           );
@@ -1106,7 +1100,7 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
           });
           // Fallback: Send a new message if edit fails
           try {
-            await bot.telegram.sendMessage(config.adminGroupChatId, bannedMessage, {
+            await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
               parse_mode: "HTML",
             });
           } catch (sendError) {
@@ -1117,7 +1111,7 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, bannedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
@@ -1721,7 +1715,7 @@ async function getFilePathFromTelegram(
 
   // Get file info from Telegram
   logger.debug("[API] Fetching file from Telegram", { fileId, skipCache });
-  const file = await bot!.telegram.getFile(fileId);
+  const file = await bot!.api.getFile(fileId);
   const filePath = file.file_path;
 
   if (filePath) {
@@ -1915,7 +1909,7 @@ router.get("/media/:fileId/debug", async (req: Request, res: Response) => {
     }
 
     try {
-      const file = await bot.telegram.getFile(fileId);
+      const file = await bot.api.getFile(fileId);
       const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
       const isOfficialApi = telegramApiRoot === "https://api.telegram.org";
       const filePath = file.file_path || "";
@@ -2121,7 +2115,7 @@ router.post(
       try {
         const bot = getDashboardBot();
         if (bot) {
-          await sendBanNotification(bot.telegram, user, req.user!, banReason);
+          await sendBanNotification(bot.api, user, req.user!, banReason);
           await sendBanLobbyNotification(user.alias || trimmed, req.user!, banReason);
         }
       } catch (notifErr) {

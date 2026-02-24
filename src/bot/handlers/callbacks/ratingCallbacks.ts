@@ -3,7 +3,7 @@
  * Handles like, dislike, and flag button clicks on media messages
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { safeAnswerCallback } from "./shared/helpers";
@@ -18,7 +18,7 @@ export const ratingCallbacks = new Composer<BotContext>();
  * Handle like/dislike rating callbacks
  * Pattern: rate:123:like or rate:123:dislike
  */
-ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
+ratingCallbacks.callbackQuery(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   // Extract messageId and ratingType from callback data
@@ -33,7 +33,7 @@ ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
     // Update rater's button immediately
     const { updateRaterButton } = await import("../../services/ratingUpdateService");
     await updateRaterButton(
-      ctx.telegram,
+      ctx.api,
       user.telegram_id,
       ctx.callbackQuery!.message!.message_id,
       messageId,
@@ -125,7 +125,7 @@ ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
  * Handle flag button callback
  * Pattern: rate:123:flag
  */
-ratingCallbacks.action(/^rate:(\d+):flag$/, async (ctx) => {
+ratingCallbacks.callbackQuery(/^rate:(\d+):flag$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   const match = ctx.match;
@@ -153,7 +153,7 @@ ratingCallbacks.action(/^rate:(\d+):flag$/, async (ctx) => {
 
     // Send notification to admin group with action buttons
     await sendFlagNotification(
-      ctx.telegram,
+      ctx.api,
       flag as any,
       messageId,
       user.alias || "Unknown",

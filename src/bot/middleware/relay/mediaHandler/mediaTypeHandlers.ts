@@ -4,8 +4,8 @@
  * Type-specific message sending functions for different media types
  */
 
-import { Telegram } from "telegraf";
-import { Message } from "telegraf/types";
+import { Api } from "grammy";
+import { Message } from "grammy/types";
 import {
   formatTextMessage,
   formatMediaCaption,
@@ -28,7 +28,7 @@ import { logger } from "../../../../utils/logger";
  * Send text message to recipient
  */
 export async function sendTextToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.TextMessage,
   rankEmoji: string,
@@ -71,7 +71,7 @@ export async function sendTextToRecipient(
  * Send photo message to recipient
  */
 export async function sendPhotoToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.PhotoMessage,
   rankEmoji: string,
@@ -126,7 +126,7 @@ export async function sendPhotoToRecipient(
       });
       const counts = await getRatingCounts(messageId);
       logger.info("[RATING] Got rating counts", { messageId, counts });
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
       logger.info("[RATING] Built keyboard", { messageId, hasReplyMarkup: !!reply_markup });
     } else {
       logger.info("[RATING] Ratings disabled, skipping keyboard", { messageId });
@@ -157,7 +157,7 @@ export async function sendPhotoToRecipient(
  * Send video message to recipient
  */
 export async function sendVideoToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.VideoMessage,
   rankEmoji: string,
@@ -194,7 +194,7 @@ export async function sendVideoToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -220,7 +220,7 @@ export async function sendVideoToRecipient(
  * Send document message to recipient
  */
 export async function sendDocumentToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.DocumentMessage,
   rankEmoji: string,
@@ -257,7 +257,7 @@ export async function sendDocumentToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -283,7 +283,7 @@ export async function sendDocumentToRecipient(
  * Send audio message to recipient
  */
 export async function sendAudioToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.AudioMessage,
   rankEmoji: string,
@@ -320,7 +320,7 @@ export async function sendAudioToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -346,7 +346,7 @@ export async function sendAudioToRecipient(
  * Send voice message to recipient
  */
 export async function sendVoiceToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.VoiceMessage,
   rankEmoji: string,
@@ -383,7 +383,7 @@ export async function sendVoiceToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -409,7 +409,7 @@ export async function sendVoiceToRecipient(
  * Send animation message to recipient
  */
 export async function sendAnimationToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.AnimationMessage,
   rankEmoji: string,
@@ -446,7 +446,7 @@ export async function sendAnimationToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -473,7 +473,7 @@ export async function sendAnimationToRecipient(
  * Note: Stickers don't support captions, so we send alias as a text message first
  */
 export async function sendStickerToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.StickerMessage,
   rankEmoji: string,

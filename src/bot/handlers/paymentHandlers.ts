@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
@@ -124,7 +124,7 @@ paymentHandlers.on("message", async (ctx, next) => {
     return next();
   }
 
-  const payment = ctx.message.successful_payment;
+  const payment = ctx.message.successful_payment!;
   const user = ctx.dbUser!;
 
   logger.info(`Successful payment received from user ${user.alias}`, {

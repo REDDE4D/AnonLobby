@@ -9,7 +9,7 @@
  * - Bot hanging/lagging under load
  */
 
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import { logger } from "../../../utils/logger";
@@ -225,7 +225,7 @@ export async function processSenderQueue(
         // Notify user about error
         try {
           await sendMessageRateLimited(
-            item.ctx.telegram,
+            item.ctx.api,
             item.ctx.chat!.id,
             "⚠️ An error occurred while processing your queued message."
           );

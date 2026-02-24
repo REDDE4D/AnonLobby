@@ -56,7 +56,7 @@ export async function cleanupApprovalMedia(
     for (const messageId of previewMessageIds) {
       try {
         logger.debug(`[CLEANUP] Deleting message ${messageId} from chat ${chatId}...`);
-        await ctx.telegram.deleteMessage(chatId, messageId);
+        await ctx.api.deleteMessage(chatId, messageId);
         successfullyDeleted.push(messageId);
         totalDeleted++;
         logger.info(`[CLEANUP] ✅ Successfully deleted preview media message ${messageId} from approval ${approvalId}`);

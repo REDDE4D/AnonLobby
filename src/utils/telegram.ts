@@ -1,4 +1,4 @@
-import { Markup } from "telegraf";
+import { InlineKeyboard, GrammyError } from "grammy";
 import { logger } from "./logger";
 import { getRankPerks } from "../bot/services/rankService";
 import { roleCache } from "../bot/services/roleService";
@@ -258,35 +258,19 @@ export function createUserInfoKeyboard(
   backPage?: number,
   currentTab: "active" | "inactive" | "banned" = "active"
 ) {
-  const buttons = [
-    [
-      Markup.button.callback("⚠️ Warn", `warn:${userId}`),
-      Markup.button.callback("👢 Kick", `kick:${userId}`),
-    ],
-    [
-      Markup.button.callback("🔇 Mute", `mute:${userId}`),
-      Markup.button.callback("🔊 Unmute", `unmute:${userId}`),
-    ],
-    [
-      Markup.button.callback("🚫 Ban", `ban:${userId}`),
-      Markup.button.callback(
-        isBlocked ? "✅ Unblock" : "🚷 Block",
-        `block:${userId}`
-      ),
-    ],
-  ];
+  const keyboard = new InlineKeyboard()
+    .text("⚠️ Warn", `warn:${userId}`).text("👢 Kick", `kick:${userId}`)
+    .row()
+    .text("🔇 Mute", `mute:${userId}`).text("🔊 Unmute", `unmute:${userId}`)
+    .row()
+    .text("🚫 Ban", `ban:${userId}`).text(isBlocked ? "✅ Unblock" : "🚷 Block", `block:${userId}`);
 
   // Add back button if requested
   if (showBackButton) {
-    buttons.push([
-      Markup.button.callback(
-        "⬅️ Back to Members",
-        `back_to_members:${currentTab}:${backPage || 0}`
-      ),
-    ]);
+    keyboard.row().text("⬅️ Back to Members", `back_to_members:${currentTab}:${backPage || 0}`);
   }
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**
@@ -304,7 +288,7 @@ export function createMemberListKeyboard(
   totalPages: number,
   currentTab: "active" | "inactive" | "banned" = "active"
 ) {
-  const buttons = [];
+  const keyboard = new InlineKeyboard();
 
   // Show 10 members per page, 1 per row
   const startIdx = page * 10;
@@ -327,33 +311,25 @@ export function createMemberListKeyboard(
       displayAlias += " - VIP";
     }
 
-    buttons.push([
-      Markup.button.callback(
-        `👤 ${displayAlias}`,
-        `userinfo_from_list:${member.id}:${page}:${currentTab}`
-      ),
-    ]);
+    keyboard.text(
+      `👤 ${displayAlias}`,
+      `userinfo_from_list:${member.id}:${page}:${currentTab}`
+    ).row();
   }
 
   // Navigation buttons
-  const navButtons = [];
-  if (page > 0) {
-    navButtons.push(
-      Markup.button.callback("◀️ Previous", `members:${currentTab}:${page - 1}`)
-    );
-  }
-  navButtons.push(Markup.button.callback(`${page + 1}/${totalPages}`, "noop"));
-  if (page < totalPages - 1) {
-    navButtons.push(
-      Markup.button.callback("Next ▶️", `members:${currentTab}:${page + 1}`)
-    );
+  const hasNav = page > 0 || page < totalPages - 1;
+  if (hasNav) {
+    if (page > 0) {
+      keyboard.text("◀️ Previous", `members:${currentTab}:${page - 1}`);
+    }
+    keyboard.text(`${page + 1}/${totalPages}`, "noop");
+    if (page < totalPages - 1) {
+      keyboard.text("Next ▶️", `members:${currentTab}:${page + 1}`);
+    }
   }
 
-  if (navButtons.length > 1) {
-    buttons.push(navButtons);
-  }
-
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**
@@ -364,24 +340,17 @@ export function createMemberListKeyboard(
 export function createBlockKeyboard(
   userId: number,
   isBlocked: boolean
-): ReturnType<typeof Markup.inlineKeyboard> {
-  return Markup.inlineKeyboard([
-    [
-      Markup.button.callback(
-        isBlocked ? "✅ Unblock" : "🚷 Block",
-        `block:${userId}`
-      ),
-    ],
-  ]);
+): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(isBlocked ? "✅ Unblock" : "🚷 Block", `block:${userId}`);
 }
 
 /**
  * Create inline keyboard for flagging
  */
-export function createFlagKeyboard(): ReturnType<typeof Markup.inlineKeyboard> {
-  return Markup.inlineKeyboard([
-    [Markup.button.callback("🚩 Flag Content", "flag")],
-  ]);
+export function createFlagKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("🚩 Flag Content", "flag");
 }
 
 /**
@@ -419,27 +388,32 @@ export function truncateText(text: string, maxLength: number = 100): string {
 export function createApprovalKeyboard(
   userId: number,
   approvalId: string
-): ReturnType<typeof Markup.inlineKeyboard> {
-  return Markup.inlineKeyboard([
-    [
-      Markup.button.callback("✅ Approve", `approve:${approvalId}`),
-      Markup.button.callback("❌ Reject", `reject:${approvalId}`),
-    ],
-    [Markup.button.callback("🚫 Block User", `block_approval:${approvalId}`)],
-    [
-      Markup.button.callback(
-        "👁️ View Media",
-        `viewmedia:${userId}:${approvalId}`
-      ),
-    ],
-  ]);
+): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("✅ Approve", `approve:${approvalId}`).text("❌ Reject", `reject:${approvalId}`)
+    .row()
+    .text("🚫 Block User", `block_approval:${approvalId}`)
+    .row()
+    .text("👁️ View Media", `viewmedia:${userId}:${approvalId}`);
 }
 
 /**
  * Check if an error is a "bot was blocked by user" error
+ * Supports both grammY's GrammyError and legacy error shapes
  */
 export function isBlockedByUserError(error: unknown): boolean {
   if (!error) return false;
+
+  // Check for grammY's native error type first
+  if (error instanceof GrammyError) {
+    return (
+      error.error_code === 403 ||
+      error.description.includes("bot was blocked by the user") ||
+      error.description.includes("user is deactivated")
+    );
+  }
+
+  // Fallback for legacy/non-GrammyError shapes
   const err = error as {
     message?: string;
     description?: string;
@@ -457,9 +431,25 @@ export function isBlockedByUserError(error: unknown): boolean {
 /**
  * Check if an error indicates a user is deactivated or has blocked the bot
  * (permanent failures that should result in user removal)
+ * Supports both grammY's GrammyError and legacy error shapes
  */
 export function isUserDeactivatedError(error: unknown): boolean {
   if (!error) return false;
+
+  // Check for grammY's native error type first
+  if (error instanceof GrammyError) {
+    return (
+      error.description.includes("user is deactivated") ||
+      error.description.includes("User is deactivated") ||
+      error.description.includes("bot was blocked by the user") ||
+      error.description.includes("bot can't initiate conversation with a user") ||
+      (error.error_code === 403 &&
+        (error.description.includes("Forbidden") ||
+          error.description.includes("user is deactivated")))
+    );
+  }
+
+  // Fallback for legacy/non-GrammyError shapes
   const err = error as {
     message?: string;
     description?: string;
@@ -491,6 +481,7 @@ export interface RateLimitInfo {
 /**
  * Check if an error is a Telegram 429 rate limit error
  * Returns the retry_after value if present
+ * Supports both grammY's GrammyError and legacy error shapes
  *
  * @param error - Error to check
  * @returns RateLimitInfo with isRateLimited flag and retryAfterSeconds
@@ -498,6 +489,27 @@ export interface RateLimitInfo {
 export function isRateLimitError(error: unknown): RateLimitInfo {
   if (!error) return { isRateLimited: false, retryAfterSeconds: 0 };
 
+  // Check for grammY's native error type first
+  if (error instanceof GrammyError) {
+    if (error.error_code === 429) {
+      return {
+        isRateLimited: true,
+        retryAfterSeconds: error.parameters?.retry_after || 5,
+      };
+    }
+    // Also check description for rate limit messages
+    if (
+      error.description.includes("Too Many Requests") ||
+      error.description.includes("FLOOD_WAIT")
+    ) {
+      const match = error.description.match(/retry after (\d+)/i);
+      const retryAfter = match ? parseInt(match[1], 10) : 5;
+      return { isRateLimited: true, retryAfterSeconds: retryAfter };
+    }
+    return { isRateLimited: false, retryAfterSeconds: 0 };
+  }
+
+  // Fallback for legacy/non-GrammyError shapes
   const err = error as {
     message?: string;
     description?: string;
@@ -591,9 +603,7 @@ export function createDidYouMeanKeyboard(
   suggestions: string[],
   command: string,
   additionalArgs?: string
-): any {
-  const { Markup } = require("telegraf");
-
+): InlineKeyboard | null {
   if (suggestions.length === 0) {
     return null;
   }
@@ -601,40 +611,35 @@ export function createDidYouMeanKeyboard(
   // Limit to 5 suggestions to avoid too many buttons
   const limitedSuggestions = suggestions.slice(0, 5);
 
-  // Create buttons in pairs (2 columns)
-  const buttons: any[][] = [];
-  for (let i = 0; i < limitedSuggestions.length; i += 2) {
-    const row: any[] = [];
+  const keyboard = new InlineKeyboard();
 
+  // Create buttons in pairs (2 columns)
+  for (let i = 0; i < limitedSuggestions.length; i += 2) {
     // Add first button in row
     const alias1 = limitedSuggestions[i];
     const args1 = additionalArgs ? `:${additionalArgs}` : "";
-    row.push(
-      Markup.button.callback(
-        alias1.length > 20 ? alias1.substring(0, 20) + "..." : alias1,
-        `didyoumean:${command}:${alias1}${args1}`
-      )
+    keyboard.text(
+      alias1.length > 20 ? alias1.substring(0, 20) + "..." : alias1,
+      `didyoumean:${command}:${alias1}${args1}`
     );
 
     // Add second button if exists
     if (i + 1 < limitedSuggestions.length) {
       const alias2 = limitedSuggestions[i + 1];
       const args2 = additionalArgs ? `:${additionalArgs}` : "";
-      row.push(
-        Markup.button.callback(
-          alias2.length > 20 ? alias2.substring(0, 20) + "..." : alias2,
-          `didyoumean:${command}:${alias2}${args2}`
-        )
+      keyboard.text(
+        alias2.length > 20 ? alias2.substring(0, 20) + "..." : alias2,
+        `didyoumean:${command}:${alias2}${args2}`
       );
     }
 
-    buttons.push(row);
+    keyboard.row();
   }
 
   // Add cancel button
-  buttons.push([Markup.button.callback("❌ Cancel", "didyoumean:cancel")]);
+  keyboard.text("❌ Cancel", "didyoumean:cancel");
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**
@@ -674,13 +679,23 @@ export async function deleteMessageWithRetry(
       return { success: true };
     } catch (error) {
       lastError = error;
-      const err = error as {
-        message?: string;
-        description?: string;
-        response?: { error_code?: number };
-      };
-      const errorMessage = err.message || err.description || String(error);
-      const errorCode = err.response?.error_code;
+
+      // Extract error details from GrammyError or legacy error shapes
+      let errorMessage: string;
+      let errorCode: number | undefined;
+
+      if (error instanceof GrammyError) {
+        errorMessage = error.description;
+        errorCode = error.error_code;
+      } else {
+        const err = error as {
+          message?: string;
+          description?: string;
+          response?: { error_code?: number };
+        };
+        errorMessage = err.message || err.description || String(error);
+        errorCode = err.response?.error_code;
+      }
 
       // Check for permanent failures that shouldn't be retried
       const isPermanentFailure =
@@ -725,11 +740,16 @@ export async function deleteMessageWithRetry(
   }
 
   // All retries failed
-  const err = lastError as {
-    message?: string;
-    description?: string;
-  };
-  const errorMessage = err?.message || err?.description || String(lastError);
+  let errorMessage: string;
+  if (lastError instanceof GrammyError) {
+    errorMessage = lastError.description;
+  } else {
+    const err = lastError as {
+      message?: string;
+      description?: string;
+    };
+    errorMessage = err?.message || err?.description || String(lastError);
+  }
 
   return {
     success: false,
@@ -764,14 +784,23 @@ export async function safeDeleteMessage(
     await telegram.deleteMessage(chatId, messageId);
     return true;
   } catch (error) {
-    const err = error as {
-      message?: string;
-      description?: string;
-      response?: { error_code?: number; description?: string };
-    };
-    const errorMessage =
-      err.response?.description || err.message || err.description || String(error);
-    const errorCode = err.response?.error_code;
+    // Extract error details from GrammyError or legacy error shapes
+    let errorMessage: string;
+    let errorCode: number | undefined;
+
+    if (error instanceof GrammyError) {
+      errorMessage = error.description;
+      errorCode = error.error_code;
+    } else {
+      const err = error as {
+        message?: string;
+        description?: string;
+        response?: { error_code?: number; description?: string };
+      };
+      errorMessage =
+        err.response?.description || err.message || err.description || String(error);
+      errorCode = err.response?.error_code;
+    }
 
     // These are expected failures that should be silently ignored
     const isExpectedFailure =

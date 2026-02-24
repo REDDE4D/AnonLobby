@@ -16,7 +16,7 @@ export async function handleQuickModCustomDuration(
   session: any
 ): Promise<void> {
   const message = ctx.message;
-  if (!message || !("text" in message)) {
+  if (!message || !("text" in message) || !message.text) {
     await ctx.reply("❌ Please provide a text message.");
     return;
   }
@@ -44,7 +44,7 @@ export async function handleQuickModCustomDuration(
     clearDurationSelectorSession,
     setModerationActionSession,
   } = await import("../callbacks/admin/quickModeration");
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   // Clear duration selector and create moderation action session
   clearDurationSelectorSession(user.telegram_id);
@@ -65,9 +65,8 @@ export async function handleQuickModCustomDuration(
       `<i>Type your reason below (or /cancel to abort):</i>`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("❌ Cancel", "admin:quickmod")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("❌ Cancel", "admin:quickmod"),
     }
   );
 }
@@ -81,7 +80,7 @@ export async function handleQuickModModerationAction(
   session: any
 ): Promise<void> {
   const message = ctx.message;
-  if (!message || !("text" in message)) {
+  if (!message || !("text" in message) || !message.text) {
     await ctx.reply("❌ Please provide a text message.");
     return;
   }
@@ -141,7 +140,7 @@ export async function handleQuickModModerationAction(
           } = await import("../../services/moderationNotificationService");
 
           await sendWarningNotification(
-            ctx.telegram,
+            ctx.api,
             targetUser,
             user,
             reason,
@@ -196,7 +195,7 @@ export async function handleQuickModModerationAction(
         // Notify target user
         if (targetUser.telegram_id) {
           try {
-            await ctx.telegram.sendMessage(
+            await ctx.api.sendMessage(
               targetUser.telegram_id,
               `🔇 <b>You have been muted</b>\n\n` +
                 `Duration: ${durationText}\n` +
@@ -243,7 +242,7 @@ export async function handleQuickModModerationAction(
             sendKickLobbyNotification,
           } = await import("../../services/moderationNotificationService");
 
-          await sendKickNotification(ctx.telegram, targetUser, user, reason, kickCount);
+          await sendKickNotification(ctx.api, targetUser, user, reason, kickCount);
 
           // Send unified lobby notification
           await sendKickLobbyNotification(targetUser.alias, user, reason);
@@ -285,7 +284,7 @@ export async function handleQuickModModerationAction(
             sendBanLobbyNotification,
           } = await import("../../services/moderationNotificationService");
 
-          await sendBanNotification(ctx.telegram, targetUser, user, reason);
+          await sendBanNotification(ctx.api, targetUser, user, reason);
 
           // Send unified lobby notification
           await sendBanLobbyNotification(targetUser.alias, user, reason);

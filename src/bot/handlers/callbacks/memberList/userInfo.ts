@@ -3,7 +3,7 @@
  * Handles viewing user information from member list
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -22,7 +22,7 @@ export const memberListUserInfo = new Composer<BotContext>();
 /**
  * Handle user info callback
  */
-memberListUserInfo.action(/^userinfo:(.+)$/, async (ctx) => {
+memberListUserInfo.callbackQuery(/^userinfo:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
 
   const targetUser = await getUserByAlias(alias);
@@ -40,7 +40,7 @@ memberListUserInfo.action(/^userinfo:(.+)$/, async (ctx) => {
   try {
     await safeEditMessageText(ctx, userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(targetUser.id).reply_markup,
+      reply_markup: createUserInfoKeyboard(targetUser.id),
     });
     await safeAnswerCallback(ctx);
   } catch (error) {
@@ -52,7 +52,7 @@ memberListUserInfo.action(/^userinfo:(.+)$/, async (ctx) => {
 /**
  * Handle user info callback from member list (with back button)
  */
-memberListUserInfo.action(
+memberListUserInfo.callbackQuery(
   /^userinfo_from_list:(\d+):(\d+):(.+)$/,
   async (ctx) => {
     const userId = parseInt(ctx.match[1]);
@@ -80,7 +80,7 @@ memberListUserInfo.action(
           true,
           page,
           currentTab
-        ).reply_markup,
+        ),
       });
       await safeAnswerCallback(ctx);
     } catch (error) {

@@ -164,10 +164,10 @@ async function clearPendingUpdates(bot: ReturnType<typeof createBot>): Promise<v
 
   logger.info("🗑️  Deleting all pending updates...");
   try {
-    const botInfo = await bot.telegram.getMe();
+    const botInfo = await bot.api.getMe();
     logger.info(`Bot username: @${botInfo.username}`);
 
-    await bot.telegram.deleteWebhook({ drop_pending_updates: true });
+    await bot.api.deleteWebhook({ drop_pending_updates: true });
     logger.info("✅ Successfully deleted all pending updates from Telegram servers");
   } catch (error) {
     logger.error("Failed to delete pending updates", { error });
@@ -196,19 +196,19 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
   // Force Telegram to refresh allowed_updates configuration
   try {
     logger.info("🔄 Forcing Telegram to refresh allowed updates configuration...");
-    await bot.telegram.callApi("getUpdates", {
+    await bot.api.raw.getUpdates({
       offset: -1,
       limit: 1,
-      allowed_updates: allowedUpdates,
+      allowed_updates: [...allowedUpdates],
     });
     logger.info("✅ Telegram allowed updates refreshed successfully");
   } catch (error) {
     logger.warn("Failed to refresh allowed updates, continuing anyway", { error });
   }
 
-  bot.launch({
-    dropPendingUpdates: config.skipPendingUpdatesOnRestart,
-    allowedUpdates: allowedUpdates as any,
+  bot.start({
+    drop_pending_updates: config.skipPendingUpdatesOnRestart,
+    allowed_updates: [...allowedUpdates],
   });
 
   logger.info("✅ Bot started successfully!");
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
     setAuditBotInstance(bot);
     setDashboardBot(bot);
     setJobsBotInstance(bot);
-    setMaintenanceTelegramInstance(bot.telegram);
+    setMaintenanceTelegramInstance(bot.api);
     setDashboardBotInstance(bot);
 
     // Clear queues if configured

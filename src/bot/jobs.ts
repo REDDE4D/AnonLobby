@@ -24,16 +24,16 @@ import { deleteUserWithReason } from "./services/user";
 import { archiveUser } from "./services/userArchiveService";
 import { createUserRemoval } from "./services/removalService";
 import { User } from "../types/database";
-import type { Telegraf } from "telegraf";
+import type { Bot } from "grammy";
 import type { BotContext } from "./middleware/auth";
 
 // Bot instance for sending notifications
-let botInstance: Telegraf<BotContext> | null = null;
+let botInstance: Bot<BotContext> | null = null;
 
 /**
  * Set the bot instance for scheduled job operations
  */
-export function setJobsBotInstance(bot: Telegraf<BotContext>): void {
+export function setJobsBotInstance(bot: Bot<BotContext>): void {
   botInstance = bot;
 }
 
@@ -696,7 +696,7 @@ export function setupScheduledJobs(): void {
 
           if (user) {
             await sendMessageRateLimited(
-              botInstance.telegram,
+              botInstance.api,
               user.telegram_id,
               `✅ <b>You Are Unblocked</b>\n\n` +
               `Your 30-minute warning timeout has expired.\n` +
@@ -924,7 +924,7 @@ export function setupScheduledJobs(): void {
       logger.info(`[USER_CHECK] Found ${totalActiveUsers} active users to check`);
 
       // Batch check all users
-      const checkSummary = await batchCheckUsers(botInstance.telegram, activeUsers);
+      const checkSummary = await batchCheckUsers(botInstance.api, activeUsers);
 
       // Archive and delete blocked/deactivated users
       let archivedCount = 0;
@@ -1123,7 +1123,7 @@ export function setupScheduledJobs(): void {
         "./services/user/recipientFilter"
       );
       const { sendMessageRateLimited } = await import("./services/rateLimit");
-      const { Markup } = await import("telegraf");
+      const { InlineKeyboard } = await import("grammy");
 
       if (!botInstance) {
         logger.warn("Bot instance not set, skipping quota warning job");
@@ -1161,7 +1161,7 @@ export function setupScheduledJobs(): void {
 
           // Send warning message with Acknowledge button
           const sentMessage = await sendMessageRateLimited(
-            botInstance!.telegram,
+            botInstance!.api,
             user.telegram_id,
             `⚠️ <b>Quota Warning - Action Required</b>\n\n` +
               `Your weekly media quota deadline is approaching!\n\n` +
@@ -1173,14 +1173,11 @@ export function setupScheduledJobs(): void {
               `After acknowledging, send photos or videos to the lobby to meet your requirement.`,
             {
               parse_mode: "HTML",
-              reply_markup: Markup.inlineKeyboard([
-                [
-                  Markup.button.callback(
-                    "✅ I Understand",
-                    `quota_warning_ack:${pendingWarning.id}`
-                  ),
-                ],
-              ]).reply_markup,
+              reply_markup: new InlineKeyboard()
+                .text(
+                  "✅ I Understand",
+                  `quota_warning_ack:${pendingWarning.id}`
+                ),
             }
           );
 

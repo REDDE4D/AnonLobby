@@ -1,4 +1,4 @@
-import { Context, Middleware } from "telegraf";
+import { Context, MiddlewareFn } from "grammy";
 import {
   getUserByTelegramId,
   createUser,
@@ -29,7 +29,7 @@ export interface BotContext extends Context {
  * Middleware to load or create user from database
  * Attaches user to context as ctx.dbUser
  */
-export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
+export const authMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
   if (!ctx.from) {
     return next();
   }
@@ -177,7 +177,7 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
  * Middleware to check if user is banned
  * Also auto-unbans users whose temporary bans have expired
  */
-export const checkBannedMiddleware: Middleware<BotContext> = async (
+export const checkBannedMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -230,7 +230,7 @@ export const checkBannedMiddleware: Middleware<BotContext> = async (
  * Middleware to check if user has set an alias
  * Redirects to alias setup if not set
  */
-export const requireAliasMiddleware: Middleware<BotContext> = async (
+export const requireAliasMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -288,7 +288,7 @@ function isServiceMessage(message: any): boolean {
 /**
  * Middleware to check if user has moderation permissions
  */
-export const requireModMiddleware: Middleware<BotContext> = async (
+export const requireModMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -319,7 +319,7 @@ export const requireModMiddleware: Middleware<BotContext> = async (
 /**
  * Middleware to check if user has admin permissions
  */
-export const requireAdminMiddleware: Middleware<BotContext> = async (
+export const requireAdminMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -341,7 +341,7 @@ export const requireAdminMiddleware: Middleware<BotContext> = async (
  * Middleware to ensure conversation is in private chat
  * Exception: Allow callback queries from admin/mod groups for buttons
  */
-export const privateOnlyMiddleware: Middleware<BotContext> = async (
+export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -349,7 +349,7 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
   const chatId = ctx.chat?.id.toString();
 
   // Allow payment-related updates (pre_checkout_query, successful_payment)
-  if (ctx.updateType === "pre_checkout_query") {
+  if ("pre_checkout_query" in ctx.update) {
     logger.info("✅ Allowing pre_checkout_query update through privateOnlyMiddleware");
     return next();
   }

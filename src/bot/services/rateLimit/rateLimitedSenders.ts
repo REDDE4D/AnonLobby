@@ -1,6 +1,7 @@
-import { Telegram } from "telegraf";
-import { Message, InputFile } from "telegraf/types";
-import { MediaGroup } from "telegraf/typings/telegram-types";
+import { Api } from "grammy";
+import { Message, InputFile, InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo } from "grammy/types";
+
+type MediaGroup = ReadonlyArray<InputMediaAudio | InputMediaDocument | InputMediaPhoto | InputMediaVideo>;
 import { queueMessage } from "./telegramRateLimit";
 
 /**
@@ -14,7 +15,7 @@ import { queueMessage } from "./telegramRateLimit";
  * Wrapper for sendMessage with rate limiting
  */
 export async function sendMessageRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   text: string,
   extra?: Record<string, unknown>
@@ -26,7 +27,7 @@ export async function sendMessageRateLimited(
  * Wrapper for sendPhoto with rate limiting
  */
 export async function sendPhotoRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   photo: InputFile,
   extra?: Record<string, unknown>
@@ -38,7 +39,7 @@ export async function sendPhotoRateLimited(
  * Wrapper for sendVideo with rate limiting
  */
 export async function sendVideoRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   video: InputFile,
   extra?: Record<string, unknown>
@@ -50,7 +51,7 @@ export async function sendVideoRateLimited(
  * Wrapper for sendDocument with rate limiting
  */
 export async function sendDocumentRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   document: InputFile,
   extra?: Record<string, unknown>
@@ -64,7 +65,7 @@ export async function sendDocumentRateLimited(
  * Wrapper for sendAudio with rate limiting
  */
 export async function sendAudioRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   audio: InputFile,
   extra?: Record<string, unknown>
@@ -76,7 +77,7 @@ export async function sendAudioRateLimited(
  * Wrapper for sendVoice with rate limiting
  */
 export async function sendVoiceRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   voice: InputFile,
   extra?: Record<string, unknown>
@@ -88,7 +89,7 @@ export async function sendVoiceRateLimited(
  * Wrapper for sendAnimation with rate limiting
  */
 export async function sendAnimationRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   animation: InputFile,
   extra?: Record<string, unknown>
@@ -102,7 +103,7 @@ export async function sendAnimationRateLimited(
  * Wrapper for sendSticker with rate limiting
  */
 export async function sendStickerRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   sticker: InputFile,
   extra?: Record<string, unknown>
@@ -116,7 +117,7 @@ export async function sendStickerRateLimited(
  * Wrapper for sendMediaGroup with rate limiting
  */
 export async function sendMediaGroupRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   media: MediaGroup,
   extra?: Record<string, unknown>
@@ -137,18 +138,14 @@ export async function sendMediaGroupRateLimited(
  * Wrapper for editMessageText with rate limiting
  */
 export async function editMessageTextRateLimited(
-  telegram: Telegram,
-  chatId: number | undefined,
-  messageId: number | undefined,
-  inlineMessageId: string | undefined,
+  telegram: Api,
+  chatId: number,
+  messageId: number,
   text: string,
   extra?: Record<string, unknown>
 ): Promise<true | (Message.TextMessage & Message.CommonMessage)> {
-  // For inline message edits, use the inlineMessageId as the rate limit key
-  // For regular message edits, use the chatId
-  const rateLimitKey = chatId ?? 0;
-  return queueMessage(rateLimitKey, () =>
-    telegram.editMessageText(chatId, messageId, inlineMessageId, text, extra)
+  return queueMessage(chatId, () =>
+    telegram.editMessageText(chatId, messageId, text, extra)
   );
 }
 
@@ -156,18 +153,14 @@ export async function editMessageTextRateLimited(
  * Wrapper for editMessageCaption with rate limiting
  */
 export async function editMessageCaptionRateLimited(
-  telegram: Telegram,
-  chatId: number | undefined,
-  messageId: number | undefined,
-  inlineMessageId: string | undefined,
+  telegram: Api,
+  chatId: number,
+  messageId: number,
   caption: string | undefined,
   extra?: Record<string, unknown>
 ): Promise<true | (Message.CaptionableMessage & Message.CommonMessage)> {
-  // For inline message edits, use the inlineMessageId as the rate limit key
-  // For regular message edits, use the chatId
-  const rateLimitKey = chatId ?? 0;
-  return queueMessage(rateLimitKey, () =>
-    telegram.editMessageCaption(chatId, messageId, inlineMessageId, caption, extra)
+  return queueMessage(chatId, () =>
+    telegram.editMessageCaption(chatId, messageId, { caption, ...extra })
   );
 }
 
@@ -175,10 +168,10 @@ export async function editMessageCaptionRateLimited(
  * Wrapper for sendPoll with rate limiting
  */
 export async function sendPollRateLimited(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   question: string,
-  options: string[],
+  options: Array<{ text: string }>,
   extra?: Record<string, unknown>
 ): Promise<Message.PollMessage> {
   return queueMessage(chatId, () =>

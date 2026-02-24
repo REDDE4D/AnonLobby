@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -83,23 +83,22 @@ async function getMembersByTab(
  */
 async function createTabButtons(
   currentTab: "active" | "inactive" | "banned"
-): Promise<ReturnType<typeof import("telegraf").Markup.button.callback>[]> {
-  const { Markup } = await import("telegraf");
+): Promise<{ text: string; callback_data: string }[]> {
   const counts = await getMemberCounts();
 
   return [
-    Markup.button.callback(
-      `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-      `members_tab:active:0`
-    ),
-    Markup.button.callback(
-      `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
-      `members_tab:inactive:0`
-    ),
-    Markup.button.callback(
-      `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-      `members_tab:banned:0`
-    ),
+    {
+      text: `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
+      callback_data: `members_tab:active:0`,
+    },
+    {
+      text: `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`,
+      callback_data: `members_tab:inactive:0`,
+    },
+    {
+      text: `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
+      callback_data: `members_tab:banned:0`,
+    },
   ];
 }
 
@@ -148,7 +147,7 @@ memberManagementHandler.command("user", async (ctx) => {
     return;
   }
 
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
 
   // Check if this is a reply to a message
   let targetAlias: string | null = null;
@@ -199,7 +198,7 @@ memberManagementHandler.command("user", async (ctx) => {
 
   await ctx.reply(userInfo, {
     parse_mode: "HTML",
-    reply_markup: createUserInfoKeyboard(targetUser.id).reply_markup,
+    reply_markup: createUserInfoKeyboard(targetUser.id),
   });
 });
 
@@ -227,7 +226,6 @@ memberManagementHandler.command("members", async (ctx) => {
     return;
   }
 
-  const { Markup } = await import("telegraf");
   const keyboard = createMemberListKeyboard(
     users,
     page,
@@ -243,12 +241,10 @@ memberManagementHandler.command("members", async (ctx) => {
   const letterButtons =
     letterGroups.length > 0
       ? [
-          letterGroups.map((lg) =>
-            Markup.button.callback(
-              lg.label,
-              `jump_to_letter:${currentTab}:${lg.page}`
-            )
-          ),
+          letterGroups.map((lg) => ({
+            text: lg.label,
+            callback_data: `jump_to_letter:${currentTab}:${lg.page}`,
+          })),
         ]
       : [];
 
@@ -259,8 +255,8 @@ memberManagementHandler.command("members", async (ctx) => {
   const allButtons = [
     tabButtons,
     ...letterButtons,
-    ...keyboard.reply_markup.inline_keyboard,
-    [Markup.button.callback("🔍 Search Members", "search_members")],
+    ...keyboard.inline_keyboard,
+    [{ text: "🔍 Search Members", callback_data: "search_members" }],
   ];
 
   await ctx.reply(

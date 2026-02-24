@@ -13,9 +13,9 @@
  * 6. We update ALL relayed copies with new reaction display
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
-import { MessageReactionUpdated } from "telegraf/types";
+import { MessageReactionUpdated } from "grammy/types";
 import { logger } from "../../utils/logger";
 import { handleMessageReaction } from "../services/reactionService";
 import { settingsManager } from "../../utils/settingsManager";

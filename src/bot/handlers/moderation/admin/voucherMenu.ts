@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -47,20 +47,21 @@ voucherMenuHandler.command("voucher", async (ctx) => {
     message += "━━━━━━━━━━━━━━━━━━━━\n\n";
     message += "<i>Select an option below:</i>";
 
-    const buttons = [
-      [Markup.button.callback("🎟️ Generate Vouchers", "voucher_menu:generate")],
-      [Markup.button.callback("📋 List Vouchers", "voucher_menu:list:unused:1")],
-      [
-        Markup.button.callback("🔍 View Voucher Info", "voucher_menu:info"),
-        Markup.button.callback("🚫 Revoke Voucher", "voucher_menu:revoke"),
-      ],
-      [Markup.button.callback("📜 Redemption History", "voucher_menu:history")],
-      [Markup.button.callback("❌ Close", "voucher_menu:close")],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("🎟️ Generate Vouchers", "voucher_menu:generate")
+      .row()
+      .text("📋 List Vouchers", "voucher_menu:list:unused:1")
+      .row()
+      .text("🔍 View Voucher Info", "voucher_menu:info")
+      .text("🚫 Revoke Voucher", "voucher_menu:revoke")
+      .row()
+      .text("📜 Redemption History", "voucher_menu:history")
+      .row()
+      .text("❌ Close", "voucher_menu:close");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`Admin ${user.alias} opened voucher menu`, {
@@ -75,7 +76,7 @@ voucherMenuHandler.command("voucher", async (ctx) => {
 /**
  * Handle "Close" button
  */
-voucherMenuHandler.action("voucher_menu:close", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:close", async (ctx) => {
   const userId = ctx.from?.id;
   if (userId) {
     voucherGenerationSessions.delete(userId);
@@ -83,21 +84,21 @@ voucherMenuHandler.action("voucher_menu:close", async (ctx) => {
     voucherInfoSessions.delete(userId);
   }
 
-  await ctx.answerCbQuery("Menu closed");
+  await ctx.answerCallbackQuery("Menu closed");
   await ctx.deleteMessage().catch(() => {});
 });
 
 /**
  * Handle "Generate Vouchers" button
  */
-voucherMenuHandler.action("voucher_menu:generate", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:generate", async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     // Start generation flow
     voucherGenerationSessions.set(userId, { step: 'count' });
@@ -106,37 +107,32 @@ voucherMenuHandler.action("voucher_menu:generate", async (ctx) => {
     message += "<b>Step 1/3:</b> How many vouchers to generate?\n\n";
     message += "<i>💡 Select a quantity or enter a custom number (1-100)</i>";
 
-    const buttons = [
-      [
-        Markup.button.callback("1", "voucher_gen:count:1"),
-        Markup.button.callback("5", "voucher_gen:count:5"),
-        Markup.button.callback("10", "voucher_gen:count:10"),
-      ],
-      [
-        Markup.button.callback("25", "voucher_gen:count:25"),
-        Markup.button.callback("50", "voucher_gen:count:50"),
-        Markup.button.callback("100", "voucher_gen:count:100"),
-      ],
-      [
-        Markup.button.callback("« Back to Menu", "voucher_menu:back"),
-        Markup.button.callback("❌ Cancel", "voucher_menu:close"),
-      ],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("1", "voucher_gen:count:1")
+      .text("5", "voucher_gen:count:5")
+      .text("10", "voucher_gen:count:10")
+      .row()
+      .text("25", "voucher_gen:count:25")
+      .text("50", "voucher_gen:count:50")
+      .text("100", "voucher_gen:count:100")
+      .row()
+      .text("« Back to Menu", "voucher_menu:back")
+      .text("❌ Cancel", "voucher_menu:close");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error in generate vouchers menu", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle voucher count selection
  */
-voucherMenuHandler.action(/^voucher_gen:count:(\d+)$/, async (ctx) => {
+voucherMenuHandler.callbackQuery(/^voucher_gen:count:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
   const count = parseInt(ctx.match[1], 10);
@@ -144,7 +140,7 @@ voucherMenuHandler.action(/^voucher_gen:count:(\d+)$/, async (ctx) => {
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     const session = voucherGenerationSessions.get(userId);
     if (!session) return;
@@ -158,36 +154,31 @@ voucherMenuHandler.action(/^voucher_gen:count:(\d+)$/, async (ctx) => {
     message += "<b>Step 2/3:</b> Expiration period?\n\n";
     message += "<i>💡 Select how long vouchers will be valid</i>";
 
-    const buttons = [
-      [
-        Markup.button.callback("1 day", "voucher_gen:expiry:1"),
-        Markup.button.callback("7 days", "voucher_gen:expiry:7"),
-        Markup.button.callback("30 days", "voucher_gen:expiry:30"),
-      ],
-      [
-        Markup.button.callback("90 days", "voucher_gen:expiry:90"),
-        Markup.button.callback("Never expires", "voucher_gen:expiry:never"),
-      ],
-      [
-        Markup.button.callback("« Back", "voucher_menu:generate"),
-        Markup.button.callback("❌ Cancel", "voucher_menu:close"),
-      ],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("1 day", "voucher_gen:expiry:1")
+      .text("7 days", "voucher_gen:expiry:7")
+      .text("30 days", "voucher_gen:expiry:30")
+      .row()
+      .text("90 days", "voucher_gen:expiry:90")
+      .text("Never expires", "voucher_gen:expiry:never")
+      .row()
+      .text("« Back", "voucher_menu:generate")
+      .text("❌ Cancel", "voucher_menu:close");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error setting voucher count", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle expiry selection
  */
-voucherMenuHandler.action(/^voucher_gen:expiry:(.+)$/, async (ctx) => {
+voucherMenuHandler.callbackQuery(/^voucher_gen:expiry:(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
   const expiryArg = ctx.match[1];
@@ -195,7 +186,7 @@ voucherMenuHandler.action(/^voucher_gen:expiry:(.+)$/, async (ctx) => {
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     const session = voucherGenerationSessions.get(userId);
     if (!session) return;
@@ -212,35 +203,33 @@ voucherMenuHandler.action(/^voucher_gen:expiry:(.+)$/, async (ctx) => {
     message += "<b>Step 3/3:</b> Add notes? (Optional)\n\n";
     message += "<i>💡 You can skip notes or type a description for these vouchers</i>";
 
-    const buttons = [
-      [Markup.button.callback("⏭️ Skip Notes", "voucher_gen:notes:skip")],
-      [
-        Markup.button.callback("« Back", "voucher_gen:back_expiry"),
-        Markup.button.callback("❌ Cancel", "voucher_menu:close"),
-      ],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("⏭️ Skip Notes", "voucher_gen:notes:skip")
+      .row()
+      .text("« Back", "voucher_gen:back_expiry")
+      .text("❌ Cancel", "voucher_menu:close");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error setting voucher expiry", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle skip notes or generate
  */
-voucherMenuHandler.action("voucher_gen:notes:skip", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_gen:notes:skip", async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery("Generating vouchers...");
+    await ctx.answerCallbackQuery("Generating vouchers...");
 
     const session = voucherGenerationSessions.get(userId);
     if (!session || !session.count) return;
@@ -271,14 +260,14 @@ voucherMenuHandler.action("voucher_gen:notes:skip", async (ctx) => {
 
     message += `\n<i>💡 Share these codes with users to redeem free archive access.</i>`;
 
-    const buttons = [
-      [Markup.button.callback("🎟️ Generate More", "voucher_menu:generate")],
-      [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("🎟️ Generate More", "voucher_menu:generate")
+      .row()
+      .text("« Back to Menu", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`Admin ${user.alias} generated ${vouchers.length} vouchers`, {
@@ -297,14 +286,14 @@ voucherMenuHandler.action("voucher_gen:notes:skip", async (ctx) => {
     );
   } catch (error) {
     logger.error("Error generating vouchers", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle "Back to Menu" button
  */
-voucherMenuHandler.action("voucher_menu:back", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:back", async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
@@ -315,7 +304,7 @@ voucherMenuHandler.action("voucher_menu:back", async (ctx) => {
   }
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     const stats = await getVoucherStats();
 
@@ -328,37 +317,38 @@ voucherMenuHandler.action("voucher_menu:back", async (ctx) => {
     message += "━━━━━━━━━━━━━━━━━━━━\n\n";
     message += "<i>Select an option below:</i>";
 
-    const buttons = [
-      [Markup.button.callback("🎟️ Generate Vouchers", "voucher_menu:generate")],
-      [Markup.button.callback("📋 List Vouchers", "voucher_menu:list:unused:1")],
-      [
-        Markup.button.callback("🔍 View Voucher Info", "voucher_menu:info"),
-        Markup.button.callback("🚫 Revoke Voucher", "voucher_menu:revoke"),
-      ],
-      [Markup.button.callback("📜 Redemption History", "voucher_menu:history")],
-      [Markup.button.callback("❌ Close", "voucher_menu:close")],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text("🎟️ Generate Vouchers", "voucher_menu:generate")
+      .row()
+      .text("📋 List Vouchers", "voucher_menu:list:unused:1")
+      .row()
+      .text("🔍 View Voucher Info", "voucher_menu:info")
+      .text("🚫 Revoke Voucher", "voucher_menu:revoke")
+      .row()
+      .text("📜 Redemption History", "voucher_menu:history")
+      .row()
+      .text("❌ Close", "voucher_menu:close");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error returning to menu", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle "List Vouchers" button
  */
-voucherMenuHandler.action(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) => {
+voucherMenuHandler.callbackQuery(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const statusFilter = ctx.match[1];
   const page = parseInt(ctx.match[2], 10);
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     const status: "unused" | "redeemed" | "revoked" | "expired" | undefined =
       statusFilter === "all" || !["unused", "redeemed", "revoked", "expired"].includes(statusFilter)
@@ -384,9 +374,8 @@ voucherMenuHandler.action(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) => {
           `<i>Use "Generate Vouchers" to create new vouchers.</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("« Back to Menu", "voucher_menu:back"),
         }
       );
       return;
@@ -422,53 +411,47 @@ voucherMenuHandler.action(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) => {
       message += `\n`;
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Pagination
-    const paginationRow: any[] = [];
     if (page > 1) {
-      paginationRow.push(
-        Markup.button.callback("« Prev", `voucher_menu:list:${statusFilter}:${page - 1}`)
-      );
+      keyboard.text("« Prev", `voucher_menu:list:${statusFilter}:${page - 1}`);
     }
     if (hasNextPage) {
-      paginationRow.push(
-        Markup.button.callback("Next »", `voucher_menu:list:${statusFilter}:${page + 1}`)
-      );
+      keyboard.text("Next »", `voucher_menu:list:${statusFilter}:${page + 1}`);
     }
-    if (paginationRow.length > 0) {
-      buttons.push(paginationRow);
+    if (page > 1 || hasNextPage) {
+      keyboard.row();
     }
 
     // Filters
-    buttons.push([
-      Markup.button.callback("All", "voucher_menu:list:all:1"),
-      Markup.button.callback("Unused", "voucher_menu:list:unused:1"),
-      Markup.button.callback("Redeemed", "voucher_menu:list:redeemed:1"),
-    ]);
-
-    buttons.push([Markup.button.callback("« Back to Menu", "voucher_menu:back")]);
+    keyboard
+      .text("All", "voucher_menu:list:all:1")
+      .text("Unused", "voucher_menu:list:unused:1")
+      .text("Redeemed", "voucher_menu:list:redeemed:1")
+      .row()
+      .text("« Back to Menu", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error listing vouchers", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle "View Voucher Info" button
  */
-voucherMenuHandler.action("voucher_menu:info", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:info", async (ctx) => {
   const userId = ctx.from?.id;
 
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     voucherInfoSessions.set(userId, { awaitingCode: true });
 
@@ -478,27 +461,27 @@ voucherMenuHandler.action("voucher_menu:info", async (ctx) => {
         "<i>Format: XXXX-XXXX-XXXX</i>",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          [Markup.button.callback("❌ Cancel", "voucher_menu:close")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("« Back to Menu", "voucher_menu:back")
+          .row()
+          .text("❌ Cancel", "voucher_menu:close"),
       }
     );
   } catch (error) {
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle "Revoke Voucher" button
  */
-voucherMenuHandler.action("voucher_menu:revoke", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:revoke", async (ctx) => {
   const userId = ctx.from?.id;
 
   if (!userId) return;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     voucherRevokeSessions.set(userId, { awaitingCode: true });
 
@@ -508,25 +491,25 @@ voucherMenuHandler.action("voucher_menu:revoke", async (ctx) => {
         "<i>⚠️ Only unused vouchers can be revoked.\nFormat: XXXX-XXXX-XXXX</i>",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          [Markup.button.callback("❌ Cancel", "voucher_menu:close")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("« Back to Menu", "voucher_menu:back")
+          .row()
+          .text("❌ Cancel", "voucher_menu:close"),
       }
     );
   } catch (error) {
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 /**
  * Handle "Redemption History" button
  */
-voucherMenuHandler.action("voucher_menu:history", async (ctx) => {
+voucherMenuHandler.callbackQuery("voucher_menu:history", async (ctx) => {
   const user = ctx.dbUser!;
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     const history = await getVoucherRedemptionHistory(20);
 
@@ -535,9 +518,8 @@ voucherMenuHandler.action("voucher_menu:history", async (ctx) => {
         `📜 <b>No Redemption History</b>\n\n<i>No vouchers have been redeemed yet.</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("« Back to Menu", "voucher_menu:back"),
         }
       );
       return;
@@ -555,13 +537,12 @@ voucherMenuHandler.action("voucher_menu:history", async (ctx) => {
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("« Back to Menu", "voucher_menu:back")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("« Back to Menu", "voucher_menu:back"),
     });
   } catch (error) {
     logger.error("Error viewing redemption history", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 

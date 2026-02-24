@@ -11,7 +11,7 @@ import { createServer, Server as HttpServer } from "http";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import path from "path";
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { pool } from "../db";
 import { logger } from "../utils/logger";
 import { config } from "../utils/config";
@@ -47,19 +47,19 @@ interface HealthStatus {
 
 let app: Express | null = null;
 let httpServer: HttpServer | null = null;
-let telegramBot: Telegraf | null = null;
+let telegramBot: Bot | null = null;
 
 /**
  * Set the bot instance for health checks and API operations
  */
-export function setDashboardBot(bot: Telegraf): void {
+export function setDashboardBot(bot: Bot): void {
   telegramBot = bot;
 }
 
 /**
  * Get the bot instance for API operations
  */
-export function getDashboardBot(): Telegraf | null {
+export function getDashboardBot(): Bot | null {
   return telegramBot;
 }
 
@@ -85,7 +85,7 @@ async function checkTelegram(): Promise<boolean> {
   }
 
   try {
-    await telegramBot.telegram.getMe();
+    await telegramBot.api.getMe();
     return true;
   } catch (error) {
     logger.error("Health check Telegram error:", error);

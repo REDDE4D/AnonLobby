@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { config } from "../../../utils/config";
@@ -24,7 +24,7 @@ topicCleanupHandler.command("clearbotlog", async (ctx) => {
     return;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "⚠️ <b>Clear Bot Log Topic</b>\n\n" +
@@ -32,15 +32,9 @@ topicCleanupHandler.command("clearbotlog", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Bot Log",
-            "confirm_clear_botlog"
-          ),
-          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Bot Log", "confirm_clear_botlog")
+        .text("❌ Cancel", "cancel_clear_topic"),
     }
   );
 });
@@ -59,7 +53,7 @@ topicCleanupHandler.command("clearapprovals", async (ctx) => {
     return;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "⚠️ <b>Clear Approval Topic</b>\n\n" +
@@ -67,15 +61,9 @@ topicCleanupHandler.command("clearapprovals", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Approvals",
-            "confirm_clear_approvals"
-          ),
-          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Approvals", "confirm_clear_approvals")
+        .text("❌ Cancel", "cancel_clear_topic"),
     }
   );
 });
@@ -94,7 +82,7 @@ topicCleanupHandler.command("clearaudit", async (ctx) => {
     return;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "⚠️ <b>Clear Audit Log Topic</b>\n\n" +
@@ -102,15 +90,9 @@ topicCleanupHandler.command("clearaudit", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Audit Log",
-            "confirm_clear_audit"
-          ),
-          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Audit Log", "confirm_clear_audit")
+        .text("❌ Cancel", "cancel_clear_topic"),
     }
   );
 });
@@ -129,7 +111,7 @@ topicCleanupHandler.command("clearflag", async (ctx) => {
     return;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "⚠️ <b>Clear Flag Topic</b>\n\n" +
@@ -137,12 +119,9 @@ topicCleanupHandler.command("clearflag", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("✅ Yes, Clear Flags", "confirm_clear_flag"),
-          Markup.button.callback("❌ Cancel", "cancel_clear_topic"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Flags", "confirm_clear_flag")
+        .text("❌ Cancel", "cancel_clear_topic"),
     }
   );
 });

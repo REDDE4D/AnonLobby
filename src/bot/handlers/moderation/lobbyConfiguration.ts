@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { isAdmin } from "./shared";
@@ -18,7 +18,7 @@ lobbyConfigurationHandler.command("announce", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const parts = ctx.message.text.split(" ").slice(1);
+  const parts = ctx.message!.text.split(" ").slice(1);
 
   if (parts.length === 0) {
     await ctx.reply(
@@ -83,30 +83,28 @@ lobbyConfigurationHandler.command("editrules", async (ctx) => {
   }
 
   const { getAllRules } = await import("../../services/rulesService");
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   const rules = await getAllRules();
 
   let message = "📜 <b>Edit Lobby Rules</b>\n\n";
   message += "Click on a rule to edit it, or add a new rule:\n\n";
 
-  const buttons = [];
+  const rulesKeyboard = new InlineKeyboard();
 
   for (const rule of rules) {
     const status = rule.is_active ? "✅" : "❌";
-    buttons.push([
-      Markup.button.callback(
-        `${status} ${rule.icon} ${rule.title}`,
-        `edit_rule:${rule.id}`
-      ),
-    ]);
+    rulesKeyboard.text(
+      `${status} ${rule.icon} ${rule.title}`,
+      `edit_rule:${rule.id}`
+    ).row();
   }
 
-  buttons.push([Markup.button.callback("➕ Add New Rule", "add_rule")]);
+  rulesKeyboard.text("➕ Add New Rule", "add_rule");
 
   await ctx.reply(message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: rulesKeyboard,
   });
 });
 
@@ -122,7 +120,7 @@ lobbyConfigurationHandler.command("editwelcome", async (ctx) => {
   const { getActiveWelcomeMessage } = await import(
     "../../services/welcomeService"
   );
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   const welcomeMessage = await getActiveWelcomeMessage();
 
@@ -136,24 +134,20 @@ lobbyConfigurationHandler.command("editwelcome", async (ctx) => {
       "No welcome message configured yet.\n\nClick below to create one:";
   }
 
-  const buttons = [];
+  const welcomeKeyboard = new InlineKeyboard();
 
   if (welcomeMessage) {
-    buttons.push([
-      Markup.button.callback(
-        "✏️ Edit Message",
-        `edit_welcome:${welcomeMessage.id}`
-      ),
-    ]);
+    welcomeKeyboard.text(
+      "✏️ Edit Message",
+      `edit_welcome:${welcomeMessage.id}`
+    );
   } else {
-    buttons.push([
-      Markup.button.callback("➕ Add Welcome Message", "add_welcome"),
-    ]);
+    welcomeKeyboard.text("➕ Add Welcome Message", "add_welcome");
   }
 
   await ctx.reply(message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: welcomeKeyboard,
   });
 });
 
@@ -166,7 +160,7 @@ lobbyConfigurationHandler.command("restrict", async (ctx) => {
     return;
   }
 
-  const parts = ctx.message.text.split(" ").slice(1);
+  const parts = ctx.message!.text.split(" ").slice(1);
 
   // Show current status if no arguments
   if (parts.length === 0 || parts[0] === "status") {

@@ -9,7 +9,7 @@ import { query, queryOne, queryMany } from "../../db/queries";
 import { logger } from "../../utils/logger";
 import { settingsManager } from "../../utils/settingsManager";
 import { invalidateRankCache } from "./rankService";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 
 /**
  * Rating type enum
@@ -298,23 +298,20 @@ export function formatRatingButton(emoji: string, count: number): string {
 export function buildRatingKeyboard(
   messageId: number,
   counts: RatingCounts
-): ReturnType<typeof Markup.inlineKeyboard> {
+): InlineKeyboard {
   logger.info("[RATING] Building rating keyboard", {
     messageId,
     counts,
   });
 
-  return Markup.inlineKeyboard([
-    [
-      Markup.button.callback(
-        formatRatingButton("👍", counts.likes),
-        `rate:${messageId}:like`
-      ),
-      Markup.button.callback(
-        formatRatingButton("👎", counts.dislikes),
-        `rate:${messageId}:dislike`
-      ),
-      Markup.button.callback("🚩", `rate:${messageId}:flag`),
-    ],
-  ]);
+  return new InlineKeyboard()
+    .text(
+      formatRatingButton("👍", counts.likes),
+      `rate:${messageId}:like`
+    )
+    .text(
+      formatRatingButton("👎", counts.dislikes),
+      `rate:${messageId}:dislike`
+    )
+    .text("🚩", `rate:${messageId}:flag`);
 }

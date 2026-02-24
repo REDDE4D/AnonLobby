@@ -1,7 +1,7 @@
 import { queryOne, queryMany } from "../../db";
 import { Message, MessageType, FileData } from "../../types/database";
 import { BotContext } from "../middleware/auth";
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { getOrCreateFile, getFileById, fileToFileData } from "./fileService";
 
 // Re-export for backward compatibility

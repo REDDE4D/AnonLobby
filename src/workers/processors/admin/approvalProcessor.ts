@@ -95,7 +95,7 @@ export async function processRecreateApprovalsOperation(
 
         const sendOptions: any = {
           parse_mode: "HTML",
-          reply_markup: keyboard.reply_markup,
+          reply_markup: keyboard,
         };
 
         if (config.approvalTopicId) {

@@ -1,6 +1,6 @@
 {
   "name": "anonlobby",
-  "version": "1.81.0",
+  "version": "2.0.0",
   "description": "Anonymous Telegram Lobby Bot with media quotas and moderation",
   "main": "dist/bot/index.js",
   "scripts": {
@@ -40,6 +40,7 @@
     "dotenv": "^16.3.1",
     "express": "^4.18.2",
     "express-basic-auth": "^1.2.1",
+    "grammy": "^1.40.0",
     "ioredis": "^5.3.2",
     "jsonwebtoken": "^9.0.3",
     "lru-cache": "^10.1.0",
@@ -47,7 +48,6 @@
     "pg": "^8.11.3",
     "pm2": "^5.3.0",
     "socket.io": "^4.8.3",
-    "telegraf": "^4.16.3",
     "winston": "^3.11.0"
   },
   "devDependencies": {

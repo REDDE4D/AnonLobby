@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import {
   getPendingModerationAction,
@@ -46,7 +46,7 @@ export const moderationTextHandler = new Composer<BotContext>();
  * 9. Pending moderation action (warn/kick/ban reason input)
  * 10. Pending rejection action (approval rejection reason input)
  */
-moderationTextHandler.on("text", async (ctx, next) => {
+moderationTextHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 

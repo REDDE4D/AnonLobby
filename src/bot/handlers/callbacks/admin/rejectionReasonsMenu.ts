@@ -3,7 +3,7 @@
  * Handles all rejection reason management actions (CRUD, stats viewing)
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -64,7 +64,7 @@ export function clearRejectionReasonEditSession(telegramId: number): void {
  * Main rejection reasons menu
  * Shows list of all reasons with active/inactive status
  */
-rejectionReasonsMenuCallbacks.action(
+rejectionReasonsMenuCallbacks.callbackQuery(
   "settings_menu:rejection_reasons",
   async (ctx) => {
     const user = ctx.dbUser!;
@@ -92,31 +92,26 @@ rejectionReasonsMenuCallbacks.action(
         message += `\n`;
       }
 
-      const buttons: any[][] = [];
+      const keyboard = new InlineKeyboard();
 
       // Add "Add New" button only if under limit
       if (activeCount < 10) {
-        buttons.push([
-          Markup.button.callback("➕ Add New Reason", "rejection_reasons:add"),
-        ]);
+        keyboard.text("➕ Add New Reason", "rejection_reasons:add").row();
       }
 
       // Manage and stats buttons
       if (reasons.length > 0) {
-        buttons.push([
-          Markup.button.callback(
-            "✏️ Manage Reasons",
-            "rejection_reasons:manage"
-          ),
-          Markup.button.callback("📊 View Statistics", "rejection_reasons:stats"),
-        ]);
+        keyboard
+          .text("✏️ Manage Reasons", "rejection_reasons:manage")
+          .text("📊 View Statistics", "rejection_reasons:stats")
+          .row();
       }
 
-      buttons.push([Markup.button.callback("🔙 Back", "admin_menu")]);
+      keyboard.text("🔙 Back", "admin_menu");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       });
       await safeAnswerCallback(ctx);
     } catch (error) {
@@ -132,7 +127,7 @@ rejectionReasonsMenuCallbacks.action(
  * Manage reasons submenu
  * Shows list of all reasons with edit/delete buttons
  */
-rejectionReasonsMenuCallbacks.action("rejection_reasons:manage", async (ctx) => {
+rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:manage", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -146,7 +141,7 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:manage", async (ctx) => 
     let message = `✏️ <b>Manage Rejection Reasons</b>\n\n`;
     message += `Select a reason to edit:\n\n`;
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     for (const reason of reasons) {
       const status = reason.is_active ? "✅" : "❌";
@@ -156,18 +151,14 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:manage", async (ctx) => 
         (reason.reason_text.length > 30
           ? reason.reason_text.substring(0, 30) + "..."
           : reason.reason_text);
-      buttons.push([
-        Markup.button.callback(label, `rejection_reasons:edit:${reason.id}`),
-      ]);
+      keyboard.text(label, `rejection_reasons:edit:${reason.id}`).row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔙 Back", "settings_menu:rejection_reasons"),
-    ]);
+    keyboard.text("🔙 Back", "settings_menu:rejection_reasons");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
     await safeAnswerCallback(ctx);
   } catch (error) {
@@ -182,7 +173,7 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:manage", async (ctx) => 
  * Add new rejection reason
  * Creates edit session and prompts for text input
  */
-rejectionReasonsMenuCallbacks.action("rejection_reasons:add", async (ctx) => {
+rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:add", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -209,14 +200,8 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:add", async (ctx) => {
         `Please type the rejection reason text (3-200 characters):`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              "❌ Cancel",
-              "settings_menu:rejection_reasons"
-            ),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "settings_menu:rejection_reasons"),
       }
     );
     await safeAnswerCallback(ctx, "Type rejection reason");
@@ -233,7 +218,7 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:add", async (ctx) => {
  * Edit rejection reason menu
  * Shows options to edit text, toggle status, or delete
  */
-rejectionReasonsMenuCallbacks.action(
+rejectionReasonsMenuCallbacks.callbackQuery(
   /^rejection_reasons:edit:(\d+)$/,
   async (ctx) => {
     const reasonId = parseInt(ctx.match[1]);
@@ -260,31 +245,18 @@ rejectionReasonsMenuCallbacks.action(
         `<b>Status:</b> ${statusText}\n\n` +
         `What would you like to do?`;
 
-      const buttons: any[][] = [
-        [
-          Markup.button.callback(
-            "✏️ Edit Text",
-            `rejection_reasons:edittext:${reasonId}`
-          ),
-        ],
-        [
-          Markup.button.callback(
-            toggleLabel,
-            `rejection_reasons:toggle:${reasonId}`
-          ),
-        ],
-        [
-          Markup.button.callback(
-            "🗑️ Delete",
-            `rejection_reasons:delete:${reasonId}`
-          ),
-        ],
-        [Markup.button.callback("🔙 Back", "rejection_reasons:manage")],
-      ];
+      const keyboard = new InlineKeyboard()
+        .text("✏️ Edit Text", `rejection_reasons:edittext:${reasonId}`)
+        .row()
+        .text(toggleLabel, `rejection_reasons:toggle:${reasonId}`)
+        .row()
+        .text("🗑️ Delete", `rejection_reasons:delete:${reasonId}`)
+        .row()
+        .text("🔙 Back", "rejection_reasons:manage");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       });
       await safeAnswerCallback(ctx);
     } catch (error) {
@@ -301,7 +273,7 @@ rejectionReasonsMenuCallbacks.action(
  * Edit rejection reason text
  * Creates edit session and prompts for text input
  */
-rejectionReasonsMenuCallbacks.action(
+rejectionReasonsMenuCallbacks.callbackQuery(
   /^rejection_reasons:edittext:(\d+)$/,
   async (ctx) => {
     const reasonId = parseInt(ctx.match[1]);
@@ -332,14 +304,8 @@ rejectionReasonsMenuCallbacks.action(
           `Please type the new text (3-200 characters):`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback(
-                "❌ Cancel",
-                `rejection_reasons:edit:${reasonId}`
-              ),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("❌ Cancel", `rejection_reasons:edit:${reasonId}`),
         }
       );
       await safeAnswerCallback(ctx, "Type new text");
@@ -357,7 +323,7 @@ rejectionReasonsMenuCallbacks.action(
 /**
  * Toggle rejection reason active status
  */
-rejectionReasonsMenuCallbacks.action(
+rejectionReasonsMenuCallbacks.callbackQuery(
   /^rejection_reasons:toggle:(\d+)$/,
   async (ctx) => {
     const reasonId = parseInt(ctx.match[1]);
@@ -390,31 +356,18 @@ rejectionReasonsMenuCallbacks.action(
         `<b>Status:</b> ${statusText}\n\n` +
         `What would you like to do?`;
 
-      const buttons: any[][] = [
-        [
-          Markup.button.callback(
-            "✏️ Edit Text",
-            `rejection_reasons:edittext:${reasonId}`
-          ),
-        ],
-        [
-          Markup.button.callback(
-            toggleLabel,
-            `rejection_reasons:toggle:${reasonId}`
-          ),
-        ],
-        [
-          Markup.button.callback(
-            "🗑️ Delete",
-            `rejection_reasons:delete:${reasonId}`
-          ),
-        ],
-        [Markup.button.callback("🔙 Back", "rejection_reasons:manage")],
-      ];
+      const keyboard = new InlineKeyboard()
+        .text("✏️ Edit Text", `rejection_reasons:edittext:${reasonId}`)
+        .row()
+        .text(toggleLabel, `rejection_reasons:toggle:${reasonId}`)
+        .row()
+        .text("🗑️ Delete", `rejection_reasons:delete:${reasonId}`)
+        .row()
+        .text("🔙 Back", "rejection_reasons:manage");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       });
 
       await safeAnswerCallback(
@@ -435,7 +388,7 @@ rejectionReasonsMenuCallbacks.action(
  * Delete rejection reason
  * Shows confirmation or error if reason has been used
  */
-rejectionReasonsMenuCallbacks.action(
+rejectionReasonsMenuCallbacks.callbackQuery(
   /^rejection_reasons:delete:(\d+)$/,
   async (ctx) => {
     const reasonId = parseInt(ctx.match[1]);
@@ -466,7 +419,7 @@ rejectionReasonsMenuCallbacks.action(
       let message = `✏️ <b>Manage Rejection Reasons</b>\n\n`;
       message += `Select a reason to edit:\n\n`;
 
-      const buttons: any[][] = [];
+      const keyboard = new InlineKeyboard();
 
       for (const reason of reasons) {
         const status = reason.is_active ? "✅" : "❌";
@@ -476,18 +429,14 @@ rejectionReasonsMenuCallbacks.action(
           (reason.reason_text.length > 30
             ? reason.reason_text.substring(0, 30) + "..."
             : reason.reason_text);
-        buttons.push([
-          Markup.button.callback(label, `rejection_reasons:edit:${reason.id}`),
-        ]);
+        keyboard.text(label, `rejection_reasons:edit:${reason.id}`).row();
       }
 
-      buttons.push([
-        Markup.button.callback("🔙 Back", "settings_menu:rejection_reasons"),
-      ]);
+      keyboard.text("🔙 Back", "settings_menu:rejection_reasons");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       });
     } catch (error) {
       logger.error("Error deleting rejection reason", {
@@ -502,7 +451,7 @@ rejectionReasonsMenuCallbacks.action(
 /**
  * View rejection reason statistics
  */
-rejectionReasonsMenuCallbacks.action("rejection_reasons:stats", async (ctx) => {
+rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:stats", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -545,11 +494,8 @@ rejectionReasonsMenuCallbacks.action("rejection_reasons:stats", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("🔙 Back", "settings_menu:rejection_reasons"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔙 Back", "settings_menu:rejection_reasons"),
     });
     await safeAnswerCallback(ctx);
   } catch (error) {

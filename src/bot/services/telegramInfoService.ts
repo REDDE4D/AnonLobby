@@ -5,7 +5,7 @@
  * Displays additional context about users during approval process.
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { TelegramAccountInfo } from "../../types/approvalConfig";
 import { logger } from "../../utils/logger";
 
@@ -21,7 +21,7 @@ import { logger } from "../../utils/logger";
  * @returns Account information object (fields may be undefined if unavailable)
  */
 export async function fetchTelegramAccountInfo(
-  telegram: Telegram,
+  telegram: Api,
   telegramId: number,
   userCreatedAt: Date
 ): Promise<TelegramAccountInfo> {

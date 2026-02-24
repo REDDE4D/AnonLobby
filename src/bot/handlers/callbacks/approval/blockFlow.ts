@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -21,7 +21,7 @@ export const blockFlow = new Composer<BotContext>();
  * Handle block user callback - permanently bans user
  * Format: block_approval:approvalId
  */
-blockFlow.action(/^block_approval:(\d+)$/, async (ctx) => {
+blockFlow.callbackQuery(/^block_approval:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -101,7 +101,7 @@ blockFlow.action(/^block_approval:(\d+)$/, async (ctx) => {
 
     // Notify user
     try {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         targetUser.telegram_id,
         `🚫 <b>You Have Been Blocked</b>\n\n` +
           `Your application was rejected and you have been permanently blocked from this lobby.\n\n` +
@@ -122,10 +122,9 @@ blockFlow.action(/^block_approval:(\d+)$/, async (ctx) => {
         const { config } = await import("../../../../utils/config");
         const chatId = parseInt(config.adminGroupChatId);
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
           `🚫 <b>Blocked</b>\n\n` +
             `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
             `🆔 User ID: ${targetUser.id}\n` +

@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -27,7 +27,7 @@ export const approveFlow = new Composer<BotContext>();
  * Handle approve user callback
  * Format: approve:approvalId
  */
-approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
+approveFlow.callbackQuery(/^approve:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -244,7 +244,7 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
     (async () => {
       try {
         // Send welcome message with rules
-        await sendApprovalWelcomeMessage(ctx.telegram, user.telegram_id);
+        await sendApprovalWelcomeMessage(ctx.api, user.telegram_id);
 
         // Relay user's initial media to the lobby
         const { getMessagesByIds } = await import(
@@ -261,7 +261,7 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
           const rankEmoji = getRankEmoji(user.reputation);
 
           await relayInitialMediaToLobby(
-            ctx.telegram,
+            ctx.api,
             messages,
             user,
             recipients,

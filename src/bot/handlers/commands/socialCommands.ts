@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { getUserByAlias, getUserById } from "../../services/user";
 import { config } from "../../../utils/config";
@@ -30,14 +30,14 @@ socialCommands.command("block", async (ctx) => {
     return;
   }
 
-  const args = ctx.message.text.split(" ").slice(1);
+  const message = ctx.message!;
+  const args = message.text.split(" ").slice(1);
 
   // Check if this is a reply to a message
   let targetAlias: string | null = null;
 
   if (args.length === 0) {
     // Try to get alias from reply
-    const message = ctx.message;
     if ("reply_to_message" in message && message.reply_to_message) {
       const replyMsg = message.reply_to_message;
       const { getOriginalMessageId } = await import(
@@ -133,7 +133,7 @@ socialCommands.command("flag", async (ctx) => {
   }
 
   // Check if user is replying to a message
-  const message = ctx.message;
+  const message = ctx.message!;
   if (!("reply_to_message" in message) || !message.reply_to_message) {
     await ctx.reply(
       "❓ <b>How to Flag Content</b>\n\n" +
@@ -219,7 +219,7 @@ socialCommands.command("flag", async (ctx) => {
   }
 
   // Extract reason from command (everything after "/flag ")
-  const messageText = ctx.message.text;
+  const messageText = message.text;
   const reason = messageText.replace("/flag", "").trim() || undefined;
 
   try {
@@ -314,39 +314,24 @@ async function sendFlagNotification(
       `\n<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
       `<i>👁️ View content • ⚖️ Take action below</i>`;
 
-    const { Markup } = await import("telegraf");
-    const keyboard = Markup.inlineKeyboard([
-      [
-        Markup.button.callback("👁️ View Content", `view_flag:${flag.id}`),
-        Markup.button.callback("✅ Dismiss", `dismiss_flag:${flag.id}`),
-      ],
-      [
-        Markup.button.callback(
-          "⚠️ Warn (Auto)",
-          `warn_from_flag:${sender.id}:${flag.id}`
-        ),
-        Markup.button.callback(
-          "⚠️ Warn (Custom)",
-          `warn_custom_flag:${sender.id}:${flag.id}`
-        ),
-      ],
-      [
-        Markup.button.callback(
-          "🚫 Ban User",
-          `ban_from_flag:${sender.id}:${flag.id}`
-        ),
-      ],
-    ]);
+    const keyboard = new InlineKeyboard()
+      .text("👁️ View Content", `view_flag:${flag.id}`)
+      .text("✅ Dismiss", `dismiss_flag:${flag.id}`)
+      .row()
+      .text("⚠️ Warn (Auto)", `warn_from_flag:${sender.id}:${flag.id}`)
+      .text("⚠️ Warn (Custom)", `warn_custom_flag:${sender.id}:${flag.id}`)
+      .row()
+      .text("🚫 Ban User", `ban_from_flag:${sender.id}:${flag.id}`);
 
     interface SendOptions {
       parse_mode: "HTML";
-      reply_markup: typeof keyboard.reply_markup;
+      reply_markup: InlineKeyboard;
       message_thread_id?: number;
     }
 
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     };
 
     // Use flag topic ID if configured
@@ -354,7 +339,7 @@ async function sendFlagNotification(
       sendOptions.message_thread_id = config.flagTopicId;
     }
 
-    const sentMessage = await ctx.telegram.sendMessage(
+    const sentMessage = await ctx.api.sendMessage(
       config.adminGroupChatId,
       notificationText,
       sendOptions
@@ -386,7 +371,7 @@ async function sendFlagNotification(
         forwardOptions.message_thread_id = config.flagTopicId;
       }
 
-      const forwardedMessage = await ctx.telegram.forwardMessage(
+      const forwardedMessage = await ctx.api.forwardMessage(
         config.adminGroupChatId,
         sender.telegram_id,
         message.original_message_id,
@@ -467,7 +452,7 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
   }
 
   // Extract optional reason from message text
-  const reason = ctx.message.text.split(" ").slice(1).join(" ").trim() || null;
+  const reason = ctx.message!.text.split(" ").slice(1).join(" ").trim() || null;
 
   // Create invitation
   const result = await createInvitation(user.id, reason);
@@ -501,25 +486,16 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
       `<b>Invite strikes:</b> ${canInviteResult.strikeCount || 0}/${canInviteResult.strikeThreshold}\n\n` +
       `<b>Invitation ID:</b> <code>#${invitation.id}</code>`;
 
-    const keyboard = Markup.inlineKeyboard([
-      [
-        Markup.button.callback(
-          "✅ Approve Invite",
-          `invite_approve:${invitation.id}`
-        ),
-        Markup.button.callback(
-          "❌ Reject Invite",
-          `invite_reject:${invitation.id}`
-        ),
-      ],
-    ]);
+    const keyboard = new InlineKeyboard()
+      .text("✅ Approve Invite", `invite_approve:${invitation.id}`)
+      .text("❌ Reject Invite", `invite_reject:${invitation.id}`);
 
-    const sentMessage = await ctx.telegram.sendMessage(
+    const sentMessage = await ctx.api.sendMessage(
       config.modGroupChatId,
       notificationText,
       {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard,
       }
     );
 

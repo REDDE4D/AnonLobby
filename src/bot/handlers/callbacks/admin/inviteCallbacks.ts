@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import {
   safeAnswerCallback,
@@ -20,7 +20,7 @@ export const inviteCallbacks = new Composer<BotContext>();
  * Handle invite approval callback
  * Format: invite_approve:<invitationId>
  */
-inviteCallbacks.action(/^invite_approve:(\d+)$/, async (ctx) => {
+inviteCallbacks.callbackQuery(/^invite_approve:(\d+)$/, async (ctx) => {
   const invitationId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -42,7 +42,7 @@ inviteCallbacks.action(/^invite_approve:(\d+)$/, async (ctx) => {
   // Build invite link
   let inviteLink = "";
   try {
-    const botInfo = await ctx.telegram.getMe();
+    const botInfo = await ctx.api.getMe();
     inviteLink = `https://t.me/${botInfo.username}?start=invite_${invitation.invite_code}`;
   } catch (error) {
     logger.error("Failed to get bot username for invite link", { error });
@@ -66,7 +66,7 @@ inviteCallbacks.action(/^invite_approve:(\d+)$/, async (ctx) => {
   // Notify the recommender with the invite link
   if (recommender) {
     try {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         recommender.telegram_id,
         `🎟 <b>Invite Approved!</b>\n\n` +
           `Your recommendation has been approved.\n\n` +
@@ -91,7 +91,7 @@ inviteCallbacks.action(/^invite_approve:(\d+)$/, async (ctx) => {
  * Handle invite rejection callback
  * Format: invite_reject:<invitationId>
  */
-inviteCallbacks.action(/^invite_reject:(\d+)$/, async (ctx) => {
+inviteCallbacks.callbackQuery(/^invite_reject:(\d+)$/, async (ctx) => {
   const invitationId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -124,7 +124,7 @@ inviteCallbacks.action(/^invite_reject:(\d+)$/, async (ctx) => {
   // Notify the recommender
   if (recommender) {
     try {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         recommender.telegram_id,
         `❌ <b>Invite Rejected</b>\n\n` +
           `Your recommendation was not approved by the admin team.\n\n` +

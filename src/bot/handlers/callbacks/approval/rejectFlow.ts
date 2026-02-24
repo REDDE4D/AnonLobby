@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -28,7 +28,7 @@ export const rejectFlow = new Composer<BotContext>();
  * Handle reject user callback - prompts for reason
  * Format: reject:approvalId
  */
-rejectFlow.action(/^reject:(\d+)$/, async (ctx) => {
+rejectFlow.callbackQuery(/^reject:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -103,27 +103,25 @@ rejectFlow.action(/^reject:(\d+)$/, async (ctx) => {
     const predefinedReasons = await getActiveRejectionReasons();
 
     // Build dynamic keyboard with preset reasons
-    const { Markup } = await import("telegraf");
-    const buttons: any[][] = [];
+    const { InlineKeyboard } = await import("grammy");
+    const keyboard = new InlineKeyboard();
 
     // Add buttons for predefined reasons (max 10)
     for (const reason of predefinedReasons) {
-      buttons.push([
-        Markup.button.callback(
+      keyboard
+        .text(
           escapeHtml(reason.reason_text),
           `reject_preset:${approvalId}:${reason.id}`
-        ),
-      ]);
+        )
+        .row();
     }
 
     // Add custom reason, no reason, and cancel buttons
-    buttons.push([
-      Markup.button.callback("✏️ Custom Reason", `reject_custom:${approvalId}`),
-    ]);
-    buttons.push([
-      Markup.button.callback("No Reason", `reject_confirm:${approvalId}:none`),
-      Markup.button.callback("❌ Cancel", `reject_cancel:${approvalId}`),
-    ]);
+    keyboard
+      .text("✏️ Custom Reason", `reject_custom:${approvalId}`)
+      .row()
+      .text("No Reason", `reject_confirm:${approvalId}:none`)
+      .text("❌ Cancel", `reject_cancel:${approvalId}`);
 
     await safeAnswerCallback(ctx);
     const promptMsg = await ctx.reply(
@@ -131,7 +129,7 @@ rejectFlow.action(/^reject:(\d+)$/, async (ctx) => {
         `Select a rejection reason:`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+        reply_markup: keyboard,
       }
     );
 
@@ -160,7 +158,7 @@ rejectFlow.action(/^reject:(\d+)$/, async (ctx) => {
  * Handle preset rejection reason selection
  * Format: reject_preset:approvalId:reasonId
  */
-rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
+rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const reasonId = parseInt(ctx.match[2]);
   const user = ctx.dbUser!;
@@ -249,7 +247,7 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
 
     // Notify user before deletion
     try {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         targetUser.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
           `Reason: ${reason}\n\n` +
@@ -306,10 +304,9 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
         const { config } = await import("../../../../utils/config");
         const chatId = parseInt(config.adminGroupChatId);
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
           `❌ <b>Rejected</b>\n\n` +
             `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
             `🆔 User ID: ${targetUser.id}\n` +
@@ -336,7 +333,7 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
       "chat" in callbackMessage
     ) {
       try {
-        await ctx.telegram.deleteMessage(
+        await ctx.api.deleteMessage(
           callbackMessage.chat.id,
           callbackMessage.message_id
         );
@@ -380,7 +377,7 @@ rejectFlow.action(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
  * Handle custom rejection reason trigger
  * Format: reject_custom:approvalId
  */
-rejectFlow.action(/^reject_custom:(\d+)$/, async (ctx) => {
+rejectFlow.callbackQuery(/^reject_custom:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -410,7 +407,7 @@ rejectFlow.action(/^reject_custom:(\d+)$/, async (ctx) => {
     const alias = targetUser.alias || "Unknown";
 
     // Update message to show custom reason prompt
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     await safeEditMessageText(
       ctx,
       `✏️ <b>Custom Rejection Reason</b>\n\n` +
@@ -418,9 +415,8 @@ rejectFlow.action(/^reject_custom:(\d+)$/, async (ctx) => {
         `Please type your custom rejection reason in this chat.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", `reject_cancel:${approvalId}`)],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", `reject_cancel:${approvalId}`),
       }
     );
 
@@ -442,7 +438,7 @@ rejectFlow.action(/^reject_custom:(\d+)$/, async (ctx) => {
  * Handle reject confirmation with reason
  * Format: reject_confirm:approvalId:reason
  */
-rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
+rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const reasonParam = ctx.match[2];
   const reason = reasonParam === "none" ? "No reason provided" : reasonParam;
@@ -509,7 +505,7 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
 
     // Notify user before deletion
     try {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         targetUser.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
           `Reason: ${reason}\n\n` +
@@ -569,10 +565,9 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
           `Editing original approval notification message, chat=${chatId}, message=${approval.notification_message_id}`
         );
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
           `❌ <b>Rejected</b>\n\n` +
             `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
             `🆔 User ID: ${targetUser.id}\n` +
@@ -609,7 +604,7 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       "chat" in callbackMessage
     ) {
       try {
-        await ctx.telegram.deleteMessage(
+        await ctx.api.deleteMessage(
           callbackMessage.chat.id,
           callbackMessage.message_id
         );
@@ -656,7 +651,7 @@ rejectFlow.action(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
 /**
  * Handle reject cancellation
  */
-rejectFlow.action(/^reject_cancel:(\d+)$/, async (ctx) => {
+rejectFlow.callbackQuery(/^reject_cancel:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -704,10 +699,9 @@ rejectFlow.action(/^reject_cancel:(\d+)$/, async (ctx) => {
         const chatId = parseInt(config.adminGroupChatId);
         const messageIds = JSON.parse(approval.message_ids);
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
           `🔔 <b>New Approval Request</b>\n\n` +
             `👤 Alias: ${escapeHtml(targetUser.alias || "Not set")}\n` +
             `🆔 User ID: ${targetUser.id}\n` +
@@ -734,23 +728,20 @@ rejectFlow.action(/^reject_cancel:(\d+)$/, async (ctx) => {
     await safeAnswerCallback(ctx, "❌ Rejection cancelled");
 
     // Restore the prompt message with buttons
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     await safeEditMessageText(
       ctx,
       `❌ <b>Rejection Cancelled</b>\n\nNo action taken.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Approve", `approve:${approvalId}`),
-            Markup.button.callback("❌ Reject", `reject:${approvalId}`),
-            Markup.button.callback("🚫 Block", `block:${approvalId}`),
-            Markup.button.callback(
-              "👁️ View Media",
-              `viewmedia:${targetUser.id}:${approvalId}`
-            ),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Approve", `approve:${approvalId}`)
+          .text("❌ Reject", `reject:${approvalId}`)
+          .text("🚫 Block", `block:${approvalId}`)
+          .text(
+            "👁️ View Media",
+            `viewmedia:${targetUser.id}:${approvalId}`
+          ),
       }
     );
 

@@ -5,7 +5,7 @@
  * users from sending the same content multiple times.
  */
 
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import {
@@ -175,7 +175,7 @@ export function isForwardedFromBot(
   ctx: BotContext,
   msg: TelegramMessage
 ): boolean {
-  const botId = ctx.botInfo?.id;
+  const botId = ctx.me?.id;
   if (!botId) return false;
 
   // Check if message has forward information

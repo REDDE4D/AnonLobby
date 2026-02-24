@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin } from "../shared";
@@ -118,7 +118,7 @@ pollCommandsHandler.command("pollinfo", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 2) {
     await ctx.reply(
@@ -235,7 +235,7 @@ pollCommandsHandler.command("searchpolls", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const parts = ctx.message.text.split(" ").slice(1);
+  const parts = ctx.message!.text.split(" ").slice(1);
 
   if (parts.length === 0) {
     await ctx.reply(
@@ -304,7 +304,7 @@ pollCommandsHandler.command("pollresults", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 2) {
     await ctx.reply(
@@ -453,7 +453,7 @@ pollCommandsHandler.command("repostpoll", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
 
   if (args.length !== 1) {
     await ctx.reply(

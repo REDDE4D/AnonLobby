@@ -4,7 +4,7 @@
  * Handles system operations: restart, reload config, maintenance mode, queue stats
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { settingsManager } from "../../../../utils/settingsManager";
@@ -17,7 +17,7 @@ export const systemControlCallbacks = new Composer<BotContext>();
 /**
  * System Control Panel - reload config or restart bot
  */
-systemControlCallbacks.action("settings_menu:control", async (ctx) => {
+systemControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -47,24 +47,14 @@ systemControlCallbacks.action("settings_menu:control", async (ctx) => {
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback("🔄 Reload Config", "control:reload"),
-        Markup.button.callback("⚡ Full Restart", "control:restart"),
-      ],
-      [
-        Markup.button.callback("🛠️ Toggle Maintenance", "control:maintenance"),
-        Markup.button.callback("🚫 Content Restrictions", "control:restrictions"),
-      ],
-      [
-        Markup.button.callback("📊 Ratings", "control:ratings"),
-        Markup.button.callback("📊 Queue Stats", "control:queuestats"),
-      ],
-      [
-        Markup.button.callback("⬅️ Back to Menu", "settings_menu:back"),
-        Markup.button.callback("❌ Close", "settings_menu:close"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text("🔄 Reload Config", "control:reload").text("⚡ Full Restart", "control:restart")
+      .row()
+      .text("🛠️ Toggle Maintenance", "control:maintenance").text("🚫 Content Restrictions", "control:restrictions")
+      .row()
+      .text("📊 Ratings", "control:ratings").text("📊 Queue Stats", "control:queuestats")
+      .row()
+      .text("⬅️ Back to Menu", "settings_menu:back").text("❌ Close", "settings_menu:close"),
   });
 
   await safeAnswerCallback(ctx);
@@ -73,7 +63,7 @@ systemControlCallbacks.action("settings_menu:control", async (ctx) => {
 /**
  * Reload config (refresh settings cache)
  */
-systemControlCallbacks.action("control:reload", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:reload", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -106,12 +96,8 @@ systemControlCallbacks.action("control:reload", async (ctx) => {
         }`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
   } catch (error) {
@@ -129,7 +115,7 @@ systemControlCallbacks.action("control:reload", async (ctx) => {
 /**
  * Full restart via PM2
  */
-systemControlCallbacks.action("control:restart", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:restart", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -145,13 +131,10 @@ systemControlCallbacks.action("control:restart", async (ctx) => {
       `Are you sure you want to restart the bot?`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("✅ Yes, Restart", "control:restart:confirm"),
-          Markup.button.callback("❌ Cancel", "settings_menu:control"),
-        ],
-        [Markup.button.callback("🔒 Close", "settings_menu:close")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Restart", "control:restart:confirm").text("❌ Cancel", "settings_menu:control")
+        .row()
+        .text("🔒 Close", "settings_menu:close"),
     }
   );
 
@@ -161,7 +144,7 @@ systemControlCallbacks.action("control:restart", async (ctx) => {
 /**
  * Confirm full restart
  */
-systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:restart:confirm", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -177,12 +160,8 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
         `The bot will be back online in a few seconds.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
 
@@ -223,7 +202,7 @@ systemControlCallbacks.action("control:restart:confirm", async (ctx) => {
  * Maintenance Mode Panel
  * Shows current status or duration selection based on state
  */
-systemControlCallbacks.action("control:maintenance", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:maintenance", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -271,28 +250,16 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("+15min", "maintenance:extend:15"),
-            Markup.button.callback("+30min", "maintenance:extend:30"),
-            Markup.button.callback("+1hr", "maintenance:extend:60"),
-          ],
-          [
-            Markup.button.callback("-15min", "maintenance:reduce:15"),
-            Markup.button.callback("-30min", "maintenance:reduce:30"),
-          ],
-          [
-            Markup.button.callback("📝 Edit Reason", "maintenance:edit_reason"),
-            Markup.button.callback("🔄 Update Now", "maintenance:update_now"),
-          ],
-          [
-            Markup.button.callback("🛑 End Maintenance", "maintenance:end"),
-          ],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("+15min", "maintenance:extend:15").text("+30min", "maintenance:extend:30").text("+1hr", "maintenance:extend:60")
+          .row()
+          .text("-15min", "maintenance:reduce:15").text("-30min", "maintenance:reduce:30")
+          .row()
+          .text("📝 Edit Reason", "maintenance:edit_reason").text("🔄 Update Now", "maintenance:update_now")
+          .row()
+          .text("🛑 End Maintenance", "maintenance:end")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       });
     } else {
       // Show duration selection to start maintenance
@@ -306,25 +273,14 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("15 minutes", "maintenance:start:15"),
-            Markup.button.callback("30 minutes", "maintenance:start:30"),
-            Markup.button.callback("1 hour", "maintenance:start:60"),
-          ],
-          [
-            Markup.button.callback("2 hours", "maintenance:start:120"),
-            Markup.button.callback("4 hours", "maintenance:start:240"),
-            Markup.button.callback("Custom...", "maintenance:custom_duration"),
-          ],
-          [
-            Markup.button.callback("📝 Set Reason First", "maintenance:set_reason_first"),
-          ],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("15 minutes", "maintenance:start:15").text("30 minutes", "maintenance:start:30").text("1 hour", "maintenance:start:60")
+          .row()
+          .text("2 hours", "maintenance:start:120").text("4 hours", "maintenance:start:240").text("Custom...", "maintenance:custom_duration")
+          .row()
+          .text("📝 Set Reason First", "maintenance:set_reason_first")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       });
     }
 
@@ -342,7 +298,7 @@ systemControlCallbacks.action("control:maintenance", async (ctx) => {
 /**
  * Start maintenance with preset duration
  */
-systemControlCallbacks.action(/^maintenance:start:(\d+)$/, async (ctx) => {
+systemControlCallbacks.callbackQuery(/^maintenance:start:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -381,13 +337,10 @@ systemControlCallbacks.action(/^maintenance:start:(\d+)$/, async (ctx) => {
         `<b>Failed:</b> ${stats.failed}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("🛠️ Manage Maintenance", "control:maintenance")],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("🛠️ Manage Maintenance", "control:maintenance")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
 
@@ -442,35 +395,23 @@ async function displayMaintenancePanel(ctx: BotContext): Promise<void> {
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback("+15min", "maintenance:extend:15"),
-        Markup.button.callback("+30min", "maintenance:extend:30"),
-        Markup.button.callback("+1hr", "maintenance:extend:60"),
-      ],
-      [
-        Markup.button.callback("-15min", "maintenance:reduce:15"),
-        Markup.button.callback("-30min", "maintenance:reduce:30"),
-      ],
-      [
-        Markup.button.callback("📝 Edit Reason", "maintenance:edit_reason"),
-        Markup.button.callback("🔄 Update Now", "maintenance:update_now"),
-      ],
-      [
-        Markup.button.callback("🛑 End Maintenance", "maintenance:end"),
-      ],
-      [
-        Markup.button.callback("⬅️ Back", "settings_menu:control"),
-        Markup.button.callback("❌ Close", "settings_menu:close"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text("+15min", "maintenance:extend:15").text("+30min", "maintenance:extend:30").text("+1hr", "maintenance:extend:60")
+      .row()
+      .text("-15min", "maintenance:reduce:15").text("-30min", "maintenance:reduce:30")
+      .row()
+      .text("📝 Edit Reason", "maintenance:edit_reason").text("🔄 Update Now", "maintenance:update_now")
+      .row()
+      .text("🛑 End Maintenance", "maintenance:end")
+      .row()
+      .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
   });
 }
 
 /**
  * Extend maintenance duration
  */
-systemControlCallbacks.action(/^maintenance:extend:(\d+)$/, async (ctx) => {
+systemControlCallbacks.callbackQuery(/^maintenance:extend:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -505,7 +446,7 @@ systemControlCallbacks.action(/^maintenance:extend:(\d+)$/, async (ctx) => {
 /**
  * Reduce maintenance duration
  */
-systemControlCallbacks.action(/^maintenance:reduce:(\d+)$/, async (ctx) => {
+systemControlCallbacks.callbackQuery(/^maintenance:reduce:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -534,12 +475,8 @@ systemControlCallbacks.action(/^maintenance:reduce:(\d+)$/, async (ctx) => {
           `Maintenance has been automatically ended.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "settings_menu:control"),
-              Markup.button.callback("❌ Close", "settings_menu:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
         }
       );
     } else {
@@ -561,7 +498,7 @@ systemControlCallbacks.action(/^maintenance:reduce:(\d+)$/, async (ctx) => {
 /**
  * End maintenance mode
  */
-systemControlCallbacks.action("maintenance:end", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:end", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -588,12 +525,8 @@ systemControlCallbacks.action("maintenance:end", async (ctx) => {
         `<b>Users notified:</b> ${notifiedCount}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
 
@@ -611,7 +544,7 @@ systemControlCallbacks.action("maintenance:end", async (ctx) => {
 /**
  * Send manual update to all maintenance messages
  */
-systemControlCallbacks.action("maintenance:update_now", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:update_now", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -638,7 +571,7 @@ systemControlCallbacks.action("maintenance:update_now", async (ctx) => {
 /**
  * Set reason before starting maintenance - prompts for text input
  */
-systemControlCallbacks.action("maintenance:set_reason_first", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:set_reason_first", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -659,9 +592,8 @@ systemControlCallbacks.action("maintenance:set_reason_first", async (ctx) => {
         `Maximum 500 characters.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "control:maintenance")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "control:maintenance"),
       }
     );
 
@@ -679,7 +611,7 @@ systemControlCallbacks.action("maintenance:set_reason_first", async (ctx) => {
 /**
  * Edit reason during active maintenance - prompts for text input
  */
-systemControlCallbacks.action("maintenance:edit_reason", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:edit_reason", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -703,9 +635,8 @@ systemControlCallbacks.action("maintenance:edit_reason", async (ctx) => {
         `Maximum 500 characters.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "control:maintenance")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "control:maintenance"),
       }
     );
 
@@ -723,7 +654,7 @@ systemControlCallbacks.action("maintenance:edit_reason", async (ctx) => {
 /**
  * Custom duration input - prompts for text input
  */
-systemControlCallbacks.action("maintenance:custom_duration", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:custom_duration", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -744,9 +675,8 @@ systemControlCallbacks.action("maintenance:custom_duration", async (ctx) => {
         `Enter <code>0</code> for indefinite maintenance (no auto-end).`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "control:maintenance")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "control:maintenance"),
       }
     );
 
@@ -764,7 +694,7 @@ systemControlCallbacks.action("maintenance:custom_duration", async (ctx) => {
 /**
  * Start maintenance with custom reason and preset duration
  */
-systemControlCallbacks.action(/^maintenance:start_with_reason:(\d+)$/, async (ctx) => {
+systemControlCallbacks.callbackQuery(/^maintenance:start_with_reason:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -811,13 +741,10 @@ systemControlCallbacks.action(/^maintenance:start_with_reason:(\d+)$/, async (ct
         `<b>Failed:</b> ${stats.failed}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("🛠️ Manage Maintenance", "control:maintenance")],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("🛠️ Manage Maintenance", "control:maintenance")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
 
@@ -835,7 +762,7 @@ systemControlCallbacks.action(/^maintenance:start_with_reason:(\d+)$/, async (ct
 /**
  * Custom duration with custom reason - prompts for text input
  */
-systemControlCallbacks.action("maintenance:custom_duration_with_reason", async (ctx) => {
+systemControlCallbacks.callbackQuery("maintenance:custom_duration_with_reason", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -856,9 +783,8 @@ systemControlCallbacks.action("maintenance:custom_duration_with_reason", async (
         `Enter <code>0</code> for indefinite maintenance (no auto-end).`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "control:maintenance")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "control:maintenance"),
       }
     );
 
@@ -876,7 +802,7 @@ systemControlCallbacks.action("maintenance:custom_duration_with_reason", async (
 /**
  * Content Restrictions Panel
  */
-systemControlCallbacks.action("control:restrictions", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:restrictions", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -905,24 +831,12 @@ systemControlCallbacks.action("control:restrictions", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            `${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`,
-            "control:toggle_messages"
-          ),
-        ],
-        [
-          Markup.button.callback(
-            `${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`,
-            "control:toggle_media"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "settings_menu:control"),
-          Markup.button.callback("❌ Close", "settings_menu:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text(`${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`, "control:toggle_messages")
+        .row()
+        .text(`${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`, "control:toggle_media")
+        .row()
+        .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -939,7 +853,7 @@ systemControlCallbacks.action("control:restrictions", async (ctx) => {
 /**
  * Toggle messages restriction
  */
-systemControlCallbacks.action("control:toggle_messages", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:toggle_messages", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -995,24 +909,12 @@ systemControlCallbacks.action("control:toggle_messages", async (ctx) => {
         `<i>Use for temporary lockdowns or special events.</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              `${newValue ? "✅ Enable" : "🔒 Disable"} Messages`,
-              "control:toggle_messages"
-            ),
-          ],
-          [
-            Markup.button.callback(
-              `${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`,
-              "control:toggle_media"
-            ),
-          ],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text(`${newValue ? "✅ Enable" : "🔒 Disable"} Messages`, "control:toggle_messages")
+          .row()
+          .text(`${mediaRestricted ? "✅ Enable" : "🔒 Disable"} Media`, "control:toggle_media")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
   } catch (error) {
@@ -1028,7 +930,7 @@ systemControlCallbacks.action("control:toggle_messages", async (ctx) => {
 /**
  * Toggle media restriction
  */
-systemControlCallbacks.action("control:toggle_media", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:toggle_media", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -1084,24 +986,12 @@ systemControlCallbacks.action("control:toggle_media", async (ctx) => {
         `<i>Use for temporary lockdowns or special events.</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              `${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`,
-              "control:toggle_messages"
-            ),
-          ],
-          [
-            Markup.button.callback(
-              `${newValue ? "✅ Enable" : "🔒 Disable"} Media`,
-              "control:toggle_media"
-            ),
-          ],
-          [
-            Markup.button.callback("⬅️ Back", "settings_menu:control"),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text(`${messagesRestricted ? "✅ Enable" : "🔒 Disable"} Messages`, "control:toggle_messages")
+          .row()
+          .text(`${newValue ? "✅ Enable" : "🔒 Disable"} Media`, "control:toggle_media")
+          .row()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
       }
     );
   } catch (error) {
@@ -1117,7 +1007,7 @@ systemControlCallbacks.action("control:toggle_media", async (ctx) => {
 /**
  * Media Ratings Settings Panel
  */
-systemControlCallbacks.action("control:ratings", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:ratings", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -1150,18 +1040,10 @@ systemControlCallbacks.action("control:ratings", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            `${ratingsEnabled ? "❌ Disable" : "✅ Enable"} Ratings`,
-            "control:toggle_ratings"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "settings_menu:control"),
-          Markup.button.callback("❌ Close", "settings_menu:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text(`${ratingsEnabled ? "❌ Disable" : "✅ Enable"} Ratings`, "control:toggle_ratings")
+        .row()
+        .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -1178,7 +1060,7 @@ systemControlCallbacks.action("control:ratings", async (ctx) => {
 /**
  * Toggle media ratings feature
  */
-systemControlCallbacks.action("control:toggle_ratings", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:toggle_ratings", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -1238,18 +1120,10 @@ systemControlCallbacks.action("control:toggle_ratings", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            `${newValue ? "❌ Disable" : "✅ Enable"} Ratings`,
-            "control:toggle_ratings"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "settings_menu:control"),
-          Markup.button.callback("❌ Close", "settings_menu:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text(`${newValue ? "❌ Disable" : "✅ Enable"} Ratings`, "control:toggle_ratings")
+        .row()
+        .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
     });
   } catch (error) {
     logger.error("Failed to toggle media ratings", { error });
@@ -1264,7 +1138,7 @@ systemControlCallbacks.action("control:toggle_ratings", async (ctx) => {
 /**
  * Show queue stats
  */
-systemControlCallbacks.action("control:queuestats", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:queuestats", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -1283,13 +1157,10 @@ systemControlCallbacks.action("control:queuestats", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🔄 Refresh", "control:queuestats:refresh")],
-        [
-          Markup.button.callback("⬅️ Back", "settings_menu:control"),
-          Markup.button.callback("❌ Close", "settings_menu:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔄 Refresh", "control:queuestats:refresh")
+        .row()
+        .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -1306,7 +1177,7 @@ systemControlCallbacks.action("control:queuestats", async (ctx) => {
 /**
  * Refresh queue stats
  */
-systemControlCallbacks.action("control:queuestats:refresh", async (ctx) => {
+systemControlCallbacks.callbackQuery("control:queuestats:refresh", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -1325,13 +1196,10 @@ systemControlCallbacks.action("control:queuestats:refresh", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🔄 Refresh", "control:queuestats:refresh")],
-        [
-          Markup.button.callback("⬅️ Back", "settings_menu:control"),
-          Markup.button.callback("❌ Close", "settings_menu:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔄 Refresh", "control:queuestats:refresh")
+        .row()
+        .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
     });
 
     await safeAnswerCallback(ctx, "🔄 Refreshed", false);

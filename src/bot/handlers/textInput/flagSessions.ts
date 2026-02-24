@@ -25,7 +25,7 @@ export async function handleFlagWarningSession(
   userId: number
 ): Promise<void> {
   const session = flagWarningSessionsMap.get(userId)!;
-  const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+  const text = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '') : '';
 
   // Process the warning
   const targetUser = await getUserByAlias(session.alias);
@@ -58,7 +58,7 @@ export async function handleFlagWarningSession(
 
     // Delete preview message if it exists
     const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
+    await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
@@ -67,7 +67,7 @@ export async function handleFlagWarningSession(
 
     // Notify target user using unified notification system
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       moderator,
       text,
@@ -95,10 +95,9 @@ export async function handleFlagWarningSession(
         const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
         const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           session.notificationMessageId,
-          undefined,
           `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
             `<b>Flag ID:</b> #${session.flagId}\n` +
             `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
@@ -120,7 +119,7 @@ export async function handleFlagWarningSession(
 
     // Delete the status message
     try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+      await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id);
     } catch (e) {
       // Ignore if already deleted
     }
@@ -160,7 +159,7 @@ export async function handleFlagBanSession(
   userId: number
 ): Promise<void> {
   const session = flagBanSessionsMap.get(userId)!;
-  const text = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+  const text = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '') : '';
 
   if (!text || text.trim().length === 0) {
     await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'Cancel'.");
@@ -195,7 +194,7 @@ export async function handleFlagBanSession(
 
     // Delete preview message if it exists
     const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, session.flagId);
+    await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
@@ -204,7 +203,7 @@ export async function handleFlagBanSession(
 
     // Notify target user using unified notification system
     await sendBanNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       moderator,
       reason
@@ -228,10 +227,9 @@ export async function handleFlagBanSession(
         const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
         const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
 
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           session.notificationMessageId,
-          undefined,
           `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
             `<b>Flag ID:</b> #${session.flagId}\n` +
             `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
@@ -251,7 +249,7 @@ export async function handleFlagBanSession(
 
     // Delete the status message
     try {
-      await ctx.telegram.deleteMessage(ctx.chat!.id, statusMsg.message_id);
+      await ctx.api.deleteMessage(ctx.chat!.id, statusMsg.message_id);
     } catch (e) {
       // Ignore if already deleted
     }

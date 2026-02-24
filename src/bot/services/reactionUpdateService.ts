@@ -5,7 +5,7 @@
  * Uses batching and rate limiting to handle 100-1000+ relayed copies efficiently.
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { queryMany } from "../../db/queries";
 import { logger } from "../../utils/logger";
 import { ReactionCounts, formatReactionDisplay } from "./reactionService";
@@ -35,7 +35,7 @@ const BATCH_DELAY_MS = 100; // 100ms delay between batches
  * 4. Handle both text and media messages differently
  */
 export async function updateAllRelayedMessagesWithReactions(
-  telegram: Telegram,
+  telegram: Api,
   originalMessageId: number,
   reactionCounts: ReactionCounts[]
 ): Promise<void> {
@@ -164,7 +164,7 @@ export async function updateAllRelayedMessagesWithReactions(
  * Process a batch of relayed message updates
  */
 async function processBatch(
-  telegram: Telegram,
+  telegram: Api,
   batch: Array<{
     recipient_user_id: number;
     telegram_message_id: number;
@@ -222,7 +222,7 @@ async function processBatch(
  * - Append reaction divider and counts
  */
 async function updateSingleRelayedMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   messageId: number,
   messageData: {
@@ -275,7 +275,6 @@ async function updateSingleRelayedMessage(
         telegram,
         chatId,
         messageId,
-        undefined,
         updatedContent,
         { parse_mode: "HTML" }
       );
@@ -284,7 +283,6 @@ async function updateSingleRelayedMessage(
         telegram,
         chatId,
         messageId,
-        undefined,
         updatedContent,
         { parse_mode: "HTML" }
       );

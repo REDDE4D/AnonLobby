@@ -1,10 +1,10 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import {
   Message,
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
-} from "telegraf/types";
+} from "grammy/types";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
@@ -137,7 +137,7 @@ async function getMembersByTabForCallbacks(
 /**
  * Handle user info callback
  */
-memberListCallbacks.action(/^userinfo:(.+)$/, async (ctx) => {
+memberListCallbacks.callbackQuery(/^userinfo:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
 
   const targetUser = await getUserByAlias(alias);
@@ -155,7 +155,7 @@ memberListCallbacks.action(/^userinfo:(.+)$/, async (ctx) => {
   try {
     await safeEditMessageText(ctx, userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(targetUser.id).reply_markup,
+      reply_markup: createUserInfoKeyboard(targetUser.id),
     });
     await safeAnswerCallback(ctx);
   } catch (error) {
@@ -167,7 +167,7 @@ memberListCallbacks.action(/^userinfo:(.+)$/, async (ctx) => {
 /**
  * Handle user info callback from member list (with back button)
  */
-memberListCallbacks.action(
+memberListCallbacks.callbackQuery(
   /^userinfo_from_list:(\d+):(\d+):(.+)$/,
   async (ctx) => {
     const userId = parseInt(ctx.match[1]);
@@ -195,7 +195,7 @@ memberListCallbacks.action(
           true,
           page,
           currentTab
-        ).reply_markup,
+        ),
       });
       await safeAnswerCallback(ctx);
     } catch (error) {
@@ -208,7 +208,7 @@ memberListCallbacks.action(
 /**
  * Handle back to members callback
  */
-memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
+memberListCallbacks.callbackQuery(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -230,17 +230,17 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
         `members_tab:active:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "inactive" ? "●" : "○"} Inactive (${
           counts.inactive
         })`,
         `members_tab:inactive:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
         `members_tab:banned:0`
       ),
@@ -252,7 +252,7 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
       letterGroups.length > 0
         ? [
             letterGroups.map((lg) =>
-              Markup.button.callback(
+              InlineKeyboard.text(
                 lg.label,
                 `jump_to_letter:${currentTab}:${lg.page}`
               )
@@ -267,8 +267,8 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [InlineKeyboard.text("🔍 Search Members", "search_members")],
     ];
 
     await safeEditMessageText(
@@ -294,7 +294,7 @@ memberListCallbacks.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle member list pagination
  */
-memberListCallbacks.action(/^members:(.+):(\d+)$/, async (ctx) => {
+memberListCallbacks.callbackQuery(/^members:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -315,17 +315,17 @@ memberListCallbacks.action(/^members:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
         `members_tab:active:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "inactive" ? "●" : "○"} Inactive (${
           counts.inactive
         })`,
         `members_tab:inactive:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
         `members_tab:banned:0`
       ),
@@ -337,7 +337,7 @@ memberListCallbacks.action(/^members:(.+):(\d+)$/, async (ctx) => {
       letterGroups.length > 0
         ? [
             letterGroups.map((lg) =>
-              Markup.button.callback(
+              InlineKeyboard.text(
                 lg.label,
                 `jump_to_letter:${currentTab}:${lg.page}`
               )
@@ -349,12 +349,12 @@ memberListCallbacks.action(/^members:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [InlineKeyboard.text("🔍 Search Members", "search_members")],
     ];
 
     await ctx.editMessageReplyMarkup({
-      inline_keyboard: allButtons,
+      reply_markup: { inline_keyboard: allButtons },
     });
     await safeAnswerCallback(ctx, `Page ${page + 1}/${totalPages}`);
   } catch (error) {
@@ -366,7 +366,7 @@ memberListCallbacks.action(/^members:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle jump to letter callback
  */
-memberListCallbacks.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
+memberListCallbacks.callbackQuery(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -387,17 +387,17 @@ memberListCallbacks.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
         `members_tab:active:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "inactive" ? "●" : "○"} Inactive (${
           counts.inactive
         })`,
         `members_tab:inactive:0`
       ),
-      Markup.button.callback(
+      InlineKeyboard.text(
         `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
         `members_tab:banned:0`
       ),
@@ -409,7 +409,7 @@ memberListCallbacks.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
       letterGroups.length > 0
         ? [
             letterGroups.map((lg) =>
-              Markup.button.callback(
+              InlineKeyboard.text(
                 lg.label,
                 `jump_to_letter:${currentTab}:${lg.page}`
               )
@@ -421,12 +421,12 @@ memberListCallbacks.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [InlineKeyboard.text("🔍 Search Members", "search_members")],
     ];
 
     await ctx.editMessageReplyMarkup({
-      inline_keyboard: allButtons,
+      reply_markup: { inline_keyboard: allButtons },
     });
     await safeAnswerCallback(ctx, `Jumped to page ${page + 1}`);
   } catch (error) {
@@ -438,7 +438,7 @@ memberListCallbacks.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle tab switching in members list
  */
-memberListCallbacks.action(
+memberListCallbacks.callbackQuery(
   /^members_tab:(active|inactive|banned):(\d+)$/,
   async (ctx) => {
     const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
@@ -467,17 +467,17 @@ memberListCallbacks.action(
 
       // Create tab buttons
       const tabButtons = [
-        Markup.button.callback(
+        InlineKeyboard.text(
           `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
           `members_tab:active:0`
         ),
-        Markup.button.callback(
+        InlineKeyboard.text(
           `${currentTab === "inactive" ? "●" : "○"} Inactive (${
             counts.inactive
           })`,
           `members_tab:inactive:0`
         ),
-        Markup.button.callback(
+        InlineKeyboard.text(
           `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
           `members_tab:banned:0`
         ),
@@ -489,7 +489,7 @@ memberListCallbacks.action(
         letterGroups.length > 0
           ? [
               letterGroups.map((lg) =>
-                Markup.button.callback(
+                InlineKeyboard.text(
                   lg.label,
                   `jump_to_letter:${currentTab}:${lg.page}`
                 )
@@ -504,8 +504,8 @@ memberListCallbacks.action(
       const allButtons = [
         tabButtons,
         ...letterButtons,
-        ...keyboard.reply_markup.inline_keyboard,
-        [Markup.button.callback("🔍 Search Members", "search_members")],
+        ...keyboard.inline_keyboard,
+        [InlineKeyboard.text("🔍 Search Members", "search_members")],
       ];
 
       await safeEditMessageText(
@@ -532,7 +532,7 @@ memberListCallbacks.action(
 /**
  * Handle search members button
  */
-memberListCallbacks.action("search_members", async (ctx) => {
+memberListCallbacks.callbackQuery("search_members", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -562,7 +562,7 @@ memberListCallbacks.action("search_members", async (ctx) => {
 /**
  * Handle view media callback
  */
-memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
+memberListCallbacks.callbackQuery(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1]);
   const approvalId = parseInt(ctx.match[2]);
 
@@ -596,7 +596,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     const messages = await getMessagesByIds(messageIds);
 
     if (messages.length === 0) {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         ctx.chat!.id,
         `❌ <b>No Media Found</b>\n\n` +
           `Could not retrieve media for user ${user.alias}.\n` +
@@ -619,7 +619,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       sendOptions.message_thread_id = threadId;
     }
 
-    const headerMsg = await ctx.telegram.sendMessage(
+    const headerMsg = await ctx.api.sendMessage(
       ctx.chat!.id,
       `📱 <b>Initial Media from ${escapeHtml(user.alias!)}</b>\n\n` +
         `👤 User ID: ${user.id}\n` +
@@ -707,7 +707,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
             mediaOptions.message_thread_id = threadId;
           }
 
-          const sentMessages = await ctx.telegram.sendMediaGroup(
+          const sentMessages = await ctx.api.sendMediaGroup(
             ctx.chat!.id,
             mediaGroup as any,
             mediaOptions
@@ -761,35 +761,35 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         let sentMsg;
         switch (message.type) {
           case "audio":
-            sentMsg = await ctx.telegram.sendAudio(
+            sentMsg = await ctx.api.sendAudio(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "voice":
-            sentMsg = await ctx.telegram.sendVoice(
+            sentMsg = await ctx.api.sendVoice(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "animation":
-            sentMsg = await ctx.telegram.sendAnimation(
+            sentMsg = await ctx.api.sendAnimation(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "video_note":
-            sentMsg = await ctx.telegram.sendVideoNote(
+            sentMsg = await ctx.api.sendVideoNote(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "sticker":
-            sentMsg = await ctx.telegram.sendSticker(
+            sentMsg = await ctx.api.sendSticker(
               ctx.chat!.id,
               fileId,
               threadId ? { message_thread_id: threadId } : {}
@@ -876,7 +876,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         summaryOptions.message_thread_id = threadId;
       }
 
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         ctx.chat!.id,
         `⚠️ <b>Media Display Summary</b>\n\n` +
           `✅ Successfully sent: ${messages.length - failedMediaCount}/${
@@ -900,7 +900,7 @@ memberListCallbacks.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 /**
  * Text handler for member search input
  */
-memberListCallbacks.on("text", async (ctx, next) => {
+memberListCallbacks.on("message:text", async (ctx, next) => {
   const userId = ctx.from?.id;
 
   // Check for member search session first
@@ -969,8 +969,8 @@ memberListCallbacks.on("text", async (ctx, next) => {
 
       // Add search button
       const buttonsWithSearch = [
-        ...keyboard.reply_markup.inline_keyboard,
-        [Markup.button.callback("🔍 Search Again", "search_members")],
+        ...keyboard.inline_keyboard,
+        [InlineKeyboard.text("🔍 Search Again", "search_members")],
       ];
 
       await ctx.reply(

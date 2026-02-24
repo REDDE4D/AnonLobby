@@ -3,7 +3,7 @@
  * Formats custom poll messages and keyboards for inline voting
  */
 
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { PollResults } from "./voteService";
 import { Poll } from "./pollService";
 
@@ -80,12 +80,12 @@ export function createPollKeyboard(
   pollId: number,
   poll: Poll,
   userSelectedOptions?: number[]
-): any {
-  const buttons: any[][] = [];
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
 
   // Don't show vote buttons if poll is closed
   if (poll.is_closed) {
-    return Markup.inlineKeyboard(buttons);
+    return keyboard;
   }
 
   // Create button for each option
@@ -94,66 +94,59 @@ export function createPollKeyboard(
     const emoji = isSelected ? "✅" : "⚪";
     const truncatedOption = option.length > 25 ? option.substring(0, 22) + "..." : option;
 
-    buttons.push([
-      Markup.button.callback(
-        `${emoji} ${truncatedOption}`,
-        `vote:${pollId}:${index}`
-      ),
-    ]);
+    if (index > 0) keyboard.row();
+    keyboard.text(
+      `${emoji} ${truncatedOption}`,
+      `vote:${pollId}:${index}`
+    );
   });
 
   // Add view results button
-  buttons.push([
-    Markup.button.callback(
-      "📊 View Results",
-      `poll_results:${pollId}`
-    ),
-  ]);
+  keyboard.row().text(
+    "📊 View Results",
+    `poll_results:${pollId}`
+  );
 
   // For multiple choice polls, add submit/clear buttons
   if (poll.allows_multiple_answers && userSelectedOptions && userSelectedOptions.length > 0) {
-    buttons.push([
-      Markup.button.callback(
+    keyboard.row()
+      .text(
         `✅ Submit Vote (${userSelectedOptions.length})`,
         `poll_submit:${pollId}`
-      ),
-      Markup.button.callback(
+      )
+      .text(
         "🗑️ Clear",
         `poll_clear:${pollId}`
-      ),
-    ]);
+      );
   }
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**
  * Create admin poll management keyboard
  */
-export function createPollAdminKeyboard(pollId: number, isClosed: boolean): any {
-  const buttons: any[][] = [];
+export function createPollAdminKeyboard(pollId: number, isClosed: boolean): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
 
   if (!isClosed) {
-    buttons.push([
-      Markup.button.callback(
-        "🔒 Close Poll",
-        `poll_admin_close:${pollId}`
-      ),
-    ]);
+    keyboard.text(
+      "🔒 Close Poll",
+      `poll_admin_close:${pollId}`
+    ).row();
   }
 
-  buttons.push([
-    Markup.button.callback(
+  keyboard
+    .text(
       "📊 View Results",
       `poll_results:${pollId}`
-    ),
-    Markup.button.callback(
+    )
+    .text(
       "📝 Poll Info",
       `poll_admin_info:${pollId}`
-    ),
-  ]);
+    );
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**

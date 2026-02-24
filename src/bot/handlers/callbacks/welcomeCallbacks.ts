@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import {
@@ -12,7 +12,7 @@ export const welcomeCallbacks = new Composer<BotContext>();
 /**
  * Handle edit welcome message callback
  */
-welcomeCallbacks.action(/^edit_welcome:(\d+)$/, async (ctx) => {
+welcomeCallbacks.callbackQuery(/^edit_welcome:(\d+)$/, async (ctx) => {
   const welcomeId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -48,7 +48,7 @@ welcomeCallbacks.action(/^edit_welcome:(\d+)$/, async (ctx) => {
 /**
  * Handle add welcome message callback
  */
-welcomeCallbacks.action("add_welcome", async (ctx) => {
+welcomeCallbacks.callbackQuery("add_welcome", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -71,7 +71,7 @@ welcomeCallbacks.action("add_welcome", async (ctx) => {
 /**
  * Handle welcome message text input
  */
-welcomeCallbacks.on("text", async (ctx, next) => {
+welcomeCallbacks.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
 
   // Check if user is in welcome edit mode

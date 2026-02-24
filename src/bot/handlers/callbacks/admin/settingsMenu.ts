@@ -4,7 +4,7 @@
  * Handles all settings-related actions (categories, editing, viewing)
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -51,7 +51,7 @@ export function clearSettingEditSession(telegramId: number): void {
 /**
  * Close settings menu
  */
-settingsMenuCallbacks.action("settings_menu:close", async (ctx) => {
+settingsMenuCallbacks.callbackQuery("settings_menu:close", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -85,7 +85,7 @@ const categoryHandlers = [
 ] as const;
 
 for (const category of categoryHandlers) {
-  settingsMenuCallbacks.action(`settings_menu:${category}`, async (ctx) => {
+  settingsMenuCallbacks.callbackQuery(`settings_menu:${category}`, async (ctx) => {
     const user = ctx.dbUser!;
 
     if (!hasAdminPermission(user)) {
@@ -117,7 +117,7 @@ for (const category of categoryHandlers) {
     let message = `<b>${categoryNames[category]}</b>\n\n`;
 
     // Build inline keyboard with edit buttons
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     for (const setting of settings) {
       const displayValue = formatSettingValueForDisplay(setting);
@@ -129,23 +129,17 @@ for (const category of categoryHandlers) {
       message += `<b>${label}:</b> ${displayValue}\n`;
       message += `<i>${setting.description}</i>\n\n`;
 
-      buttons.push([
-        Markup.button.callback(
-          `✏️ Edit ${label}`,
-          `edit_setting:${setting.key}`
-        ),
-      ]);
+      keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
     }
 
     // Add back and close buttons
-    buttons.push([
-      Markup.button.callback("⬅️ Back to Menu", "settings_menu:back"),
-      Markup.button.callback("❌ Close", "settings_menu:close"),
-    ]);
+    keyboard
+      .text("⬅️ Back to Menu", "settings_menu:back")
+      .text("❌ Close", "settings_menu:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -155,7 +149,7 @@ for (const category of categoryHandlers) {
 /**
  * Back to main settings menu
  */
-settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
+settingsMenuCallbacks.callbackQuery("settings_menu:back", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -166,25 +160,20 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
   // Clear any active edit session when navigating back to main menu
   clearSettingEditSession(user.telegram_id);
 
-  const keyboard = Markup.inlineKeyboard([
-    [
-      Markup.button.callback("⚙️ Quotas", "settings_menu:quotas"),
-      Markup.button.callback("🛡️ Moderation", "settings_menu:moderation"),
-    ],
-    [
-      Markup.button.callback("📨 Relay", "settings_menu:relay"),
-      Markup.button.callback("👤 Aliases", "settings_menu:aliases"),
-    ],
-    [
-      Markup.button.callback("⚡ Rate Limits", "settings_menu:rate_limits"),
-      Markup.button.callback("✅ Approval", "settings_menu:approval"),
-    ],
-    [
-      Markup.button.callback("🔧 System", "settings_menu:system"),
-      Markup.button.callback("📝 Rejections", "settings_menu:rejection_reasons"),
-    ],
-    [Markup.button.callback("❌ Close", "settings_menu:close")],
-  ]);
+  const keyboard = new InlineKeyboard()
+    .text("⚙️ Quotas", "settings_menu:quotas")
+    .text("🛡️ Moderation", "settings_menu:moderation")
+    .row()
+    .text("📨 Relay", "settings_menu:relay")
+    .text("👤 Aliases", "settings_menu:aliases")
+    .row()
+    .text("⚡ Rate Limits", "settings_menu:rate_limits")
+    .text("✅ Approval", "settings_menu:approval")
+    .row()
+    .text("🔧 System", "settings_menu:system")
+    .text("📝 Rejections", "settings_menu:rejection_reasons")
+    .row()
+    .text("❌ Close", "settings_menu:close");
 
   await safeEditMessageText(
     ctx,
@@ -196,7 +185,7 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
       "• <b>System & Rejections</b> - Cache and rejection messages",
     {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     }
   );
 
@@ -206,7 +195,7 @@ settingsMenuCallbacks.action("settings_menu:back", async (ctx) => {
 /**
  * Edit setting - show current value and prompt for new value
  */
-settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
+settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -250,14 +239,14 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
     `<i>${setting.description}</i>\n\n` +
     `Send the new value as your next message, or use the buttons below:`;
 
-  const buttons: any[][] = [];
+  const keyboard = new InlineKeyboard();
 
   // Add special buttons for boolean settings
   if (setting.type === "boolean") {
-    buttons.push([
-      Markup.button.callback("✅ Enable", `set_setting:${key}:true`),
-      Markup.button.callback("❌ Disable", `set_setting:${key}:false`),
-    ]);
+    keyboard
+      .text("✅ Enable", `set_setting:${key}:true`)
+      .text("❌ Disable", `set_setting:${key}:false`)
+      .row();
   }
 
   // Add special buttons for approval_mode setting
@@ -271,24 +260,23 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
 
     for (const mode of modes) {
       const isCurrent = setting.value === mode.value;
-      buttons.push([
-        Markup.button.callback(
+      keyboard
+        .text(
           `${isCurrent ? "✓ " : ""}${mode.label}`,
           `set_setting:${key}:${mode.value}`
-        ),
-      ]);
+        )
+        .row();
     }
   }
 
   // Add cancel button
-  buttons.push([
-    Markup.button.callback("❌ Cancel", `settings_menu:${setting.category}`),
-    Markup.button.callback("🔒 Close", "settings_menu:close"),
-  ]);
+  keyboard
+    .text("❌ Cancel", `settings_menu:${setting.category}`)
+    .text("🔒 Close", "settings_menu:close");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: keyboard,
   });
 
   await safeAnswerCallback(ctx);
@@ -297,7 +285,7 @@ settingsMenuCallbacks.action(/^edit_setting:(.+)$/, async (ctx) => {
 /**
  * Set setting value (from button click)
  */
-settingsMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
+settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -343,17 +331,14 @@ settingsMenuCallbacks.action(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
         `Setting has been saved successfully.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              "⬅️ Back",
-              setting
-                ? `settings_menu:${setting.category}`
-                : "settings_menu:back"
-            ),
-            Markup.button.callback("❌ Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text(
+            "⬅️ Back",
+            setting
+              ? `settings_menu:${setting.category}`
+              : "settings_menu:back"
+          )
+          .text("❌ Close", "settings_menu:close"),
       }
     );
   } catch (error) {

@@ -208,7 +208,7 @@ async function processSendApprovalNotificationOperation(
     // Send notification to admin group
     const sendOptions: any = {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     };
 
     if (config.approvalTopicId) {

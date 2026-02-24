@@ -27,7 +27,7 @@ export async function handlePendingModerationAction(
   }
 
   // User provided a reason for the moderation action
-  const reason = ctx.message && 'text' in ctx.message ? ctx.message.text.trim() : '';
+  const reason = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '').trim() : '';
 
   if (reason.length === 0) {
     await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'No Reason'.");
@@ -98,7 +98,7 @@ async function processWarning(
   } = await import("../../services/moderationNotificationService");
 
   await sendWarningNotification(
-    ctx.telegram,
+    ctx.api,
     targetUser,
     moderator,
     reason,
@@ -156,7 +156,7 @@ async function processKick(
     sendKickLobbyNotification,
   } = await import("../../services/moderationNotificationService");
 
-  await sendKickNotification(ctx.telegram, targetUser, moderator, reason, kickCount);
+  await sendKickNotification(ctx.api, targetUser, moderator, reason, kickCount);
 
   // Send unified lobby notification
   await sendKickLobbyNotification(alias, moderator, reason);
@@ -190,7 +190,7 @@ async function processBan(
     sendBanLobbyNotification,
   } = await import("../../services/moderationNotificationService");
 
-  await sendBanNotification(ctx.telegram, targetUser, moderator, reason);
+  await sendBanNotification(ctx.api, targetUser, moderator, reason);
 
   // Send unified lobby notification
   await sendBanLobbyNotification(alias, moderator, reason);

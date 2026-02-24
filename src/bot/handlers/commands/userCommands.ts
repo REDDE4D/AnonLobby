@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { canChangeAlias } from "../../services/user";
 import { getUserStats, formatStats } from "../../services/statsService";
@@ -30,7 +30,7 @@ userCommands.command("start", async (ctx) => {
       formatRemovalReason,
       formatCooldownMessage,
     } = await import("../../services/removalService");
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
 
     // Check for unacknowledged removal first
     const unacknowledgedRemoval = await getUnacknowledgedRemoval(ctx.from!.id);
@@ -42,14 +42,8 @@ userCommands.command("start", async (ctx) => {
           `Please acknowledge this before continuing.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback(
-                "✅ I understand",
-                `ack_removal:${unacknowledgedRemoval.id}`
-              ),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`),
         }
       );
       return;
@@ -79,7 +73,7 @@ userCommands.command("start", async (ctx) => {
   const user = ctx.dbUser;
 
   // Check for deep link parameters
-  const startPayload = ctx.message.text.split(" ")[1];
+  const startPayload = ctx.message!.text.split(" ")[1];
 
   // Handle invite deep link: /start invite_<code>
   if (startPayload && startPayload.startsWith("invite_")) {
@@ -251,7 +245,7 @@ userCommands.command("start", async (ctx) => {
       // Send a message that quotes/replies to the original message
       // This creates a clickable quote that users can tap to jump to the message
       try {
-        await ctx.telegram.sendMessage(
+        await ctx.api.sendMessage(
           user.telegram_id,
           `🔗 <b>Here's the message you're looking for:</b>\n\n` +
             `📤 From: ${rankEmoji} ${escapeHtml(senderAlias)}\n` +
@@ -310,7 +304,7 @@ userCommands.command("start", async (ctx) => {
     formatCooldownMessage,
   } = await import("../../services/removalService");
   const { getActiveUserCount } = await import("../../services/user");
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
   const unacknowledgedRemoval = await getUnacknowledgedRemoval(user.telegram_id);
   if (unacknowledgedRemoval) {
@@ -322,9 +316,8 @@ userCommands.command("start", async (ctx) => {
         `Please acknowledge this before continuing.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`)],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`),
       }
     );
     return;
@@ -676,41 +669,30 @@ userCommands.command("help", async (ctx) => {
     `• Rank-based quotas and perks reward active members\n\n` +
     `<i>Select a category below to learn more:</i>`;
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
 
-  // Build keyboard rows based on user role
-  const rows = [
-    [
-      Markup.button.callback("⚡ Basic", "help:basic"),
-      Markup.button.callback("👥 Social", "help:social"),
-    ],
-    [
-      Markup.button.callback("🎫 Support", "help:support"),
-      Markup.button.callback("🏆 Ranks", "help:ranks"),
-    ],
-    [
-      Markup.button.callback("📋 Info", "help:info"),
-      Markup.button.callback("📦 Archive", "help:archive"),
-    ],
-  ];
+  // Build keyboard using fluent builder
+  const keyboard = new InlineKeyboard()
+    .text("⚡ Basic", "help:basic").text("👥 Social", "help:social")
+    .row()
+    .text("🎫 Support", "help:support").text("🏆 Ranks", "help:ranks")
+    .row()
+    .text("📋 Info", "help:info").text("📦 Archive", "help:archive");
 
   // Add mod/admin buttons if applicable
   if (isMod || isAdmin) {
-    const modAdminRow = [];
+    keyboard.row();
     if (isMod) {
-      modAdminRow.push(Markup.button.callback("🔧 Mod", "help:mod"));
+      keyboard.text("🔧 Mod", "help:mod");
     }
     if (isAdmin) {
-      modAdminRow.push(Markup.button.callback("⚙️ Admin", "help:admin"));
-    }
-    if (modAdminRow.length > 0) {
-      rows.push(modAdminRow);
+      keyboard.text("⚙️ Admin", "help:admin");
     }
   }
 
   await ctx.reply(helpText, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(rows).reply_markup,
+    reply_markup: keyboard,
   });
 });
 
@@ -876,7 +858,7 @@ userCommands.command("leaderboard", async (ctx) => {
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error in /leaderboard command", { error, userId: user.id });
@@ -1056,7 +1038,7 @@ userCommands.command("archive", async (ctx) => {
       getLastArchivePurchase,
       getArchiveFileCountsSince,
     } = await import("../../services/paymentService");
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
 
     // Get total file counts
     const allCounts = await getArchiveFileCounts();
@@ -1098,19 +1080,11 @@ userCommands.command("archive", async (ctx) => {
     }
     message += `\n<b>Total:</b> ${fullPrice.total} ⭐ Telegram Stars\n\n`;
 
-    // Buttons array
-    const buttons: any[][] = [];
-
-    // Full archive button
-    buttons.push([
-      Markup.button.callback(
-        `💎 Buy Full Archive (${fullPrice.total} ⭐)`,
-        `buy_archive:full`
-      ),
-    ]);
+    // Build keyboard
+    const archiveKeyboard = new InlineKeyboard()
+      .text(`💎 Buy Full Archive (${fullPrice.total} ⭐)`, `buy_archive:full`);
 
     // Category buttons - show each category with files
-    const categoryButtons: any[][] = [];
     const categoryLabels: Record<string, string> = {
       photo: "📸 Photos",
       video: "🎥 Videos",
@@ -1126,16 +1100,12 @@ userCommands.command("archive", async (ctx) => {
       if (count > 0) {
         const categoryPrice = calculateArchivePrice({ [type]: count });
         const label = categoryLabels[type] || type;
-        categoryButtons.push([
-          Markup.button.callback(
-            `${label} (${count}) - ${categoryPrice.total} ⭐`,
-            `buy_archive:category:${type}`
-          ),
-        ]);
+        archiveKeyboard.row().text(
+          `${label} (${count}) - ${categoryPrice.total} ⭐`,
+          `buy_archive:category:${type}`
+        );
       }
     }
-
-    buttons.push(...categoryButtons);
 
     // Incremental option if user has previous purchase
     if (lastPurchase) {
@@ -1151,27 +1121,23 @@ userCommands.command("archive", async (ctx) => {
         message += `New files: ${newTotal}\n`;
         message += `Price: ${incrementalPrice.total} ⭐\n\n`;
 
-        buttons.push([
-          Markup.button.callback(
-            `📥 Buy Incremental (${incrementalPrice.total} ⭐)`,
-            `buy_archive:incremental`
-          ),
-        ]);
+        archiveKeyboard.row().text(
+          `📥 Buy Incremental (${incrementalPrice.total} ⭐)`,
+          `buy_archive:incremental`
+        );
       } else {
         message += `\n<i>ℹ️ No new files since your last purchase (${lastPurchaseDate.toLocaleDateString()})</i>\n\n`;
       }
     }
 
     // Add voucher redemption button
-    buttons.push([
-      Markup.button.callback("🎟️ Have a voucher code?", "voucher:enter"),
-    ]);
+    archiveKeyboard.row().text("🎟️ Have a voucher code?", "voucher:enter");
 
     message += `\n<i>💡 One-time download. Each purchase requires a new payment.</i>`;
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: archiveKeyboard,
     });
 
     logger.info(`User ${user.alias} viewed archive pricing`, {

@@ -5,7 +5,8 @@
  * Includes LRU caching with automatic cleanup to prevent memory leaks.
  */
 
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType } from "../../../../types/database";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -19,7 +20,7 @@ export interface MediaGroupBuffer {
   userId: number;
   dbMessageIds: number[];
   timeout: NodeJS.Timeout;
-  telegram: Telegram; // Store telegram instance to avoid stale context
+  telegram: Api; // Store telegram instance to avoid stale context
   chatId: number; // Store chat ID for operations
   isProcessing: boolean; // Flag to prevent duplicate processing
   cancelled: boolean; // Flag to cancel timeout callback execution (prevents memory leaks)

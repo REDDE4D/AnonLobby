@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin } from "../shared";
@@ -45,7 +45,7 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
       return;
     }
 
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
 
     // Build message with approval list
     let message = `📋 <b>Pending Approval Requests</b>\n\n`;
@@ -53,8 +53,8 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
       pendingApprovals.length > 1 ? "s" : ""
     }:\n\n`;
 
-    // Create buttons for each approval
-    const buttons = [];
+    // Create keyboard for each approval
+    const keyboard = new InlineKeyboard();
 
     for (const approval of pendingApprovals) {
       const approvalUser = await getUserById(approval.user_id);
@@ -67,22 +67,18 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
       } media (${timeAgo})\n`;
 
       // Add remove button for this approval
-      buttons.push([
-        Markup.button.callback(
-          `🗑️ Remove ${userAlias}`,
-          `remove_approval:${approval.id}`
-        ),
-      ]);
+      keyboard.text(
+        `🗑️ Remove ${userAlias}`,
+        `remove_approval:${approval.id}`
+      ).row();
     }
 
     // Add "Remove All" button at the bottom
-    buttons.push([
-      Markup.button.callback("🗑️ Remove All", "remove_all_approvals"),
-    ]);
+    keyboard.text("🗑️ Remove All", "remove_all_approvals");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`Pending approvals list viewed by ${user.alias}`);
@@ -151,18 +147,12 @@ approvalCommandsHandler.command("incompleteusers", async (ctx) => {
 
     message += `\n<b>Note:</b> These users contacted /start but never set an alias.`;
 
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "🗑️ Remove All Incomplete Users",
-            "remove_all_incomplete"
-          ),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🗑️ Remove All Incomplete Users", "remove_all_incomplete"),
     });
 
     logger.info(`Incomplete users list viewed by ${user.alias}`);
@@ -352,7 +342,7 @@ approvalCommandsHandler.command("allowregister", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
 
   if (args.length === 0) {
     await ctx.reply(
@@ -410,7 +400,7 @@ approvalCommandsHandler.command("denyregister", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
 
   if (args.length === 0) {
     await ctx.reply(

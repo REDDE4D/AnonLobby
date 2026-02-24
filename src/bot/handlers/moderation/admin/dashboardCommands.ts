@@ -3,7 +3,7 @@
  * Admin commands for connecting to and managing the multi-bot dashboard
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin } from "../shared";
@@ -29,7 +29,7 @@ dashboardCommandsHandler.command("connectdashboard", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
 
   if (args.length < 2) {
     await ctx.reply(
@@ -83,10 +83,9 @@ dashboardCommandsHandler.command("connectdashboard", async (ctx) => {
     );
 
     if (result.success) {
-      await ctx.telegram.editMessageText(
+      await ctx.api.editMessageText(
         ctx.chat!.id,
         progressMsg.message_id,
-        undefined,
         `<b>Successfully Connected!</b>\n\n` +
           `This bot is now connected to the dashboard.\n\n` +
           `<b>Dashboard URL:</b> ${escapeHtml(dashboardUrl)}\n` +
@@ -102,10 +101,9 @@ dashboardCommandsHandler.command("connectdashboard", async (ctx) => {
         botId: result.botId,
       });
     } else {
-      await ctx.telegram.editMessageText(
+      await ctx.api.editMessageText(
         ctx.chat!.id,
         progressMsg.message_id,
-        undefined,
         `<b>Connection Failed</b>\n\n` +
           `Could not connect to the dashboard.\n\n` +
           `<b>Error:</b> ${escapeHtml(result.error || "Unknown error")}\n\n` +
@@ -119,10 +117,9 @@ dashboardCommandsHandler.command("connectdashboard", async (ctx) => {
   } catch (error) {
     logger.error("Error connecting to dashboard", { error });
 
-    await ctx.telegram.editMessageText(
+    await ctx.api.editMessageText(
       ctx.chat!.id,
       progressMsg.message_id,
-      undefined,
       `<b>Connection Failed</b>\n\n` +
         `An unexpected error occurred while connecting to the dashboard.\n\n` +
         `Please try again or check the bot logs for details.`,
@@ -192,7 +189,7 @@ dashboardCommandsHandler.command("disconnectdashboard", async (ctx) => {
       return;
     }
 
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
 
     await ctx.reply(
       `<b>Confirm Disconnect</b>\n\n` +
@@ -202,12 +199,9 @@ dashboardCommandsHandler.command("disconnectdashboard", async (ctx) => {
         `This will stop the dashboard from monitoring this bot.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("Yes, Disconnect", "dashboard_disconnect_confirm"),
-            Markup.button.callback("Cancel", "dashboard_disconnect_cancel"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("Yes, Disconnect", "dashboard_disconnect_confirm")
+          .text("Cancel", "dashboard_disconnect_cancel"),
       }
     );
   } catch (error) {
@@ -219,9 +213,9 @@ dashboardCommandsHandler.command("disconnectdashboard", async (ctx) => {
 /**
  * Callback handler for dashboard disconnect confirmation
  */
-dashboardCommandsHandler.action("dashboard_disconnect_confirm", async (ctx) => {
+dashboardCommandsHandler.callbackQuery("dashboard_disconnect_confirm", async (ctx) => {
   if (!isAdmin(ctx)) {
-    await ctx.answerCbQuery("This action is only available to admins.");
+    await ctx.answerCallbackQuery("This action is only available to admins.");
     return;
   }
 
@@ -248,20 +242,20 @@ dashboardCommandsHandler.action("dashboard_disconnect_confirm", async (ctx) => {
       );
     }
 
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
   } catch (error) {
     logger.error("Error disconnecting from dashboard", { error });
-    await ctx.answerCbQuery("An error occurred");
+    await ctx.answerCallbackQuery("An error occurred");
   }
 });
 
 /**
  * Callback handler for dashboard disconnect cancellation
  */
-dashboardCommandsHandler.action("dashboard_disconnect_cancel", async (ctx) => {
+dashboardCommandsHandler.callbackQuery("dashboard_disconnect_cancel", async (ctx) => {
   await ctx.editMessageText(
     "Disconnect cancelled. The bot remains connected to the dashboard.",
     { parse_mode: "HTML" }
   );
-  await ctx.answerCbQuery();
+  await ctx.answerCallbackQuery();
 });

@@ -1,9 +1,9 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import {
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
-} from "telegraf/types";
+} from "grammy/types";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
@@ -22,7 +22,7 @@ export const archiveCallbacks = new Composer<BotContext>();
  * Pattern: archive:{mediaType}
  * Examples: archive:photo, archive:video, archive:document, archive:all
  */
-archiveCallbacks.action(/^archive:(.+)$/, async (ctx) => {
+archiveCallbacks.callbackQuery(/^archive:(.+)$/, async (ctx) => {
   const mediaType = ctx.match[1]; // "photo", "video", "document", "all"
 
   logger.info(`Archive callback triggered`, {
@@ -134,7 +134,7 @@ archiveCallbacks.action(/^archive:(.+)$/, async (ctx) => {
         }
 
         if (mediaGroup.length > 0) {
-          await ctx.telegram.sendMediaGroup(ctx.chat!.id, mediaGroup as any);
+          await ctx.api.sendMediaGroup(ctx.chat!.id, mediaGroup as any);
           successCount += mediaGroup.length;
           logger.debug(`Sent media group of ${mediaGroup.length} items`);
 
@@ -177,35 +177,35 @@ archiveCallbacks.action(/^archive:(.+)$/, async (ctx) => {
         let sentMsg;
         switch (message.type) {
           case "audio":
-            sentMsg = await ctx.telegram.sendAudio(
+            sentMsg = await ctx.api.sendAudio(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "voice":
-            sentMsg = await ctx.telegram.sendVoice(
+            sentMsg = await ctx.api.sendVoice(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "animation":
-            sentMsg = await ctx.telegram.sendAnimation(
+            sentMsg = await ctx.api.sendAnimation(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "video_note":
-            sentMsg = await ctx.telegram.sendVideoNote(
+            sentMsg = await ctx.api.sendVideoNote(
               ctx.chat!.id,
               fileId,
               {}
             );
             break;
           case "sticker":
-            sentMsg = await ctx.telegram.sendSticker(ctx.chat!.id, fileId, {});
+            sentMsg = await ctx.api.sendSticker(ctx.chat!.id, fileId, {});
             break;
           default:
             logger.warn(`Unknown message type: ${message.type}`);

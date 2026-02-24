@@ -4,7 +4,7 @@
  * Handles relaying media groups (albums) to recipients
  */
 
-import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "telegraf/types";
+import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "grammy/types";
 import { BotContext } from "../../auth";
 import { formatMediaCaption, isUserDeactivatedError, escapeHtml } from "../../../../utils/telegram";
 import { sendMediaGroupRateLimited, sendMessageRateLimited } from "../../../services/rateLimit";
@@ -191,7 +191,7 @@ export async function relayMediaGroupToRecipient(
 
       // Send media group
       const result = await sendMediaGroupRateLimited(
-        ctx.telegram as any,
+        ctx.api as any,
         recipientTelegramId,
         media as any,
         {
@@ -240,12 +240,12 @@ export async function relayMediaGroupToRecipient(
               const buttonText = `📊 Rate this ${albumSize}-${itemText} album #${albumIdentifier}`;
 
               const buttonMessage = await sendMessageRateLimited(
-                ctx.telegram,
+                ctx.api,
                 recipientTelegramId,
                 buttonText,
                 {
                   protect_content: protectContent || undefined,
-                  reply_markup: keyboard.reply_markup,
+                  reply_markup: keyboard,
                 }
               );
 

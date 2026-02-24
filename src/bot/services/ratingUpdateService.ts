@@ -8,7 +8,7 @@
  * not the message content. This is more efficient since we don't need to reconstruct captions.
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { queryMany } from "../../db/queries";
 import { logger } from "../../utils/logger";
 import { RatingCounts, buildRatingKeyboard } from "./ratingService";
@@ -31,7 +31,7 @@ const BATCH_DELAY_MS = 100; // 100ms delay between batches
  * 4. Handle errors gracefully (deleted messages, blocked users)
  */
 export async function updateAllRelayedMessagesWithRatings(
-  telegram: Telegram,
+  telegram: Api,
   originalMessageId: number,
   ratingCounts: RatingCounts
 ): Promise<void> {
@@ -86,7 +86,7 @@ export async function updateAllRelayedMessagesWithRatings(
       for (let j = 0; j < PARALLEL_BATCHES && i + j < batches.length; j++) {
         const batch = batches[i + j];
         batchPromises.push(
-          processBatch(telegram, batch, ratingKeyboard.reply_markup)
+          processBatch(telegram, batch, ratingKeyboard)
         );
       }
 
@@ -129,7 +129,7 @@ export async function updateAllRelayedMessagesWithRatings(
  * Process a batch of relayed message updates
  */
 async function processBatch(
-  telegram: Telegram,
+  telegram: Api,
   batch: Array<{
     recipient_user_id: number;
     telegram_message_id: number;
@@ -174,7 +174,7 @@ async function processBatch(
  * not the message content. This is more efficient than editing text/caption.
  */
 async function updateSingleRelayedMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   messageId: number,
   replyMarkup: any
@@ -184,8 +184,7 @@ async function updateSingleRelayedMessage(
     await telegram.editMessageReplyMarkup(
       chatId,
       messageId,
-      undefined,
-      replyMarkup
+      { reply_markup: replyMarkup }
     );
 
     return true;
@@ -228,7 +227,7 @@ async function updateSingleRelayedMessage(
  * @param counts - Updated rating counts
  */
 export async function updateRaterButton(
-  telegram: Telegram,
+  telegram: Api,
   raterChatId: number,
   buttonMessageId: number,
   originalMessageId: number,
@@ -240,8 +239,7 @@ export async function updateRaterButton(
     await telegram.editMessageReplyMarkup(
       raterChatId,
       buttonMessageId,
-      undefined,
-      ratingKeyboard.reply_markup
+      { reply_markup: ratingKeyboard }
     );
 
     logger.debug("[RATING] Updated rater's button immediately", {

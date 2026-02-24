@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 
@@ -15,8 +15,8 @@ accountCommands.command("leave", async (ctx) => {
     return;
   }
 
-  // Import Markup for inline keyboard
-  const { Markup } = await import("telegraf");
+  // Import InlineKeyboard for inline keyboard
+  const { InlineKeyboard } = await import("grammy");
 
   // Send confirmation message with inline buttons
   await ctx.reply(
@@ -30,12 +30,9 @@ accountCommands.command("leave", async (ctx) => {
       `You can always rejoin later by using /start again.`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("✅ Yes, Leave", "confirm_leave"),
-          Markup.button.callback("❌ Cancel", "cancel_leave"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Leave", "confirm_leave")
+        .text("❌ Cancel", "cancel_leave"),
     }
   );
 });

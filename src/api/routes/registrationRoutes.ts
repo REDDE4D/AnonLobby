@@ -23,7 +23,7 @@ router.get("/info", verifyDashboardApiKey, async (_req: Request, res: Response) 
 
     if (bot) {
       try {
-        const me = await bot.telegram.getMe();
+        const me = await bot.api.getMe();
         botInfo = {
           username: me.username,
           firstName: me.first_name,

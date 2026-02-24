@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
@@ -35,7 +35,7 @@ export { getSettingEditSession, clearSettingEditSession };
 /**
  * Close admin action menu
  */
-adminMenuCallbacks.action("admin_action:close", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:close", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -55,7 +55,7 @@ adminMenuCallbacks.action("admin_action:close", async (ctx) => {
 /**
  * Approvals & Flags submenu
  */
-adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:pending", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -69,17 +69,12 @@ adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
       "Select an item:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("📝 Pending Approvals", "admin_action:pendingapprovals"),
-          Markup.button.callback("❓ Incomplete Users", "admin_action:incompleteusers"),
-        ],
-        [Markup.button.callback("🚩 View Flags", "admin_action:flags")],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("📝 Pending Approvals", "admin_action:pendingapprovals").text("❓ Incomplete Users", "admin_action:incompleteusers")
+        .row()
+        .text("🚩 View Flags", "admin_action:flags")
+        .row()
+        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -89,7 +84,7 @@ adminMenuCallbacks.action("admin_action:pending", async (ctx) => {
 /**
  * Lobby Config submenu
  */
-adminMenuCallbacks.action("admin_action:lobby", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:lobby", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -103,17 +98,12 @@ adminMenuCallbacks.action("admin_action:lobby", async (ctx) => {
       "Select an action:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("📢 Send Announcement", "admin_action:announce")],
-        [
-          Markup.button.callback("📜 Edit Rules", "admin_action:editrules"),
-          Markup.button.callback("👋 Edit Welcome", "admin_action:editwelcome"),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("📢 Send Announcement", "admin_action:announce")
+        .row()
+        .text("📜 Edit Rules", "admin_action:editrules").text("👋 Edit Welcome", "admin_action:editwelcome")
+        .row()
+        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -123,7 +113,7 @@ adminMenuCallbacks.action("admin_action:lobby", async (ctx) => {
 /**
  * Topic Cleanup submenu
  */
-adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:cleanup", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -137,21 +127,14 @@ adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
       "Select a topic to clear:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("📋 Bot Log", "admin_action:clearbotlog"),
-          Markup.button.callback("✅ Approvals", "admin_action:clearapprovals"),
-        ],
-        [
-          Markup.button.callback("🔍 Audit Log", "admin_action:clearaudit"),
-          Markup.button.callback("🚩 Flags", "admin_action:clearflag"),
-        ],
-        [Markup.button.callback("🗑️ Clear Queues", "admin_action:clearqueues")],
-        [
-          Markup.button.callback("⬅️ Back", "admin:system"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("📋 Bot Log", "admin_action:clearbotlog").text("✅ Approvals", "admin_action:clearapprovals")
+        .row()
+        .text("🔍 Audit Log", "admin_action:clearaudit").text("🚩 Flags", "admin_action:clearflag")
+        .row()
+        .text("🗑️ Clear Queues", "admin_action:clearqueues")
+        .row()
+        .text("⬅️ Back", "admin:system").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -161,7 +144,7 @@ adminMenuCallbacks.action("admin_action:cleanup", async (ctx) => {
 /**
  * Create Poll - Launch poll creation menu
  */
-adminMenuCallbacks.action("admin_action:createpoll", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:createpoll", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -182,7 +165,7 @@ adminMenuCallbacks.action("admin_action:createpoll", async (ctx) => {
 /**
  * Back to main admin action menu
  */
-adminMenuCallbacks.action("admin_action:back", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:back", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -202,21 +185,14 @@ adminMenuCallbacks.action("admin_action:back", async (ctx) => {
       "• <b>System</b> - Control, stats, cleanup, rate limits",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("👥 Users", "admin_action:users"),
-          Markup.button.callback("⚡ Moderation", "admin:moderation"),
-        ],
-        [
-          Markup.button.callback("📋 Approvals", "admin_action:pending"),
-          Markup.button.callback("📊 Polls", "admin:polls:0"),
-        ],
-        [
-          Markup.button.callback("📢 Lobby", "admin_action:lobby"),
-          Markup.button.callback("🔧 System", "admin:system"),
-        ],
-        [Markup.button.callback("❌ Close", "admin_action:close")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("👥 Users", "admin_action:users").text("⚡ Moderation", "admin:moderation")
+        .row()
+        .text("📋 Approvals", "admin_action:pending").text("📊 Polls", "admin:polls:0")
+        .row()
+        .text("📢 Lobby", "admin_action:lobby").text("🔧 System", "admin:system")
+        .row()
+        .text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -224,7 +200,7 @@ adminMenuCallbacks.action("admin_action:back", async (ctx) => {
 });
 
 // Pending approvals - directly shows the pending approvals list
-adminMenuCallbacks.action("admin_action:announce", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:announce", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -242,12 +218,8 @@ adminMenuCallbacks.action("admin_action:announce", async (ctx) => {
       "<code>/announce Important: Server maintenance tomorrow at 2 PM UTC</code>",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -255,7 +227,7 @@ adminMenuCallbacks.action("admin_action:announce", async (ctx) => {
 });
 
 // Edit rules - shows instructions to use /editrules
-adminMenuCallbacks.action("admin_action:editrules", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:editrules", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -275,12 +247,8 @@ adminMenuCallbacks.action("admin_action:editrules", async (ctx) => {
       "• Reorder rules",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -288,7 +256,7 @@ adminMenuCallbacks.action("admin_action:editrules", async (ctx) => {
 });
 
 // Edit welcome - shows instructions to use /editwelcome
-adminMenuCallbacks.action("admin_action:editwelcome", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:editwelcome", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -304,12 +272,8 @@ adminMenuCallbacks.action("admin_action:editwelcome", async (ctx) => {
       "This opens an interactive editor where you can customize the message sent when users join.",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -317,7 +281,7 @@ adminMenuCallbacks.action("admin_action:editwelcome", async (ctx) => {
 });
 
 // Clear bot log - shows confirmation dialog
-adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:clearbotlog", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -332,12 +296,8 @@ adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
         "The bot log topic is not configured in the environment.",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -351,18 +311,10 @@ adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Bot Log",
-            "confirm_clear_botlog"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-          Markup.button.callback("❌ Cancel", "admin_action:cleanup"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Bot Log", "confirm_clear_botlog")
+        .row()
+        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -370,7 +322,7 @@ adminMenuCallbacks.action("admin_action:clearbotlog", async (ctx) => {
 });
 
 // Clear approvals - shows confirmation dialog
-adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:clearapprovals", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -385,12 +337,8 @@ adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
         "The approval topic is not configured in the environment.",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -404,18 +352,10 @@ adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Approvals",
-            "confirm_clear_approvals"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-          Markup.button.callback("❌ Cancel", "admin_action:cleanup"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Approvals", "confirm_clear_approvals")
+        .row()
+        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -423,7 +363,7 @@ adminMenuCallbacks.action("admin_action:clearapprovals", async (ctx) => {
 });
 
 // Clear audit - shows confirmation dialog
-adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:clearaudit", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -438,12 +378,8 @@ adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
         "The audit log topic is not configured in the environment.",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -457,18 +393,10 @@ adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear Audit Log",
-            "confirm_clear_audit"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-          Markup.button.callback("❌ Cancel", "admin_action:cleanup"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Audit Log", "confirm_clear_audit")
+        .row()
+        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -476,7 +404,7 @@ adminMenuCallbacks.action("admin_action:clearaudit", async (ctx) => {
 });
 
 // Clear flag - shows confirmation dialog
-adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:clearflag", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -491,12 +419,8 @@ adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
         "The flag topic is not configured in the environment.",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -510,13 +434,10 @@ adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("✅ Yes, Clear Flags", "confirm_clear_flag")],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-          Markup.button.callback("❌ Cancel", "admin_action:cleanup"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear Flags", "confirm_clear_flag")
+        .row()
+        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -524,7 +445,7 @@ adminMenuCallbacks.action("admin_action:clearflag", async (ctx) => {
 });
 
 // Clear queues - shows confirmation dialog
-adminMenuCallbacks.action("admin_action:clearqueues", async (ctx) => {
+adminMenuCallbacks.callbackQuery("admin_action:clearqueues", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -543,18 +464,10 @@ adminMenuCallbacks.action("admin_action:clearqueues", async (ctx) => {
       "Are you sure you want to continue?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Clear All Queues",
-            "confirm_clear_queues"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:cleanup"),
-          Markup.button.callback("❌ Cancel", "admin_action:cleanup"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Clear All Queues", "confirm_clear_queues")
+        .row()
+        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -564,7 +477,7 @@ adminMenuCallbacks.action("admin_action:clearqueues", async (ctx) => {
 /**
  * Confirm clear queues
  */
-adminMenuCallbacks.action("confirm_clear_queues", async (ctx) => {
+adminMenuCallbacks.callbackQuery("confirm_clear_queues", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {

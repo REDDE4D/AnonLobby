@@ -1,9 +1,8 @@
-import { Telegraf } from "telegraf";
+import { Api, InlineKeyboard } from "grammy";
 import { escapeHtml } from "../../utils/telegram";
 import { sendMessageRateLimited } from "./rateLimit";
 import { sendLobbyNotification } from "../handlers/moderation/shared";
 import { logger } from "../../utils/logger";
-import { Markup } from "telegraf";
 import {
   createPendingWarning,
   getUserWarnings,
@@ -24,7 +23,7 @@ import {
  * Sends consistent warning notifications to users with Accept/Reject flow
  */
 export async function sendWarningNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string,
@@ -70,12 +69,9 @@ export async function sendWarningNotification(
         `${formatFooter(FieldEmojis.help, 'Please review the rules with /rules')}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Accept Warning", `warning_accept:${pendingWarning.id}`),
-            Markup.button.callback("❌ Reject Warning", `warning_reject:${pendingWarning.id}`)
-          ]
-        ]).reply_markup
+        reply_markup: new InlineKeyboard()
+          .text("✅ Accept Warning", `warning_accept:${pendingWarning.id}`)
+          .text("❌ Reject Warning", `warning_reject:${pendingWarning.id}`)
       }
     );
   }
@@ -117,7 +113,7 @@ export async function sendWarningLobbyNotification(
  * Sends consistent ban notifications to users
  */
 export async function sendBanNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string
@@ -175,7 +171,7 @@ export async function sendBanLobbyNotification(
  * Sends consistent kick notifications to users
  */
 export async function sendKickNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string,

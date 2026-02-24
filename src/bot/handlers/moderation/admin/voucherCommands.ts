@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -37,7 +37,7 @@ voucherCommandsHandler.command("generatevoucher", async (ctx) => {
 
   try {
     // Parse command arguments
-    const args = ctx.message.text.split(/\s+/).slice(1);
+    const args = ctx.message!.text.split(/\s+/).slice(1);
     const count = args[0] ? parseInt(args[0], 10) : 1;
     const expiresInDays = args[1] ? parseInt(args[1], 10) : undefined;
     const notes = args.slice(2).join(" ") || undefined;
@@ -143,7 +143,7 @@ voucherCommandsHandler.command("listvouchers", async (ctx) => {
 
   try {
     // Parse arguments
-    const args = ctx.message.text.split(/\s+/).slice(1);
+    const args = ctx.message!.text.split(/\s+/).slice(1);
     const statusArg = args[0]?.toLowerCase();
     const pageArg = args[1] ? parseInt(args[1], 10) : 1;
 
@@ -240,42 +240,39 @@ voucherCommandsHandler.command("listvouchers", async (ctx) => {
     }
 
     // Pagination buttons
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
+    let hasKeyboardButtons = false;
 
-    const paginationRow: any[] = [];
     if (page > 1) {
-      paginationRow.push(
-        Markup.button.callback(
-          "« Prev",
-          `voucher_list:${status || "all"}:${page - 1}`
-        )
+      keyboard.text(
+        "« Prev",
+        `voucher_list:${status || "all"}:${page - 1}`
       );
+      hasKeyboardButtons = true;
     }
     if (hasNextPage) {
-      paginationRow.push(
-        Markup.button.callback(
-          "Next »",
-          `voucher_list:${status || "all"}:${page + 1}`
-        )
+      keyboard.text(
+        "Next »",
+        `voucher_list:${status || "all"}:${page + 1}`
       );
+      hasKeyboardButtons = true;
     }
 
-    if (paginationRow.length > 0) {
-      buttons.push(paginationRow);
+    if (hasKeyboardButtons) {
+      keyboard.row();
     }
 
     // Status filter buttons
-    buttons.push([
-      Markup.button.callback("All", `voucher_list:all:1`),
-      Markup.button.callback("Unused", `voucher_list:unused:1`),
-      Markup.button.callback("Redeemed", `voucher_list:redeemed:1`),
-    ]);
+    keyboard
+      .text("All", `voucher_list:all:1`)
+      .text("Unused", `voucher_list:unused:1`)
+      .text("Redeemed", `voucher_list:redeemed:1`);
 
     message += `\n<i>💡 Use /voucherinfo &lt;code&gt; to view details</i>`;
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: buttons.length > 0 ? Markup.inlineKeyboard(buttons).reply_markup : undefined,
+      reply_markup: keyboard,
     });
 
     logger.info(`Admin ${user.alias} viewed voucher list`, {
@@ -309,7 +306,7 @@ voucherCommandsHandler.command("voucherinfo", async (ctx) => {
 
   try {
     // Parse code from command
-    const args = ctx.message.text.split(/\s+/).slice(1);
+    const args = ctx.message!.text.split(/\s+/).slice(1);
     const code = args[0];
 
     if (!code) {
@@ -375,19 +372,18 @@ voucherCommandsHandler.command("voucherinfo", async (ctx) => {
     }
 
     // Add action buttons for unused vouchers
-    const buttons: any[][] = [];
+    let keyboard: InlineKeyboard | undefined;
     if (voucher.status === "unused") {
-      buttons.push([
-        Markup.button.callback(
+      keyboard = new InlineKeyboard()
+        .text(
           "🚫 Revoke Voucher",
           `voucher_revoke:${voucher.id}`
-        ),
-      ]);
+        );
     }
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: buttons.length > 0 ? Markup.inlineKeyboard(buttons).reply_markup : undefined,
+      reply_markup: keyboard,
     });
 
     logger.info(`Admin ${user.alias} viewed voucher info`, {
@@ -421,7 +417,7 @@ voucherCommandsHandler.command("revokevoucher", async (ctx) => {
 
   try {
     // Parse code from command
-    const args = ctx.message.text.split(/\s+/).slice(1);
+    const args = ctx.message!.text.split(/\s+/).slice(1);
     const code = args[0];
 
     if (!code) {
@@ -516,7 +512,7 @@ voucherCommandsHandler.command("voucherhistory", async (ctx) => {
 
   try {
     // Parse limit
-    const args = ctx.message.text.split(/\s+/).slice(1);
+    const args = ctx.message!.text.split(/\s+/).slice(1);
     const limit = args[0] ? parseInt(args[0], 10) : 20;
 
     if (isNaN(limit) || limit < 1 || limit > 100) {
@@ -595,12 +591,12 @@ voucherCommandsHandler.command("voucherhistory", async (ctx) => {
 });
 
 // Callback handler for revoke button
-voucherCommandsHandler.action(/^voucher_revoke:(\d+)$/, async (ctx) => {
+voucherCommandsHandler.callbackQuery(/^voucher_revoke:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const voucherId = parseInt(ctx.match[1], 10);
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await ctx.answerCallbackQuery("❌ Admin only");
     return;
   }
 
@@ -608,7 +604,7 @@ voucherCommandsHandler.action(/^voucher_revoke:(\d+)$/, async (ctx) => {
     const success = await revokeVoucher(voucherId);
 
     if (success) {
-      await ctx.answerCbQuery("✅ Voucher revoked");
+      await ctx.answerCallbackQuery("✅ Voucher revoked");
       await ctx.editMessageText(
         `✅ <b>Voucher Revoked</b>\n\n<i>This voucher has been revoked and can no longer be redeemed.</i>`,
         { parse_mode: "HTML" }
@@ -619,27 +615,27 @@ voucherCommandsHandler.action(/^voucher_revoke:(\d+)$/, async (ctx) => {
         voucherId,
       });
     } else {
-      await ctx.answerCbQuery("❌ Revocation failed");
+      await ctx.answerCallbackQuery("❌ Revocation failed");
     }
   } catch (error) {
     logger.error("Error in voucher revoke callback", { error, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });
 
 // Callback handler for list pagination
-voucherCommandsHandler.action(/^voucher_list:(.+):(\d+)$/, async (ctx) => {
+voucherCommandsHandler.callbackQuery(/^voucher_list:(.+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const statusFilter = ctx.match[1];
   const page = parseInt(ctx.match[2], 10);
 
   if (user.role !== "admin") {
-    await ctx.answerCbQuery("❌ Admin only");
+    await ctx.answerCallbackQuery("❌ Admin only");
     return;
   }
 
   try {
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
 
     // Execute the list logic directly (instead of modifying ctx.message)
     const status: "unused" | "redeemed" | "revoked" | "expired" | undefined =
@@ -712,47 +708,44 @@ voucherCommandsHandler.action(/^voucher_list:(.+):(\d+)$/, async (ctx) => {
       message += `\n`;
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
+    let hasPagination = false;
 
-    const paginationRow: any[] = [];
     if (page > 1) {
-      paginationRow.push(
-        Markup.button.callback(
-          "« Prev",
-          `voucher_list:${statusFilter}:${page - 1}`
-        )
+      keyboard.text(
+        "« Prev",
+        `voucher_list:${statusFilter}:${page - 1}`
       );
+      hasPagination = true;
     }
     if (hasNextPage) {
-      paginationRow.push(
-        Markup.button.callback(
-          "Next »",
-          `voucher_list:${statusFilter}:${page + 1}`
-        )
+      keyboard.text(
+        "Next »",
+        `voucher_list:${statusFilter}:${page + 1}`
       );
+      hasPagination = true;
     }
 
-    if (paginationRow.length > 0) {
-      buttons.push(paginationRow);
+    if (hasPagination) {
+      keyboard.row();
     }
 
-    buttons.push([
-      Markup.button.callback("All", `voucher_list:all:1`),
-      Markup.button.callback("Unused", `voucher_list:unused:1`),
-      Markup.button.callback("Redeemed", `voucher_list:redeemed:1`),
-    ]);
+    keyboard
+      .text("All", `voucher_list:all:1`)
+      .text("Unused", `voucher_list:unused:1`)
+      .text("Redeemed", `voucher_list:redeemed:1`);
 
     message += `\n<i>💡 Use /voucherinfo &lt;code&gt; to view details</i>`;
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: buttons.length > 0 ? Markup.inlineKeyboard(buttons).reply_markup : undefined,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error in voucher list pagination callback", {
       error,
       userId: user.id,
     });
-    await ctx.answerCbQuery("❌ An error occurred");
+    await ctx.answerCallbackQuery("❌ An error occurred");
   }
 });

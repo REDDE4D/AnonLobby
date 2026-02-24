@@ -6,7 +6,7 @@
  */
 
 import { User } from "../../../types/database";
-import { MessageEntity } from "telegraf/types";
+import { MessageEntity } from "grammy/types";
 import { getUserRole } from "../../services/roleService";
 
 /**

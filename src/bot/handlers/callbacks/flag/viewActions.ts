@@ -3,7 +3,7 @@
  * Handles viewing and dismissing flagged content
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -20,7 +20,7 @@ export const flagViewActions = new Composer<BotContext>();
 /**
  * Handle view flag callback - displays the flagged content to moderators
  */
-flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
+flagViewActions.callbackQuery(/^view_flag:(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -75,7 +75,7 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
     if (message.type === "text") {
       const fullMessage =
         header + `\n\n<b>Message:</b>\n${message.caption || "No text"}`;
-      await ctx.telegram.sendMessage(ctx.chat!.id, fullMessage, sendOptions);
+      await ctx.api.sendMessage(ctx.chat!.id, fullMessage, sendOptions);
       await safeAnswerCallback(ctx, "✅ Content displayed");
       return;
     }
@@ -85,7 +85,7 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
     if (fileData) {
       const fileId = fileData.file_id;
       if (!fileId) {
-        await ctx.telegram.sendMessage(
+        await ctx.api.sendMessage(
           ctx.chat!.id,
           header + `\n\n<i>Media file not available</i>`,
           sendOptions
@@ -115,36 +115,36 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
         let sentMessage;
         switch (message.type) {
           case "photo":
-            sentMessage = await ctx.telegram.sendPhoto(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.api.sendPhoto(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "video":
-            sentMessage = await ctx.telegram.sendVideo(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.api.sendVideo(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "document":
-            sentMessage = await ctx.telegram.sendDocument(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.api.sendDocument(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "audio":
-            sentMessage = await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.api.sendAudio(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "voice":
-            sentMessage = await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+            sentMessage = await ctx.api.sendVoice(ctx.chat!.id, fileId, mediaOptions);
             break;
           case "animation":
-            sentMessage = await ctx.telegram.sendAnimation(
+            sentMessage = await ctx.api.sendAnimation(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "video_note":
-            sentMessage = await ctx.telegram.sendVideoNote(
+            sentMessage = await ctx.api.sendVideoNote(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           default:
-            sentMessage = await ctx.telegram.sendMessage(
+            sentMessage = await ctx.api.sendMessage(
               ctx.chat!.id,
               header + `\n\n<i>Unsupported media type: ${message.type}</i>`,
               sendOptions
@@ -164,7 +164,7 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
           error,
           messageType: message.type,
         });
-        await ctx.telegram.sendMessage(
+        await ctx.api.sendMessage(
           ctx.chat!.id,
           header + `\n\n<i>Failed to load media file</i>`,
           sendOptions
@@ -173,7 +173,7 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
       }
     } else {
       // No file data available
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         ctx.chat!.id,
         header + `\n\n<i>No media file data available</i>`,
         sendOptions
@@ -189,7 +189,7 @@ flagViewActions.action(/^view_flag:(\d+)$/, async (ctx) => {
 /**
  * Handle dismiss flag callback
  */
-flagViewActions.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
+flagViewActions.callbackQuery(/^dismiss_flag:(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -218,16 +218,15 @@ flagViewActions.action(/^dismiss_flag:(\d+)$/, async (ctx) => {
 
     // Delete preview message if it exists
     const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+    await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
 
     // Update the notification message instead of deleting it
     const callbackMessage = ctx.callbackQuery?.message;
     if (callbackMessage && "message_id" in callbackMessage) {
       try {
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           callbackMessage.message_id,
-          undefined,
           `✅ <b>Flag Dismissed</b>\n\n` +
             `<b>Flag ID:</b> #${flag.id}\n` +
             `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
