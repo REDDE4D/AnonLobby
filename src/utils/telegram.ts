@@ -256,14 +256,20 @@ export function createUserInfoKeyboard(
   isBlocked: boolean = false,
   showBackButton: boolean = false,
   backPage?: number,
-  currentTab: "active" | "inactive" | "banned" = "active"
+  currentTab: "active" | "inactive" | "banned" = "active",
+  alias?: string
 ) {
   const keyboard = new InlineKeyboard()
-    .text("⚠️ Warn", `warn:${userId}`).text("👢 Kick", `kick:${userId}`)
+    .text("⚠️ Warn", `warn:${userId}`).style("danger").text("👢 Kick", `kick:${userId}`).style("danger")
     .row()
-    .text("🔇 Mute", `mute:${userId}`).text("🔊 Unmute", `unmute:${userId}`)
+    .text("🔇 Mute", `mute:${userId}`).text("🔊 Unmute", `unmute:${userId}`).style("success")
     .row()
-    .text("🚫 Ban", `ban:${userId}`).text(isBlocked ? "✅ Unblock" : "🚷 Block", `block:${userId}`);
+    .text("🚫 Ban", `ban:${userId}`).style("danger").text(isBlocked ? "✅ Unblock" : "🚷 Block", `block:${userId}`).style(isBlocked ? "success" : "danger");
+
+  // Add copy alias button if alias is provided (Bot API 7.11+)
+  if (alias) {
+    keyboard.row().copyText("📋 Copy Alias", alias);
+  }
 
   // Add back button if requested
   if (showBackButton) {
@@ -390,9 +396,9 @@ export function createApprovalKeyboard(
   approvalId: string
 ): InlineKeyboard {
   return new InlineKeyboard()
-    .text("✅ Approve", `approve:${approvalId}`).text("❌ Reject", `reject:${approvalId}`)
+    .text("✅ Approve", `approve:${approvalId}`).style("success").text("❌ Reject", `reject:${approvalId}`).style("danger")
     .row()
-    .text("🚫 Block User", `block_approval:${approvalId}`)
+    .text("🚫 Block User", `block_approval:${approvalId}`).style("danger")
     .row()
     .text("👁️ View Media", `viewmedia:${userId}:${approvalId}`);
 }

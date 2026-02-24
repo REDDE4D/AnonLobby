@@ -198,7 +198,7 @@ memberManagementHandler.command("user", async (ctx) => {
 
   await ctx.reply(userInfo, {
     parse_mode: "HTML",
-    reply_markup: createUserInfoKeyboard(targetUser.id),
+    reply_markup: createUserInfoKeyboard(targetUser.id, false, false, undefined, "active", targetUser.alias || undefined),
   });
 });
 

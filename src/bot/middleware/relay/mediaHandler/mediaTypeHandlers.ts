@@ -58,6 +58,7 @@ export async function sendTextToRecipient(
 
   return await sendMessageRateLimited(telegram, recipientTelegramId, formattedText, {
     parse_mode: "HTML",
+    message_effect_id: (msg as any).effect_id || undefined,
     protect_content: protectContent || undefined,
     reply_parameters: replyToMessageId
       ? {
@@ -142,6 +143,8 @@ export async function sendPhotoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -198,6 +201,13 @@ export async function sendVideoToRecipient(
     }
   }
 
+  // Pass video cover and start_timestamp if available (Bot API 8.3+)
+  const videoCover = (msg.video as any).cover;
+  const coverFileId = videoCover?.length > 0
+    ? videoCover[videoCover.length - 1].file_id
+    : undefined;
+  const startTimestamp = (msg.video as any).start_timestamp;
+
   return await sendVideoRateLimited(
     telegram,
     recipientTelegramId,
@@ -205,6 +215,10 @@ export async function sendVideoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
+      cover: coverFileId || undefined,
+      start_timestamp: startTimestamp || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -268,6 +282,8 @@ export async function sendDocumentToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -331,6 +347,7 @@ export async function sendAudioToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -394,6 +411,7 @@ export async function sendVoiceToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -457,6 +475,8 @@ export async function sendAnimationToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -504,12 +524,13 @@ export async function sendStickerToRecipient(
       : undefined,
   });
 
-  // Then send the sticker
+  // Then send the sticker (with message effect if present)
   return await sendStickerRateLimited(
     telegram,
     recipientTelegramId,
     msg.sticker.file_id as any,
     {
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
     }
   );

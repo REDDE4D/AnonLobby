@@ -62,7 +62,7 @@ moderationWarnActions.callbackQuery(/^warn:(\d+)$/, async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("No Reason", `warn_confirm:${userId}:none`)
+        .text("No Reason", `warn_confirm:${userId}:none`).style("danger")
         .text("❌ Cancel", `warn_cancel:${userId}`),
     }
   );

@@ -17,7 +17,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { MessageReactionUpdated } from "grammy/types";
 import { logger } from "../../utils/logger";
-import { handleMessageReaction } from "../services/reactionService";
+import { handleMessageReaction, containsOnlyPaidReactions } from "../services/reactionService";
 import { settingsManager } from "../../utils/settingsManager";
 
 export const reactionHandler = new Composer<BotContext>();
@@ -62,6 +62,16 @@ reactionHandler.on("message_reaction", async (ctx) => {
         userId,
         chatId,
         messageId,
+      });
+      return;
+    }
+
+    // Skip paid-only reactions (Telegram Stars reactions) — we don't track these
+    if (containsOnlyPaidReactions(newReaction) && containsOnlyPaidReactions(oldReaction)) {
+      logger.debug("[REACTION] Skipping paid-only reaction update", {
+        chatId,
+        messageId,
+        userId,
       });
       return;
     }

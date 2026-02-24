@@ -70,8 +70,8 @@ export async function sendWarningNotification(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Accept Warning", `warning_accept:${pendingWarning.id}`)
-          .text("❌ Reject Warning", `warning_reject:${pendingWarning.id}`)
+          .text("✅ Accept Warning", `warning_accept:${pendingWarning.id}`).style("success")
+          .text("❌ Reject Warning", `warning_reject:${pendingWarning.id}`).style("danger")
       }
     );
   }

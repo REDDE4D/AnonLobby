@@ -120,7 +120,7 @@ rejectFlow.callbackQuery(/^reject:(\d+)$/, async (ctx) => {
     keyboard
       .text("✏️ Custom Reason", `reject_custom:${approvalId}`)
       .row()
-      .text("No Reason", `reject_confirm:${approvalId}:none`)
+      .text("No Reason", `reject_confirm:${approvalId}:none`).style("danger")
       .text("❌ Cancel", `reject_cancel:${approvalId}`);
 
     await safeAnswerCallback(ctx);
@@ -735,9 +735,9 @@ rejectFlow.callbackQuery(/^reject_cancel:(\d+)$/, async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Approve", `approve:${approvalId}`)
-          .text("❌ Reject", `reject:${approvalId}`)
-          .text("🚫 Block", `block:${approvalId}`)
+          .text("✅ Approve", `approve:${approvalId}`).style("success")
+          .text("❌ Reject", `reject:${approvalId}`).style("danger")
+          .text("🚫 Block", `block:${approvalId}`).style("danger")
           .text(
             "👁️ View Media",
             `viewmedia:${targetUser.id}:${approvalId}`

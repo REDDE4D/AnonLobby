@@ -85,9 +85,9 @@ flagBanActions.callbackQuery(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🚫 Auto Ban", `flag_ban_auto:${userId}:${flagId}`)
+        .text("🚫 Auto Ban", `flag_ban_auto:${userId}:${flagId}`).style("danger")
         .row()
-        .text("✏️ Custom Ban", `flag_ban_custom:${userId}:${flagId}`)
+        .text("✏️ Custom Ban", `flag_ban_custom:${userId}:${flagId}`).style("danger")
         .row()
         .text("❌ Cancel", `flag_ban_cancel:${flagId}`)
     };

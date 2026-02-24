@@ -90,9 +90,9 @@ flagWarnActions.callbackQuery(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⚠️ Auto Warn", `flag_warn_auto:${userId}:${flagId}`)
+        .text("⚠️ Auto Warn", `flag_warn_auto:${userId}:${flagId}`).style("danger")
         .row()
-        .text("✏️ Custom Warn", `flag_warn_custom:${userId}:${flagId}`)
+        .text("✏️ Custom Warn", `flag_warn_custom:${userId}:${flagId}`).style("danger")
         .row()
         .text("❌ Cancel", `flag_warn_cancel:${flagId}`)
     };

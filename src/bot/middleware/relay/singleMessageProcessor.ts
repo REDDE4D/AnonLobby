@@ -527,6 +527,8 @@ export async function handleSingleMessage(
           senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
+          effectId: (msg as any).effect_id || undefined,
+          showCaptionAboveMedia: (msg as any).show_caption_above_media || undefined,
           createdAt: Date.now(),
         });
 

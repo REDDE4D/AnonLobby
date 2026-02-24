@@ -126,7 +126,7 @@ function createPollMenuKeyboard(session: PollCreationSession) {
   ).row();
 
   // Add option button
-  if (session.options.length < 10) {
+  if (session.options.length < 12) {
     keyboard.text("➕ Add Option", "poll:add_option").row();
   }
 
@@ -273,8 +273,8 @@ pollCreationMenuCallbacks.callbackQuery("poll:add_option", async (ctx) => {
     return;
   }
 
-  if (session.options.length >= 10) {
-    await safeAnswerCallback(ctx, "❌ Max 10 options");
+  if (session.options.length >= 12) {
+    await safeAnswerCallback(ctx, "❌ Max 12 options");
     return;
   }
 

@@ -62,7 +62,7 @@ moderationKickActions.callbackQuery(/^kick:(\d+)$/, async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("No Reason", `kick_confirm:${userId}:none`)
+        .text("No Reason", `kick_confirm:${userId}:none`).style("danger")
         .text("❌ Cancel", `kick_cancel:${userId}`),
     }
   );

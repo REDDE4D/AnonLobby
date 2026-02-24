@@ -79,7 +79,7 @@ export async function relayMediaGroupToUsers(
   if (recipients.length > 200) {
     try {
       const statusMsg = await sendMessageRateLimited(
-        telegram as any,
+        telegram,
         chatId,
         `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
         { parse_mode: "HTML" }
@@ -227,7 +227,7 @@ export async function relayMediaGroupToUsers(
     // Delete status message now that sender has their relayed message
     if (statusMessageId) {
       try {
-        await (telegram as any).deleteMessage(chatId, statusMessageId);
+        await telegram.deleteMessage(chatId, statusMessageId);
         statusMessageId = undefined; // Prevent double-deletion later
       } catch (e) {
         // Ignore deletion errors
@@ -439,7 +439,7 @@ export async function relayMediaGroupToUsers(
   // Delete status message if it wasn't already deleted after sender relay
   if (statusMessageId) {
     try {
-      await (telegram as any).deleteMessage(chatId, statusMessageId);
+      await telegram.deleteMessage(chatId, statusMessageId);
     } catch (e) {
       // Ignore deletion errors
     }
@@ -456,7 +456,7 @@ export async function relayMediaGroupToUsers(
 
   if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
     await sendMessageRateLimited(
-      telegram as any,
+      telegram,
       chatId,
       `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
         recipients.length - failedRelays - deactivatedRelays

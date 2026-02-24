@@ -236,14 +236,16 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       dbMessage,
       data.messageType,
       data.caption,
-      fileData
+      fileData,
+      data.effectId,
+      data.showCaptionAboveMedia
     );
 
     // ===== SENDER-FIRST RELAY =====
     // Relay to sender BEFORE recipients for instant feedback
     try {
       const minimalCtxForSender = {
-        telegram,
+        api: telegram,
         chat: { id: data.chatId },
         dbUser: user,
       };
@@ -330,7 +332,7 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
           // Create minimal context for relay function
           const minimalCtx = {
-            telegram,
+            api: telegram,
             chat: { id: data.chatId },
           };
 
@@ -540,12 +542,15 @@ function reconstructMessageFromDb(
   dbMessage: any,
   messageType: string,
   caption: string | undefined,
-  fileData: any
+  fileData: any,
+  effectId?: string,
+  showCaptionAboveMedia?: boolean
 ): any {
   const baseMessage = {
     message_id: dbMessage.original_message_id,
     date: Math.floor(new Date(dbMessage.created_at).getTime() / 1000),
     chat: { id: 0, type: "private" }, // Placeholder, not used in relay
+    ...(effectId && { effect_id: effectId }),
   };
 
   // Text message
@@ -560,6 +565,7 @@ function reconstructMessageFromDb(
   const mediaMessage = {
     ...baseMessage,
     caption,
+    ...(showCaptionAboveMedia && { show_caption_above_media: true }),
   };
 
   // Add media-specific fields based on type

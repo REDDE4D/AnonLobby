@@ -155,7 +155,7 @@ memberListCallbacks.callbackQuery(/^userinfo:(.+)$/, async (ctx) => {
   try {
     await safeEditMessageText(ctx, userInfo, {
       parse_mode: "HTML",
-      reply_markup: createUserInfoKeyboard(targetUser.id),
+      reply_markup: createUserInfoKeyboard(targetUser.id, false, false, undefined, "active", targetUser.alias || undefined),
     });
     await safeAnswerCallback(ctx);
   } catch (error) {
@@ -194,7 +194,8 @@ memberListCallbacks.callbackQuery(
           false,
           true,
           page,
-          currentTab
+          currentTab,
+          targetUser.alias || undefined
         ),
       });
       await safeAnswerCallback(ctx);

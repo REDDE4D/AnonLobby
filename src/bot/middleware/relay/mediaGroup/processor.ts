@@ -47,7 +47,7 @@ async function deleteMessagesWithBatchedLogging(
 ): Promise<void> {
   const results = await Promise.allSettled(
     messages.map((msg) =>
-      (telegram as any).deleteMessage(chatId, msg.message_id)
+      telegram.deleteMessage(chatId, msg.message_id)
     )
   );
 
@@ -89,16 +89,15 @@ async function sendOrUpdateProgressMessage(
   try {
     if (existingMessageId) {
       // Edit existing message
-      await (telegram as any).editMessageText(
+      await telegram.editMessageText(
         chatId,
         existingMessageId,
-        undefined,
         progressText
       );
       return existingMessageId;
     } else {
       // Send new message
-      const msg = await (telegram as any).sendMessage(chatId, progressText);
+      const msg = await telegram.sendMessage(chatId, progressText);
       return msg.message_id;
     }
   } catch (error) {
@@ -106,22 +105,22 @@ async function sendOrUpdateProgressMessage(
 
     // Handle "message is not modified" error (content is identical)
     if (
-      err?.response?.description?.includes("message is not modified") ||
-      err?.response?.description?.includes("not modified")
+      err?.description?.includes("message is not modified") ||
+      err?.description?.includes("not modified")
     ) {
       return existingMessageId;
     }
 
     // Handle "message to edit not found" error
     if (
-      err?.response?.description?.includes("message to edit not found") ||
-      err?.response?.description?.includes("message not found")
+      err?.description?.includes("message to edit not found") ||
+      err?.description?.includes("message not found")
     ) {
       logger.warn(
         `Progress message ${existingMessageId} not found, sending new one`
       );
       try {
-        const msg = await (telegram as any).sendMessage(chatId, progressText);
+        const msg = await telegram.sendMessage(chatId, progressText);
         return msg.message_id;
       } catch (fallbackError) {
         logger.error("Failed to send fallback progress message", {
@@ -153,26 +152,25 @@ async function sendProcessingMessage(
   try {
     if (progressMessageId) {
       // Try to edit the existing progress message
-      await (telegram as any).editMessageText(
+      await telegram.editMessageText(
         chatId,
         progressMessageId,
-        undefined,
         finalText
       );
     } else {
       // Send new message if no progress message exists
-      await (telegram as any).sendMessage(chatId, finalText);
+      await telegram.sendMessage(chatId, finalText);
     }
   } catch (error) {
     const err = error as any;
     // If edit fails, send a new message
     if (
-      err?.response?.description?.includes("message to edit not found") ||
-      err?.response?.description?.includes("message not found")
+      err?.description?.includes("message to edit not found") ||
+      err?.description?.includes("message not found")
     ) {
       logger.warn("Progress message not found, sending new processing message");
       try {
-        await (telegram as any).sendMessage(chatId, finalText);
+        await telegram.sendMessage(chatId, finalText);
       } catch (fallbackError) {
         logger.error("Failed to send processing message", { fallbackError });
       }
@@ -689,19 +687,19 @@ async function processMediaGroupInternal(
   try {
     // Create minimal context object for functions that need it
     const minimalCtx = {
-      telegram: telegram as any,
+      api: telegram,
       chat: { id: chatId },
       dbUser: user, // Add dbUser property that quotaManager requires
       reply: async (text: string, extra?: Record<string, unknown>) => {
         return await sendMessageRateLimited(
-          telegram as any,
+          telegram,
           chatId,
           text,
           extra
         );
       },
       deleteMessage: async (messageId: number) => {
-        return await (telegram as any).deleteMessage(chatId, messageId);
+        return await telegram.deleteMessage(chatId, messageId);
       },
     } as any as BotContext;
 

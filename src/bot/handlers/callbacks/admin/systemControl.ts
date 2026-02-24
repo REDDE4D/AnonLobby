@@ -132,7 +132,7 @@ systemControlCallbacks.callbackQuery("control:restart", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Restart", "control:restart:confirm").text("❌ Cancel", "settings_menu:control")
+        .text("✅ Yes, Restart", "control:restart:confirm").style("danger").text("❌ Cancel", "settings_menu:control")
         .row()
         .text("🔒 Close", "settings_menu:close"),
     }

@@ -57,6 +57,12 @@ export interface RelayJobData {
   /** Sender's reputation points (for rank calculation) */
   senderReputation: number;
 
+  /** Telegram message effect ID (Bot API 7.4+ visual effects like confetti, fire) */
+  effectId?: string;
+
+  /** Whether to show caption above media (Bot API 7.4+) */
+  showCaptionAboveMedia?: boolean;
+
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
 

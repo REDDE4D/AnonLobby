@@ -214,7 +214,7 @@ export async function processMediaGroupJob(
         if (reconstructedMessages.length > 0) {
           const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
           const senderRelayResult = await relayMediaGroupToRecipient(
-            { telegram, chat: { id: data.chatId } } as any,
+            { api: telegram, chat: { id: data.chatId } } as any,
             senderUser.telegram_id,
             reconstructedMessages as any,
             messageType,
@@ -279,7 +279,7 @@ export async function processMediaGroupJob(
 
           // Create minimal context for relay function
           const minimalCtx = {
-            telegram,
+            api: telegram,
             chat: { id: data.chatId },
             dbUser: user, // Required by relay functions
           };
