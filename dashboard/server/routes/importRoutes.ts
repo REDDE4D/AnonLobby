@@ -57,7 +57,7 @@ router.post('/:id/validate-directory', csrfProtection, (req: Request, res: Respo
  * Convert an unmanaged bot to managed status
  * CSRF protected - sensitive operation
  */
-router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Response) => {
+router.post('/:id/convert-to-managed', csrfProtection, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { installDir } = req.body;
@@ -72,7 +72,7 @@ router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Respo
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const result = convertToManaged(id, installDir, telegramId);
+    const result = await convertToManaged(id, installDir, telegramId);
 
     if (!result.success) {
       return res.status(400).json({ error: result.message });
@@ -90,7 +90,7 @@ router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Respo
  * Scan server for bot instances via PM2
  * CSRF protected
  */
-router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
+router.post('/scan-server', csrfProtection, async (req: Request, res: Response) => {
   try {
     // Get user's Telegram ID from session
     const telegramId = (req as any).dashboardUser?.telegramId;
@@ -98,7 +98,7 @@ router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const results = scanServer(telegramId);
+    const results = await scanServer(telegramId);
     res.json(results);
   } catch (error: any) {
     console.error('[importRoutes] Error scanning server:', error);
@@ -110,11 +110,11 @@ router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
  * GET /api/bots/scan-results/:scanId
  * Get cached scan results
  */
-router.get('/scan-results/:scanId', (req: Request, res: Response) => {
+router.get('/scan-results/:scanId', async (req: Request, res: Response) => {
   try {
     const { scanId } = req.params;
 
-    const results = getScanResults(scanId);
+    const results = await getScanResults(scanId);
     if (!results) {
       return res.status(404).json({ error: 'Scan results not found or expired' });
     }
@@ -131,7 +131,7 @@ router.get('/scan-results/:scanId', (req: Request, res: Response) => {
  * Register multiple bots from scan results
  * CSRF protected - sensitive operation
  */
-router.post('/bulk-register', csrfProtection, (req: Request, res: Response) => {
+router.post('/bulk-register', csrfProtection, async (req: Request, res: Response) => {
   try {
     const { scanId, selectedBotIds } = req.body;
 
@@ -149,7 +149,7 @@ router.post('/bulk-register', csrfProtection, (req: Request, res: Response) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const result = bulkRegister(scanId, selectedBotIds, telegramId);
+    const result = await bulkRegister(scanId, selectedBotIds, telegramId);
     res.json(result);
   } catch (error: any) {
     console.error('[importRoutes] Error bulk registering bots:', error);

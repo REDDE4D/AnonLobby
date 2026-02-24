@@ -63,7 +63,7 @@ router.post('/register', async (req: Request, res: Response) => {
     }
 
     // Validate the invite key
-    const validation = validateInviteKey(inviteKey);
+    const validation = await validateInviteKey(inviteKey);
     if (!validation.valid) {
       res.status(400).json({ error: validation.error });
       return;
@@ -82,14 +82,14 @@ router.post('/register', async (req: Request, res: Response) => {
     const apiKey = dashboardApiKey || randomBytes(32).toString('hex');
 
     // Check if a bot with this API URL already exists
-    const existingBot = getBotByApiUrl(apiUrl);
+    const existingBot = await getBotByApiUrl(apiUrl);
     let bot;
     let isReregistration = false;
 
     if (existingBot) {
       // Update existing bot registration instead of creating duplicate
       isReregistration = true;
-      bot = updateBot(existingBot.id, {
+      bot = await updateBot(existingBot.id, {
         name: lobbyName || existingBot.name,
         apiKey, // Update the API key to the new one
         telegramBotUsername: botUsername,
@@ -100,7 +100,7 @@ router.post('/register', async (req: Request, res: Response) => {
       console.log(`[Bots] Bot re-registered (updated existing): ${lobbyName || 'Unnamed'} (@${botUsername}) from ${apiUrl}`);
     } else {
       // Create new bot registration
-      bot = createBot({
+      bot = await createBot({
         name: lobbyName || 'Unnamed Bot',
         apiUrl,
         apiKey,
@@ -108,7 +108,7 @@ router.post('/register', async (req: Request, res: Response) => {
       });
 
       // Update with provided info
-      updateBot(bot.id, {
+      await updateBot(bot.id, {
         telegramBotUsername: botUsername,
         lobbyName,
         version,
@@ -118,9 +118,9 @@ router.post('/register', async (req: Request, res: Response) => {
     }
 
     // Mark the invite key as used
-    markKeyUsed(inviteKey, bot!.id);
+    await markKeyUsed(inviteKey, bot!.id);
 
-    const updatedBot = getBotById(bot!.id);
+    const updatedBot = await getBotById(bot!.id);
 
     res.status(201).json({
       success: true,
@@ -141,7 +141,7 @@ router.post('/register', async (req: Request, res: Response) => {
  * Validate an invite key without using it
  * Used by bots to check if a key is valid before attempting registration
  */
-router.post('/validate-key', (req: Request, res: Response) => {
+router.post('/validate-key', async (req: Request, res: Response) => {
   try {
     const { inviteKey } = req.body;
 
@@ -150,7 +150,7 @@ router.post('/validate-key', (req: Request, res: Response) => {
       return;
     }
 
-    const validation = validateInviteKey(inviteKey);
+    const validation = await validateInviteKey(inviteKey);
 
     res.json({
       valid: validation.valid,
@@ -171,14 +171,14 @@ router.use(csrfProtection);
  * POST /api/bots/invite-key
  * Generate a new invite key for bot self-registration
  */
-router.post('/invite-key', (req: Request, res: Response) => {
+router.post('/invite-key', async (req: Request, res: Response) => {
   try {
     const { expiresInHours = 24 } = req.body;
 
     // Validate expiration hours (1-168 hours, i.e., 1 hour to 7 days)
     const hours = Math.max(1, Math.min(168, Number(expiresInHours) || 24));
 
-    const inviteKey = generateInviteKey(req.dashboardUser?.telegramId, hours);
+    const inviteKey = await generateInviteKey(req.dashboardUser?.telegramId, hours);
 
     res.status(201).json({
       key: inviteKey.key,
@@ -195,9 +195,9 @@ router.post('/invite-key', (req: Request, res: Response) => {
  * GET /api/bots/invite-keys
  * List all invite keys (for admin view)
  */
-router.get('/invite-keys', (_req: Request, res: Response) => {
+router.get('/invite-keys', async (_req: Request, res: Response) => {
   try {
-    const keys = getAllInviteKeys();
+    const keys = await getAllInviteKeys();
 
     // Don't expose full keys in list, just show prefix
     const safeKeys = keys.map(k => ({
@@ -221,9 +221,9 @@ router.get('/invite-keys', (_req: Request, res: Response) => {
  * DELETE /api/bots/invite-key/:key
  * Delete an invite key
  */
-router.delete('/invite-key/:key', (req: Request, res: Response) => {
+router.delete('/invite-key/:key', async (req: Request, res: Response) => {
   try {
-    const deleted = deleteInviteKey(req.params.key);
+    const deleted = await deleteInviteKey(req.params.key);
 
     if (!deleted) {
       res.status(404).json({ error: 'Invite key not found' });
@@ -241,10 +241,10 @@ router.delete('/invite-key/:key', (req: Request, res: Response) => {
  * GET /api/bots
  * List all registered bots
  */
-router.get('/', (_req: Request, res: Response) => {
+router.get('/', async (_req: Request, res: Response) => {
   try {
-    const bots = getAllBots();
-    const statusCounts = getBotStatusCounts();
+    const bots = await getAllBots();
+    const statusCounts = await getBotStatusCounts();
 
     // Don't expose API keys in list response
     const safeBots = bots.map(bot => ({
@@ -276,9 +276,9 @@ router.get('/', (_req: Request, res: Response) => {
  * GET /api/bots/:id
  * Get a single bot by ID
  */
-router.get('/:id', (req: Request, res: Response) => {
+router.get('/:id', async (req: Request, res: Response) => {
   try {
-    const bot = getBotById(req.params.id);
+    const bot = await getBotById(req.params.id);
 
     if (!bot) {
       res.status(404).json({ error: 'Bot not found' });
@@ -339,7 +339,7 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     // Create bot registration
-    const bot = createBot({
+    const bot = await createBot({
       name,
       apiUrl,
       apiKey,
@@ -348,7 +348,7 @@ router.post('/', async (req: Request, res: Response) => {
 
     // Update with info from connection test
     if (testResult.info) {
-      updateBot(bot.id, {
+      await updateBot(bot.id, {
         status: testResult.status,
         telegramBotUsername: testResult.info.botUsername,
         lobbyName: testResult.info.lobbyName,
@@ -356,7 +356,7 @@ router.post('/', async (req: Request, res: Response) => {
       });
     }
 
-    const updatedBot = getBotById(bot.id);
+    const updatedBot = await getBotById(bot.id);
 
     res.status(201).json({
       id: updatedBot!.id,
@@ -378,11 +378,11 @@ router.post('/', async (req: Request, res: Response) => {
  * PUT /api/bots/:id
  * Update a bot registration
  */
-router.put('/:id', (req: Request, res: Response) => {
+router.put('/:id', async (req: Request, res: Response) => {
   try {
     const { name, apiUrl, apiKey } = req.body;
 
-    const existing = getBotById(req.params.id);
+    const existing = await getBotById(req.params.id);
     if (!existing) {
       res.status(404).json({ error: 'Bot not found' });
       return;
@@ -402,7 +402,7 @@ router.put('/:id', (req: Request, res: Response) => {
     }
     if (apiKey) updates.apiKey = apiKey;
 
-    const updated = updateBot(req.params.id, updates);
+    const updated = await updateBot(req.params.id, updates);
 
     res.json({
       id: updated!.id,
@@ -425,16 +425,16 @@ router.put('/:id', (req: Request, res: Response) => {
  * POST /api/bots/:id/rotate-key
  * Rotate API key for a bot
  */
-router.post('/:id/rotate-key', (req: Request, res: Response) => {
+router.post('/:id/rotate-key', async (req: Request, res: Response) => {
   try {
-    const bot = getBotById(req.params.id);
+    const bot = await getBotById(req.params.id);
 
     if (!bot) {
       res.status(404).json({ error: 'Bot not found' });
       return;
     }
 
-    const result = rotateApiKey(req.params.id);
+    const result = await rotateApiKey(req.params.id);
 
     if (!result) {
       res.status(500).json({ error: 'Failed to rotate API key' });
@@ -458,14 +458,14 @@ router.post('/:id/rotate-key', (req: Request, res: Response) => {
  * DELETE /api/bots/:id
  * Remove a bot registration
  */
-router.delete('/:id', (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   try {
     const botId = req.params.id;
 
     // Get bot info before deletion for audit log
-    const bot = getBotById(botId);
+    const bot = await getBotById(botId);
 
-    const deleted = deleteBot(botId);
+    const deleted = await deleteBot(botId);
 
     if (!deleted) {
       res.status(404).json({ error: 'Bot not found' });
@@ -474,7 +474,7 @@ router.delete('/:id', (req: Request, res: Response) => {
 
     // Log bot deletion to audit log
     if (bot) {
-      logAuditEvent({
+      await logAuditEvent({
         event: 'bot_deleted',
         resourceType: 'bot',
         resourceId: botId,
@@ -500,7 +500,7 @@ router.delete('/:id', (req: Request, res: Response) => {
  */
 router.post('/:id/test', async (req: Request, res: Response) => {
   try {
-    const bot = getBotById(req.params.id);
+    const bot = await getBotById(req.params.id);
 
     if (!bot) {
       res.status(404).json({ error: 'Bot not found' });
@@ -510,7 +510,7 @@ router.post('/:id/test', async (req: Request, res: Response) => {
     const result = await checkBotHealth(bot);
 
     // Update bot status
-    updateBot(bot.id, {
+    await updateBot(bot.id, {
       status: result.status,
       telegramBotUsername: result.info?.botUsername,
       lobbyName: result.info?.lobbyName,
@@ -534,7 +534,7 @@ router.post('/:id/test', async (req: Request, res: Response) => {
  */
 router.get('/:id/stats', async (req: Request, res: Response) => {
   try {
-    const bot = getBotById(req.params.id);
+    const bot = await getBotById(req.params.id);
 
     if (!bot) {
       res.status(404).json({ error: 'Bot not found' });
@@ -572,7 +572,7 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
  */
 router.post('/:id/stats/refresh', async (req: Request, res: Response) => {
   try {
-    const bot = getBotById(req.params.id);
+    const bot = await getBotById(req.params.id);
 
     if (!bot) {
       res.status(404).json({ error: 'Bot not found' });
@@ -625,8 +625,8 @@ router.post('/test-connection', async (req: Request, res: Response) => {
 /**
  * Middleware to validate managed bot
  */
-function requireManagedBot(req: Request, res: Response, next: any): void {
-  const info = getManagedBotInfo(req.params.id);
+async function requireManagedBot(req: Request, res: Response, next: any): Promise<void> {
+  const info = await getManagedBotInfo(req.params.id);
   if (!info) {
     res.status(404).json({ error: 'Managed bot not found' });
     return;
@@ -637,9 +637,9 @@ function requireManagedBot(req: Request, res: Response, next: any): void {
 /**
  * POST /api/bots/:id/start
  */
-router.post('/:id/start', requireManagedBot, (_req: Request, res: Response) => {
+router.post('/:id/start', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    startBot(_req.params.id);
+    await startBot(req.params.id);
     res.json({ success: true });
   } catch (error) {
     console.error('[Bots] Error starting bot:', error);
@@ -650,9 +650,9 @@ router.post('/:id/start', requireManagedBot, (_req: Request, res: Response) => {
 /**
  * POST /api/bots/:id/stop
  */
-router.post('/:id/stop', requireManagedBot, (_req: Request, res: Response) => {
+router.post('/:id/stop', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    stopBot(_req.params.id);
+    await stopBot(req.params.id);
     res.json({ success: true });
   } catch (error) {
     console.error('[Bots] Error stopping bot:', error);
@@ -663,16 +663,16 @@ router.post('/:id/stop', requireManagedBot, (_req: Request, res: Response) => {
 /**
  * POST /api/bots/:id/restart
  */
-router.post('/:id/restart', requireManagedBot, (_req: Request, res: Response) => {
+router.post('/:id/restart', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    const botId = _req.params.id;
-    const bot = getBotById(botId);
+    const botId = req.params.id;
+    const bot = await getBotById(botId);
 
-    restartBot(botId);
+    await restartBot(botId);
 
     // Log bot restart to audit log
     if (bot) {
-      logAuditEvent({
+      await logAuditEvent({
         event: 'bot_restarted',
         resourceType: 'bot',
         resourceId: botId,
@@ -694,9 +694,9 @@ router.post('/:id/restart', requireManagedBot, (_req: Request, res: Response) =>
 /**
  * GET /api/bots/:id/processes
  */
-router.get('/:id/processes', requireManagedBot, (req: Request, res: Response) => {
+router.get('/:id/processes', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    const status = getBotProcessStatus(req.params.id);
+    const status = await getBotProcessStatus(req.params.id);
     res.json(status);
   } catch (error) {
     console.error('[Bots] Error getting processes:', error);
@@ -707,7 +707,7 @@ router.get('/:id/processes', requireManagedBot, (req: Request, res: Response) =>
 /**
  * GET /api/bots/:id/logs
  */
-router.get('/:id/logs', requireManagedBot, (req: Request, res: Response) => {
+router.get('/:id/logs', requireManagedBot, async (req: Request, res: Response) => {
   try {
     const logType = (req.query.type as string) || 'bot-out';
     const validTypes = ['bot-out', 'bot-error', 'worker-out', 'worker-error'];
@@ -717,7 +717,7 @@ router.get('/:id/logs', requireManagedBot, (req: Request, res: Response) => {
     }
 
     const lines = parseInt(req.query.lines as string) || 200;
-    const logs = getBotLogs(req.params.id, logType as any, Math.min(lines, 1000));
+    const logs = await getBotLogs(req.params.id, logType as any, Math.min(lines, 1000));
     res.json({ logs, type: logType });
   } catch (error) {
     console.error('[Bots] Error getting logs:', error);
@@ -728,9 +728,9 @@ router.get('/:id/logs', requireManagedBot, (req: Request, res: Response) => {
 /**
  * GET /api/bots/:id/env-config
  */
-router.get('/:id/env-config', requireManagedBot, (req: Request, res: Response) => {
+router.get('/:id/env-config', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    const envConfig = getBotEnvConfig(req.params.id);
+    const envConfig = await getBotEnvConfig(req.params.id);
     res.json({ config: envConfig });
   } catch (error) {
     console.error('[Bots] Error getting env config:', error);
@@ -741,7 +741,7 @@ router.get('/:id/env-config', requireManagedBot, (req: Request, res: Response) =
 /**
  * PUT /api/bots/:id/env-config
  */
-router.put('/:id/env-config', requireManagedBot, (req: Request, res: Response) => {
+router.put('/:id/env-config', requireManagedBot, async (req: Request, res: Response) => {
   try {
     const { updates } = req.body;
     if (!updates || typeof updates !== 'object') {
@@ -749,7 +749,7 @@ router.put('/:id/env-config', requireManagedBot, (req: Request, res: Response) =
       return;
     }
 
-    updateBotEnvConfig(req.params.id, updates);
+    await updateBotEnvConfig(req.params.id, updates);
     res.json({ success: true });
   } catch (error) {
     console.error('[Bots] Error updating env config:', error);
@@ -760,9 +760,9 @@ router.put('/:id/env-config', requireManagedBot, (req: Request, res: Response) =
 /**
  * POST /api/bots/:id/run-migrations
  */
-router.post('/:id/run-migrations', requireManagedBot, (req: Request, res: Response) => {
+router.post('/:id/run-migrations', requireManagedBot, async (req: Request, res: Response) => {
   try {
-    const output = runBotMigrations(req.params.id);
+    const output = await runBotMigrations(req.params.id);
     res.json({ success: true, output });
   } catch (error) {
     console.error('[Bots] Error running migrations:', error);

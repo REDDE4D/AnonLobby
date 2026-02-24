@@ -29,7 +29,7 @@ router.post('/validate-admin-group', async (req: Request, res: Response) => {
     let token = botToken;
     if (botId && !token) {
       const { getBotById } = await import('../services/botRegistry.js');
-      const bot = getBotById(botId);
+      const bot = await getBotById(botId);
       if (!bot) {
         res.status(404).json({ valid: false, error: 'Bot not found' });
         return;
@@ -62,7 +62,7 @@ router.post('/create-topics', async (req: Request, res: Response) => {
     let token = botToken;
     if (botId && !token) {
       const { getBotById } = await import('../services/botRegistry.js');
-      const bot = getBotById(botId);
+      const bot = await getBotById(botId);
       if (!bot) {
         res.status(404).json({ success: false, error: 'Bot not found' });
         return;

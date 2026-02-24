@@ -37,6 +37,7 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import * as topicService from "../../bot/services/topicService";
 
 /**
  * Process a media group relay job
@@ -131,8 +132,17 @@ export async function processMediaGroupJob(
     // Get Telegram API client
     const telegram = getWorkerBotClient();
 
-    // Get recipients (applies current block list)
-    let recipients = await getRecipientsForRelay(data.userId);
+    // Get recipients (applies current block list; topic filtering if applicable)
+    let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (data.topicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        data.topicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent jobs try to send to blocked users
@@ -212,6 +222,11 @@ export async function processMediaGroupJob(
       const senderUser = await getUserById(data.userId);
       if (senderUser) {
         if (reconstructedMessages.length > 0) {
+          // Look up sender's thread ID for topic-scoped relay
+          const senderThreadId = data.topicId
+            ? await topicService.getThreadIdForUser(data.userId, data.topicId)
+            : undefined;
+
           const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
           const senderRelayResult = await relayMediaGroupToRecipient(
             { api: telegram, chat: { id: data.chatId } } as any,
@@ -227,7 +242,8 @@ export async function processMediaGroupJob(
             data.senderRoleId,
             data.senderReputation,
             data.messageIds,
-            senderProtectContent
+            senderProtectContent,
+            senderThreadId ?? undefined
           );
 
           const senderMessages = senderRelayResult.message;
@@ -284,6 +300,9 @@ export async function processMediaGroupJob(
             dbUser: user, // Required by relay functions
           };
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relayMediaGroupToRecipient(
             minimalCtx as any,
@@ -299,7 +318,8 @@ export async function processMediaGroupJob(
             data.senderRoleId,
             data.senderReputation,
             data.messageIds, // Pass message IDs for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId
           );
 
           // Check if user is deactivated/blocked

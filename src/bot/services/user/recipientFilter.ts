@@ -36,24 +36,24 @@ recipientCache.startAutoCleanup(30 * 1000);
  * @returns Promise resolving to array of User objects who should receive the message
  */
 export async function getRecipientsForRelay(
-  senderUserId: number
+  senderUserId: number,
+  topicId?: number
 ): Promise<User[]> {
+  // Cache key includes topicId to separate topic-scoped recipient lists
+  const cacheKey = topicId ? senderUserId * 100000 + topicId : senderUserId;
+
   // Check cache first
-  const cached = recipientCache.get(senderUserId);
+  const cached = recipientCache.get(cacheKey);
   if (cached) {
-    logger.debug(`[PERF] Recipient cache HIT for sender ${senderUserId}`);
+    logger.debug(`[PERF] Recipient cache HIT for sender ${senderUserId}${topicId ? ` topic ${topicId}` : ''}`);
     return cached;
   }
 
   // Fetch from database with performance monitoring
   const startTime = Date.now();
 
-  // Optimized query using is_approved flag and NOT EXISTS for blocks/warnings
-  // SELECT only needed columns instead of all fields
-  // role, role_id, is_whitelisted needed for per-recipient protect_content exemptions
-  // JOIN roles table for relay_priority ordering and protect_content_exempt flag
-  const recipients = await queryMany<User>(
-    `SELECT u.id, u.telegram_id, u.alias, u.role, u.role_id, u.is_whitelisted,
+  // Build query with optional topic filtering
+  let query = `SELECT u.id, u.telegram_id, u.alias, u.role, u.role_id, u.is_whitelisted,
             r.protect_content_exempt
      FROM users u
      JOIN roles r ON r.id = u.role_id
@@ -75,21 +75,45 @@ export async function getRecipientsForRelay(
          SELECT 1 FROM pending_quota_warnings pqw
          WHERE pqw.user_id = u.id
            AND pqw.status = 'pending'
-       )
+       )`;
+
+  const params: any[] = [senderUserId];
+
+  if (topicId) {
+    // NOTE: We intentionally do NOT filter by user_topic_threads here.
+    // All eligible recipients receive the message regardless of whether they
+    // have a thread mapping. The relay logic routes to the correct thread
+    // (or General if no mapping exists). This prevents messages being silently
+    // dropped when topic sync hasn't completed for all users yet.
+
+    // Check if topic is admin-only — if so, only include mod+ users
+    query += `
+       AND (
+         NOT EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.is_admin_only = TRUE)
+         OR r.hierarchy_level >= 50
+       )`;
+    params.push(topicId);
+  }
+
+  query += `
      ORDER BY
        r.relay_priority ASC,
        u.is_whitelisted DESC,
-       u.last_active_at DESC`,
-    [senderUserId]
-  );
+       u.last_active_at DESC`;
+
+  // Optimized query using is_approved flag and NOT EXISTS for blocks/warnings
+  // SELECT only needed columns instead of all fields
+  // role, role_id, is_whitelisted needed for per-recipient protect_content exemptions
+  // JOIN roles table for relay_priority ordering and protect_content_exempt flag
+  const recipients = await queryMany<User>(query, params);
 
   const queryTime = Date.now() - startTime;
   logger.info(
-    `[PERF] getRecipientsForRelay query took ${queryTime}ms for ${recipients.length} recipients (sender: ${senderUserId})`
+    `[PERF] getRecipientsForRelay query took ${queryTime}ms for ${recipients.length} recipients (sender: ${senderUserId}${topicId ? `, topic: ${topicId}` : ''})`
   );
 
   // Store in cache
-  recipientCache.set(senderUserId, recipients);
+  recipientCache.set(cacheKey, recipients);
 
   return recipients;
 }

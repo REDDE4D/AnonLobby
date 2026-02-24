@@ -29,6 +29,7 @@ INSTANCES=(
     "/home/redde4d/galaxus|Galaxus|Galaxus-worker|Galaxus"
     "/home/redde4d/bluelagoon|BlueLagoon|BlueLagoon-worker|BlueLagoon"
     "/home/redde4d/bots/bmg_2026|BMG2026|BMG2026-worker|BMG2026"
+    "/home/redde4d/bots/testbot|Test|Test-worker|Test"
 )
 
 # Parse command line arguments

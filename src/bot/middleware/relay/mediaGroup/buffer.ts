@@ -26,6 +26,7 @@ export interface MediaGroupBuffer {
   cancelled: boolean; // Flag to cancel timeout callback execution (prevents memory leaks)
   progressMessageId?: number; // Tracks the live progress message being edited
   itemCount: number; // Count of items received for display
+  topicId?: number | null; // Lobby topic ID if message was sent in a topic
 }
 
 /**

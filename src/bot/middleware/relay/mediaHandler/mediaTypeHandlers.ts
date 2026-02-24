@@ -39,7 +39,8 @@ export async function sendTextToRecipient(
   isWhitelisted?: boolean,
   quotedMessagePrefix?: string,
   reputation?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.TextMessage> {
   let formattedText = formatTextMessage(
     rankEmoji,
@@ -58,6 +59,7 @@ export async function sendTextToRecipient(
 
   return await sendMessageRateLimited(telegram, recipientTelegramId, formattedText, {
     parse_mode: "HTML",
+    message_thread_id: messageThreadId || undefined,
     message_effect_id: (msg as any).effect_id || undefined,
     protect_content: protectContent || undefined,
     reply_parameters: replyToMessageId
@@ -84,7 +86,8 @@ export async function sendPhotoToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.PhotoMessage> {
   // Log function entry to verify it's being called
   logger.info("[RATING] sendPhotoToRecipient called", {
@@ -143,6 +146,7 @@ export async function sendPhotoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
@@ -172,7 +176,8 @@ export async function sendVideoToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.VideoMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -215,6 +220,7 @@ export async function sendVideoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       cover: coverFileId || undefined,
@@ -246,7 +252,8 @@ export async function sendDocumentToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.DocumentMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -282,6 +289,7 @@ export async function sendDocumentToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
@@ -311,7 +319,8 @@ export async function sendAudioToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.AudioMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -347,6 +356,7 @@ export async function sendAudioToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
@@ -375,7 +385,8 @@ export async function sendVoiceToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.VoiceMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -411,6 +422,7 @@ export async function sendVoiceToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
@@ -439,7 +451,8 @@ export async function sendAnimationToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.AnimationMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -475,6 +488,7 @@ export async function sendAnimationToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
@@ -504,7 +518,8 @@ export async function sendStickerToRecipient(
   isWhitelisted?: boolean,
   quotedMessagePrefix?: string,
   reputation?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
   let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, roleId, isWhitelisted, reputation);
@@ -516,6 +531,7 @@ export async function sendStickerToRecipient(
 
   await sendMessageRateLimited(telegram, recipientTelegramId, aliasText, {
     parse_mode: "HTML",
+    message_thread_id: messageThreadId || undefined,
     protect_content: protectContent || undefined,
     reply_parameters: replyToMessageId
       ? {
@@ -530,6 +546,7 @@ export async function sendStickerToRecipient(
     recipientTelegramId,
     msg.sticker.file_id as any,
     {
+      message_thread_id: messageThreadId || undefined,
       message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
     }

@@ -67,7 +67,7 @@ router.post('/validate-chat', async (req: Request, res: Response) => {
  * POST /api/provisioning/suggest-names
  * Auto-generate database name, user, queue prefix from lobby name
  */
-router.post('/suggest-names', (req: Request, res: Response) => {
+router.post('/suggest-names', async (req: Request, res: Response) => {
   try {
     const { lobbyName } = req.body;
     if (!lobbyName) {
@@ -76,7 +76,7 @@ router.post('/suggest-names', (req: Request, res: Response) => {
     }
 
     const suggestions = suggestNamesFromLobby(lobbyName);
-    const nextPort = getNextAvailablePort();
+    const nextPort = await getNextAvailablePort();
 
     res.json({
       ...suggestions,
@@ -94,7 +94,7 @@ router.post('/suggest-names', (req: Request, res: Response) => {
  */
 router.post('/deploy', async (req: Request, res: Response) => {
   try {
-    if (isProvisioningLocked()) {
+    if (await isProvisioningLocked()) {
       res.status(409).json({ error: 'Another provisioning is already in progress' });
       return;
     }
@@ -146,9 +146,9 @@ router.post('/deploy', async (req: Request, res: Response) => {
  * GET /api/provisioning/jobs/:jobId
  * Get provisioning job status
  */
-router.get('/jobs/:jobId', (req: Request, res: Response) => {
+router.get('/jobs/:jobId', async (req: Request, res: Response) => {
   try {
-    const job = getJob(req.params.jobId);
+    const job = await getJob(req.params.jobId);
     if (!job) {
       res.status(404).json({ error: 'Job not found' });
       return;

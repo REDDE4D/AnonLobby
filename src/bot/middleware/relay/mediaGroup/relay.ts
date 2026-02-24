@@ -36,6 +36,7 @@ import {
 } from "../deactivatedUserHandler";
 import { getBlockedUsersFromList } from "../../../../utils/blockedUsersCache";
 import { settingsManager } from "../../../../utils/settingsManager";
+import * as topicService from "../../../services/topicService";
 
 /**
  * Relay media group to all recipients
@@ -49,10 +50,20 @@ export async function relayMediaGroupToUsers(
   dbMessageIds: number[],
   telegram: Api,
   chatId: number,
-  mediaGroupId: string
+  mediaGroupId: string,
+  topicId?: number | null
 ) {
-  // Get recipients and relay
-  let recipients = await getRecipientsForRelay(user.id);
+  // Get recipients and relay (topic filtering applied inside when topicId is set)
+  let recipients = await getRecipientsForRelay(user.id, topicId ?? undefined);
+
+  // Pre-fetch recipient thread IDs for topic-scoped relay
+  let recipientThreadMap: Map<number, number> | undefined;
+  if (topicId && settingsManager.getTopicsEnabled()) {
+    recipientThreadMap = await topicService.getThreadIdsForRecipients(
+      recipients.map((r) => r.id),
+      topicId
+    );
+  }
 
   // Filter out users who are already marked as blocked in Redis cache
   // This prevents race conditions where multiple concurrent operations try to send to blocked users
@@ -170,6 +181,11 @@ export async function relayMediaGroupToUsers(
       }
     }
 
+    // Look up sender's thread ID for topic-scoped relay
+    const senderThreadId = topicId
+      ? await topicService.getThreadIdForUser(user.id, topicId)
+      : undefined;
+
     const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
     const senderResult = await relayMediaGroupToRecipient(
       minimalCtx,
@@ -185,7 +201,8 @@ export async function relayMediaGroupToUsers(
       user.role_id,
       user.reputation,
       dbMessageIds,
-      senderProtectContent
+      senderProtectContent,
+      senderThreadId ?? undefined
     );
 
     const senderMessages = senderResult.message;
@@ -279,6 +296,9 @@ export async function relayMediaGroupToUsers(
             );
           }
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relayMediaGroupToRecipient(
             minimalCtx,
@@ -294,7 +314,8 @@ export async function relayMediaGroupToUsers(
             user.role_id,
             user.reputation,
             dbMessageIds, // Pass message IDs for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId
           );
 
           // Check if user is deactivated/blocked

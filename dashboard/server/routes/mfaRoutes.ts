@@ -40,11 +40,11 @@ setInterval(() => {
  * GET /api/mfa/status
  * Check MFA status for current user
  */
-router.get('/status', (req: Request, res: Response) => {
+router.get('/status', async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
 
-  const enabled = isMfaEnabled(telegramId);
-  const recoveryCodeCount = enabled ? getRecoveryCodeCount(telegramId) : 0;
+  const enabled = await isMfaEnabled(telegramId);
+  const recoveryCodeCount = enabled ? await getRecoveryCodeCount(telegramId) : 0;
 
   res.json({
     enabled,
@@ -60,7 +60,7 @@ router.post('/setup', csrfProtection, sensitiveRateLimiter, async (req: Request,
   const telegramId = req.dashboardUser!.telegramId;
 
   // Check if MFA is already enabled
-  if (isMfaEnabled(telegramId)) {
+  if (await isMfaEnabled(telegramId)) {
     res.status(400).json({ error: 'MFA is already enabled' });
     return;
   }
@@ -132,7 +132,7 @@ router.post('/verify-setup', csrfProtection, sensitiveRateLimiter, async (req: R
  * Verify MFA token during login
  * Note: This is typically called after initial auth but before full session
  */
-router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/verify', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -141,7 +141,7 @@ router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res:
     return;
   }
 
-  const isValid = verifyMfaToken(telegramId, token);
+  const isValid = await verifyMfaToken(telegramId, token);
 
   if (!isValid) {
     res.status(401).json({ error: 'Invalid verification code' });
@@ -155,7 +155,7 @@ router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res:
  * POST /api/mfa/recovery
  * Use a recovery code for login
  */
-router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/recovery', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { code } = req.body;
 
@@ -164,14 +164,14 @@ router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, re
     return;
   }
 
-  const isValid = useRecoveryCode(telegramId, code);
+  const isValid = await useRecoveryCode(telegramId, code);
 
   if (!isValid) {
     res.status(401).json({ error: 'Invalid recovery code' });
     return;
   }
 
-  const remainingCodes = getRecoveryCodeCount(telegramId);
+  const remainingCodes = await getRecoveryCodeCount(telegramId);
 
   res.json({
     success: true,
@@ -184,7 +184,7 @@ router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, re
  * POST /api/mfa/regenerate-codes
  * Regenerate recovery codes (requires current TOTP verification)
  */
-router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -194,12 +194,12 @@ router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Req
   }
 
   // Verify current TOTP first
-  if (!verifyMfaToken(telegramId, token)) {
+  if (!await verifyMfaToken(telegramId, token)) {
     res.status(401).json({ error: 'Invalid verification code' });
     return;
   }
 
-  const newCodes = regenerateRecoveryCodes(telegramId);
+  const newCodes = await regenerateRecoveryCodes(telegramId);
 
   if (!newCodes) {
     res.status(400).json({ error: 'MFA is not enabled' });
@@ -217,7 +217,7 @@ router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Req
  * DELETE /api/mfa
  * Disable MFA (requires current TOTP verification)
  */
-router.delete('/', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.delete('/', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -227,12 +227,12 @@ router.delete('/', csrfProtection, sensitiveRateLimiter, (req: Request, res: Res
   }
 
   // Verify current TOTP first
-  if (!verifyMfaToken(telegramId, token)) {
+  if (!await verifyMfaToken(telegramId, token)) {
     res.status(401).json({ error: 'Invalid verification code' });
     return;
   }
 
-  const disabled = disableMfa(telegramId);
+  const disabled = await disableMfa(telegramId);
 
   if (!disabled) {
     res.status(400).json({ error: 'MFA is not enabled or could not be disabled' });

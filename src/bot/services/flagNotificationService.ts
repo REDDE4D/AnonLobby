@@ -20,6 +20,8 @@ import {
   FieldEmojis,
 } from "../../utils/notificationFormatting";
 import { emitFlagCreated, systemSource } from "../../events";
+import { settingsManager } from "../../utils/settingsManager";
+import { sendNotificationToStaffPrivateChats } from "../../utils/notificationRouting";
 
 interface FlagRecord {
   id: number;
@@ -75,47 +77,68 @@ export async function sendFlagNotification(
       .text("⚠️ Warn", `flag_warn_menu:${sender.id}:${flag.id}`)
       .text("🚫 Ban", `flag_ban_menu:${sender.id}:${flag.id}`);
 
-    interface SendOptions {
-      parse_mode: "HTML";
-      reply_markup: InlineKeyboard;
-      message_thread_id?: number;
+    // Determine routing: admin_group (default), private_topics, or both
+    const flagRouting = settingsManager.getTopicsEnabled()
+      ? settingsManager.getTopicsFlagRouting()
+      : "admin_group";
+
+    // Send to admin group unless routing is private_topics only
+    if (flagRouting === "admin_group" || flagRouting === "both") {
+      interface SendOptions {
+        parse_mode: "HTML";
+        reply_markup: InlineKeyboard;
+        message_thread_id?: number;
+      }
+
+      const sendOptions: SendOptions = {
+        parse_mode: "HTML",
+        reply_markup: keyboard,
+      };
+
+      // Use flag topic ID if configured
+      if (config.flagTopicId) {
+        sendOptions.message_thread_id = config.flagTopicId;
+      }
+
+      const sentMessage = await telegram.sendMessage(
+        config.adminGroupChatId,
+        notificationText,
+        sendOptions
+      );
+
+      // Store the notification message ID for later editing (when flag is resolved)
+      await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
+
+      // Track the flag notification message for cleanup
+      if (config.flagTopicId) {
+        await saveTopicMessage(
+          sentMessage.message_id,
+          parseInt(config.adminGroupChatId, 10),
+          config.flagTopicId,
+          "flag"
+        );
+      }
+
+      logger.info(`Flag notification sent to admin group`, {
+        flagId: flag.id,
+        messageId,
+        flaggerAlias,
+        notificationMessageId: sentMessage.message_id,
+      });
     }
 
-    const sendOptions: SendOptions = {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    };
-
-    // Use flag topic ID if configured
-    if (config.flagTopicId) {
-      sendOptions.message_thread_id = config.flagTopicId;
-    }
-
-    const sentMessage = await telegram.sendMessage(
-      config.adminGroupChatId,
-      notificationText,
-      sendOptions
-    );
-
-    // Store the notification message ID for later editing (when flag is resolved)
-    await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
-
-    // Track the flag notification message for cleanup
-    if (config.flagTopicId) {
-      await saveTopicMessage(
-        sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.flagTopicId,
-        "flag"
+    // Send to admin private chats if routing includes private_topics
+    // Note: keyboard with action buttons only works in admin group context,
+    // so private chat gets text-only notification
+    if (flagRouting === "private_topics" || flagRouting === "both") {
+      sendNotificationToStaffPrivateChats(telegram, notificationText).catch(
+        (err) => {
+          logger.error("Failed to send flag notification to private chats", {
+            error: err,
+          });
+        }
       );
     }
-
-    logger.info(`Flag notification sent to admin group`, {
-      flagId: flag.id,
-      messageId,
-      flaggerAlias,
-      notificationMessageId: sentMessage.message_id,
-    });
 
     // Emit dashboard event for real-time updates
     emitFlagCreated(

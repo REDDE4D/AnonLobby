@@ -246,6 +246,24 @@ approveFlow.callbackQuery(/^approve:(\d+)$/, async (ctx) => {
         // Send welcome message with rules
         await sendApprovalWelcomeMessage(ctx.api, user.telegram_id);
 
+        // Sync lobby topics for the newly approved user (if topics enabled)
+        try {
+          const { settingsManager } = await import("../../../../utils/settingsManager");
+          if (settingsManager.getTopicsEnabled()) {
+            const topicService = await import("../../../services/topicService");
+            const { roleCache } = await import("../../../services/roleService");
+            const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+            const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+            await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff);
+            logger.info(`Synced lobby topics for approved user ${user.id}`);
+          }
+        } catch (topicError) {
+          logger.error("Failed to sync topics for approved user", {
+            userId: user.id,
+            error: topicError instanceof Error ? topicError.message : topicError,
+          });
+        }
+
         // Relay user's initial media to the lobby
         const { getMessagesByIds } = await import(
           "../../../services/mediaService"

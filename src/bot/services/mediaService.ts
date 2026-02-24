@@ -21,6 +21,7 @@ export type { Message, MessageType, FileData };
  * @param replyToMessageId - Optional ID of message being replied to
  * @param repliedToAlias - Optional alias of user being replied to
  * @param fileData - Optional file metadata (file_id, file_unique_id, etc.)
+ * @param topicId - Optional lobby topic ID if message was sent in a topic
  * @returns Promise resolving to the stored Message object
  * @throws {Error} If message storage fails
  */
@@ -32,7 +33,8 @@ export async function storeMessage(
   mediaGroupId?: string,
   replyToMessageId?: number,
   repliedToAlias?: string,
-  fileData?: FileData | null
+  fileData?: FileData | null,
+  topicId?: number | null
 ): Promise<Message> {
   // Get or create file record if this is a media message
   let fileId: number | null = null;
@@ -53,8 +55,9 @@ export async function storeMessage(
       reply_to_message_id,
       replied_to_alias,
       file_data,
-      file_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      file_id,
+      topic_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     RETURNING *`,
     [
       senderUserId,
@@ -66,6 +69,7 @@ export async function storeMessage(
       repliedToAlias || null,
       fileData ? JSON.stringify(fileData) : null,  // Keep for backward compat
       fileId,  // New column
+      topicId || null,
     ]
   );
 

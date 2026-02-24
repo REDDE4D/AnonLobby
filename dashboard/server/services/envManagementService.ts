@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import { getManagedBotInfo } from './lifecycleService.js';
-import { getDatabase } from '../db/index.js';
+import { EnvChangeModel } from '../db/models.js';
 import { restartBot } from './lifecycleService.js';
 import { logAuditEvent } from './auditLogService.js';
 
@@ -603,8 +603,8 @@ export function getEnvSchema(): EnvVarMetadata[] {
  * Get environment variable values for a managed bot
  * Sensitive values are masked with ***
  */
-export function getEnvValues(botId: string): Record<string, string> {
-  const bot = getManagedBotInfo(botId);
+export async function getEnvValues(botId: string): Promise<Record<string, string>> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   const envPath = path.join(bot.installDir, '.env');
@@ -741,13 +741,13 @@ export function detectHotReload(updates: Record<string, string>): {
 /**
  * Update environment variables atomically
  */
-export function updateEnvValues(
+export async function updateEnvValues(
   botId: string,
   updates: Record<string, string>,
   performRestart: boolean = false,
   changedBy: number
-): EnvUpdateResult {
-  const bot = getManagedBotInfo(botId);
+): Promise<EnvUpdateResult> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   // Validate first
@@ -813,7 +813,7 @@ export function updateEnvValues(
     let restarted = false;
     if (performRestart && requiresRestart.length > 0) {
       try {
-        restartBot(botId);
+        await restartBot(botId);
         restarted = true;
       } catch (error) {
         // Rollback on restart failure
@@ -823,7 +823,7 @@ export function updateEnvValues(
     }
 
     // Log to audit table
-    logEnvChanges(botId, updates, changedBy, hotReloadable.length, requiresRestart.length, restarted);
+    await logEnvChanges(botId, updates, changedBy, hotReloadable.length, requiresRestart.length, restarted);
 
     // Cleanup backup after successful update
     fs.unlinkSync(backupPath);
@@ -848,18 +848,16 @@ export function updateEnvValues(
 /**
  * Log environment changes to audit table
  */
-function logEnvChanges(
+async function logEnvChanges(
   botId: string,
   changes: Record<string, string>,
   changedBy: number,
   hotReloadableCount: number,
   restartRequiredCount: number,
   restartPerformed: boolean
-): void {
-  const db = getDatabase();
-
+): Promise<void> {
   // Get old values for diff
-  const oldValues = getEnvValues(botId);
+  const oldValues = await getEnvValues(botId);
   const changeDiff: Record<string, { old: string; new: string }> = {};
 
   for (const [key, newValue] of Object.entries(changes)) {
@@ -869,23 +867,21 @@ function logEnvChanges(
     };
   }
 
-  db.prepare(`
-    INSERT INTO env_changes (
-      id, bot_id, changed_by_telegram_id, changes,
-      hot_reloadable_count, restart_required_count, restart_performed
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    randomUUID(),
+  const now = Math.floor(Date.now() / 1000);
+
+  await EnvChangeModel.create({
+    _id: randomUUID(),
     botId,
-    changedBy,
-    JSON.stringify(changeDiff),
+    changedByTelegramId: changedBy,
+    changes: changeDiff,
     hotReloadableCount,
     restartRequiredCount,
-    restartPerformed ? 1 : 0
-  );
+    restartPerformed,
+    createdAt: now,
+  });
 
   // Log to audit log
-  logAuditEvent({
+  await logAuditEvent({
     event: 'env_variables_updated',
     userTelegramId: changedBy,
     resourceType: 'bot',
@@ -903,23 +899,19 @@ function logEnvChanges(
 /**
  * Get environment change history for a bot
  */
-export function getEnvChangesHistory(botId: string, limit: number = 50): any[] {
-  const db = getDatabase();
+export async function getEnvChangesHistory(botId: string, limit: number = 50): Promise<any[]> {
+  const docs = await EnvChangeModel.find({ botId })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .lean();
 
-  const rows = db.prepare(`
-    SELECT
-      id, changed_by_telegram_id, changes,
-      hot_reloadable_count, restart_required_count, restart_performed,
-      created_at
-    FROM env_changes
-    WHERE bot_id = ?
-    ORDER BY created_at DESC
-    LIMIT ?
-  `).all(botId, limit) as any[];
-
-  return rows.map(row => ({
-    ...row,
-    changes: JSON.parse(row.changes),
-    restart_performed: row.restart_performed === 1,
+  return docs.map(doc => ({
+    id: doc._id,
+    changed_by_telegram_id: doc.changedByTelegramId,
+    changes: doc.changes,
+    hot_reloadable_count: doc.hotReloadableCount,
+    restart_required_count: doc.restartRequiredCount,
+    restart_performed: doc.restartPerformed,
+    created_at: doc.createdAt,
   }));
 }

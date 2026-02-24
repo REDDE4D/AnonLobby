@@ -29,7 +29,7 @@ const router = Router();
  * Authenticate using Telegram Login Widget
  * Requires a bot token for verification - uses first registered bot
  */
-router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
+router.post('/telegram', csrfProtection, async (req: Request, res: Response) => {
   try {
     const authData: TelegramAuthData = req.body;
 
@@ -41,7 +41,7 @@ router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
     // Check if user is in admin list
     if (!isDashboardAdmin(authData.id)) {
       // Log failed login attempt
-      logAuditEvent({
+      await logAuditEvent({
         event: 'admin_login_failed',
         userTelegramId: authData.id,
         ipAddress: req.ip,
@@ -57,7 +57,7 @@ router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
     }
 
     // Get a bot to verify against (use first registered bot)
-    const bots = getAllBots();
+    const bots = await getAllBots();
     if (bots.length === 0) {
       // No bots registered yet - in development, allow login without verification
       if (config.nodeEnv === 'development') {
@@ -87,12 +87,8 @@ router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
       return;
     }
 
-    // Note: For proper verification, we'd need to get the bot token
-    // For now, we trust the admin list since Telegram widget already validates
-    // In production, you could require the first bot to provide its token during registration
-
     // Check if MFA is enabled for this user
-    const mfaEnabled = isMfaEnabled(authData.id);
+    const mfaEnabled = await isMfaEnabled(authData.id);
 
     const userPayload = {
       telegramId: authData.id,
@@ -111,7 +107,7 @@ router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
     resetRateLimit('auth', req);
 
     // Log successful login
-    logAuditEvent({
+    await logAuditEvent({
       event: 'admin_login_success',
       userTelegramId: authData.id,
       ipAddress: req.ip,
@@ -146,7 +142,7 @@ router.post('/telegram', csrfProtection, (req: Request, res: Response) => {
  * Local development login by Telegram ID
  * Available in development mode or when DASHBOARD_ALLOW_LOCAL_AUTH=true
  */
-router.post('/local', csrfProtection, (req: Request, res: Response) => {
+router.post('/local', csrfProtection, async (req: Request, res: Response) => {
   if (!config.allowLocalAuth) {
     res.status(403).json({ error: 'Local auth not enabled' });
     return;
@@ -171,7 +167,7 @@ router.post('/local', csrfProtection, (req: Request, res: Response) => {
   }
 
   // Check if MFA is enabled for this user
-  const mfaEnabled = isMfaEnabled(id);
+  const mfaEnabled = await isMfaEnabled(id);
 
   const userPayload = {
     telegramId: id,
@@ -205,7 +201,7 @@ router.post('/local', csrfProtection, (req: Request, res: Response) => {
  * POST /api/auth/mfa-verify
  * Verify MFA code and upgrade token to full access
  */
-router.post('/mfa-verify', csrfProtection, (req: Request, res: Response) => {
+router.post('/mfa-verify', csrfProtection, async (req: Request, res: Response) => {
   const token = req.cookies?.dashboard_session;
 
   if (!token) {
@@ -236,7 +232,7 @@ router.post('/mfa-verify', csrfProtection, (req: Request, res: Response) => {
 
   // Try TOTP first
   if (mfaToken && typeof mfaToken === 'string' && /^\d{6}$/.test(mfaToken)) {
-    if (verifyMfaToken(payload.telegramId, mfaToken)) {
+    if (await verifyMfaToken(payload.telegramId, mfaToken)) {
       // Upgrade token to verified
       const verifiedToken = createMfaVerifiedToken({
         telegramId: payload.telegramId,
@@ -255,8 +251,8 @@ router.post('/mfa-verify', csrfProtection, (req: Request, res: Response) => {
 
   // Try recovery code if provided
   if (recoveryCode && typeof recoveryCode === 'string') {
-    const { useRecoveryCode } = require('../services/totpService.js');
-    if (useRecoveryCode(payload.telegramId, recoveryCode)) {
+    const { useRecoveryCode } = await import('../services/totpService.js');
+    if (await useRecoveryCode(payload.telegramId, recoveryCode)) {
       // Upgrade token to verified
       const verifiedToken = createMfaVerifiedToken({
         telegramId: payload.telegramId,

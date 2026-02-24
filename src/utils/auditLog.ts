@@ -1,6 +1,8 @@
 import { Bot } from "grammy";
 import { config } from "./config";
 import { logger } from "./logger";
+import { settingsManager } from "./settingsManager";
+import { sendNotificationToStaffPrivateChats } from "./notificationRouting";
 
 let botInstance: Bot | null = null;
 
@@ -68,31 +70,52 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
       }
     }
 
-    const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
+    // Determine routing: admin_group (default), private_topics, or both
+    const auditRouting = settingsManager.getTopicsEnabled()
+      ? settingsManager.getTopicsAuditRouting()
+      : "admin_group";
 
-    // If using a forum/topics group, specify the audit log topic ID
-    if (config.auditLogTopicId) {
-      sendOptions.message_thread_id = config.auditLogTopicId;
-    }
+    // Send to admin group unless routing is private_topics only
+    if (auditRouting === "admin_group" || auditRouting === "both") {
+      const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
 
-    const sentMessage = await botInstance.api.sendMessage(
-      config.adminGroupChatId,
-      auditMessage,
-      sendOptions
-    );
+      // If using a forum/topics group, specify the audit log topic ID
+      if (config.auditLogTopicId) {
+        sendOptions.message_thread_id = config.auditLogTopicId;
+      }
 
-    // Track the message for cleanup
-    if (config.auditLogTopicId) {
-      const { saveTopicMessage } = await import("../db/index");
-      await saveTopicMessage(
-        sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.auditLogTopicId,
-        "audit"
+      const sentMessage = await botInstance.api.sendMessage(
+        config.adminGroupChatId,
+        auditMessage,
+        sendOptions
       );
+
+      // Track the message for cleanup
+      if (config.auditLogTopicId) {
+        const { saveTopicMessage } = await import("../db/index");
+        await saveTopicMessage(
+          sentMessage.message_id,
+          parseInt(config.adminGroupChatId, 10),
+          config.auditLogTopicId,
+          "audit"
+        );
+      }
     }
 
     logger.info(`AUDIT: ${message}`, context);
+
+    // Send to admin private chats if routing includes private_topics
+    if (
+      auditRouting === "private_topics" || auditRouting === "both"
+    ) {
+      sendNotificationToStaffPrivateChats(botInstance.api, auditMessage).catch(
+        (err) => {
+          logger.error("Failed to send audit log to private chats", {
+            error: err,
+          });
+        }
+      );
+    }
   } catch (error) {
     logger.error("Failed to send audit log", { error, message, context });
   }

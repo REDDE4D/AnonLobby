@@ -28,6 +28,7 @@ import {
   handleMaintenanceReasonInput,
   handleMaintenanceDurationInput,
 } from "./maintenanceTextHandler";
+import { handleTopicTextInput } from "./topicSessions";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -63,6 +64,12 @@ moderationTextHandler.on("message:text", async (ctx, next) => {
       await handleMaintenanceDurationInput(ctx, user);
       return;
     }
+  }
+
+  // Check for topic management session (admin text input for topic names)
+  if (userId) {
+    const handled = await handleTopicTextInput(ctx, user);
+    if (handled) return;
   }
 
   // Check for flag warning session first (highest priority)

@@ -21,7 +21,7 @@ export interface DashboardConfig {
   adminIds: number[];
   secureCookies: boolean;
   nodeEnv: string;
-  dbPath: string;
+  mongoUri: string;
   healthCheckIntervalMs: number;
   allowLocalAuth: boolean;
   encryptionKey: string;
@@ -92,7 +92,7 @@ export function loadConfig(): DashboardConfig {
     adminIds,
     secureCookies,
     nodeEnv,
-    dbPath: process.env.DASHBOARD_DB_PATH || path.join(__dirname, '../data/dashboard.db'),
+    mongoUri: process.env.DASHBOARD_MONGO_URI || 'mongodb://localhost:27017/anonlobby-dashboard',
     healthCheckIntervalMs: parseInt(process.env.DASHBOARD_HEALTH_CHECK_INTERVAL || '30000', 10),
     allowLocalAuth,
     encryptionKey: encryptionKey || 'dev-encryption-key-not-for-production',

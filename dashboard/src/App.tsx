@@ -29,6 +29,7 @@ import CrossBotStatsPage from './pages/CrossBotStatsPage';
 import BotEnvironmentPage from './pages/BotEnvironmentPage';
 import AuditLogsPage from './pages/AuditLogsPage';
 import VouchersPage from './pages/VouchersPage';
+import TopicsPage from './pages/TopicsPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -67,6 +68,7 @@ function App() {
                     <Route path="/announcements" element={<AnnouncementsPage />} />
                     <Route path="/blocked-media" element={<BlockedMediaPage />} />
                     <Route path="/vouchers" element={<VouchersPage />} />
+                    <Route path="/topics" element={<TopicsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/environment" element={<BotEnvironmentPage />} />
                     <Route path="/system" element={<SystemPage />} />

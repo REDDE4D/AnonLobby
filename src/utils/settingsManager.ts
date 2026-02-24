@@ -384,7 +384,18 @@ class SettingsManager {
     // New path: use role_id to check protect_content_exempt on the Role object
     if (roleId !== undefined) {
       const role = roleCache.getById(roleId);
-      if (role?.protect_content_exempt) return false;
+      if (role?.protect_content_exempt) {
+        // For system roles (admin/mod), also verify the corresponding global
+        // exemption setting is enabled. This allows admins to disable exemptions
+        // for entire role classes via bot settings, overriding the role-level flag.
+        if (role.is_system && role.name === 'admin' && !this.getProtectContentExemptAdmins()) {
+          // Admin exemption disabled globally - don't exempt
+        } else if (role.is_system && role.name === 'mod' && !this.getProtectContentExemptMods()) {
+          // Mod exemption disabled globally - don't exempt
+        } else {
+          return false; // Exempt
+        }
+      }
     } else {
       // Legacy path: fall back to role string when role_id is not provided
       if (recipientRole === "admin" && this.getProtectContentExemptAdmins()) return false;
@@ -677,6 +688,36 @@ class SettingsManager {
    */
   getInviteStrikeThreshold(): number {
     return this.getOrDefault("invite_strike_threshold", 3);
+  }
+
+  // ==================== Topics Settings ====================
+
+  /**
+   * Whether native Telegram forum topics are enabled in bot private chats
+   */
+  getTopicsEnabled(): boolean {
+    return this.getOrDefault("topics_enabled", false);
+  }
+
+  /**
+   * Where to route approval notifications: admin_group, private_topics, or both
+   */
+  getTopicsApprovalRouting(): "admin_group" | "private_topics" | "both" {
+    return this.getOrDefault("topics_approval_routing", "admin_group");
+  }
+
+  /**
+   * Where to route flag notifications: admin_group, private_topics, or both
+   */
+  getTopicsFlagRouting(): "admin_group" | "private_topics" | "both" {
+    return this.getOrDefault("topics_flag_routing", "admin_group");
+  }
+
+  /**
+   * Where to route audit log entries: admin_group, private_topics, or both
+   */
+  getTopicsAuditRouting(): "admin_group" | "private_topics" | "both" {
+    return this.getOrDefault("topics_audit_routing", "admin_group");
   }
 
   // ==================== Debug/Admin Methods ====================

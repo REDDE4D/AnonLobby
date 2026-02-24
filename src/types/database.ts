@@ -51,7 +51,8 @@ export type PermissionFlag =
   | "purge_users"
   | "check_blocked_users"
   | "manage_dashboard"
-  | "view_audit_log";
+  | "view_audit_log"
+  | "manage_topics";
 
 /**
  * Permission groups for dashboard UI organization
@@ -107,6 +108,7 @@ export const PERMISSION_GROUPS: Record<
       "manage_rejection_reasons",
       "manage_welcome_message",
       "manage_polls",
+      "manage_topics",
     ],
   },
   flags: {
@@ -221,6 +223,7 @@ export interface Message {
   is_deleted?: boolean; // Optional: only exists after migration 008
   deleted_at?: Date | null; // Optional: only exists after migration 008
   deleted_by_user_id?: number | null; // Optional: only exists after migration 008
+  topic_id?: number | null; // Optional: lobby topic ID (migration 097)
 }
 
 export interface FileData {
@@ -523,3 +526,35 @@ export interface ScheduledAnnouncement {
   job_id: string | null;
   error_message: string | null;
 }
+
+// === Lobby Topics (migration 097) ===
+
+/**
+ * Admin-managed logical topic in the lobby
+ * Each topic maps to native Telegram forum topics in users' private chats
+ */
+export interface LobbyTopic {
+  id: number;
+  name: string;
+  icon_color: number | null;
+  icon_custom_emoji_id: string | null;
+  is_admin_only: boolean;
+  display_order: number;
+  created_by: number | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/**
+ * Per-user mapping of lobby topic to Telegram message_thread_id
+ * Each user's chat has unique thread IDs for the same logical topic
+ */
+export interface UserTopicThread {
+  id: number;
+  user_id: number;
+  lobby_topic_id: number;
+  telegram_thread_id: number;
+  created_at: Date;
+}
+
+export type TopicNotificationRouting = "admin_group" | "private_topics" | "both";

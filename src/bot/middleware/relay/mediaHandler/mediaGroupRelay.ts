@@ -38,7 +38,8 @@ export async function relayMediaGroupToRecipient(
   roleId?: number,
   reputation?: number,
   messageIds?: number[], // Database message IDs for rating buttons
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -196,6 +197,7 @@ export async function relayMediaGroupToRecipient(
         media as any,
         {
           protect_content: protectContent || undefined,
+          message_thread_id: messageThreadId || undefined,
           reply_parameters: replyToMessageId
             ? {
                 message_id: replyToMessageId,
@@ -245,6 +247,7 @@ export async function relayMediaGroupToRecipient(
                 buttonText,
                 {
                   protect_content: protectContent || undefined,
+                  message_thread_id: messageThreadId || undefined,
                   reply_markup: keyboard,
                 }
               );

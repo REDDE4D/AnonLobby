@@ -298,6 +298,30 @@ userManagementHandler.command("setrole", async (ctx) => {
       { parse_mode: "HTML" }
     );
 
+    // Sync lobby topics if promoted to mod+ (admin-only topics now visible)
+    if (targetRole.hierarchy_level >= 50) {
+      try {
+        const { settingsManager } = await import("../../../../utils/settingsManager");
+        if (settingsManager.getTopicsEnabled()) {
+          const topicService = await import("../../../services/topicService");
+          await topicService.syncAllTopicsForUser(
+            ctx.api,
+            targetUser.telegram_id,
+            targetUser.id,
+            true // promoted to mod+, so they get admin-only topics
+          );
+          logger.info(
+            `Synced lobby topics for promoted user ${targetUser.id} (role: ${targetRole.name})`
+          );
+        }
+      } catch (topicError) {
+        logger.error("Failed to sync topics after role change", {
+          userId: targetUser.id,
+          error: topicError instanceof Error ? topicError.message : topicError,
+        });
+      }
+    }
+
     await auditAdminAction(
       user.alias!,
       `Role Changed: ${targetAlias}`,

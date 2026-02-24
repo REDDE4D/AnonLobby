@@ -4,7 +4,7 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import { getDatabase } from '../db/index.js';
+import { AuditLogModel } from '../db/models.js';
 
 export interface AuditLogEntry {
   id: string;
@@ -40,7 +40,7 @@ export interface AuditLogQueryResult {
 /**
  * Log an audit event
  */
-export function logAuditEvent(params: {
+export async function logAuditEvent(params: {
   event: string;
   data?: Record<string, any>;
   userTelegramId?: number;
@@ -48,26 +48,22 @@ export function logAuditEvent(params: {
   resourceId?: string;
   ipAddress?: string;
   severity?: 'info' | 'warning' | 'critical';
-}): void {
-  const db = getDatabase();
+}): Promise<void> {
   const id = uuidv4();
-  const created_at = Math.floor(Date.now() / 1000);
+  const createdAt = Math.floor(Date.now() / 1000);
 
   try {
-    db.prepare(
-      `INSERT INTO audit_log (id, event, data, user_telegram_id, resource_type, resource_id, ip_address, severity, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      params.event,
-      params.data ? JSON.stringify(params.data) : null,
-      params.userTelegramId ?? null,
-      params.resourceType ?? null,
-      params.resourceId ?? null,
-      params.ipAddress ?? null,
-      params.severity ?? 'info',
-      created_at
-    );
+    await AuditLogModel.create({
+      _id: id,
+      event: params.event,
+      data: params.data || undefined,
+      userTelegramId: params.userTelegramId ?? undefined,
+      resourceType: params.resourceType ?? undefined,
+      resourceId: params.resourceId ?? undefined,
+      ipAddress: params.ipAddress ?? undefined,
+      severity: params.severity ?? 'info',
+      createdAt,
+    });
 
     console.log(`[AuditLog] ${params.severity || 'info'}: ${params.event}`, {
       user: params.userTelegramId,
@@ -80,89 +76,85 @@ export function logAuditEvent(params: {
 }
 
 /**
- * Query audit logs with filters and pagination
+ * Build MongoDB filter from AuditLogFilters
  */
-export function queryAuditLogs(
-  filters: AuditLogFilters,
-  page: number = 1,
-  pageSize: number = 50
-): AuditLogQueryResult {
-  const db = getDatabase();
-  const offset = (page - 1) * pageSize;
-
-  // Build WHERE clause
-  const whereClauses: string[] = [];
-  const params: any[] = [];
+function buildFilter(filters: AuditLogFilters): Record<string, any> {
+  const filter: Record<string, any> = {};
 
   if (filters.eventTypes && filters.eventTypes.length > 0) {
-    whereClauses.push(`event IN (${filters.eventTypes.map(() => '?').join(',')})`);
-    params.push(...filters.eventTypes);
+    filter.event = { $in: filters.eventTypes };
   }
 
   if (filters.userTelegramIds && filters.userTelegramIds.length > 0) {
-    whereClauses.push(`user_telegram_id IN (${filters.userTelegramIds.map(() => '?').join(',')})`);
-    params.push(...filters.userTelegramIds);
+    filter.userTelegramId = { $in: filters.userTelegramIds };
   }
 
   if (filters.resourceTypes && filters.resourceTypes.length > 0) {
-    whereClauses.push(`resource_type IN (${filters.resourceTypes.map(() => '?').join(',')})`);
-    params.push(...filters.resourceTypes);
+    filter.resourceType = { $in: filters.resourceTypes };
   }
 
   if (filters.resourceIds && filters.resourceIds.length > 0) {
-    whereClauses.push(`resource_id IN (${filters.resourceIds.map(() => '?').join(',')})`);
-    params.push(...filters.resourceIds);
+    filter.resourceId = { $in: filters.resourceIds };
   }
 
   if (filters.severities && filters.severities.length > 0) {
-    whereClauses.push(`severity IN (${filters.severities.map(() => '?').join(',')})`);
-    params.push(...filters.severities);
+    filter.severity = { $in: filters.severities };
   }
 
-  if (filters.startDate) {
-    whereClauses.push('created_at >= ?');
-    params.push(filters.startDate);
-  }
-
-  if (filters.endDate) {
-    whereClauses.push('created_at <= ?');
-    params.push(filters.endDate);
+  if (filters.startDate || filters.endDate) {
+    filter.createdAt = {};
+    if (filters.startDate) filter.createdAt.$gte = filters.startDate;
+    if (filters.endDate) filter.createdAt.$lte = filters.endDate;
   }
 
   if (filters.search) {
-    whereClauses.push('(event LIKE ? OR data LIKE ?)');
-    const searchPattern = `%${filters.search}%`;
-    params.push(searchPattern, searchPattern);
+    filter.$or = [
+      { event: { $regex: filters.search, $options: 'i' } },
+    ];
   }
 
-  const whereClause = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  return filter;
+}
 
-  // Count total
-  const countQuery = `SELECT COUNT(*) as count FROM audit_log ${whereClause}`;
-  const { count: total } = db.prepare(countQuery).get(...params) as { count: number };
+/**
+ * Convert MongoDB doc to AuditLogEntry (preserves old interface for routes)
+ */
+function docToEntry(doc: any): AuditLogEntry {
+  return {
+    id: doc._id,
+    event: doc.event,
+    data: doc.data || undefined,
+    user_telegram_id: doc.userTelegramId || undefined,
+    resource_type: doc.resourceType || undefined,
+    resource_id: doc.resourceId || undefined,
+    ip_address: doc.ipAddress || undefined,
+    severity: doc.severity || 'info',
+    created_at: doc.createdAt,
+  };
+}
 
-  // Fetch entries
-  const query = `
-    SELECT * FROM audit_log
-    ${whereClause}
-    ORDER BY created_at DESC
-    LIMIT ? OFFSET ?
-  `;
-  const entries = db.prepare(query).all(...params, pageSize, offset) as AuditLogEntry[];
+/**
+ * Query audit logs with filters and pagination
+ */
+export async function queryAuditLogs(
+  filters: AuditLogFilters,
+  page: number = 1,
+  pageSize: number = 50
+): Promise<AuditLogQueryResult> {
+  const offset = (page - 1) * pageSize;
+  const filter = buildFilter(filters);
 
-  // Parse JSON data fields
-  entries.forEach(entry => {
-    if (entry.data && typeof entry.data === 'string') {
-      try {
-        entry.data = JSON.parse(entry.data);
-      } catch (e) {
-        // Leave as string if parse fails
-      }
-    }
-  });
+  const [total, docs] = await Promise.all([
+    AuditLogModel.countDocuments(filter),
+    AuditLogModel.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(offset)
+      .limit(pageSize)
+      .lean(),
+  ]);
 
   return {
-    entries,
+    entries: docs.map(docToEntry),
     total,
     page,
     pageSize,
@@ -173,85 +165,68 @@ export function queryAuditLogs(
 /**
  * Get event type statistics
  */
-export function getEventStatistics(filters: AuditLogFilters = {}): Record<string, number> {
-  const db = getDatabase();
-  const whereClauses: string[] = [];
-  const params: any[] = [];
+export async function getEventStatistics(filters: AuditLogFilters = {}): Promise<Record<string, number>> {
+  const matchStage: Record<string, any> = {};
 
-  if (filters.startDate) {
-    whereClauses.push('created_at >= ?');
-    params.push(filters.startDate);
-  }
-
-  if (filters.endDate) {
-    whereClauses.push('created_at <= ?');
-    params.push(filters.endDate);
+  if (filters.startDate || filters.endDate) {
+    matchStage.createdAt = {};
+    if (filters.startDate) matchStage.createdAt.$gte = filters.startDate;
+    if (filters.endDate) matchStage.createdAt.$lte = filters.endDate;
   }
 
   if (filters.userTelegramIds && filters.userTelegramIds.length > 0) {
-    whereClauses.push(`user_telegram_id IN (${filters.userTelegramIds.map(() => '?').join(',')})`);
-    params.push(...filters.userTelegramIds);
+    matchStage.userTelegramId = { $in: filters.userTelegramIds };
   }
 
-  const whereClause = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  const pipeline: any[] = [];
+  if (Object.keys(matchStage).length > 0) {
+    pipeline.push({ $match: matchStage });
+  }
+  pipeline.push(
+    { $group: { _id: '$event', count: { $sum: 1 } } },
+    { $sort: { count: -1 } }
+  );
 
-  const query = `
-    SELECT event, COUNT(*) as count
-    FROM audit_log
-    ${whereClause}
-    GROUP BY event
-    ORDER BY count DESC
-  `;
+  const results = await AuditLogModel.aggregate(pipeline);
 
-  const results = db.prepare(query).all(...params) as Array<{ event: string; count: number }>;
-
-  return results.reduce((acc, row) => {
-    acc[row.event] = row.count;
+  return results.reduce((acc: Record<string, number>, row: any) => {
+    acc[row._id] = row.count;
     return acc;
-  }, {} as Record<string, number>);
+  }, {});
 }
 
 /**
  * Get severity statistics
  */
-export function getSeverityStatistics(filters: AuditLogFilters = {}): Record<string, number> {
-  const db = getDatabase();
-  const whereClauses: string[] = [];
-  const params: any[] = [];
+export async function getSeverityStatistics(filters: AuditLogFilters = {}): Promise<Record<string, number>> {
+  const matchStage: Record<string, any> = {};
 
-  if (filters.startDate) {
-    whereClauses.push('created_at >= ?');
-    params.push(filters.startDate);
+  if (filters.startDate || filters.endDate) {
+    matchStage.createdAt = {};
+    if (filters.startDate) matchStage.createdAt.$gte = filters.startDate;
+    if (filters.endDate) matchStage.createdAt.$lte = filters.endDate;
   }
 
-  if (filters.endDate) {
-    whereClauses.push('created_at <= ?');
-    params.push(filters.endDate);
+  const pipeline: any[] = [];
+  if (Object.keys(matchStage).length > 0) {
+    pipeline.push({ $match: matchStage });
   }
+  pipeline.push({ $group: { _id: '$severity', count: { $sum: 1 } } });
 
-  const whereClause = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  const results = await AuditLogModel.aggregate(pipeline);
 
-  const query = `
-    SELECT severity, COUNT(*) as count
-    FROM audit_log
-    ${whereClause}
-    GROUP BY severity
-  `;
-
-  const results = db.prepare(query).all(...params) as Array<{ severity: string; count: number }>;
-
-  return results.reduce((acc, row) => {
-    acc[row.severity] = row.count;
+  return results.reduce((acc: Record<string, number>, row: any) => {
+    acc[row._id] = row.count;
     return acc;
-  }, {} as Record<string, number>);
+  }, {});
 }
 
 /**
  * Export audit logs to JSON (no pagination limit)
  */
-export function exportAuditLogs(filters: AuditLogFilters): AuditLogEntry[] {
+export async function exportAuditLogs(filters: AuditLogFilters): Promise<AuditLogEntry[]> {
   // No pagination limit for export - fetch all matching entries
-  const result = queryAuditLogs(filters, 1, 10000);
+  const result = await queryAuditLogs(filters, 1, 10000);
   return result.entries;
 }
 

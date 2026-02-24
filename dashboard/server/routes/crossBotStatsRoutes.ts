@@ -32,12 +32,12 @@ interface PerBotResult {
  */
 router.get('/', async (_req: Request, res: Response) => {
   try {
-    const allBots = getAllBots();
+    const allBots = await getAllBots();
     const connectedBots = allBots.filter(b => b.status === 'connected');
 
     const results = await Promise.allSettled(
       connectedBots.map(async (bot): Promise<PerBotResult> => {
-        const apiKey = getDecryptedApiKey(bot.id);
+        const apiKey = await getDecryptedApiKey(bot.id);
         if (!apiKey) {
           return {
             botId: bot.id,

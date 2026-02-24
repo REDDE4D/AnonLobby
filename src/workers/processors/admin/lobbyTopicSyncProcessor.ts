@@ -1,0 +1,278 @@
+/**
+ * Lobby Topic Sync Processor
+ *
+ * Handles background creation/deletion of native Telegram forum topics
+ * in users' private bot chats. Rate-limited to avoid Telegram API limits.
+ */
+
+import { Job } from "bullmq";
+import { AdminOpsJobData } from "../../../queue/jobSchemas";
+import { getWorkerBotClient } from "../../shared/botClient";
+import { logger } from "../../../utils/logger";
+import { queryMany } from "../../../db";
+import * as topicService from "../../../bot/services/topicService";
+import { delay } from "../../../utils/time";
+
+/** Delay between topic creation calls to avoid Telegram rate limits */
+const TOPIC_CREATION_DELAY_MS = 200;
+
+/** Batch size for progress reporting */
+const PROGRESS_REPORT_BATCH = 50;
+
+/** User row with hierarchy_level included from roles JOIN */
+interface SyncUser {
+  id: number;
+  telegram_id: number;
+  alias: string;
+  role_id: number;
+  hierarchy_level: number;
+}
+
+/**
+ * Process syncTopics operation
+ * Creates all eligible topics for all active approved users
+ */
+export async function processSyncTopicsOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+
+  const topicIds = data.data?.topicIds as number[] | undefined;
+
+  // Get topics to sync
+  const allTopics = await topicService.getAllTopics();
+  const topicsToSync = topicIds
+    ? allTopics.filter((t) => topicIds.includes(t.id))
+    : allTopics;
+
+  if (topicsToSync.length === 0) {
+    logger.info("[TOPIC_SYNC] No topics to sync");
+    try {
+      await telegram.sendMessage(
+        data.adminChatId,
+        "ℹ️ No topics found to sync.",
+        { parse_mode: "HTML" }
+      );
+    } catch (e) {
+      // Ignore notification failure
+    }
+    return;
+  }
+
+  // Get all active approved users with hierarchy_level from roles JOIN
+  const users = await queryMany<SyncUser>(
+    `SELECT u.id, u.telegram_id, u.alias, u.role_id, r.hierarchy_level
+     FROM users u
+     JOIN roles r ON r.id = u.role_id
+     WHERE u.is_banned = FALSE
+       AND u.alias IS NOT NULL
+       AND u.is_approved = TRUE
+     ORDER BY u.id ASC`
+  );
+
+  logger.info(
+    `[TOPIC_SYNC] Starting sync of ${topicsToSync.length} topics for ${users.length} users`
+  );
+
+  let created = 0;
+  let skipped = 0;
+  let failed = 0;
+  let processed = 0;
+  let abortReason: string | null = null;
+
+  for (const user of users) {
+    if (abortReason) break;
+
+    for (const topic of topicsToSync) {
+      try {
+        // Check if admin-only topic and user is not admin/mod
+        if (topic.is_admin_only && user.hierarchy_level < 50) {
+          skipped++;
+          continue;
+        }
+
+        // Check if thread mapping already exists
+        const existingThread = await topicService.getThreadIdForUser(
+          user.id,
+          topic.id
+        );
+        if (existingThread) {
+          skipped++;
+          continue;
+        }
+
+        // Create topic in user's chat — returns thread ID or null on failure
+        const threadId = await topicService.createTopicInUserChat(
+          telegram,
+          user.telegram_id,
+          user.id,
+          topic
+        );
+
+        if (threadId !== null) {
+          created++;
+        } else {
+          failed++;
+        }
+
+        // Rate limit
+        await delay(TOPIC_CREATION_DELAY_MS);
+      } catch (error) {
+        failed++;
+        const errMsg =
+          error instanceof Error ? error.message : String(error);
+
+        // Fatal error: forum topics not enabled on bot — abort entire sync
+        if (errMsg.includes("Forum topics not enabled")) {
+          abortReason = errMsg;
+          logger.error(`[TOPIC_SYNC] Aborting: ${errMsg}`);
+          break;
+        }
+
+        // Don't log every failure — user may have blocked bot
+        if (
+          !errMsg.includes("bot was blocked") &&
+          !errMsg.includes("user is deactivated") &&
+          !errMsg.includes("chat not found") &&
+          !errMsg.includes("FORBIDDEN")
+        ) {
+          logger.warn(
+            `[TOPIC_SYNC] Failed to create topic "${topic.name}" for user ${user.id}: ${errMsg}`
+          );
+        }
+      }
+    }
+
+    processed++;
+
+    // Report progress periodically
+    if (processed % PROGRESS_REPORT_BATCH === 0) {
+      const progress = Math.floor((processed / users.length) * 100);
+      await job
+        .updateProgress({
+          stage: "syncing",
+          processed,
+          total: users.length,
+          created,
+          skipped,
+          failed,
+          progress,
+        })
+        .catch(() => {});
+
+      logger.info(
+        `[TOPIC_SYNC] Progress: ${processed}/${users.length} users (${created} created, ${skipped} skipped, ${failed} failed)`
+      );
+    }
+  }
+
+  logger.info(
+    `[TOPIC_SYNC] Completed: ${created} created, ${skipped} skipped, ${failed} failed across ${users.length} users`
+  );
+
+  // Notify admin
+  try {
+    if (abortReason) {
+      await telegram.sendMessage(
+        data.adminChatId,
+        `❌ <b>Topic Sync Failed</b>\n\n` +
+          `The Bot API server does not support forum topics in private chats.\n` +
+          `This feature requires <b>Bot API 9.4+</b> (released Feb 2026).\n\n` +
+          `If using a self-hosted Bot API server, update it to the latest version.\n` +
+          `If using the official API, ensure TELEGRAM_API_ROOT is not set to a stale proxy.`,
+        { parse_mode: "HTML" }
+      );
+    } else {
+      await telegram.sendMessage(
+        data.adminChatId,
+        `✅ <b>Topic Sync Complete</b>\n\n` +
+          `Topics synced: ${topicsToSync.map((t) => t.name).join(", ")}\n` +
+          `Users processed: ${users.length}\n` +
+          `Topics created: ${created}\n` +
+          `Already existed: ${skipped}\n` +
+          `Failed: ${failed}`,
+        { parse_mode: "HTML" }
+      );
+    }
+  } catch (e) {
+    // Ignore notification failure
+  }
+}
+
+/**
+ * Process syncTopicForUser operation
+ * Creates all eligible topics for a specific user
+ */
+export async function processSyncTopicForUserOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+
+  const targetUserId = data.data?.targetUserId as number | undefined;
+  const targetUserTelegramId = data.data?.targetUserTelegramId as
+    | number
+    | undefined;
+
+  if (!targetUserId || !targetUserTelegramId) {
+    throw new Error("targetUserId and targetUserTelegramId are required");
+  }
+
+  const isAdmin = (data.data?.targetUserIsAdmin as boolean) ?? false;
+
+  try {
+    const allTopics = await topicService.getAllTopics();
+    const eligibleTopics = allTopics.filter(
+      (t) => !t.is_admin_only || isAdmin
+    );
+
+    let created = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (const topic of eligibleTopics) {
+      const existingThread = await topicService.getThreadIdForUser(
+        targetUserId,
+        topic.id
+      );
+      if (existingThread) {
+        skipped++;
+        continue;
+      }
+
+      try {
+        const threadId = await topicService.createTopicInUserChat(
+          telegram,
+          targetUserTelegramId,
+          targetUserId,
+          topic
+        );
+
+        if (threadId !== null) {
+          created++;
+        } else {
+          failed++;
+        }
+
+        await delay(TOPIC_CREATION_DELAY_MS);
+      } catch (error) {
+        failed++;
+        logger.warn(
+          `[TOPIC_SYNC] Failed to create topic "${topic.name}" for user ${targetUserId}`,
+          { error }
+        );
+      }
+    }
+
+    logger.info(
+      `[TOPIC_SYNC] User ${targetUserId}: ${created} created, ${skipped} skipped, ${failed} failed`
+    );
+  } catch (error) {
+    logger.error(
+      `[TOPIC_SYNC] Failed to sync topics for user ${targetUserId}`,
+      { error }
+    );
+    throw error;
+  }
+}

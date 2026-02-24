@@ -39,10 +39,10 @@ router.get('/:id/environment-schema', (req: Request, res: Response) => {
  * Get current environment variable values (sensitive values masked)
  * Requires bot to be managed
  */
-router.get('/:id/environment', requireManagedBot, (req: Request, res: Response) => {
+router.get('/:id/environment', requireManagedBot, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const environment = getEnvValues(id);
+    const environment = await getEnvValues(id);
     res.json({ environment });
   } catch (error: any) {
     console.error('[envRoutes] Error fetching environment:', error);
@@ -76,7 +76,7 @@ router.post('/:id/validate-environment', csrfProtection, (req: Request, res: Res
  * Requires bot to be managed
  * CSRF protected - sensitive operation
  */
-router.put('/:id/environment', requireManagedBot, csrfProtection, (req: Request, res: Response) => {
+router.put('/:id/environment', requireManagedBot, csrfProtection, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { updates, performRestart = false } = req.body;
@@ -91,7 +91,7 @@ router.put('/:id/environment', requireManagedBot, csrfProtection, (req: Request,
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const result = updateEnvValues(id, updates, performRestart, telegramId);
+    const result = await updateEnvValues(id, updates, performRestart, telegramId);
 
     if (!result.success) {
       return res.status(400).json(result);
@@ -108,12 +108,12 @@ router.put('/:id/environment', requireManagedBot, csrfProtection, (req: Request,
  * GET /api/bots/:id/env-changes-history
  * Get environment change audit log
  */
-router.get('/:id/env-changes-history', (req: Request, res: Response) => {
+router.get('/:id/env-changes-history', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const limit = parseInt(req.query.limit as string) || 50;
 
-    const history = getEnvChangesHistory(id, limit);
+    const history = await getEnvChangesHistory(id, limit);
     res.json({ history });
   } catch (error: any) {
     console.error('[envRoutes] Error fetching history:', error);

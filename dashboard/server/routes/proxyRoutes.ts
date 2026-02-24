@@ -79,7 +79,7 @@ router.all('/*', async (req: Request, res: Response) => {
     return;
   }
 
-  const bot = getBotById(botId);
+  const bot = await getBotById(botId);
 
   if (!bot) {
     res.status(404).json({ error: 'Bot not found' });

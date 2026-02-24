@@ -25,7 +25,8 @@ export async function relaySenderSingleMessage(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<any> {
   return relaySingleMessageToRecipient(
     ctx,
@@ -42,6 +43,7 @@ export async function relaySenderSingleMessage(
     quotedMessagePrefix,
     reputation,
     messageId,
-    protectContent
+    protectContent,
+    messageThreadId
   );
 }

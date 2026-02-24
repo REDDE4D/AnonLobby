@@ -230,6 +230,36 @@ export async function updateSetting(
     }
   }
 
+  // When topics_enabled is toggled ON, queue a full topic sync for all users
+  if (key === "topics_enabled") {
+    const isEnabled = parseSettingValue(updated) === true;
+    if (isEnabled) {
+      try {
+        const { enqueueAdminOpsJob } = await import("../../queue");
+        await enqueueAdminOpsJob({
+          adminUserId: 0, // System-initiated
+          adminChatId: 0,
+          adminAlias: "System",
+          operation: "syncTopics",
+          createdAt: Date.now(),
+        });
+        await auditSystemEvent(
+          "📂 Topics Enabled",
+          "Queued full topic sync for all users."
+        );
+      } catch (topicError) {
+        logger.error("Failed to queue topic sync after topics_enabled toggle", {
+          error: topicError,
+        });
+      }
+    } else {
+      await auditSystemEvent(
+        "📂 Topics Disabled",
+        "Relay will no longer use topic-scoped message threads."
+      );
+    }
+  }
+
   return updated;
 }
 

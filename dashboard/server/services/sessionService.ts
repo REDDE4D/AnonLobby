@@ -3,22 +3,9 @@
  * Handles session creation, tracking, and revocation
  */
 
-import { getDatabase } from '../db/index.js';
+import { SessionModel } from '../db/models.js';
 import { hash, generateSecureToken } from './encryptionService.js';
 import { config } from '../config.js';
-
-interface Session {
-  id: string;
-  telegram_id: number;
-  token_hash: string;
-  ip_address: string | null;
-  user_agent: string | null;
-  device_name: string | null;
-  created_at: number;
-  last_active_at: number;
-  expires_at: number;
-  revoked_at: number | null;
-}
 
 interface SessionInfo {
   id: string;
@@ -79,13 +66,12 @@ function parseDeviceName(userAgent: string | null): string {
 /**
  * Create a new session
  */
-export function createSession(
+export async function createSession(
   telegramId: number,
   token: string,
   ipAddress: string | null,
   userAgent: string | null
-): string {
-  const db = getDatabase();
+): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = now + 24 * 60 * 60; // 24 hours
 
@@ -94,26 +80,33 @@ export function createSession(
   const deviceName = parseDeviceName(userAgent);
 
   // Check session limit per user
-  const existingSessions = db.prepare(`
-    SELECT id FROM sessions
-    WHERE telegram_id = ? AND revoked_at IS NULL AND expires_at > ?
-    ORDER BY last_active_at DESC
-  `).all(telegramId, now) as { id: string }[];
+  const existingSessions = await SessionModel.find({
+    telegramId,
+    revokedAt: { $exists: false },
+    expiresAt: { $gt: now },
+  }).sort({ lastActiveAt: -1 }).lean();
 
   // Revoke oldest sessions if limit exceeded
   if (existingSessions.length >= config.maxSessionsPerUser) {
     const sessionsToRevoke = existingSessions.slice(config.maxSessionsPerUser - 1);
-    for (const session of sessionsToRevoke) {
-      db.prepare(`
-        UPDATE sessions SET revoked_at = ? WHERE id = ?
-      `).run(now, session.id);
-    }
+    const idsToRevoke = sessionsToRevoke.map(s => s._id);
+    await SessionModel.updateMany(
+      { _id: { $in: idsToRevoke } },
+      { $set: { revokedAt: now } }
+    );
   }
 
-  db.prepare(`
-    INSERT INTO sessions (id, telegram_id, token_hash, ip_address, user_agent, device_name, created_at, last_active_at, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(sessionId, telegramId, tokenHash, ipAddress, userAgent, deviceName, now, now, expiresAt);
+  await SessionModel.create({
+    _id: sessionId,
+    telegramId,
+    tokenHash,
+    ipAddress: ipAddress || undefined,
+    userAgent: userAgent || undefined,
+    deviceName,
+    createdAt: now,
+    lastActiveAt: now,
+    expiresAt,
+  });
 
   return sessionId;
 }
@@ -121,29 +114,28 @@ export function createSession(
 /**
  * Update session last active time
  */
-export function updateSessionActivity(token: string): void {
-  const db = getDatabase();
+export async function updateSessionActivity(token: string): Promise<void> {
   const tokenHash = hash(token);
   const now = Math.floor(Date.now() / 1000);
 
-  db.prepare(`
-    UPDATE sessions SET last_active_at = ?
-    WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
-  `).run(now, tokenHash, now);
+  await SessionModel.updateOne(
+    { tokenHash, revokedAt: { $exists: false }, expiresAt: { $gt: now } },
+    { $set: { lastActiveAt: now } }
+  );
 }
 
 /**
  * Check if a session is valid
  */
-export function isSessionValid(token: string): boolean {
-  const db = getDatabase();
+export async function isSessionValid(token: string): Promise<boolean> {
   const tokenHash = hash(token);
   const now = Math.floor(Date.now() / 1000);
 
-  const session = db.prepare(`
-    SELECT id FROM sessions
-    WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
-  `).get(tokenHash, now);
+  const session = await SessionModel.findOne({
+    tokenHash,
+    revokedAt: { $exists: false },
+    expiresAt: { $gt: now },
+  }, { _id: 1 }).lean();
 
   return !!session;
 }
@@ -151,96 +143,80 @@ export function isSessionValid(token: string): boolean {
 /**
  * Get all active sessions for a user
  */
-export function getActiveSessions(telegramId: number, currentTokenHash?: string): SessionInfo[] {
-  const db = getDatabase();
+export async function getActiveSessions(telegramId: number, currentTokenHash?: string): Promise<SessionInfo[]> {
   const now = Math.floor(Date.now() / 1000);
 
-  const sessions = db.prepare(`
-    SELECT id, token_hash, ip_address, user_agent, device_name, created_at, last_active_at, expires_at
-    FROM sessions
-    WHERE telegram_id = ? AND revoked_at IS NULL AND expires_at > ?
-    ORDER BY last_active_at DESC
-  `).all(telegramId, now) as Session[];
+  const sessions = await SessionModel.find({
+    telegramId,
+    revokedAt: { $exists: false },
+    expiresAt: { $gt: now },
+  }).sort({ lastActiveAt: -1 }).lean();
 
   return sessions.map(session => ({
-    id: session.id,
-    ipAddress: session.ip_address,
-    userAgent: session.user_agent,
-    deviceName: session.device_name,
-    createdAt: session.created_at,
-    lastActiveAt: session.last_active_at,
-    expiresAt: session.expires_at,
-    isCurrent: currentTokenHash ? session.token_hash === currentTokenHash : false,
+    id: session._id,
+    ipAddress: session.ipAddress || null,
+    userAgent: session.userAgent || null,
+    deviceName: session.deviceName || null,
+    createdAt: session.createdAt,
+    lastActiveAt: session.lastActiveAt,
+    expiresAt: session.expiresAt,
+    isCurrent: currentTokenHash ? session.tokenHash === currentTokenHash : false,
   }));
 }
 
 /**
  * Revoke a specific session
  */
-export function revokeSession(telegramId: number, sessionId: string): boolean {
-  const db = getDatabase();
+export async function revokeSession(telegramId: number, sessionId: string): Promise<boolean> {
   const now = Math.floor(Date.now() / 1000);
 
-  const result = db.prepare(`
-    UPDATE sessions SET revoked_at = ?
-    WHERE id = ? AND telegram_id = ? AND revoked_at IS NULL
-  `).run(now, sessionId, telegramId);
+  const result = await SessionModel.updateOne(
+    { _id: sessionId, telegramId, revokedAt: { $exists: false } },
+    { $set: { revokedAt: now } }
+  );
 
-  return result.changes > 0;
+  return result.modifiedCount > 0;
 }
 
 /**
  * Revoke all sessions for a user (optionally except current)
  */
-export function revokeAllSessions(telegramId: number, exceptTokenHash?: string): number {
-  const db = getDatabase();
+export async function revokeAllSessions(telegramId: number, exceptTokenHash?: string): Promise<number> {
   const now = Math.floor(Date.now() / 1000);
 
-  let result;
+  const filter: any = { telegramId, revokedAt: { $exists: false } };
   if (exceptTokenHash) {
-    result = db.prepare(`
-      UPDATE sessions SET revoked_at = ?
-      WHERE telegram_id = ? AND revoked_at IS NULL AND token_hash != ?
-    `).run(now, telegramId, exceptTokenHash);
-  } else {
-    result = db.prepare(`
-      UPDATE sessions SET revoked_at = ?
-      WHERE telegram_id = ? AND revoked_at IS NULL
-    `).run(now, telegramId);
+    filter.tokenHash = { $ne: exceptTokenHash };
   }
 
-  return result.changes;
+  const result = await SessionModel.updateMany(filter, { $set: { revokedAt: now } });
+  return result.modifiedCount;
 }
 
 /**
  * Revoke session by token
  */
-export function revokeSessionByToken(token: string): boolean {
-  const db = getDatabase();
+export async function revokeSessionByToken(token: string): Promise<boolean> {
   const tokenHash = hash(token);
   const now = Math.floor(Date.now() / 1000);
 
-  const result = db.prepare(`
-    UPDATE sessions SET revoked_at = ?
-    WHERE token_hash = ? AND revoked_at IS NULL
-  `).run(now, tokenHash);
+  const result = await SessionModel.updateOne(
+    { tokenHash, revokedAt: { $exists: false } },
+    { $set: { revokedAt: now } }
+  );
 
-  return result.changes > 0;
+  return result.modifiedCount > 0;
 }
 
 /**
  * Cleanup expired sessions (can be run periodically)
  */
-export function cleanupExpiredSessions(): number {
-  const db = getDatabase();
+export async function cleanupExpiredSessions(): Promise<number> {
   const oneWeekAgo = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60;
 
   // Delete sessions that expired more than a week ago
-  const result = db.prepare(`
-    DELETE FROM sessions WHERE expires_at < ?
-  `).run(oneWeekAgo);
-
-  return result.changes;
+  const result = await SessionModel.deleteMany({ expiresAt: { $lt: oneWeekAgo } });
+  return result.deletedCount;
 }
 
 export default {

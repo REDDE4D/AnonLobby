@@ -16,7 +16,7 @@ router.use(requireAuth);
  * GET /api/audit-logs
  * Query audit logs with filters and pagination
  */
-router.get('/', (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
     const page = parseInt(req.query.page as string) || 1;
     const pageSize = parseInt(req.query.pageSize as string) || 50;
@@ -32,7 +32,7 @@ router.get('/', (req: Request, res: Response) => {
       search: req.query.search as string,
     };
 
-    const result = auditLogService.queryAuditLogs(filters, page, pageSize);
+    const result = await auditLogService.queryAuditLogs(filters, page, pageSize);
     res.json(result);
   } catch (error) {
     console.error('[AuditRoutes] Failed to query audit logs:', error);
@@ -44,7 +44,7 @@ router.get('/', (req: Request, res: Response) => {
  * GET /api/audit-logs/statistics
  * Get event and severity statistics
  */
-router.get('/statistics', (req: Request, res: Response) => {
+router.get('/statistics', async (req: Request, res: Response) => {
   try {
     const filters: auditLogService.AuditLogFilters = {
       startDate: req.query.startDate ? parseInt(req.query.startDate as string) : undefined,
@@ -52,8 +52,8 @@ router.get('/statistics', (req: Request, res: Response) => {
       userTelegramIds: req.query.userTelegramIds ? (req.query.userTelegramIds as string).split(',').map(Number) : undefined,
     };
 
-    const eventStats = auditLogService.getEventStatistics(filters);
-    const severityStats = auditLogService.getSeverityStatistics(filters);
+    const eventStats = await auditLogService.getEventStatistics(filters);
+    const severityStats = await auditLogService.getSeverityStatistics(filters);
 
     res.json({
       events: eventStats,
@@ -69,7 +69,7 @@ router.get('/statistics', (req: Request, res: Response) => {
  * GET /api/audit-logs/export
  * Export audit logs (JSON or CSV format)
  */
-router.get('/export', (req: Request, res: Response) => {
+router.get('/export', async (req: Request, res: Response) => {
   try {
     const filters: auditLogService.AuditLogFilters = {
       eventTypes: req.query.eventTypes ? (req.query.eventTypes as string).split(',') : undefined,
@@ -79,7 +79,7 @@ router.get('/export', (req: Request, res: Response) => {
       severities: req.query.severities ? (req.query.severities as string).split(',') : undefined,
     };
 
-    const entries = auditLogService.exportAuditLogs(filters);
+    const entries = await auditLogService.exportAuditLogs(filters);
     const format = (req.query.format as string) || 'json';
 
     if (format === 'csv') {

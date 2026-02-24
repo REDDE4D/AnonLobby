@@ -376,6 +376,24 @@ userCommands.command("start", async (ctx) => {
       invalidateRecipientCache();
       logger.info(`Auto-approved re-approval user ${user.telegram_id} (approval disabled)`);
 
+      // Sync lobby topics for the re-approved user (if topics enabled)
+      try {
+        const { settingsManager: sm } = await import("../../../utils/settingsManager");
+        if (sm.getTopicsEnabled()) {
+          const topicService = await import("../../services/topicService");
+          const { roleCache } = await import("../../services/roleService");
+          const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+          const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+          await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff);
+          logger.info(`Synced lobby topics for re-approved user ${user.id}`);
+        }
+      } catch (topicError) {
+        logger.error("Failed to sync topics for re-approved user", {
+          userId: user.id,
+          error: topicError instanceof Error ? topicError.message : topicError,
+        });
+      }
+
       const rankEmoji = getRankEmoji(user.reputation);
       await ctx.reply(
         `✅ <b>Welcome back to ${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
@@ -447,6 +465,24 @@ userCommands.command("start", async (ctx) => {
       }
 
       // needs_reapproval is cleared and weekly quota reset by approveUserWithCapacityCheck
+
+      // Sync lobby topics for the instant-approved user (if topics enabled)
+      try {
+        const { settingsManager: sm } = await import("../../../utils/settingsManager");
+        if (sm.getTopicsEnabled()) {
+          const topicService = await import("../../services/topicService");
+          const { roleCache } = await import("../../services/roleService");
+          const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+          const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+          await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff);
+          logger.info(`Synced lobby topics for instant-approved user ${user.id}`);
+        }
+      } catch (topicError) {
+        logger.error("Failed to sync topics for instant-approved user", {
+          userId: user.id,
+          error: topicError instanceof Error ? topicError.message : topicError,
+        });
+      }
 
       const rankEmoji = getRankEmoji(user.reputation);
       await ctx.reply(

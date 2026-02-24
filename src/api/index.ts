@@ -35,6 +35,7 @@ import analyticsRoutes from "./routes/analyticsRoutes";
 import rulesRoutes from "./routes/rulesRoutes";
 import roleRoutes from "./routes/roleRoutes";
 import voucherRoutes from "./routes/voucherRoutes";
+import topicRoutes from "./routes/topicRoutes";
 
 interface HealthStatus {
   status: "healthy" | "unhealthy";
@@ -165,6 +166,7 @@ function createApp(): Express {
   expressApp.use("/api/rules", rulesRoutes);
   expressApp.use("/api/roles", roleRoutes);
   expressApp.use("/api/vouchers", voucherRoutes);
+  expressApp.use("/api/topics", topicRoutes);
 
   // Serve static dashboard files in production
   if (config.nodeEnv === "production" && config.dashboardEnabled) {

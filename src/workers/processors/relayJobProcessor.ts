@@ -50,6 +50,7 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import * as topicService from "../../bot/services/topicService";
 
 /**
  * Process a relay job
@@ -157,8 +158,17 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     // Get Telegram API client
     const telegram = getWorkerBotClient();
 
-    // Get recipients (applies current block list, not stale)
-    let recipients = await getRecipientsForRelay(data.userId);
+    // Get recipients (applies current block list, not stale; topic filtering if applicable)
+    let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (data.topicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        data.topicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent jobs try to send to blocked users
@@ -265,6 +275,11 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         }
       }
 
+      // Look up sender's thread ID for topic-scoped relay
+      const senderThreadId = data.topicId
+        ? await topicService.getThreadIdForUser(data.userId, data.topicId)
+        : undefined;
+
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
       const senderMsg = await relaySenderSingleMessage(
         minimalCtxForSender as any,
@@ -279,7 +294,8 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         senderQuotedPrefix,
         data.senderReputation,
         data.dbMessageId,
-        senderProtectContent
+        senderProtectContent,
+        senderThreadId ?? undefined
       );
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
@@ -336,6 +352,9 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             chat: { id: data.chatId },
           };
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relaySingleMessageToRecipient(
             minimalCtx as any,
@@ -352,7 +371,8 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             quotedPrefixForRecipient,
             data.senderReputation, // Pass reputation for cosmetic perks
             data.dbMessageId, // Pass database message ID for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId
           );
 
           // Check if user is deactivated/blocked

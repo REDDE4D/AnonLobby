@@ -35,6 +35,7 @@ import {
   lockTimestamps,
 } from "./buffer";
 import { relayMediaGroupToUsers } from "./relay";
+import * as topicService from "../../../services/topicService";
 
 /**
  * Helper to delete messages with batched error logging
@@ -291,6 +292,15 @@ export async function handleMediaGroupItem(
       }
     }
 
+    // Resolve sender's topic (if topics are enabled and message has a thread ID)
+    let lobbyTopicId: number | null = null;
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
+      const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+      if (topic) {
+        lobbyTopicId = topic.id;
+      }
+    }
+
     // Store message in DB
     const fileData = extractFileData(msg);
     const caption = ("caption" in msg && msg.caption) || undefined;
@@ -302,7 +312,8 @@ export async function handleMediaGroupItem(
       mediaGroupId,
       replyToMessageId,
       repliedToAlias,
-      fileData
+      fileData,
+      lobbyTopicId
     );
 
     // Get or create buffer for this media group
@@ -321,6 +332,7 @@ export async function handleMediaGroupItem(
         cancelled: false,
         itemCount: 0,
         progressMessageId: undefined,
+        topicId: lobbyTopicId,
         timeout: setTimeout(() => {
           // Check cancellation flag to prevent memory leak from stale promise chains
           const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -393,6 +405,7 @@ export async function handleMediaGroupItem(
           cancelled: false,
           itemCount: 0,
           progressMessageId: undefined,
+          topicId: lobbyTopicId,
           timeout: setTimeout(() => {
             // Check cancellation flag to prevent memory leak from stale promise chains
             const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -608,7 +621,7 @@ export async function processMediaGroup(mediaGroupId: string) {
   // Remove from buffers
   mediaGroupBuffers.delete(mediaGroupId);
 
-  const { messages, messageType, userId, dbMessageIds, telegram, chatId } =
+  const { messages, messageType, userId, dbMessageIds, telegram, chatId, topicId } =
     buffer;
 
   // Fetch fresh user data from DB instead of using stale ctx
@@ -637,7 +650,8 @@ export async function processMediaGroup(mediaGroupId: string) {
         chatId,
         mediaGroupId,
         buffer.itemCount,
-        buffer.progressMessageId
+        buffer.progressMessageId,
+        topicId
       ),
       120000, // 2 minute timeout
       `Media group processing timed out for ${mediaGroupId}`
@@ -682,7 +696,8 @@ async function processMediaGroupInternal(
   chatId: number,
   mediaGroupId: string,
   itemCount: number,
-  progressMessageId?: number
+  progressMessageId?: number,
+  topicId?: number | null
 ) {
   try {
     // Create minimal context object for functions that need it
@@ -789,6 +804,7 @@ async function processMediaGroupInternal(
           senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
+          topicId: topicId,
           createdAt: Date.now(),
           dedupKey, // Add dedup key for Redis locking and job ID
         });
@@ -858,7 +874,8 @@ async function processMediaGroupInternal(
       dbMessageIds,
       telegram,
       chatId,
-      mediaGroupId
+      mediaGroupId,
+      topicId
     );
   } catch (error) {
     logError(error as Error, { userId, mediaGroupId });

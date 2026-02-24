@@ -61,7 +61,8 @@ export async function relaySingleMessageToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -91,7 +92,8 @@ export async function relaySingleMessageToRecipient(
           isWhitelisted,
           quotedMessagePrefix,
           reputation,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
@@ -107,7 +109,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -123,7 +126,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -139,7 +143,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -155,7 +160,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -171,7 +177,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -187,7 +194,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -202,7 +210,8 @@ export async function relaySingleMessageToRecipient(
           isWhitelisted,
           quotedMessagePrefix,
           reputation,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       }
 
@@ -295,7 +304,8 @@ export async function relaySingleMediaGroupMessage(
   roleId?: number,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number
 ): Promise<SupportedMessageTypes | null> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -319,7 +329,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -335,7 +346,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -351,7 +363,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -367,7 +380,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -383,7 +397,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -399,7 +414,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           messageId,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -414,7 +430,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           undefined,
           reputation,
-          protectContent
+          protectContent,
+          messageThreadId
         );
       }
 

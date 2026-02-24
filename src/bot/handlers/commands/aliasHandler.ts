@@ -161,6 +161,24 @@ aliasHandler.on("message:text", async (ctx, next) => {
           invalidateRecipientCache();
           logger.info(`Auto-approved user ${user.telegram_id} (approval disabled)`);
 
+          // Sync lobby topics for the newly approved user (if topics enabled)
+          try {
+            const { settingsManager: sm } = await import("../../../utils/settingsManager");
+            if (sm.getTopicsEnabled()) {
+              const topicService = await import("../../services/topicService");
+              const { roleCache } = await import("../../services/roleService");
+              const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+              const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+              await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff);
+              logger.info(`Synced lobby topics for auto-approved user ${user.id}`);
+            }
+          } catch (topicError) {
+            logger.error("Failed to sync topics for auto-approved user", {
+              userId: user.id,
+              error: topicError instanceof Error ? topicError.message : topicError,
+            });
+          }
+
           nextSteps =
             `🎉 You can now start chatting in the lobby!\n\n` +
             `Send any message to chat with other members.`;

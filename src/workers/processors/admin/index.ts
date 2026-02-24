@@ -14,6 +14,8 @@
  * - deleteMessage: Delete/replace a message from all recipients
  * - sendPoll: Send a poll to all active users
  * - repostPoll: Repost an existing poll with current votes
+ * - syncTopics: Create lobby topics in all users' private chats
+ * - syncTopicForUser: Create lobby topics for a specific user
  */
 
 import { Job } from "bullmq";
@@ -32,6 +34,10 @@ import {
   processSendPollOperation,
   processRepostPollOperation,
 } from "./pollProcessor";
+import {
+  processSyncTopicsOperation,
+  processSyncTopicForUserOperation,
+} from "./lobbyTopicSyncProcessor";
 
 /**
  * Process an admin operation job
@@ -72,6 +78,12 @@ export async function processAdminOpsJob(
         break;
       case "repostPoll":
         await processRepostPollOperation(job);
+        break;
+      case "syncTopics":
+        await processSyncTopicsOperation(job);
+        break;
+      case "syncTopicForUser":
+        await processSyncTopicForUserOperation(job);
         break;
       default:
         throw new Error(`Unknown admin operation: ${data.operation}`);

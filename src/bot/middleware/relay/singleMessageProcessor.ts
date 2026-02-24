@@ -57,6 +57,7 @@ import {
 import { getBlockedUsersFromList } from "../../../utils/blockedUsersCache";
 import { config } from "../../../utils/config";
 import { enqueueRelayJob } from "../../../queue";
+import * as topicService from "../../services/topicService";
 
 /**
  * User progress tracker for batching rapid single media sends
@@ -280,6 +281,15 @@ export async function handleSingleMessage(
       }
     }
 
+    // Resolve sender's topic (if topics are enabled and message has a thread ID)
+    let lobbyTopicId: number | null = null;
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
+      const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+      if (topic) {
+        lobbyTopicId = topic.id;
+      }
+    }
+
     // Store message in DB with file data and reply info
     const fileData = extractFileData(msg);
     const caption =
@@ -294,7 +304,8 @@ export async function handleSingleMessage(
       undefined,
       replyToMessageId,
       repliedToAlias,
-      fileData
+      fileData,
+      lobbyTopicId
     );
     logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
 
@@ -529,6 +540,7 @@ export async function handleSingleMessage(
           senderReputation: user.reputation,
           effectId: (msg as any).effect_id || undefined,
           showCaptionAboveMedia: (msg as any).show_caption_above_media || undefined,
+          topicId: lobbyTopicId,
           createdAt: Date.now(),
         });
 
@@ -606,8 +618,17 @@ export async function handleSingleMessage(
       }
     }
 
-    // Get recipients
-    let recipients = await getRecipientsForRelay(user.id);
+    // Get recipients (topic filtering applied inside when lobbyTopicId is set)
+    let recipients = await getRecipientsForRelay(user.id, lobbyTopicId ?? undefined);
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (lobbyTopicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        lobbyTopicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent operations try to send to blocked users
@@ -685,6 +706,11 @@ export async function handleSingleMessage(
         }
       }
 
+      // Look up sender's thread ID for topic-scoped relay
+      const senderThreadId = lobbyTopicId
+        ? await topicService.getThreadIdForUser(user.id, lobbyTopicId)
+        : undefined;
+
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
       const senderMsg = await relaySenderSingleMessage(
         ctx,
@@ -699,7 +725,8 @@ export async function handleSingleMessage(
         senderQuotedPrefix,
         user.reputation,
         dbMessage.id,
-        senderProtectContent
+        senderProtectContent,
+        senderThreadId ?? undefined
       );
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
@@ -771,6 +798,9 @@ export async function handleSingleMessage(
             messageType,
           });
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
           const relayResult = await relaySingleMessageToRecipient(
             ctx,
@@ -787,7 +817,8 @@ export async function handleSingleMessage(
             quotedPrefixForRecipient, // Pass quoted fallback for recipients missing original
             user.reputation, // Pass reputation for cosmetic perks
             dbMessage.id, // Pass database message ID for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId
           );
 
           // Check if user is deactivated/blocked

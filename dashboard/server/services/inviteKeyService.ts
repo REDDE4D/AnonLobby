@@ -4,7 +4,7 @@
  */
 
 import { randomBytes } from 'crypto';
-import { getDatabase } from '../db/index.js';
+import { InviteKeyModel } from '../db/models.js';
 
 export interface InviteKey {
   key: string;
@@ -20,16 +20,17 @@ export interface InviteKey {
  * @param createdBy Telegram ID of the admin who created the key
  * @param expiresInHours Hours until the key expires (default: 24)
  */
-export function generateInviteKey(createdBy?: number, expiresInHours: number = 24): InviteKey {
-  const db = getDatabase();
+export async function generateInviteKey(createdBy?: number, expiresInHours: number = 24): Promise<InviteKey> {
   const key = randomBytes(16).toString('hex'); // 32 character hex string
   const now = Math.floor(Date.now() / 1000);
   const expiresAt = now + (expiresInHours * 60 * 60);
 
-  db.prepare(`
-    INSERT INTO invite_keys (key, created_at, created_by, expires_at)
-    VALUES (?, ?, ?, ?)
-  `).run(key, now, createdBy || null, expiresAt);
+  await InviteKeyModel.create({
+    _id: key,
+    createdAt: now,
+    createdBy: createdBy || undefined,
+    expiresAt,
+  });
 
   return {
     key,
@@ -42,25 +43,18 @@ export function generateInviteKey(createdBy?: number, expiresInHours: number = 2
 /**
  * Get an invite key by its key value
  */
-export function getInviteKey(key: string): InviteKey | null {
-  const db = getDatabase();
-  const row = db.prepare(`
-    SELECT key, created_at, created_by, used_at, used_by_bot_id, expires_at
-    FROM invite_keys
-    WHERE key = ?
-  `).get(key) as any;
-
-  if (!row) return null;
-
-  return rowToInviteKey(row);
+export async function getInviteKey(key: string): Promise<InviteKey | null> {
+  const doc = await InviteKeyModel.findById(key).lean();
+  if (!doc) return null;
+  return docToInviteKey(doc);
 }
 
 /**
  * Validate an invite key
  * Returns the key if valid, null otherwise
  */
-export function validateInviteKey(key: string): { valid: boolean; error?: string; inviteKey?: InviteKey } {
-  const inviteKey = getInviteKey(key);
+export async function validateInviteKey(key: string): Promise<{ valid: boolean; error?: string; inviteKey?: InviteKey }> {
+  const inviteKey = await getInviteKey(key);
 
   if (!inviteKey) {
     return { valid: false, error: 'Invalid invite key' };
@@ -82,69 +76,58 @@ export function validateInviteKey(key: string): { valid: boolean; error?: string
 /**
  * Mark an invite key as used
  */
-export function markKeyUsed(key: string, botId: string): boolean {
-  const db = getDatabase();
+export async function markKeyUsed(key: string, botId: string): Promise<boolean> {
   const now = Math.floor(Date.now() / 1000);
 
-  const result = db.prepare(`
-    UPDATE invite_keys
-    SET used_at = ?, used_by_bot_id = ?
-    WHERE key = ? AND used_at IS NULL
-  `).run(now, botId, key);
+  const result = await InviteKeyModel.updateOne(
+    { _id: key, usedAt: { $exists: false } },
+    { $set: { usedAt: now, usedByBotId: botId } }
+  );
 
-  return result.changes > 0;
+  return result.modifiedCount > 0;
 }
 
 /**
  * Get all invite keys (for admin view)
  */
-export function getAllInviteKeys(): InviteKey[] {
-  const db = getDatabase();
-  const rows = db.prepare(`
-    SELECT key, created_at, created_by, used_at, used_by_bot_id, expires_at
-    FROM invite_keys
-    ORDER BY created_at DESC
-  `).all() as any[];
-
-  return rows.map(rowToInviteKey);
+export async function getAllInviteKeys(): Promise<InviteKey[]> {
+  const docs = await InviteKeyModel.find().sort({ createdAt: -1 }).lean();
+  return docs.map(docToInviteKey);
 }
 
 /**
  * Delete expired and used invite keys (cleanup)
  */
-export function cleanupInviteKeys(): number {
-  const db = getDatabase();
+export async function cleanupInviteKeys(): Promise<number> {
   const now = Math.floor(Date.now() / 1000);
-
-  // Delete keys that are both expired AND older than 7 days
   const sevenDaysAgo = now - (7 * 24 * 60 * 60);
 
-  const result = db.prepare(`
-    DELETE FROM invite_keys
-    WHERE (expires_at < ? AND created_at < ?)
-       OR (used_at IS NOT NULL AND used_at < ?)
-  `).run(now, sevenDaysAgo, sevenDaysAgo);
+  const result = await InviteKeyModel.deleteMany({
+    $or: [
+      { expiresAt: { $lt: now }, createdAt: { $lt: sevenDaysAgo } },
+      { usedAt: { $exists: true, $lt: sevenDaysAgo } },
+    ],
+  });
 
-  return result.changes;
+  return result.deletedCount;
 }
 
 /**
  * Delete a specific invite key
  */
-export function deleteInviteKey(key: string): boolean {
-  const db = getDatabase();
-  const result = db.prepare('DELETE FROM invite_keys WHERE key = ?').run(key);
-  return result.changes > 0;
+export async function deleteInviteKey(key: string): Promise<boolean> {
+  const result = await InviteKeyModel.deleteOne({ _id: key });
+  return result.deletedCount > 0;
 }
 
-// Helper to convert database row to InviteKey object
-function rowToInviteKey(row: any): InviteKey {
+// Helper to convert document to InviteKey object
+function docToInviteKey(doc: any): InviteKey {
   return {
-    key: row.key,
-    createdAt: row.created_at,
-    createdBy: row.created_by || undefined,
-    usedAt: row.used_at || undefined,
-    usedByBotId: row.used_by_bot_id || undefined,
-    expiresAt: row.expires_at,
+    key: doc._id,
+    createdAt: doc.createdAt,
+    createdBy: doc.createdBy || undefined,
+    usedAt: doc.usedAt || undefined,
+    usedByBotId: doc.usedByBotId || undefined,
+    expiresAt: doc.expiresAt,
   };
 }

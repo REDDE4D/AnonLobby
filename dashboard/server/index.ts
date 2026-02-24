@@ -14,7 +14,7 @@ import { config } from './config.js';
 // ES module equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-import { initializeDatabase, closeDatabase } from './db/index.js';
+import { connectDatabase, closeDatabase } from './db/index.js';
 import { startHealthMonitor, stopHealthMonitor } from './services/healthMonitor.js';
 import { initSocketServer } from './socketServer.js';
 
@@ -164,14 +164,14 @@ function createApp(): Express {
 /**
  * Start the dashboard server
  */
-export function startServer(): void {
+export async function startServer(): Promise<void> {
   if (server) {
     console.log('[Server] Already running');
     return;
   }
 
-  // Initialize database
-  initializeDatabase();
+  // Initialize database (async - connect to MongoDB)
+  await connectDatabase();
 
   // Create app
   const app = createApp();
@@ -220,13 +220,16 @@ async function shutdown(): Promise<void> {
     server = null;
   }
 
-  closeDatabase();
+  await closeDatabase();
 
   console.log('[Server] Shutdown complete');
   process.exit(0);
 }
 
 // Start server
-startServer();
+startServer().catch((err) => {
+  console.error('[Server] Failed to start:', err);
+  process.exit(1);
+});
 
 export default { startServer };

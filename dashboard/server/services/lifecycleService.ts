@@ -6,13 +6,8 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { getDatabase } from '../db/index.js';
+import { BotModel } from '../db/models.js';
 import { config } from '../config.js';
-import {
-  encryptToString,
-  decryptFromString,
-  isEncryptionConfigured,
-} from './encryptionService.js';
 
 export interface Pm2ProcessInfo {
   name: string;
@@ -45,32 +40,31 @@ const SENSITIVE_KEYS = new Set([
 ]);
 
 /**
- * Get managed bot info from SQLite
+ * Get managed bot info from MongoDB
  */
-export function getManagedBotInfo(botId: string): ManagedBotInfo | null {
-  const db = getDatabase();
-  const row = db.prepare(`
-    SELECT id, install_dir, pm2_bot_name, pm2_worker_name, pg_database, pg_user
-    FROM bots WHERE id = ? AND managed = 1
-  `).get(botId) as any;
+export async function getManagedBotInfo(botId: string): Promise<ManagedBotInfo | null> {
+  const doc = await BotModel.findOne(
+    { _id: botId, managed: true },
+    { installDir: 1, pm2BotName: 1, pm2WorkerName: 1, pgDatabase: 1, pgUser: 1 }
+  ).lean();
 
-  if (!row) return null;
+  if (!doc) return null;
 
   return {
-    id: row.id,
-    installDir: row.install_dir,
-    pm2BotName: row.pm2_bot_name,
-    pm2WorkerName: row.pm2_worker_name,
-    pgDatabase: row.pg_database,
-    pgUser: row.pg_user,
+    id: doc._id,
+    installDir: doc.installDir!,
+    pm2BotName: doc.pm2BotName!,
+    pm2WorkerName: doc.pm2WorkerName!,
+    pgDatabase: doc.pgDatabase!,
+    pgUser: doc.pgUser!,
   };
 }
 
 /**
  * Start a managed bot's PM2 processes
  */
-export function startBot(botId: string): void {
-  const bot = getManagedBotInfo(botId);
+export async function startBot(botId: string): Promise<void> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   execSync(`pm2 start ecosystem.config.cjs`, {
@@ -83,8 +77,8 @@ export function startBot(botId: string): void {
 /**
  * Stop a managed bot's PM2 processes
  */
-export function stopBot(botId: string): void {
-  const bot = getManagedBotInfo(botId);
+export async function stopBot(botId: string): Promise<void> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   try {
@@ -100,8 +94,8 @@ export function stopBot(botId: string): void {
 /**
  * Restart a managed bot's PM2 processes
  */
-export function restartBot(botId: string): void {
-  const bot = getManagedBotInfo(botId);
+export async function restartBot(botId: string): Promise<void> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   execSync(`pm2 restart ecosystem.config.cjs`, {
@@ -114,11 +108,11 @@ export function restartBot(botId: string): void {
 /**
  * Get PM2 process status for a managed bot
  */
-export function getBotProcessStatus(botId: string): {
+export async function getBotProcessStatus(botId: string): Promise<{
   bot: Pm2ProcessInfo | null;
   workers: Pm2ProcessInfo[];
-} {
-  const managedBot = getManagedBotInfo(botId);
+}> {
+  const managedBot = await getManagedBotInfo(botId);
   if (!managedBot) throw new Error('Managed bot not found');
 
   try {
@@ -157,12 +151,12 @@ function mapPm2Process(proc: any): Pm2ProcessInfo {
 /**
  * Get bot logs
  */
-export function getBotLogs(
+export async function getBotLogs(
   botId: string,
   logType: 'bot-out' | 'bot-error' | 'worker-out' | 'worker-error',
   lines: number = 200
-): string {
-  const bot = getManagedBotInfo(botId);
+): Promise<string> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   const logFile = path.join(bot.installDir, 'logs', `${logType}.log`);
@@ -183,8 +177,8 @@ export function getBotLogs(
 /**
  * Get bot .env config (with sensitive values masked)
  */
-export function getBotEnvConfig(botId: string): Record<string, string> {
-  const bot = getManagedBotInfo(botId);
+export async function getBotEnvConfig(botId: string): Promise<Record<string, string>> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   const envPath = path.join(bot.installDir, '.env');
@@ -193,7 +187,7 @@ export function getBotEnvConfig(botId: string): Record<string, string> {
   }
 
   const content = fs.readFileSync(envPath, 'utf-8');
-  const config: Record<string, string> = {};
+  const envConfig: Record<string, string> = {};
 
   for (const line of content.split('\n')) {
     const trimmed = line.trim();
@@ -205,17 +199,17 @@ export function getBotEnvConfig(botId: string): Record<string, string> {
     const key = trimmed.substring(0, eqIndex).trim();
     const value = trimmed.substring(eqIndex + 1).trim();
 
-    config[key] = SENSITIVE_KEYS.has(key) ? '***' : value;
+    envConfig[key] = SENSITIVE_KEYS.has(key) ? '***' : value;
   }
 
-  return config;
+  return envConfig;
 }
 
 /**
  * Update bot .env config entries
  */
-export function updateBotEnvConfig(botId: string, updates: Record<string, string>): void {
-  const bot = getManagedBotInfo(botId);
+export async function updateBotEnvConfig(botId: string, updates: Record<string, string>): Promise<void> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   const envPath = path.join(bot.installDir, '.env');
@@ -256,8 +250,8 @@ export function updateBotEnvConfig(botId: string, updates: Record<string, string
 /**
  * Run database migrations for a managed bot
  */
-export function runBotMigrations(botId: string): string {
-  const bot = getManagedBotInfo(botId);
+export async function runBotMigrations(botId: string): Promise<string> {
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   const output = execSync('node -r dotenv/config scripts/migrate.js', {
@@ -277,7 +271,7 @@ export async function deleteFullBot(
   botId: string,
   options: { dropDatabase?: boolean; removeFiles?: boolean } = {}
 ): Promise<void> {
-  const bot = getManagedBotInfo(botId);
+  const bot = await getManagedBotInfo(botId);
   if (!bot) throw new Error('Managed bot not found');
 
   // Step 1: Stop PM2 processes
@@ -295,7 +289,6 @@ export async function deleteFullBot(
       const client = new pg.Client({ connectionString: config.postgresSuperuserUrl });
       await client.connect();
 
-      // Terminate existing connections
       await client.query(`
         SELECT pg_terminate_backend(pid)
         FROM pg_stat_activity
@@ -319,7 +312,6 @@ export async function deleteFullBot(
     }
   }
 
-  // Step 4: Delete from dashboard SQLite
-  const db = getDatabase();
-  db.prepare('DELETE FROM bots WHERE id = ?').run(botId);
+  // Step 4: Delete from dashboard MongoDB
+  await BotModel.deleteOne({ _id: botId });
 }

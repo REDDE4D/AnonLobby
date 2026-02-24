@@ -174,7 +174,7 @@ export function clearBotStats(botId: string): void {
  * Run health checks for all registered bots
  */
 export async function runHealthChecks(): Promise<void> {
-  const bots = getAllBots();
+  const bots = await getAllBots();
 
   await Promise.all(
     bots.map(async (bot) => {
