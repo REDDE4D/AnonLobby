@@ -5,6 +5,7 @@
 
 import { query, queryOne, queryMany } from "../../db";
 import { getUserById } from "./user/userCrud";
+import { User } from "../../types/database";
 import { logger } from "../../utils/logger";
 import { roleCache } from "./roleService";
 
@@ -487,11 +488,103 @@ export async function findArchivedUserByAlias(alias: string): Promise<ArchivedUs
  * @param restoredByAdminId - Database ID of admin performing the restoration
  * @returns Promise resolving to the restored user or null on failure
  */
+/**
+ * Un-archive a soft-deleted user, restoring their active status.
+ * Preserves the same user ID and all FK-linked data (topic threads, messages, etc.)
+ *
+ * @param userId - Database ID of the soft-deleted user
+ * @param options - Optional flags to reset quota or require re-approval
+ * @returns The restored user, or null if the user wasn't found/archived
+ */
+export async function unarchiveUser(
+  userId: number,
+  options?: { resetWeeklyQuota?: boolean; requireReapproval?: boolean }
+): Promise<User | null> {
+  const setClauses: string[] = [
+    "is_archived = FALSE",
+    "archived_at = NULL",
+    "archived_reason = NULL",
+    "last_active_at = NOW()",
+  ];
+
+  if (options?.resetWeeklyQuota) {
+    setClauses.push("weekly_period_start = NOW()", "weekly_media_count = 0");
+  }
+
+  if (options?.requireReapproval) {
+    setClauses.push("is_approved = FALSE", "needs_reapproval = TRUE");
+  } else {
+    // Ensure user is approved and doesn't need re-approval
+    setClauses.push("is_approved = TRUE", "needs_reapproval = FALSE");
+  }
+
+  // Check for alias conflict: if another active user took this alias while archived
+  const aliasConflict = await queryOne<{ id: number }>(
+    `SELECT u2.id FROM users u1
+     JOIN users u2 ON u2.alias = u1.alias AND u2.id != u1.id AND u2.is_archived = FALSE
+     WHERE u1.id = $1`,
+    [userId]
+  );
+
+  if (aliasConflict) {
+    // Clear alias — user will be prompted to set a new one via requireAliasMiddleware
+    setClauses.push("alias = NULL");
+    logger.info(`Clearing alias for user ${userId} on unarchive: alias taken by user ${aliasConflict.id}`);
+  }
+
+  const user = await queryOne<User>(
+    `UPDATE users SET ${setClauses.join(", ")}
+     WHERE id = $1 AND is_archived = TRUE
+     RETURNING *`,
+    [userId]
+  );
+
+  if (user) {
+    logger.info(`Unarchived user ${userId}: alias=${user.alias}, is_approved=${user.is_approved}`);
+  }
+
+  return user;
+}
+
 export async function restoreArchivedUserByAdmin(
   archivedUser: ArchivedUserDataExtended,
   restoredByAdminId: number
 ): Promise<any | null> {
   try {
+    // Try soft-unarchive first (user row still exists from soft-delete)
+    const existingUser = await queryOne<User>(
+      "SELECT * FROM users WHERE telegram_id = $1",
+      [archivedUser.telegramId]
+    );
+
+    if (existingUser?.is_archived) {
+      // Soft-deleted user: just flip the flag — preserves same ID and all FK references
+      const user = await unarchiveUser(existingUser.id, { resetWeeklyQuota: true });
+
+      if (user) {
+        await markArchiveAsRestored(archivedUser.archiveId);
+
+        // Acknowledge any pending user_removals
+        try {
+          await query(
+            `UPDATE user_removals SET acknowledged_at = NOW()
+             WHERE telegram_id = $1 AND acknowledged_at IS NULL`,
+            [archivedUser.telegramId]
+          );
+        } catch (ackError) {
+          logger.warn(`Failed to acknowledge removals for telegram_id ${archivedUser.telegramId}`, { error: ackError });
+        }
+
+        logger.info(
+          `Admin restored archived user (soft-unarchive): id=${user.id}, alias=${user.alias}, ` +
+          `reputation=${user.reputation}, role=${user.role}, restoredBy=${restoredByAdminId}`
+        );
+      }
+
+      return user;
+    }
+
+    // Fallback for legacy hard-deleted users: INSERT new record
     const now = new Date();
 
     // Determine role - preserve elevated roles
@@ -607,7 +700,7 @@ export async function restoreArchivedUserByAdmin(
     }
 
     logger.info(
-      `Admin restored archived user: id=${user.id}, alias=${user.alias}, ` +
+      `Admin restored archived user (legacy INSERT): id=${user.id}, alias=${user.alias}, ` +
       `reputation=${user.reputation}, role=${user.role}, restoredBy=${restoredByAdminId}`
     );
 

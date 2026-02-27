@@ -16,6 +16,9 @@
  * - repostPoll: Repost an existing poll with current votes
  * - syncTopics: Create lobby topics in all users' private chats
  * - syncTopicForUser: Create lobby topics for a specific user
+ * - closeTopicInChats: Close a topic in all users' private chats
+ * - reopenTopicInChats: Reopen a topic in all users' private chats
+ * - renewTopicLinkages: Periodic renewal of topic thread mappings for all users
  */
 
 import { Job } from "bullmq";
@@ -37,7 +40,10 @@ import {
 import {
   processSyncTopicsOperation,
   processSyncTopicForUserOperation,
+  processCloseTopicInChatsOperation,
+  processReopenTopicInChatsOperation,
 } from "./lobbyTopicSyncProcessor";
+import { processRenewTopicLinkagesOperation } from "./topicRenewalProcessor";
 
 /**
  * Process an admin operation job
@@ -84,6 +90,15 @@ export async function processAdminOpsJob(
         break;
       case "syncTopicForUser":
         await processSyncTopicForUserOperation(job);
+        break;
+      case "closeTopicInChats":
+        await processCloseTopicInChatsOperation(job);
+        break;
+      case "reopenTopicInChats":
+        await processReopenTopicInChatsOperation(job);
+        break;
+      case "renewTopicLinkages":
+        await processRenewTopicLinkagesOperation(job);
         break;
       default:
         throw new Error(`Unknown admin operation: ${data.operation}`);

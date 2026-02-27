@@ -50,9 +50,16 @@ export default function Step5Review({ state, onGoToStep }: Step5Props) {
         <Item label="Lobby Name" value={state.lobbyName} />
       </Section>
 
-      <Section title="Telegram Groups" step={2} onEdit={onGoToStep}>
-        <Item label="Admin Group" value={state.adminGroupChatId} />
-        <Item label="Mod Group" value={state.modSameAsAdmin ? '(same as admin)' : state.modGroupChatId} />
+      <Section title="Notifications & Groups" step={2} onEdit={onGoToStep}>
+        <Item label="Mode" value={
+          state.notificationMode === 'admin_group' ? 'Admin Group' :
+          state.notificationMode === 'topics' ? 'Private Topics (DM)' :
+          'Both'
+        } />
+        {state.adminGroupChatId && <Item label="Admin Group" value={state.adminGroupChatId} />}
+        {state.notificationMode !== 'topics' && (
+          <Item label="Mod Group" value={state.modSameAsAdmin ? '(same as admin)' : state.modGroupChatId} />
+        )}
         {state.backupGroupChatId && <Item label="Backup Group" value={state.backupGroupChatId} />}
       </Section>
 

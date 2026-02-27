@@ -60,6 +60,7 @@ export async function getRecipientsForRelay(
      WHERE u.is_banned = FALSE
        AND u.alias IS NOT NULL
        AND u.is_approved = TRUE
+       AND u.is_archived = FALSE
        AND u.id != $1
        AND NOT EXISTS (
          SELECT 1 FROM blocks b
@@ -91,6 +92,13 @@ export async function getRecipientsForRelay(
        AND (
          NOT EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.is_admin_only = TRUE)
          OR r.hierarchy_level >= 50
+       )`;
+
+    // Exclude users who have blocked (muted) this topic
+    query += `
+       AND NOT EXISTS (
+         SELECT 1 FROM user_topic_blocks utb
+         WHERE utb.user_id = u.id AND utb.lobby_topic_id = $2
        )`;
     params.push(topicId);
   }

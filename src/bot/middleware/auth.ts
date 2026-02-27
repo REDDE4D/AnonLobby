@@ -357,8 +357,8 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   // Allow callback queries from admin/mod groups (for approval buttons, etc.)
   if (ctx.callbackQuery) {
     if (
-      chatId === config.adminGroupChatId ||
-      chatId === config.modGroupChatId
+      (config.adminGroupChatId && chatId === config.adminGroupChatId) ||
+      (config.modGroupChatId && chatId === config.modGroupChatId)
     ) {
       logger.debug(`Allowing callback query from admin/mod group: ${chatId}`);
       return next();
@@ -368,6 +368,7 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   // Allow messages from admin group forum topics
   if (
     ctx.message &&
+    config.adminGroupChatId &&
     chatId === config.adminGroupChatId &&
     "message_thread_id" in ctx.message &&
     ctx.message.message_thread_id
@@ -380,7 +381,8 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   if (
     ctx.message &&
     "text" in ctx.message &&
-    (chatId === config.adminGroupChatId || chatId === config.modGroupChatId)
+    ((config.adminGroupChatId && chatId === config.adminGroupChatId) ||
+     (config.modGroupChatId && chatId === config.modGroupChatId))
   ) {
     const userId = ctx.from?.id;
     if (userId) {

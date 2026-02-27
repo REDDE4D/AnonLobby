@@ -21,6 +21,7 @@ import { cleanupApprovalMedia } from "./helpers";
 import { emitApprovalProcessed, telegramSource } from "../../../../events";
 import { createUserRemoval } from "../../../services/removalService";
 import { settingsManager } from "../../../../utils/settingsManager";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const rejectFlow = new Composer<BotContext>();
 
@@ -298,23 +299,28 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
       });
     }
 
+    // Build the resolved notification text for reuse
+    const rejectedText =
+      `❌ <b>Rejected</b>\n\n` +
+      `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+      `🆔 User ID: ${targetUser.id}\n` +
+      `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+      `📝 Reason: ${escapeHtml(reason)}\n\n` +
+      `Rejected by: @${ctx.from?.username || ctx.from?.id}`;
+
     // Update the original approval notification message
     if (approval.notification_message_id) {
       try {
         const { config } = await import("../../../../utils/config");
-        const chatId = parseInt(config.adminGroupChatId);
-
-        await ctx.api.editMessageText(
-          chatId,
-          approval.notification_message_id,
-          `❌ <b>Rejected</b>\n\n` +
-            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `📝 Reason: ${escapeHtml(reason)}\n\n` +
-            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
-          { parse_mode: "HTML" }
-        );
+        if (config.adminGroupChatId) {
+          const chatId = parseInt(config.adminGroupChatId, 10);
+          await ctx.api.editMessageText(
+            chatId,
+            approval.notification_message_id,
+            rejectedText,
+            { parse_mode: "HTML" }
+          );
+        }
       } catch (e) {
         logger.error(
           "Failed to update original approval notification message",
@@ -324,6 +330,11 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
         );
       }
     }
+
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "approval", approvalId, rejectedText).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
 
     // Delete the reason prompt message
     const callbackMessage = ctx.callbackQuery?.message;
@@ -556,29 +567,28 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
       });
     }
 
+    // Build the resolved notification text for reuse
+    const rejectedText =
+      `❌ <b>Rejected</b>\n\n` +
+      `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+      `🆔 User ID: ${targetUser.id}\n` +
+      `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+      `📝 Reason: ${escapeHtml(reason)}\n\n` +
+      `Rejected by: @${ctx.from?.username || ctx.from?.id}`;
+
     // Update the original approval notification message in the admin group
     if (approval.notification_message_id) {
       try {
         const { config } = await import("../../../../utils/config");
-        const chatId = parseInt(config.adminGroupChatId);
-        logger.debug(
-          `Editing original approval notification message, chat=${chatId}, message=${approval.notification_message_id}`
-        );
-
-        await ctx.api.editMessageText(
-          chatId,
-          approval.notification_message_id,
-          `❌ <b>Rejected</b>\n\n` +
-            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `📝 Reason: ${escapeHtml(reason)}\n\n` +
-            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
-          { parse_mode: "HTML" }
-        );
-        logger.debug(
-          `Successfully updated original approval notification message ${approval.notification_message_id}`
-        );
+        if (config.adminGroupChatId) {
+          const chatId = parseInt(config.adminGroupChatId, 10);
+          await ctx.api.editMessageText(
+            chatId,
+            approval.notification_message_id,
+            rejectedText,
+            { parse_mode: "HTML" }
+          );
+        }
       } catch (e) {
         logger.error(
           "Failed to update original approval notification message",
@@ -595,6 +605,11 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
         `No notification_message_id found for approval ${approval.id}, cannot update original message`
       );
     }
+
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "approval", approvalId, rejectedText).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
 
     // Delete the "reason prompt" message where the button was clicked (in admin's private chat)
     const callbackMessage = ctx.callbackQuery?.message;
@@ -696,23 +711,25 @@ rejectFlow.callbackQuery(/^reject_cancel:(\d+)$/, async (ctx) => {
     if (approval.notification_message_id) {
       try {
         const { config } = await import("../../../../utils/config");
-        const chatId = parseInt(config.adminGroupChatId);
-        const messageIds = JSON.parse(approval.message_ids);
+        if (config.adminGroupChatId) {
+          const chatId = parseInt(config.adminGroupChatId, 10);
+          const messageIds = JSON.parse(approval.message_ids);
 
-        await ctx.api.editMessageText(
-          chatId,
-          approval.notification_message_id,
-          `🔔 <b>New Approval Request</b>\n\n` +
-            `👤 Alias: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `📊 Media Count: ${messageIds.length}\n` +
-            `⏰ Submitted: ${new Date(approval.created_at).toLocaleString()}`,
-          { parse_mode: "HTML" }
-        );
-        logger.debug(
-          `Restored original approval notification message ${approval.notification_message_id}`
-        );
+          await ctx.api.editMessageText(
+            chatId,
+            approval.notification_message_id,
+            `🔔 <b>New Approval Request</b>\n\n` +
+              `👤 Alias: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+              `🆔 User ID: ${targetUser.id}\n` +
+              `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+              `📊 Media Count: ${messageIds.length}\n` +
+              `⏰ Submitted: ${new Date(approval.created_at).toLocaleString()}`,
+            { parse_mode: "HTML" }
+          );
+          logger.debug(
+            `Restored original approval notification message ${approval.notification_message_id}`
+          );
+        }
       } catch (e) {
         logger.error(
           "Failed to restore original approval notification message",

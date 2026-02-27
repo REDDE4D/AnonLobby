@@ -296,8 +296,8 @@ export interface ProvisioningConfig {
   botToken: string;
   lobbyName: string;
   botUsername: string;
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  adminGroupChatId?: string;
+  modGroupChatId?: string;
   backupGroupChatId?: string;
   approvalTopicId?: string;
   auditLogTopicId?: string;
@@ -317,6 +317,11 @@ export interface ProvisioningConfig {
   initialMediaWindowMinutes?: number;
   maintenanceMode?: boolean;
   healthCheckPort: number;
+  // Topics mode settings
+  topicsEnabled?: boolean;
+  topicsApprovalRouting?: 'admin_group' | 'private_topics' | 'both';
+  topicsFlagRouting?: 'admin_group' | 'private_topics' | 'both';
+  topicsAuditRouting?: 'admin_group' | 'private_topics' | 'both';
 }
 
 export interface ProvisioningJob {

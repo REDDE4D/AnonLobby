@@ -17,24 +17,30 @@ import { roleCache } from "../bot/services/roleService";
 function addRoleSuffix(
   alias: string,
   roleId?: number,
-  isWhitelisted?: boolean
+  isWhitelisted?: boolean,
+  senderTelegramId?: number
 ): string {
   // Escape the alias to prevent XSS, but keep the role suffix HTML intact
   const escapedAlias = escapeHtml(alias);
+
+  // Wrap alias in clickable profile link for privileged recipients
+  const displayAlias = senderTelegramId
+    ? `<a href="tg://user?id=${senderTelegramId}">${escapedAlias}</a>`
+    : escapedAlias;
 
   if (roleId !== undefined) {
     const role = roleCache.getById(roleId);
     if (role?.display_tag) {
       const emojiPrefix = role.emoji ? `${role.emoji} ` : "";
-      return `${escapedAlias} | <b>${emojiPrefix}${escapeHtml(role.display_tag)}</b>`;
+      return `${displayAlias} | <b>${emojiPrefix}${escapeHtml(role.display_tag)}</b>`;
     }
   }
 
   // Fallback: no display_tag on role, check whitelisted
   if (isWhitelisted) {
-    return `${escapedAlias} | <b>[VIP]</b>`;
+    return `${displayAlias} | <b>[VIP]</b>`;
   }
-  return escapedAlias;
+  return displayAlias;
 }
 
 /**
@@ -98,9 +104,10 @@ export function formatAlias(
   alias: string,
   roleId?: number,
   isWhitelisted?: boolean,
-  reputation?: number
+  reputation?: number,
+  senderTelegramId?: number
 ): string {
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
 
   // Apply rank styling if reputation is provided
   const styledAlias =
@@ -130,10 +137,11 @@ export function formatTextMessage(
   replyToAlias?: string,
   roleId?: number,
   isWhitelisted?: boolean,
-  reputation?: number
+  reputation?: number,
+  senderTelegramId?: number
 ): string {
   // addRoleSuffix handles HTML escaping of the alias internally
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
 
   // Apply rank styling if reputation is provided
   const styledAlias =
@@ -171,7 +179,8 @@ export function formatMediaCaption(
   replyToAlias?: string,
   roleId?: number,
   isWhitelisted?: boolean,
-  reputation?: number
+  reputation?: number,
+  senderTelegramId?: number
 ): string {
   // Defensive: Ensure rankEmoji and alias are never empty
   // Use fallbacks instead of returning without header
@@ -200,7 +209,7 @@ export function formatMediaCaption(
   }
 
   // addRoleSuffix handles HTML escaping of the alias internally
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted);
+  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
 
   // Apply rank styling if reputation is provided
   const styledAlias =
@@ -474,6 +483,43 @@ export function isUserDeactivatedError(error: unknown): boolean {
       (errorMessage.includes("Forbidden") ||
         errorMessage.includes("user is deactivated")))
   );
+}
+
+/**
+ * Check if an error indicates a deleted/invalid forum topic thread.
+ * This happens when a user manually deletes a topic from their private chat,
+ * leaving a stale thread mapping in the database.
+ * Supports both grammY's GrammyError and legacy error shapes.
+ */
+export function isThreadNotFoundError(error: unknown): boolean {
+  if (!error) return false;
+
+  const threadPatterns = [
+    "message thread not found",
+    "TOPIC_ID_INVALID",
+    "TOPIC_DELETED",
+    "TOPIC_CLOSED",
+    "wrong message thread",
+  ];
+
+  if (error instanceof GrammyError) {
+    if (error.error_code !== 400) return false;
+    const desc = error.description;
+    return threadPatterns.some((p) => desc.includes(p));
+  }
+
+  // Fallback for legacy/non-GrammyError shapes
+  const err = error as {
+    message?: string;
+    description?: string;
+    response?: { error_code?: number; description?: string };
+  };
+  const errorCode = err.response?.error_code;
+  if (errorCode !== 400) return false;
+
+  const errorMessage =
+    err.response?.description || err.description || err.message || String(error);
+  return threadPatterns.some((p) => errorMessage.includes(p));
 }
 
 /**

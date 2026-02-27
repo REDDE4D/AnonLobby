@@ -15,6 +15,7 @@ import {
   sendBanNotification,
   sendBanLobbyNotification,
 } from "../../services/moderationNotificationService";
+import { editNotificationInStaffPrivateChats } from "../../../utils/notificationRouting";
 
 /**
  * Handle flag warning session (custom warning reason input)
@@ -57,8 +58,10 @@ export async function handleFlagWarningSession(
     await updateFlagStatus(session.flagId, "resolved");
 
     // Delete preview message if it exists
-    const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
+    if (config.adminGroupChatId) {
+      const chatId = parseInt(config.adminGroupChatId);
+      await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
@@ -84,31 +87,35 @@ export async function handleFlagWarningSession(
       result.autoBanned
     );
 
-    // Update the notification message if we have the message ID
-    if (session.notificationMessageId) {
+    // Build resolved text for reuse
+    const { getFlagById } = await import("../../services/flagService");
+    const { getRankEmoji } = await import("../../services/rankService");
+    const flag = await getFlagById(session.flagId);
+    const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
+    const resolvedText =
+      `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+      `<b>Flag ID:</b> #${session.flagId}\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+      `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
+      `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+      `<b>Action:</b> Warning issued\n` +
+      `<b>Warning Reason:</b> ${escapeHtml(text)}\n` +
+      `<b>Warnings:</b> ${warningCount.length}/3\n` +
+      `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}` +
+      (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
+
+    // Update the notification message in admin group if we have the message ID
+    if (session.notificationMessageId && config.adminGroupChatId) {
       const chatId = parseInt(config.adminGroupChatId);
       try {
-        const { getFlagById } = await import("../../services/flagService");
-        const { getRankEmoji } = await import("../../services/rankService");
-        const flag = await getFlagById(session.flagId);
-        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
-        const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-        const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
         await ctx.api.editMessageText(
           chatId,
           session.notificationMessageId,
-          `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
-            `<b>Flag ID:</b> #${session.flagId}\n` +
-            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
-            `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
-            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
-            `<b>Action:</b> Warning issued\n` +
-            `<b>Warning Reason:</b> ${escapeHtml(text)}\n` +
-            `<b>Warnings:</b> ${warningCount.length}/3\n` +
-            `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
-            `<b>Date:</b> ${new Date().toLocaleString()}` +
-            (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``),
+          resolvedText,
           { parse_mode: "HTML" }
         );
         logger.info(`Updated flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
@@ -116,6 +123,11 @@ export async function handleFlagWarningSession(
         logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
     }
+
+    // Update flag notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "flag", session.flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     // Delete the status message
     try {
@@ -193,8 +205,10 @@ export async function handleFlagBanSession(
     await updateFlagStatus(session.flagId, "resolved");
 
     // Delete preview message if it exists
-    const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
+    if (config.adminGroupChatId) {
+      const chatId = parseInt(config.adminGroupChatId);
+      await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../services/flagService");
@@ -216,29 +230,33 @@ export async function handleFlagBanSession(
       reason
     );
 
+    // Build resolved text for reuse
+    const { getFlagById } = await import("../../services/flagService");
+    const { getRankEmoji } = await import("../../services/rankService");
+    const flag = await getFlagById(session.flagId);
+    const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+    const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
+    const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
+
+    const resolvedText =
+      `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
+      `<b>Flag ID:</b> #${session.flagId}\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+      `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
+      `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+      `<b>Action:</b> Banned\n` +
+      `<b>Ban Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}`;
+
     // Update the notification message if we have the message ID
-    if (session.notificationMessageId) {
+    if (session.notificationMessageId && config.adminGroupChatId) {
       const chatId = parseInt(config.adminGroupChatId);
       try {
-        const { getFlagById } = await import("../../services/flagService");
-        const { getRankEmoji } = await import("../../services/rankService");
-        const flag = await getFlagById(session.flagId);
-        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
-        const moderatorRankEmoji = getRankEmoji(moderator.reputation || 0);
-        const moderatorDisplayName = `${moderatorRankEmoji} ${moderator.alias || "Moderator"}`;
-
         await ctx.api.editMessageText(
           chatId,
           session.notificationMessageId,
-          `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
-            `<b>Flag ID:</b> #${session.flagId}\n` +
-            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
-            `<b>Sender:</b> ${escapeHtml(session.alias)}\n` +
-            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
-            `<b>Action:</b> Banned\n` +
-            `<b>Ban Reason:</b> ${escapeHtml(reason)}\n` +
-            `<b>Moderator:</b> ${escapeHtml(moderatorDisplayName)}\n` +
-            `<b>Date:</b> ${new Date().toLocaleString()}`,
+          resolvedText,
           { parse_mode: "HTML" }
         );
         logger.info(`Updated flag notification message ${session.notificationMessageId} for flag ${session.flagId}`);
@@ -246,6 +264,11 @@ export async function handleFlagBanSession(
         logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
       }
     }
+
+    // Update flag notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "flag", session.flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     // Delete the status message
     try {

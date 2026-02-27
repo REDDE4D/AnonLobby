@@ -180,57 +180,6 @@ export interface EnqueueResult {
 }
 
 /**
- * OLD DATABASE-BASED DEDUPLICATION (REPLACED BY REDIS LOCKS)
- *
- * This function is no longer used. Duplicate detection now uses:
- * 1. Redis distributed locks (sub-millisecond latency)
- * 2. BullMQ job ID deduplication (idempotent job IDs)
- * 3. Worker-level Redis lock acquisition
- *
- * The database-based approach was too slow (~10-50ms latency) and caused
- * race conditions with multiple workers. Kept for reference only.
- */
-// async function isDuplicateRelayJob(dbMessageId: number): Promise<boolean> {
-//   try {
-//     // Check if message is currently being processed
-//     const processingResult = await query(
-//       `SELECT status FROM relay_processing WHERE message_id = $1`,
-//       [dbMessageId]
-//     );
-//
-//     if (processingResult.rows.length > 0) {
-//       const status = processingResult.rows[0].status;
-//       if (status === 'processing') {
-//         logger.warn(
-//           `[QUEUE] Message ${dbMessageId} already being processed, skipping duplicate enqueue`
-//         );
-//         return true;
-//       }
-//     }
-//
-//     // Check if message already relayed
-//     const mappingResult = await query(
-//       `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
-//       [dbMessageId]
-//     );
-//
-//     if (mappingResult.rows[0].count > 0) {
-//       logger.warn(
-//         `[QUEUE] Message ${dbMessageId} already relayed (${mappingResult.rows[0].count} mappings), skipping duplicate enqueue`
-//       );
-//       return true;
-//     }
-//
-//     return false;
-//   } catch (error) {
-//     logger.error(`[QUEUE] Error checking for duplicate job: ${error}`, {
-//       error,
-//     });
-//     return false; // On error, allow enqueue (fail-safe)
-//   }
-// }
-
-/**
  * Enqueue a single message relay job
  *
  * Uses Redis distributed locking and deduplication keys to prevent duplicate processing:

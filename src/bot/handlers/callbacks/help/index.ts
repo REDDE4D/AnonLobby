@@ -32,7 +32,7 @@ function createMainHelpKeyboard(role: string) {
     .row()
     .text("🏆 Ranks", "help:ranks").text("📋 Info", "help:info")
     .row()
-    .text("📦 Archive", "help:archive");
+    .text("📂 Topics", "help:topics").text("📦 Archive", "help:archive");
 
   // Add mod/admin buttons if applicable
   if (isMod || isAdmin) {
@@ -65,6 +65,8 @@ function createAdminSubmenusKeyboard() {
     .text("📢 Lobby", "help:admin:lobby").text("🔧 System", "help:admin:system")
     .row()
     .text("📊 Polls", "help:admin:polls").text("🎫 Vouchers", "help:admin:vouchers")
+    .row()
+    .text("📂 Topics", "help:admin:topics")
     .row()
     .text("⬅️ Back to Menu", "help:main");
 }
@@ -206,6 +208,33 @@ helpCallbacks.callbackQuery("help:info", async (ctx) => {
 });
 
 /**
+ * Topics info
+ */
+helpCallbacks.callbackQuery("help:topics", async (ctx) => {
+  const text =
+    `📂 <b>Topics</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `Topics organize lobby messages into categories.\n` +
+    `Each topic appears as a separate thread in your chat.\n\n` +
+    `<b>COMMANDS:</b>\n` +
+    `/blocktopic - Mute/unmute a topic\n` +
+    `  <i>Use inside a topic thread to toggle</i>\n` +
+    `/resynctopics - Recreate all topic threads\n` +
+    `  <i>Use if topics disappeared from your chat</i>\n\n` +
+    `<b>HOW IT WORKS:</b>\n` +
+    `• Messages are sent to the topic you're in\n` +
+    `• Muted topics won't relay messages to you\n` +
+    `• Admins may close topics (no relay)\n` +
+    `• Some topics may be admin-only`;
+
+  await safeEditMessageText(ctx, text, {
+    parse_mode: "HTML",
+    reply_markup: createBackButton(),
+  });
+  await safeAnswerCallback(ctx);
+});
+
+/**
  * Archive commands
  */
 helpCallbacks.callbackQuery("help:archive", async (ctx) => {
@@ -299,7 +328,8 @@ helpCallbacks.callbackQuery("help:admin", async (ctx) => {
     `<b>📢 Lobby</b> - Rules, welcome, announce\n` +
     `<b>🔧 System</b> - Settings, queues, dashboard\n` +
     `<b>📊 Polls</b> - Create and manage polls\n` +
-    `<b>🎫 Vouchers</b> - Generate and manage`;
+    `<b>🎫 Vouchers</b> - Generate and manage\n` +
+    `<b>📂 Topics</b> - Manage forum topics`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
@@ -471,6 +501,44 @@ helpCallbacks.callbackQuery("help:admin:polls", async (ctx) => {
     `/pollresults &lt;id&gt; - View results\n` +
     `/searchpolls &lt;query&gt; - Search polls\n` +
     `/repostpoll &lt;id&gt; - Resend poll`;
+
+  await safeEditMessageText(ctx, text, {
+    parse_mode: "HTML",
+    reply_markup: createAdminBackButton(),
+  });
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Admin topic management help
+ */
+helpCallbacks.callbackQuery("help:admin:topics", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin access required", true);
+    return;
+  }
+
+  const text =
+    `📂 <b>Topic Management</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `<b>MENU:</b>\n` +
+    `/managetopics - Topic management\n\n` +
+    `<b>ACTIONS:</b>\n` +
+    `• Create / rename / delete topics\n` +
+    `• Close / reopen topics\n` +
+    `  <i>Closed topics block relay + close in user chats</i>\n` +
+    `• Pin / unpin topics\n` +
+    `  <i>Pinned topics appear at the top</i>\n` +
+    `• Reorder topics (up/down arrows)\n` +
+    `• Sync topics to user chats\n\n` +
+    `<b>VISIBILITY:</b>\n` +
+    `• Admin-only topics visible to mod+ only\n` +
+    `• Users can mute topics with /blocktopic\n\n` +
+    `<b>DASHBOARD:</b>\n` +
+    `Manage all topics from the Dashboard Topics page\n` +
+    `with drag-and-drop reordering.`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",

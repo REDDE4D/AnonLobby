@@ -297,7 +297,39 @@ export async function handleMediaGroupItem(
     if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
       const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
       if (topic) {
+        // Reject messages to closed topics
+        if (topic.is_closed) {
+          await ctx.reply("This topic is currently closed.", {
+            message_thread_id: msg.message_thread_id,
+          });
+          return;
+        }
         lobbyTopicId = topic.id;
+      }
+    }
+
+    // Block messages sent to "All" / General thread when topics are synced for this user
+    if (settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "Please send your message in a specific topic, not the General thread.\n\n" +
+          "If you don't see any topics, contact an admin to resync your topics."
+        );
+        return;
+      }
+    }
+
+    // Reject when thread_id was provided but didn't match any known topic
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "This topic is not recognized. It may have been removed.\n" +
+          "Please use one of the active topics.",
+          { message_thread_id: msg.message_thread_id }
+        );
+        return;
       }
     }
 
@@ -640,7 +672,7 @@ export async function processMediaGroup(mediaGroupId: string) {
   try {
     // Wrap the entire processing logic with timeout protection (120 seconds)
     await withTimeout(
-      processMediaGroupInternal(
+      processMediaGroupInternal({
         messages,
         messageType,
         userId,
@@ -649,10 +681,10 @@ export async function processMediaGroup(mediaGroupId: string) {
         telegram,
         chatId,
         mediaGroupId,
-        buffer.itemCount,
-        buffer.progressMessageId,
-        topicId
-      ),
+        itemCount: buffer.itemCount,
+        progressMessageId: buffer.progressMessageId,
+        topicId,
+      }),
       120000, // 2 minute timeout
       `Media group processing timed out for ${mediaGroupId}`
     );
@@ -686,19 +718,25 @@ export async function processMediaGroup(mediaGroupId: string) {
 /**
  * Internal media group processing logic (separated for timeout wrapping)
  */
-async function processMediaGroupInternal(
-  messages: TelegramMessage[],
-  messageType: MessageType,
-  userId: number,
-  user: User,
-  dbMessageIds: number[],
-  telegram: Api,
-  chatId: number,
-  mediaGroupId: string,
-  itemCount: number,
-  progressMessageId?: number,
-  topicId?: number | null
-) {
+interface MediaGroupProcessParams {
+  messages: TelegramMessage[];
+  messageType: MessageType;
+  userId: number;
+  user: User;
+  dbMessageIds: number[];
+  telegram: Api;
+  chatId: number;
+  mediaGroupId: string;
+  itemCount: number;
+  progressMessageId?: number;
+  topicId?: number | null;
+}
+
+async function processMediaGroupInternal(params: MediaGroupProcessParams) {
+  const {
+    messages, messageType, userId, user, dbMessageIds,
+    telegram, chatId, mediaGroupId, itemCount, progressMessageId, topicId,
+  } = params;
   try {
     // Create minimal context object for functions that need it
     const minimalCtx = {

@@ -174,7 +174,7 @@ export async function notifyAllUsers(): Promise<{
 
   // Get all active users
   const users = await queryMany<User>(
-    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL`
+    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const reason = settingsManager.getMaintenanceReason();
@@ -346,7 +346,7 @@ async function notifyMaintenanceEnded(): Promise<number> {
 
   // Get all active users
   const users = await queryMany<User>(
-    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL`
+    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const message =

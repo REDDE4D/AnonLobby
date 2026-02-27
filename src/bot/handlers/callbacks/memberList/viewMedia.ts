@@ -298,35 +298,37 @@ memberListViewMedia.callbackQuery(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     // Always save to topic_messages table for cleanup fallback
     const { config } = await import("../../../../utils/config");
-    // Use thread ID if available, otherwise use 0 (no topic)
-    const topicId = config.approvalTopicId || (threadId ? threadId : 0);
+    if (config.adminGroupChatId) {
+      // Use thread ID if available, otherwise use 0 (no topic)
+      const topicId = config.approvalTopicId || (threadId ? threadId : 0);
 
-    // Save to database even when topicId is 0 (no topic configured)
-    // The approval_id is what matters for cleanup, not the topicId
-    const { saveTopicMessage } = await import("../../../../db/index");
-    let savedCount = 0;
-    let failedCount = 0;
-    for (const messageId of sentMessageIds) {
-      try {
-        await saveTopicMessage(
-          messageId,
-          parseInt(config.adminGroupChatId),
-          topicId,
-          "approval",
-          { approvalId }
-        );
-        savedCount++;
-      } catch (error) {
-        failedCount++;
-        logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, {
-          error,
-          approvalId,
-        });
+      // Save to database even when topicId is 0 (no topic configured)
+      // The approval_id is what matters for cleanup, not the topicId
+      const { saveTopicMessage } = await import("../../../../db/index");
+      let savedCount = 0;
+      let failedCount = 0;
+      for (const messageId of sentMessageIds) {
+        try {
+          await saveTopicMessage(
+            messageId,
+            parseInt(config.adminGroupChatId, 10),
+            topicId,
+            "approval",
+            { approvalId }
+          );
+          savedCount++;
+        } catch (error) {
+          failedCount++;
+          logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, {
+            error,
+            approvalId,
+          });
+        }
       }
+      logger.info(
+        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
+      );
     }
-    logger.info(
-      `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
-    );
 
     logger.info(
       `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent, ${failedMediaCount} failed)`

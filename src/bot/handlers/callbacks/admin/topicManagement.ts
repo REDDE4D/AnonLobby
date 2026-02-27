@@ -16,6 +16,7 @@ import { settingsManager } from "../../../../utils/settingsManager";
 import { logger } from "../../../../utils/logger";
 import { auditAdminAction } from "../../../../utils/auditLog";
 import { LRUCache } from "../../../../utils/lruCache";
+import { invalidateRecipientCache } from "../../../services/user/recipientFilter";
 
 export const topicManagementCallbacks = new Composer<BotContext>();
 
@@ -117,6 +118,47 @@ topicManagementCallbacks.callbackQuery(
 );
 
 /**
+ * Helper: Build topic detail view message and keyboard
+ */
+function buildTopicDetailView(topic: Awaited<ReturnType<typeof topicService.getTopicById>>, userCount: number) {
+  const topicId = topic!.id;
+
+  let message = `📂 <b>Topic: ${topic!.name}</b>\n\n`;
+  message += `Admin Only: ${topic!.is_admin_only ? "Yes 🔒" : "No"}\n`;
+  message += `Status: ${topic!.is_closed ? "🔴 Closed" : "🟢 Open"}\n`;
+  message += `Pinned: ${topic!.is_pinned ? "Yes 📌" : "No"}\n`;
+  message += `Display Order: ${topic!.display_order}\n`;
+  message += `Users with thread: ${userCount}\n`;
+
+  const keyboard = new InlineKeyboard()
+    .text("✏️ Rename", `manage_topics:rename:${topicId}`)
+    .text(
+      topic!.is_admin_only ? "🔓 Make Public" : "🔒 Make Admin-Only",
+      `manage_topics:toggle_admin:${topicId}`
+    )
+    .row()
+    .text(
+      topic!.is_closed ? "🟢 Reopen" : "🔴 Close",
+      topic!.is_closed ? `manage_topics:reopen:${topicId}` : `manage_topics:close_topic:${topicId}`
+    )
+    .text(
+      topic!.is_pinned ? "📌 Unpin" : "📌 Pin",
+      topic!.is_pinned ? `manage_topics:unpin:${topicId}` : `manage_topics:pin:${topicId}`
+    )
+    .row()
+    .text("⬆️", `manage_topics:move_up:${topicId}`)
+    .text("⬇️", `manage_topics:move_down:${topicId}`)
+    .text("🔄 Sync", `manage_topics:sync:${topicId}`)
+    .row()
+    .text("🗑️ Delete", `manage_topics:delete:${topicId}`)
+    .row()
+    .text("⬅️ Back to List", "manage_topics:list")
+    .text("❌ Close", "manage_topics:close");
+
+  return { message, keyboard };
+}
+
+/**
  * Show individual topic details
  */
 topicManagementCallbacks.callbackQuery(
@@ -137,25 +179,7 @@ topicManagementCallbacks.callbackQuery(
     }
 
     const userCount = await topicService.getTopicUserCount(topicId);
-
-    let message = `📂 <b>Topic: ${topic.name}</b>\n\n`;
-    message += `Admin Only: ${topic.is_admin_only ? "Yes 🔒" : "No"}\n`;
-    message += `Display Order: ${topic.display_order}\n`;
-    message += `Users with thread: ${userCount}\n`;
-
-    const keyboard = new InlineKeyboard()
-      .text("✏️ Rename", `manage_topics:rename:${topicId}`)
-      .text(
-        topic.is_admin_only ? "🔓 Make Public" : "🔒 Make Admin-Only",
-        `manage_topics:toggle_admin:${topicId}`
-      )
-      .row()
-      .text("🔄 Sync to Users", `manage_topics:sync:${topicId}`)
-      .row()
-      .text("🗑️ Delete", `manage_topics:delete:${topicId}`)
-      .row()
-      .text("⬅️ Back to List", "manage_topics:list")
-      .text("❌ Close", "manage_topics:close");
+    const { message, keyboard } = buildTopicDetailView(topic, userCount);
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -200,34 +224,209 @@ topicManagementCallbacks.callbackQuery(
     );
 
     // Refresh the view
-    const updatedTopic = await topicService.getTopicById(topicId);
-    if (updatedTopic) {
-      const userCount = await topicService.getTopicUserCount(topicId);
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
 
-      let message = `📂 <b>Topic: ${updatedTopic.name}</b>\n\n`;
-      message += `Admin Only: ${updatedTopic.is_admin_only ? "Yes 🔒" : "No"}\n`;
-      message += `Display Order: ${updatedTopic.display_order}\n`;
-      message += `Users with thread: ${userCount}\n`;
-
-      const keyboard = new InlineKeyboard()
-        .text("✏️ Rename", `manage_topics:rename:${topicId}`)
-        .text(
-          updatedTopic.is_admin_only ? "🔓 Make Public" : "🔒 Make Admin-Only",
-          `manage_topics:toggle_admin:${topicId}`
-        )
-        .row()
-        .text("🔄 Sync to Users", `manage_topics:sync:${topicId}`)
-        .row()
-        .text("🗑️ Delete", `manage_topics:delete:${topicId}`)
-        .row()
-        .text("⬅️ Back to List", "manage_topics:list")
-        .text("❌ Close", "manage_topics:close");
-
-      await safeEditMessageText(ctx, message, {
-        parse_mode: "HTML",
-        reply_markup: keyboard,
-      });
+/**
+ * Close topic (prevents relay + closes in user chats)
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:close_topic:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
     }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topic = await topicService.getTopicById(topicId);
+    if (!topic) {
+      await safeAnswerCallback(ctx, "❌ Topic not found");
+      return;
+    }
+
+    await topicService.closeTopic(topicId);
+    invalidateRecipientCache();
+
+    // Queue background job to close in user chats
+    try {
+      const { enqueueAdminOpsJob } = await import("../../../../queue");
+      await enqueueAdminOpsJob({
+        adminUserId: user.id,
+        adminChatId: ctx.chat!.id,
+        adminAlias: user.alias!,
+        operation: "closeTopicInChats",
+        data: { topicId },
+        createdAt: Date.now(),
+      });
+    } catch (error) {
+      logger.error("Error queuing close topic job", { error, topicId });
+    }
+
+    await auditAdminAction(user.alias!, `Topic: Closed "${topic.name}"`, "");
+    await safeAnswerCallback(ctx, `✅ Topic "${topic.name}" closed`);
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
+
+/**
+ * Reopen topic
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:reopen:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
+    }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topic = await topicService.getTopicById(topicId);
+    if (!topic) {
+      await safeAnswerCallback(ctx, "❌ Topic not found");
+      return;
+    }
+
+    await topicService.reopenTopic(topicId);
+    invalidateRecipientCache();
+
+    // Queue background job to reopen in user chats
+    try {
+      const { enqueueAdminOpsJob } = await import("../../../../queue");
+      await enqueueAdminOpsJob({
+        adminUserId: user.id,
+        adminChatId: ctx.chat!.id,
+        adminAlias: user.alias!,
+        operation: "reopenTopicInChats",
+        data: { topicId },
+        createdAt: Date.now(),
+      });
+    } catch (error) {
+      logger.error("Error queuing reopen topic job", { error, topicId });
+    }
+
+    await auditAdminAction(user.alias!, `Topic: Reopened "${topic.name}"`, "");
+    await safeAnswerCallback(ctx, `✅ Topic "${topic.name}" reopened`);
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
+
+/**
+ * Pin topic
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:pin:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
+    }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topic = await topicService.getTopicById(topicId);
+    if (!topic) {
+      await safeAnswerCallback(ctx, "❌ Topic not found");
+      return;
+    }
+
+    await topicService.pinTopic(topicId);
+    await auditAdminAction(user.alias!, `Topic: Pinned "${topic.name}"`, "");
+    await safeAnswerCallback(ctx, `✅ Topic "${topic.name}" pinned`);
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
+
+/**
+ * Unpin topic
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:unpin:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
+    }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topic = await topicService.getTopicById(topicId);
+    if (!topic) {
+      await safeAnswerCallback(ctx, "❌ Topic not found");
+      return;
+    }
+
+    await topicService.unpinTopic(topicId);
+    await auditAdminAction(user.alias!, `Topic: Unpinned "${topic.name}"`, "");
+    await safeAnswerCallback(ctx, `✅ Topic "${topic.name}" unpinned`);
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
+
+/**
+ * Move topic up in display order
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:move_up:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
+    }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topics = await topicService.getAllTopics();
+    const idx = topics.findIndex((t) => t.id === topicId);
+
+    if (idx <= 0) {
+      await safeAnswerCallback(ctx, "Already at the top");
+      return;
+    }
+
+    // Swap display_order with previous topic
+    const prev = topics[idx - 1];
+    const curr = topics[idx];
+    await topicService.updateTopic(prev.id, { display_order: curr.display_order });
+    await topicService.updateTopic(curr.id, { display_order: prev.display_order });
+
+    await safeAnswerCallback(ctx, "⬆️ Moved up");
+    await refreshTopicDetailView(ctx, topicId);
+  }
+);
+
+/**
+ * Move topic down in display order
+ */
+topicManagementCallbacks.callbackQuery(
+  /^manage_topics:move_down:(\d+)$/,
+  async (ctx) => {
+    const user = ctx.dbUser!;
+    if (!hasPermission(user, "manage_topics")) {
+      await safeAnswerCallback(ctx, "❌ No permission");
+      return;
+    }
+
+    const topicId = parseInt(ctx.match![1]);
+    const topics = await topicService.getAllTopics();
+    const idx = topics.findIndex((t) => t.id === topicId);
+
+    if (idx < 0 || idx >= topics.length - 1) {
+      await safeAnswerCallback(ctx, "Already at the bottom");
+      return;
+    }
+
+    // Swap display_order with next topic
+    const next = topics[idx + 1];
+    const curr = topics[idx];
+    await topicService.updateTopic(next.id, { display_order: curr.display_order });
+    await topicService.updateTopic(curr.id, { display_order: next.display_order });
+
+    await safeAnswerCallback(ctx, "⬇️ Moved down");
+    await refreshTopicDetailView(ctx, topicId);
   }
 );
 
@@ -430,6 +629,20 @@ topicManagementCallbacks.callbackQuery(
 );
 
 /**
+ * Helper: Refresh topic detail view after an action
+ */
+async function refreshTopicDetailView(ctx: BotContext, topicId: number): Promise<void> {
+  const updatedTopic = await topicService.getTopicById(topicId);
+  if (!updatedTopic) return;
+  const userCount = await topicService.getTopicUserCount(topicId);
+  const { message, keyboard } = buildTopicDetailView(updatedTopic, userCount);
+  await safeEditMessageText(ctx, message, {
+    parse_mode: "HTML",
+    reply_markup: keyboard,
+  });
+}
+
+/**
  * Helper: Show topic list view
  */
 async function showTopicList(ctx: BotContext): Promise<void> {
@@ -446,9 +659,13 @@ async function showTopicList(ctx: BotContext): Promise<void> {
   const keyboard = new InlineKeyboard();
 
   for (const topic of topics) {
-    const adminBadge = topic.is_admin_only ? " 🔒" : "";
+    const badges: string[] = [];
+    if (topic.is_admin_only) badges.push("🔒");
+    if (topic.is_closed) badges.push("🔴");
+    if (topic.is_pinned) badges.push("📌");
+    const badgeStr = badges.length > 0 ? " " + badges.join("") : "";
     keyboard
-      .text(`${topic.name}${adminBadge}`, `manage_topics:view:${topic.id}`)
+      .text(`${topic.name}${badgeStr}`, `manage_topics:view:${topic.id}`)
       .row();
   }
 

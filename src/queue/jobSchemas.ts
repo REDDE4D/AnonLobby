@@ -158,7 +158,7 @@ export interface AdminOpsJobData {
   statusMessageId?: number;
 
   /** Type of admin operation */
-  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll" | "syncTopics" | "syncTopicForUser";
+  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll" | "syncTopics" | "syncTopicForUser" | "closeTopicInChats" | "reopenTopicInChats" | "renewTopicLinkages";
 
   /** Operation-specific data */
   data?: {

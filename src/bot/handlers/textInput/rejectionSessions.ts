@@ -8,6 +8,7 @@ import {
 } from "../callbacks/shared/utilities";
 import { getUserById } from "../../services/user";
 import { config } from "../../../utils/config";
+import { editNotificationInStaffPrivateChats } from "../../../utils/notificationRouting";
 
 /**
  * Handle pending rejection with custom reason
@@ -104,7 +105,7 @@ export async function handlePendingRejection(
     );
 
     // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
-    if (!previewMessageIds || previewMessageIds.length === 0) {
+    if ((!previewMessageIds || previewMessageIds.length === 0) && config.adminGroupChatId) {
       logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
       const chatId = parseInt(config.adminGroupChatId);
 
@@ -125,7 +126,7 @@ export async function handlePendingRejection(
       );
     }
 
-    if (previewMessageIds && previewMessageIds.length > 0) {
+    if (previewMessageIds && previewMessageIds.length > 0 && config.adminGroupChatId) {
       const chatId = parseInt(config.adminGroupChatId);
       const successfullyDeleted: number[] = [];
       let totalFailed = 0;
@@ -239,19 +240,23 @@ export async function handlePendingRejection(
       });
     }
 
+    // Build the resolved notification text for reuse
+    const rejectedText =
+      `❌ <b>Rejected</b>\n\n` +
+      `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+      `🆔 User ID: ${targetUser.id}\n` +
+      `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+      `📝 Reason: ${escapeHtml(reason)}\n\n` +
+      `Rejected by: @${ctx.from?.username || ctx.from?.id}`;
+
     // Update the original approval notification message in the admin group
-    if (approval.notification_message_id) {
+    if (approval.notification_message_id && config.adminGroupChatId) {
       try {
         const chatId = parseInt(config.adminGroupChatId);
         await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          `❌ <b>Rejected</b>\n\n` +
-            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `📝 Reason: ${escapeHtml(reason)}\n\n` +
-            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+          rejectedText,
           { parse_mode: "HTML" }
         );
         logger.debug(`Successfully updated approval notification message ${approval.notification_message_id}`);
@@ -268,6 +273,11 @@ export async function handlePendingRejection(
         `No notification_message_id found for approval ${approval.id}, cannot update original message`
       );
     }
+
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "approval", pendingRejection.approvalId, rejectedText).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
 
     // Delete the user's text message (the reason they typed)
     try {

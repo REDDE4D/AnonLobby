@@ -16,6 +16,7 @@ import {
   flagBanSessionsMap,
   deleteFlagPreviewMessage,
 } from "../shared/helpers";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const flagBanActions = new Composer<BotContext>();
 
@@ -156,7 +157,7 @@ flagBanActions.callbackQuery(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
     const { issueBan } = await import("../../../services/moderationService");
     const { banUser } = await import("../../../services/user");
 
@@ -168,7 +169,9 @@ flagBanActions.callbackQuery(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
@@ -190,6 +193,20 @@ flagBanActions.callbackQuery(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
       user,
       reason
     );
+
+    // Update flag notification in all staff private topics
+    const resolvedText =
+      `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n\n` +
+      `<b>Action:</b> Banned\n` +
+      `<b>Ban Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}`;
+
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, `✅ User banned: ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);

@@ -311,7 +311,7 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
   // Get current count before attempting update for logging
   const preCountResult = await queryOne<{ count: string }>(
     `SELECT COUNT(*) as count FROM users
-     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE AND is_archived = FALSE`
   );
   const preCount = parseInt(preCountResult?.count || "0", 10);
 
@@ -328,7 +328,7 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
        AND is_approved = FALSE
        AND (
          SELECT COUNT(*) FROM users
-         WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE
+         WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE AND is_archived = FALSE
        ) < $2
      RETURNING id`,
     [userId, maxLobbySize]
@@ -372,7 +372,7 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
   // User not approved and update failed = capacity full
   const countResult = await queryOne<{ count: string }>(
     `SELECT COUNT(*) as count FROM users
-     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE AND is_archived = FALSE`
   );
   const activeCount = parseInt(countResult?.count || "0", 10);
 

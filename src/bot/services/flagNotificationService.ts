@@ -83,7 +83,7 @@ export async function sendFlagNotification(
       : "admin_group";
 
     // Send to admin group unless routing is private_topics only
-    if (flagRouting === "admin_group" || flagRouting === "both") {
+    if ((flagRouting === "admin_group" || flagRouting === "both") && config.adminGroupChatId) {
       interface SendOptions {
         parse_mode: "HTML";
         reply_markup: InlineKeyboard;
@@ -128,10 +128,8 @@ export async function sendFlagNotification(
     }
 
     // Send to admin private chats if routing includes private_topics
-    // Note: keyboard with action buttons only works in admin group context,
-    // so private chat gets text-only notification
     if (flagRouting === "private_topics" || flagRouting === "both") {
-      sendNotificationToStaffPrivateChats(telegram, notificationText).catch(
+      sendNotificationToStaffPrivateChats(telegram, notificationText, { notificationType: "flag", reply_markup: keyboard, trackingEntityId: flag.id }).catch(
         (err) => {
           logger.error("Failed to send flag notification to private chats", {
             error: err,

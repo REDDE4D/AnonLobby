@@ -68,6 +68,23 @@ export async function updateUserQuota(
     await updateLastMediaAt(userId);
     await updateLastActive(userId);
 
+    // For instant-approved users: still track initial media count without blocking relay
+    // This ensures media sent after instant approval counts towards the initial requirement
+    const approvalConfig = settingsManager.getApprovalConfiguration();
+    if (
+      ctx.dbUser!.is_approved &&
+      approvalConfig.mode === "instant" &&
+      isValidInitialMediaType(messageType) &&
+      currentInitialCount < settingsManager.getInitialMediaRequirement()
+    ) {
+      const newCount = await incrementInitialMediaCount(userId, mediaCount);
+      ctx.dbUser!.initial_media_count = newCount;
+      logger.info(
+        `Instant-approved user ${userId} initial media count: ${newCount}/${settingsManager.getInitialMediaRequirement()}`
+      );
+      // Don't block - continue to relay the message
+    }
+
     logger.debug(
       `User ${userId} initial count before increment: ${currentInitialCount}`
     );

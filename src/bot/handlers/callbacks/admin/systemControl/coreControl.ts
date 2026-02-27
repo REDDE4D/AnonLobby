@@ -1,0 +1,198 @@
+/**
+ * Core Control Callbacks
+ * Handles: System control panel, reload config, restart bot
+ * Callback prefixes: settings_menu:control, control:reload*, control:restart*
+ */
+
+import { Composer, InlineKeyboard } from "grammy";
+import { BotContext } from "../../../../middleware/auth";
+import { logger } from "../../../../../utils/logger";
+import { settingsManager } from "../../../../../utils/settingsManager";
+import { auditAdminAction } from "../../../../../utils/auditLog";
+import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../../shared/helpers";
+
+export const coreControlCallbacks = new Composer<BotContext>();
+
+/**
+ * System Control Panel - reload config or restart bot
+ */
+coreControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  const stats = settingsManager.getStats();
+
+  const message =
+    `🔄 <b>System Control</b>\n\n` +
+    `<b>Settings Cache:</b>\n` +
+    `• Cached settings: ${stats.cachedSettings}\n` +
+    `• Last refresh: ${
+      stats.lastRefresh ? new Date(stats.lastRefresh).toLocaleString() : "Never"
+    }\n` +
+    `• Auto-refresh: ${
+      stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"
+    }\n\n` +
+    `<b>Available Actions:</b>\n` +
+    `• <b>Reload Config</b> - Refresh settings cache without downtime\n` +
+    `• <b>Full Restart</b> - Restart bot process via PM2 (brief downtime)\n` +
+    `• <b>Toggle Maintenance</b> - Enable/disable maintenance mode\n` +
+    `• <b>Content Restrictions</b> - Control who can send messages/media\n` +
+    `• <b>Ratings Settings</b> - Configure media rating system\n` +
+    `• <b>View Queue Stats</b> - Show message queue statistics`;
+
+  await safeEditMessageText(ctx, message, {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard()
+      .text("🔄 Reload Config", "control:reload").text("⚡ Full Restart", "control:restart")
+      .row()
+      .text("🛠️ Toggle Maintenance", "control:maintenance").text("🚫 Content Restrictions", "control:restrictions")
+      .row()
+      .text("📊 Ratings", "control:ratings").text("📊 Queue Stats", "control:queuestats")
+      .row()
+      .text("⬅️ Back to Menu", "settings_menu:back").text("❌ Close", "settings_menu:close"),
+  });
+
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Reload config (refresh settings cache)
+ */
+coreControlCallbacks.callbackQuery("control:reload", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    await settingsManager.refresh();
+
+    await auditAdminAction(
+      user.alias!,
+      "System: Config Reloaded",
+      "Settings cache refreshed from database"
+    );
+
+    await safeAnswerCallback(ctx, "✅ Config reloaded successfully", false);
+
+    // Refresh the control panel view
+    const stats = settingsManager.getStats();
+
+    await safeEditMessageText(
+      ctx,
+      `🔄 <b>Config Reloaded Successfully</b>\n\n` +
+        `<b>Settings Cache:</b>\n` +
+        `• Cached settings: ${stats.cachedSettings}\n` +
+        `• Last refresh: ${new Date(stats.lastRefresh!).toLocaleString()}\n` +
+        `• Auto-refresh: ${
+          stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"
+        }`,
+      {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+      }
+    );
+  } catch (error) {
+    logger.error("Failed to reload config", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Reload failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
+      true
+    );
+  }
+});
+
+/**
+ * Full restart via PM2
+ */
+coreControlCallbacks.callbackQuery("control:restart", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  await safeEditMessageText(
+    ctx,
+    `⚡ <b>Full Restart</b>\n\n` +
+      `⚠️ This will restart the bot process via PM2.\n` +
+      `There will be a brief downtime (5-10 seconds).\n\n` +
+      `Are you sure you want to restart the bot?`,
+    {
+      parse_mode: "HTML",
+      reply_markup: new InlineKeyboard()
+        .text("✅ Yes, Restart", "control:restart:confirm").style("danger").text("❌ Cancel", "settings_menu:control")
+        .row()
+        .text("🔒 Close", "settings_menu:close"),
+    }
+  );
+
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Confirm full restart
+ */
+coreControlCallbacks.callbackQuery("control:restart:confirm", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  try {
+    await safeEditMessageText(
+      ctx,
+      `⚡ <b>Restarting bot...</b>\n\n` +
+        `Executing: <code>pm2 restart ecosystem.config.cjs</code>\n\n` +
+        `The bot will be back online in a few seconds.`,
+      {
+        parse_mode: "HTML",
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+      }
+    );
+
+    await auditAdminAction(
+      user.alias!,
+      "System: Full Restart",
+      "PM2 restart initiated by admin"
+    );
+
+    // Execute PM2 restart command
+    const { exec } = await import("child_process");
+    const { promisify } = await import("util");
+    const execAsync = promisify(exec);
+
+    // Execute restart in background
+    setTimeout(async () => {
+      try {
+        await execAsync("pm2 restart ecosystem.config.cjs");
+      } catch (error) {
+        logger.error("PM2 restart failed", { error });
+      }
+    }, 1000);
+
+    await safeAnswerCallback(ctx, "✅ Restart command sent", false);
+  } catch (error) {
+    logger.error("Failed to restart bot", { error });
+    await safeAnswerCallback(
+      ctx,
+      `❌ Restart failed: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
+      true
+    );
+  }
+});

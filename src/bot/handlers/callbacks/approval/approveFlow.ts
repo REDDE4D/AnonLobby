@@ -20,6 +20,7 @@ import {
 } from "../shared/mediaRelay";
 import { cleanupApprovalMedia } from "./helpers";
 import { emitApprovalProcessed, telegramSource } from "../../../../events";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const approveFlow = new Composer<BotContext>();
 
@@ -215,6 +216,20 @@ approveFlow.callbackQuery(/^approve:(\d+)$/, async (ctx) => {
         messageId: ctx.callbackQuery?.message?.message_id,
       });
     }
+
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(
+      ctx.api,
+      "approval",
+      approvalId,
+      `✅ <b>Approved</b>\n\n` +
+        `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `Approved by: @${ctx.from?.username || ctx.from?.id}`
+    ).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
 
     // Answer callback IMMEDIATELY
     await safeAnswerCallback(ctx, "✅ User approved");

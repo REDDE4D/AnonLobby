@@ -188,7 +188,7 @@ export async function enqueueFlaggedMessageDeletion(
     const { enqueueAdminOpsJob } = await import("../../queue");
     await enqueueAdminOpsJob({
       adminUserId: moderatorUserId,
-      adminChatId: parseInt(config.adminGroupChatId),
+      adminChatId: config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : 0,
       adminAlias: moderatorAlias,
       operation: "deleteMessage",
       data: {

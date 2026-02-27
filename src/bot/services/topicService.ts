@@ -44,7 +44,7 @@ export async function getAllTopics(): Promise<LobbyTopic[]> {
   }
 
   const topics = await queryMany<LobbyTopic>(
-    `SELECT * FROM lobby_topics ORDER BY display_order ASC, id ASC`
+    `SELECT * FROM lobby_topics ORDER BY is_pinned DESC, display_order ASC, id ASC`
   );
   topicsCache = topics;
   topicsCacheTimestamp = now;
@@ -160,6 +160,185 @@ export async function getTopicUserCount(topicId: number): Promise<number> {
 }
 
 // ──────────────────────────────────────────────
+// Close / Reopen / Pin / Unpin / Reorder
+// ──────────────────────────────────────────────
+
+/**
+ * Close a topic (prevents relay, optionally propagates to user chats via background job)
+ */
+export async function closeTopic(topicId: number): Promise<LobbyTopic | null> {
+  const topic = await queryOne<LobbyTopic>(
+    `UPDATE lobby_topics SET is_closed = TRUE WHERE id = $1 RETURNING *`,
+    [topicId]
+  );
+  invalidateTopicsCache();
+  return topic;
+}
+
+/**
+ * Reopen a closed topic
+ */
+export async function reopenTopic(topicId: number): Promise<LobbyTopic | null> {
+  const topic = await queryOne<LobbyTopic>(
+    `UPDATE lobby_topics SET is_closed = FALSE WHERE id = $1 RETURNING *`,
+    [topicId]
+  );
+  invalidateTopicsCache();
+  return topic;
+}
+
+/**
+ * Pin a topic (pinned topics appear at top of list)
+ */
+export async function pinTopic(topicId: number): Promise<LobbyTopic | null> {
+  const topic = await queryOne<LobbyTopic>(
+    `UPDATE lobby_topics SET is_pinned = TRUE WHERE id = $1 RETURNING *`,
+    [topicId]
+  );
+  invalidateTopicsCache();
+  return topic;
+}
+
+/**
+ * Unpin a topic
+ */
+export async function unpinTopic(topicId: number): Promise<LobbyTopic | null> {
+  const topic = await queryOne<LobbyTopic>(
+    `UPDATE lobby_topics SET is_pinned = FALSE WHERE id = $1 RETURNING *`,
+    [topicId]
+  );
+  invalidateTopicsCache();
+  return topic;
+}
+
+/**
+ * Reorder topics by providing an ordered array of topic IDs.
+ * Each topic's display_order is set to its index in the array.
+ */
+export async function reorderTopics(orderedIds: number[]): Promise<void> {
+  if (orderedIds.length === 0) return;
+
+  // Build a single UPDATE with CASE expression for efficiency
+  const cases = orderedIds.map((id, i) => `WHEN ${id} THEN ${i}`).join(" ");
+  const idList = orderedIds.join(",");
+
+  await query(
+    `UPDATE lobby_topics SET display_order = CASE id ${cases} END WHERE id IN (${idList})`
+  );
+
+  invalidateTopicsCache();
+}
+
+/**
+ * Close a forum topic in a user's private chat via Telegram API
+ */
+export async function closeTopicInUserChat(
+  telegram: Api,
+  userTelegramId: number,
+  threadId: number
+): Promise<boolean> {
+  try {
+    await telegram.closeForumTopic(userTelegramId, threadId);
+    return true;
+  } catch (error: any) {
+    const errorCode = error?.error_code ?? error?.response?.error_code;
+    if (errorCode === 403 || errorCode === 400) {
+      // User blocked bot or thread not found — expected
+      return false;
+    }
+    logger.debug(`[TOPICS] Could not close topic thread ${threadId} in chat ${userTelegramId}`, { error: error?.message });
+    return false;
+  }
+}
+
+/**
+ * Reopen a forum topic in a user's private chat via Telegram API
+ */
+export async function reopenTopicInUserChat(
+  telegram: Api,
+  userTelegramId: number,
+  threadId: number
+): Promise<boolean> {
+  try {
+    await telegram.reopenForumTopic(userTelegramId, threadId);
+    return true;
+  } catch (error: any) {
+    const errorCode = error?.error_code ?? error?.response?.error_code;
+    if (errorCode === 403 || errorCode === 400) {
+      return false;
+    }
+    logger.debug(`[TOPICS] Could not reopen topic thread ${threadId} in chat ${userTelegramId}`, { error: error?.message });
+    return false;
+  }
+}
+
+// ──────────────────────────────────────────────
+// User Topic Blocks (mute/unsubscribe)
+// ──────────────────────────────────────────────
+
+const topicBlockCache = new LRUCache<number, Set<number>>({
+  maxSize: 2000,
+  ttlMs: 5 * 60 * 1000, // 5 minutes
+});
+topicBlockCache.startAutoCleanup(60 * 1000);
+
+/**
+ * Block (mute) a topic for a user — they won't receive messages from it
+ */
+export async function blockTopicForUser(userId: number, topicId: number): Promise<void> {
+  await query(
+    `INSERT INTO user_topic_blocks (user_id, lobby_topic_id)
+     VALUES ($1, $2)
+     ON CONFLICT (user_id, lobby_topic_id) DO NOTHING`,
+    [userId, topicId]
+  );
+  topicBlockCache.delete(userId);
+}
+
+/**
+ * Unblock (unmute) a topic for a user
+ */
+export async function unblockTopicForUser(userId: number, topicId: number): Promise<void> {
+  await query(
+    `DELETE FROM user_topic_blocks WHERE user_id = $1 AND lobby_topic_id = $2`,
+    [userId, topicId]
+  );
+  topicBlockCache.delete(userId);
+}
+
+/**
+ * Check if a user has blocked a specific topic
+ */
+export async function isTopicBlockedByUser(userId: number, topicId: number): Promise<boolean> {
+  const blocked = await getBlockedTopicIdsForUser(userId);
+  return blocked.has(topicId);
+}
+
+/**
+ * Get all topic IDs blocked by a user (cached)
+ */
+export async function getBlockedTopicIdsForUser(userId: number): Promise<Set<number>> {
+  const cached = topicBlockCache.get(userId);
+  if (cached) return cached;
+
+  const rows = await queryMany<{ lobby_topic_id: number }>(
+    `SELECT lobby_topic_id FROM user_topic_blocks WHERE user_id = $1`,
+    [userId]
+  );
+
+  const set = new Set(rows.map((r) => r.lobby_topic_id));
+  topicBlockCache.set(userId, set);
+  return set;
+}
+
+/**
+ * Invalidate topic block cache for a user
+ */
+export function invalidateTopicBlockCacheForUser(userId: number): void {
+  topicBlockCache.delete(userId);
+}
+
+// ──────────────────────────────────────────────
 // Thread Mapping: per-user topic → thread_id
 // ──────────────────────────────────────────────
 
@@ -172,6 +351,16 @@ export async function getThreadIdForUser(
 ): Promise<number | null> {
   const mappings = await getThreadMappingsForUser(userId);
   return mappings.get(lobbyTopicId) ?? null;
+}
+
+/**
+ * Check if a user has any topic thread mappings.
+ * Used to determine if the user has completed topic sync
+ * (i.e., they should not be sending from the General thread).
+ */
+export async function userHasTopicMappings(userId: number): Promise<boolean> {
+  const mappings = await getThreadMappingsForUser(userId);
+  return mappings.size > 0;
 }
 
 /**
@@ -242,6 +431,34 @@ export async function storeThreadMapping(
 }
 
 /**
+ * Delete a single thread mapping for a user (e.g. when the thread was deleted from their chat)
+ */
+export async function deleteThreadMapping(
+  userId: number,
+  lobbyTopicId: number
+): Promise<void> {
+  await query(
+    `DELETE FROM user_topic_threads WHERE user_id = $1 AND lobby_topic_id = $2`,
+    [userId, lobbyTopicId]
+  );
+  threadMappingCache.delete(userId);
+}
+
+/**
+ * Delete all thread mappings for a user (used by /resynctopics command)
+ */
+export async function deleteAllThreadMappingsForUser(
+  userId: number
+): Promise<number> {
+  const result = await query(
+    `DELETE FROM user_topic_threads WHERE user_id = $1`,
+    [userId]
+  );
+  threadMappingCache.delete(userId);
+  return result.rowCount ?? 0;
+}
+
+/**
  * Batch-fetch thread IDs for multiple recipients for a specific topic
  * Returns Map<userId, telegramThreadId>
  */
@@ -262,6 +479,101 @@ export async function getThreadIdsForRecipients(
     map.set(row.user_id, row.telegram_thread_id);
   }
   return map;
+}
+
+// ──────────────────────────────────────────────
+// Lazy Sync: ensure thread mappings exist
+// ──────────────────────────────────────────────
+
+/**
+ * Ensure a recipient has a thread mapping for a topic.
+ * If the mapping doesn't exist, creates the topic in their chat (lazy sync).
+ *
+ * @returns The thread ID if available (existing or newly created), or null if creation failed
+ */
+export async function ensureThreadIdForRecipient(
+  telegram: Api,
+  userTelegramId: number,
+  userId: number,
+  lobbyTopicId: number
+): Promise<number | null> {
+  const existing = await getThreadIdForUser(userId, lobbyTopicId);
+  if (existing) return existing;
+
+  const topic = await getTopicById(lobbyTopicId);
+  if (!topic) {
+    logger.warn(`[TOPICS] ensureThreadIdForRecipient: topic ${lobbyTopicId} not found`);
+    return null;
+  }
+
+  const threadId = await createTopicInUserChat(telegram, userTelegramId, userId, topic);
+  if (threadId) {
+    logger.info(
+      `[TOPICS] Lazy-created topic "${topic.name}" for user ${userId}, thread_id=${threadId}`
+    );
+  }
+  return threadId;
+}
+
+/**
+ * Ensure thread mappings exist for a batch of recipients for a specific topic.
+ * For recipients missing the mapping, creates the topic in their chat (lazy sync).
+ *
+ * @param telegram - API instance
+ * @param recipients - Array of {id, telegram_id} user objects
+ * @param lobbyTopicId - The topic to ensure
+ * @param delayMs - Delay between API calls (rate limiting)
+ * @returns Updated Map<userId, telegramThreadId>
+ */
+export async function ensureThreadIdsForRecipients(
+  telegram: Api,
+  recipients: Array<{ id: number; telegram_id: number }>,
+  lobbyTopicId: number,
+  delayMs: number = 50
+): Promise<Map<number, number>> {
+  const existing = await getThreadIdsForRecipients(
+    recipients.map((r) => r.id),
+    lobbyTopicId
+  );
+
+  const missing = recipients.filter((r) => !existing.has(r.id));
+  if (missing.length === 0) return existing;
+
+  const topic = await getTopicById(lobbyTopicId);
+  if (!topic) {
+    logger.warn(`[TOPICS] ensureThreadIdsForRecipients: topic ${lobbyTopicId} not found`);
+    return existing;
+  }
+
+  let created = 0;
+  let failed = 0;
+
+  for (const recipient of missing) {
+    const threadId = await createTopicInUserChat(
+      telegram,
+      recipient.telegram_id,
+      recipient.id,
+      topic
+    );
+    if (threadId !== null) {
+      existing.set(recipient.id, threadId);
+      created++;
+    } else {
+      failed++;
+    }
+
+    if (delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+
+  if (created > 0 || failed > 0) {
+    logger.info(
+      `[TOPICS] Lazy sync for topic "${topic.name}": created=${created}, failed=${failed}, already_existed=${recipients.length - missing.length}`
+    );
+  }
+
+  return existing;
 }
 
 // ──────────────────────────────────────────────
@@ -396,6 +708,93 @@ export async function deleteTopicFromUserChat(
   );
   threadMappingCache.delete(userId);
   return true;
+}
+
+// ──────────────────────────────────────────────
+// Notification Topics
+// ──────────────────────────────────────────────
+
+/** Standard notification topic definitions */
+const NOTIFICATION_TOPICS: Array<{ name: string; notificationType: string }> = [
+  { name: "Flags", notificationType: "flag" },
+  { name: "Approvals", notificationType: "approval" },
+  { name: "Audit Log", notificationType: "audit" },
+  { name: "Bot Log", notificationType: "botlog" },
+];
+
+/**
+ * Get a lobby topic by its notification_type
+ */
+export async function getTopicByNotificationType(
+  notificationType: string
+): Promise<LobbyTopic | null> {
+  const topics = await getAllTopics();
+  return topics.find((t) => t.notification_type === notificationType) ?? null;
+}
+
+/**
+ * Seed standard notification topics if they don't already exist.
+ * Called on bot startup when topics_enabled is true, and when
+ * topics_enabled is toggled ON.
+ * Returns the list of newly created/updated topics.
+ */
+export async function seedNotificationTopics(): Promise<LobbyTopic[]> {
+  const existing = await getAllTopics();
+  const created: LobbyTopic[] = [];
+
+  logger.debug(
+    `[TOPICS] seedNotificationTopics: ${existing.length} existing topics, ` +
+      `notification types present: [${existing.filter((t) => t.notification_type).map((t) => t.notification_type).join(", ")}]`
+  );
+
+  for (const def of NOTIFICATION_TOPICS) {
+    // Check if a topic with this notification_type already exists
+    const alreadyExists = existing.find(
+      (t) => t.notification_type === def.notificationType
+    );
+    if (alreadyExists) {
+      logger.debug(
+        `[TOPICS] Notification topic "${def.name}" (type=${def.notificationType}) already exists as id=${alreadyExists.id}`
+      );
+      continue;
+    }
+
+    try {
+      const maxOrder = await queryOne<{ max: number }>(
+        `SELECT COALESCE(MAX(display_order), -1) as max FROM lobby_topics`
+      );
+
+      const topic = await queryOne<LobbyTopic>(
+        `INSERT INTO lobby_topics (name, is_admin_only, display_order, notification_type)
+         VALUES ($1, TRUE, $2, $3)
+         ON CONFLICT (name) DO UPDATE SET notification_type = EXCLUDED.notification_type
+         RETURNING *`,
+        [def.name, (maxOrder?.max ?? -1) + 1, def.notificationType]
+      );
+
+      if (topic) {
+        created.push(topic);
+        logger.info(
+          `[TOPICS] Seeded notification topic "${topic.name}" (id=${topic.id}, type=${topic.notification_type})`
+        );
+      } else {
+        logger.warn(
+          `[TOPICS] INSERT for notification topic "${def.name}" returned null`
+        );
+      }
+    } catch (err) {
+      logger.error(
+        `[TOPICS] Failed to seed notification topic "${def.name}" (type=${def.notificationType})`,
+        { error: (err as Error).message }
+      );
+    }
+  }
+
+  if (created.length > 0) {
+    invalidateTopicsCache();
+  }
+
+  return created;
 }
 
 // ──────────────────────────────────────────────

@@ -224,7 +224,8 @@ checkBlockedCallbacks.callbackQuery(
         const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(",");
 
         const result = await query(
-          `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+          `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'account_blocked_bot'
+           WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
           batch
         );
 
@@ -458,7 +459,7 @@ checkBlockedCallbacks.callbackQuery(
         `Archived ${archivedCount}/${usersToArchive.length} users for bot migration`
       );
 
-      // Delete archived users in batches
+      // Soft-delete archived users in batches
       const batchSize = 50;
       let deletedCount = 0;
 
@@ -467,7 +468,8 @@ checkBlockedCallbacks.callbackQuery(
         const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(",");
 
         const result = await query(
-          `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+          `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'bot_migration'
+           WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
           batch
         );
 
@@ -479,7 +481,7 @@ checkBlockedCallbacks.callbackQuery(
       await auditAdminAction(
         user.alias!,
         "Archived Users for Bot Migration",
-        `Archived ${archivedCount} user(s), deleted ${deletedCount} from active users`
+        `Archived ${archivedCount} user(s), soft-deleted ${deletedCount} from active users`
       );
 
       checkBlockedCache.delete(scanId);

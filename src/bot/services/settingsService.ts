@@ -144,6 +144,18 @@ export async function updateSetting(
     `Setting '${key}' updated to ${jsonbValue} by ${adminTelegramId}`
   );
 
+  // Refresh the in-memory settings cache immediately so the new value
+  // takes effect without waiting for the next auto-refresh cycle
+  // (dynamic import to avoid circular dependency with settingsManager)
+  try {
+    const { settingsManager } = await import("../../utils/settingsManager");
+    await settingsManager.refresh();
+  } catch (refreshErr) {
+    logger.warn("[SETTINGS] Failed to refresh settingsManager cache after update", {
+      error: (refreshErr as Error).message,
+    });
+  }
+
   // Apply log level changes immediately
   if (key === "log_level") {
     const { setLogLevel } = await import("../../utils/logger");
@@ -230,11 +242,18 @@ export async function updateSetting(
     }
   }
 
-  // When topics_enabled is toggled ON, queue a full topic sync for all users
+  // When topics_enabled is toggled ON, seed notification topics and queue a full sync
   if (key === "topics_enabled") {
     const isEnabled = parseSettingValue(updated) === true;
     if (isEnabled) {
       try {
+        // Auto-create standard notification topics (Flags, Approvals, Audit Log)
+        const { seedNotificationTopics } = await import("./topicService");
+        const seeded = await seedNotificationTopics();
+        if (seeded.length > 0) {
+          logger.info(`[SETTINGS] Auto-seeded ${seeded.length} notification topics: ${seeded.map(t => t.name).join(", ")}`);
+        }
+
         const { enqueueAdminOpsJob } = await import("../../queue");
         await enqueueAdminOpsJob({
           adminUserId: 0, // System-initiated
@@ -245,7 +264,7 @@ export async function updateSetting(
         });
         await auditSystemEvent(
           "📂 Topics Enabled",
-          "Queued full topic sync for all users."
+          `Queued full topic sync for all users.${seeded.length > 0 ? ` Auto-created topics: ${seeded.map(t => t.name).join(", ")}` : ""}`
         );
       } catch (topicError) {
         logger.error("Failed to queue topic sync after topics_enabled toggle", {

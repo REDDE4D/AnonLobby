@@ -4,6 +4,7 @@ export type { User, UserRole } from "../../../types/database";
 // Re-export all functions from submodules
 export {
   getUserByTelegramId,
+  getUserByTelegramIdIncludeArchived,
   getUserByTelegramIdForAuth,
   getUserById,
   getUserByIdForRelay,

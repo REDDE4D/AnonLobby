@@ -720,6 +720,13 @@ class SettingsManager {
     return this.getOrDefault("topics_audit_routing", "admin_group");
   }
 
+  /**
+   * Where to route bot log entries: admin_group, private_topics, or both
+   */
+  getTopicsBotlogRouting(): "admin_group" | "private_topics" | "both" {
+    return this.getOrDefault("topics_botlog_routing", "admin_group");
+  }
+
   // ==================== Debug/Admin Methods ====================
 
   /**

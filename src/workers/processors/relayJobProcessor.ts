@@ -50,6 +50,7 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import { roleCache } from "../../bot/services/roleService";
 import * as topicService from "../../bot/services/topicService";
 
 /**
@@ -161,11 +162,12 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     // Get recipients (applies current block list, not stale; topic filtering if applicable)
     let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
 
-    // Pre-fetch recipient thread IDs for topic-scoped relay
+    // Pre-fetch (and lazily create) recipient thread IDs for topic-scoped relay
     let recipientThreadMap: Map<number, number> | undefined;
     if (data.topicId && settingsManager.getTopicsEnabled()) {
-      recipientThreadMap = await topicService.getThreadIdsForRecipients(
-        recipients.map((r) => r.id),
+      recipientThreadMap = await topicService.ensureThreadIdsForRecipients(
+        telegram,
+        recipients.map((r) => ({ id: r.id, telegram_id: r.telegram_id })),
         data.topicId
       );
     }
@@ -275,28 +277,49 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         }
       }
 
-      // Look up sender's thread ID for topic-scoped relay
+      // Look up (or lazily create) sender's thread ID for topic-scoped relay
       const senderThreadId = data.topicId
-        ? await topicService.getThreadIdForUser(data.userId, data.topicId)
+        ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
         : undefined;
 
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-      const senderMsg = await relaySenderSingleMessage(
-        minimalCtxForSender as any,
-        reconstructedMessage,
-        data.messageType,
+      let senderMsg = await relaySenderSingleMessage({
+        ctx: minimalCtxForSender as any,
+        msg: reconstructedMessage as any,
+        messageType: data.messageType,
         rankEmoji,
-        data.senderAlias,
-        data.repliedToAlias,
-        senderReplyToMessageId,
-        data.senderRoleId,
-        data.senderIsWhitelisted,
-        senderQuotedPrefix,
-        data.senderReputation,
-        data.dbMessageId,
-        senderProtectContent,
-        senderThreadId ?? undefined
-      );
+        alias: data.senderAlias,
+        replyToAlias: data.repliedToAlias,
+        replyToMessageId: senderReplyToMessageId,
+        roleId: data.senderRoleId,
+        isWhitelisted: data.senderIsWhitelisted,
+        quotedMessagePrefix: senderQuotedPrefix,
+        reputation: data.senderReputation,
+        messageId: data.dbMessageId,
+        protectContent: senderProtectContent,
+        messageThreadId: senderThreadId ?? undefined,
+      });
+
+      // Self-healing: if sender's topic thread was deleted, recreate and retry once
+      if (senderMsg?.isThreadNotFound && data.topicId && senderThreadId) {
+        const topic = await topicService.getTopicById(data.topicId);
+        if (topic) {
+          await topicService.deleteThreadMapping(data.userId, data.topicId);
+          const newThreadId = await topicService.createTopicInUserChat(telegram, data.chatId, data.userId, topic);
+          if (newThreadId) {
+            logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker), new thread_id=${newThreadId}`);
+            senderMsg = await relaySenderSingleMessage({
+              ctx: minimalCtxForSender as any, msg: reconstructedMessage as any,
+              messageType: data.messageType, rankEmoji, alias: data.senderAlias,
+              replyToAlias: data.repliedToAlias, replyToMessageId: senderReplyToMessageId,
+              roleId: data.senderRoleId, isWhitelisted: data.senderIsWhitelisted,
+              quotedMessagePrefix: senderQuotedPrefix, reputation: data.senderReputation,
+              messageId: data.dbMessageId, protectContent: senderProtectContent,
+              messageThreadId: newThreadId,
+            });
+          }
+        }
+      }
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
         await addMappingToCache(
@@ -356,24 +379,28 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
           const recipientThreadId = recipientThreadMap?.get(recipient.id);
 
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relaySingleMessageToRecipient(
-            minimalCtx as any,
-            recipient.telegram_id,
-            reconstructedMessage as any,
-            data.messageType,
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? data.chatId : undefined;
+          let relayResult = await relaySingleMessageToRecipient({
+            ctx: minimalCtx as any,
+            recipientTelegramId: recipient.telegram_id,
+            msg: reconstructedMessage as any,
+            messageType: data.messageType,
             rankEmoji,
-            data.senderAlias,
-            data.repliedToAlias,
-            recipientReplyToMessageId,
-            undefined, // use default retries
-            data.senderRoleId,
-            data.senderIsWhitelisted,
-            quotedPrefixForRecipient,
-            data.senderReputation, // Pass reputation for cosmetic perks
-            data.dbMessageId, // Pass database message ID for rating buttons
-            recipientProtectContent,
-            recipientThreadId
-          );
+            alias: data.senderAlias,
+            replyToAlias: data.repliedToAlias,
+            replyToMessageId: recipientReplyToMessageId,
+            roleId: data.senderRoleId,
+            isWhitelisted: data.senderIsWhitelisted,
+            quotedMessagePrefix: quotedPrefixForRecipient,
+            reputation: data.senderReputation,
+            messageId: data.dbMessageId,
+            protectContent: recipientProtectContent,
+            messageThreadId: recipientThreadId,
+            senderTelegramId: recipientSenderTelegramId,
+          });
 
           // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
@@ -381,6 +408,28 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mapping: null };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && data.topicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (worker), new thread_id=${newThreadId}`);
+                relayResult = await relaySingleMessageToRecipient({
+                  ctx: minimalCtx as any, recipientTelegramId: recipient.telegram_id,
+                  msg: reconstructedMessage as any, messageType: data.messageType,
+                  rankEmoji, alias: data.senderAlias, replyToAlias: data.repliedToAlias,
+                  replyToMessageId: recipientReplyToMessageId, roleId: data.senderRoleId,
+                  isWhitelisted: data.senderIsWhitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
+                  reputation: data.senderReputation, messageId: data.dbMessageId,
+                  protectContent: recipientProtectContent, messageThreadId: newThreadId,
+                  senderTelegramId: recipientSenderTelegramId,
+                });
+              }
+            }
           }
 
           const relayedMsg = relayResult.message;

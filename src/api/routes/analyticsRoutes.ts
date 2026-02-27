@@ -47,6 +47,7 @@ router.get("/retention", async (req: Request, res: Response) => {
       FROM users
       WHERE joined_at >= CURRENT_DATE - INTERVAL '${days} days'
         AND joined_at IS NOT NULL
+        AND is_archived = FALSE
       GROUP BY DATE(joined_at)
       ORDER BY date ASC
     `);
@@ -54,12 +55,12 @@ router.get("/retention", async (req: Request, res: Response) => {
     // Get current totals (banned includes archived users)
     const totals = await queryOne<any>(`
       SELECT
-        COUNT(*) FILTER (WHERE NOT is_banned AND alias IS NOT NULL) as active_users,
+        COUNT(*) FILTER (WHERE NOT is_banned AND alias IS NOT NULL AND NOT is_archived) as active_users,
         (
-          COUNT(*) FILTER (WHERE is_banned) +
+          COUNT(*) FILTER (WHERE is_banned AND NOT is_archived) +
           COALESCE((SELECT COUNT(*) FROM archived_users WHERE is_banned = TRUE), 0)
         ) as banned_users,
-        COUNT(*) as total_users
+        COUNT(*) FILTER (WHERE NOT is_archived) as total_users
       FROM users
     `);
 

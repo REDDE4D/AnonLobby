@@ -27,9 +27,9 @@ export interface ProvisioningConfig {
   lobbyName: string;
   botUsername: string;
 
-  // Step 2: Telegram groups
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  // Step 2: Telegram groups (optional in topics mode)
+  adminGroupChatId?: string;
+  modGroupChatId?: string;
   backupGroupChatId?: string;
   approvalTopicId?: string;
   auditLogTopicId?: string;
@@ -53,6 +53,12 @@ export interface ProvisioningConfig {
   initialMediaWindowMinutes?: number;
   maintenanceMode?: boolean;
   healthCheckPort: number;
+
+  // Topics mode settings (written to bot_settings after migration)
+  topicsEnabled?: boolean;
+  topicsApprovalRouting?: 'admin_group' | 'private_topics' | 'both';
+  topicsFlagRouting?: 'admin_group' | 'private_topics' | 'both';
+  topicsAuditRouting?: 'admin_group' | 'private_topics' | 'both';
 }
 
 export interface ProvisioningContext {
@@ -361,7 +367,60 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 2 (database drop) */ },
   },
 
-  // Step 8: Generate ecosystem.config.cjs
+  // Step 8: Configure bot settings (topics mode)
+  {
+    name: 'Configuring bot settings',
+    async execute(cfg, ctx) {
+      if (cfg.topicsEnabled) {
+        const { default: pg } = await import('pg');
+        const client = new pg.Client({ connectionString: ctx.databaseUrl });
+        await client.connect();
+        try {
+          await client.query(
+            `UPDATE bot_settings SET value = 'true' WHERE key = 'topics_enabled'`
+          );
+          if (cfg.topicsApprovalRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_approval_routing'`,
+              [JSON.stringify(cfg.topicsApprovalRouting)]
+            );
+          }
+          if (cfg.topicsFlagRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_flag_routing'`,
+              [JSON.stringify(cfg.topicsFlagRouting)]
+            );
+          }
+          if (cfg.topicsAuditRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_audit_routing'`,
+              [JSON.stringify(cfg.topicsAuditRouting)]
+            );
+          }
+
+          // Seed standard notification topics (Flags, Approvals, Audit Log)
+          const notificationTopics = [
+            { name: 'Flags', type: 'flag' },
+            { name: 'Approvals', type: 'approval' },
+            { name: 'Audit Log', type: 'audit' },
+          ];
+          for (const nt of notificationTopics) {
+            await client.query(
+              `INSERT INTO lobby_topics (name, is_admin_only, display_order, notification_type)
+               VALUES ($1, TRUE, (SELECT COALESCE(MAX(display_order), -1) + 1 FROM lobby_topics), $2)
+               ON CONFLICT (name) DO UPDATE SET notification_type = EXCLUDED.notification_type`,
+              [nt.name, nt.type]
+            );
+          }
+        } finally {
+          await client.end();
+        }
+      }
+    },
+    async rollback() { /* covered by step 2 (database drop) */ },
+  },
+
+  // Step 9: Generate ecosystem.config.cjs
   {
     name: 'Generating PM2 configuration',
     async execute(cfg, ctx) {
@@ -404,7 +463,7 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 3 */ },
   },
 
-  // Step 9: Start PM2 processes
+  // Step 10: Start PM2 processes
   {
     name: 'Starting bot processes',
     async execute(cfg, ctx) {
@@ -425,7 +484,7 @@ const steps: ProvisioningStep[] = [
     },
   },
 
-  // Step 10: Health check
+  // Step 11: Health check
   {
     name: 'Waiting for health check',
     async execute(cfg) {
@@ -448,7 +507,7 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 9 */ },
   },
 
-  // Step 11: Register in dashboard
+  // Step 12: Register in dashboard
   {
     name: 'Registering in dashboard',
     async execute(cfg, ctx) {
@@ -568,8 +627,8 @@ async function runProvisioning(
       completedSteps.push(step.name);
       await updateJobStatus(jobId, { completedSteps });
 
-      // Set bot_id after step 11 (bot registration) completes
-      if (stepNum === 11) {
+      // Set bot_id after step 12 (bot registration) completes
+      if (stepNum === 12) {
         await updateJobStatus(jobId, { botId: context.botId });
 
         // Log bot creation to audit log
@@ -659,9 +718,14 @@ function generateEnvFile(cfg: ProvisioningConfig, ctx: ProvisioningContext): str
     `DATABASE_URL=${ctx.databaseUrl}`,
     '',
     '# Chat IDs',
-    `ADMIN_GROUP_CHAT_ID=${cfg.adminGroupChatId}`,
-    `MOD_GROUP_CHAT_ID=${cfg.modGroupChatId}`,
   ];
+
+  if (cfg.adminGroupChatId) {
+    lines.push(`ADMIN_GROUP_CHAT_ID=${cfg.adminGroupChatId}`);
+  }
+  if (cfg.modGroupChatId) {
+    lines.push(`MOD_GROUP_CHAT_ID=${cfg.modGroupChatId}`);
+  }
 
   if (cfg.backupGroupChatId) {
     lines.push(`BACKUP_GROUP_CHAT_ID=${cfg.backupGroupChatId}`);

@@ -11,8 +11,10 @@ import {
   markArchiveAsRestored,
   isRestorableReason,
   isReapprovableReason,
+  unarchiveUser,
   type DeletionReason
 } from "../userArchiveService";
+import { invalidateRecipientCache } from "./recipientFilter";
 
 /**
  * Minimal user fields for relay operations (id, telegram_id, alias)
@@ -32,6 +34,18 @@ export type UserAuthFields = Pick<User, 'id' | 'telegram_id' | 'alias' | 'role' 
 export async function getUserByTelegramId(
   telegramId: number
 ): Promise<User | null> {
+  return queryOne<User>("SELECT * FROM users WHERE telegram_id = $1 AND is_archived = FALSE", [
+    telegramId,
+  ]);
+}
+
+/**
+ * Get user by Telegram ID including archived users
+ * Used by the restoration flow to detect soft-deleted users
+ */
+export async function getUserByTelegramIdIncludeArchived(
+  telegramId: number
+): Promise<User | null> {
   return queryOne<User>("SELECT * FROM users WHERE telegram_id = $1", [
     telegramId,
   ]);
@@ -46,7 +60,7 @@ export async function getUserByTelegramIdForAuth(
 ): Promise<UserAuthFields | null> {
   return queryOne<UserAuthFields>(
     `SELECT id, telegram_id, alias, role, is_banned, is_whitelisted
-     FROM users WHERE telegram_id = $1`,
+     FROM users WHERE telegram_id = $1 AND is_archived = FALSE`,
     [telegramId]
   );
 }
@@ -100,7 +114,7 @@ export async function getUserByAlias(alias: string): Promise<User | null> {
     codePoints: Array.from(alias).map((c) => c.codePointAt(0)),
   });
 
-  const result = await queryOne<User>("SELECT * FROM users WHERE alias = $1", [
+  const result = await queryOne<User>("SELECT * FROM users WHERE alias = $1 AND is_archived = FALSE", [
     alias,
   ]);
 
@@ -119,7 +133,7 @@ export async function getUserByAlias(alias: string): Promise<User | null> {
  */
 export async function getUserByUsername(username: string): Promise<User | null> {
   return queryOne<User>(
-    "SELECT * FROM users WHERE LOWER(username) = LOWER($1)",
+    "SELECT * FROM users WHERE LOWER(username) = LOWER($1) AND is_archived = FALSE",
     [username]
   );
 }
@@ -166,13 +180,29 @@ export async function createUser(
   const archivedUser = await findArchivedUser(telegramId);
 
   if (archivedUser && isRestorableReason(archivedUser.deletionReason)) {
-    // User was previously removed (e.g., quota failure) - restore from archive
+    // User was previously removed - restore from archive
     logger.info(
       `Restoring user from archive: telegram_id=${telegramId}, ` +
       `previous_alias=${archivedUser.alias}, reputation=${archivedUser.reputation}, ` +
       `archived_reason=${archivedUser.deletionReason}`
     );
 
+    // Try soft-unarchive first (user row still exists from soft-delete)
+    const existingUser = await getUserByTelegramIdIncludeArchived(telegramId);
+    if (existingUser?.is_archived) {
+      const user = await unarchiveUser(existingUser.id, { resetWeeklyQuota: true });
+      if (user) {
+        await markArchiveAsRestored(archivedUser.archiveId);
+        await updateTelegramInfo(user.id, firstName, lastName, username, languageCode);
+        logger.info(
+          `Successfully unarchived user: id=${user.id}, alias=${user.alias}, ` +
+          `reputation=${user.reputation}, role=${user.role}`
+        );
+        return user;
+      }
+    }
+
+    // Fallback for legacy hard-deleted users: INSERT new record
     // Determine the role: preserve admin/mod roles, use archived role if it was elevated
     let restoredRole = role; // Default to current role calculation
     if (archivedUser.role === 'admin' || archivedUser.role === 'mod') {
@@ -270,7 +300,7 @@ export async function createUser(
     await markArchiveAsRestored(archivedUser.archiveId);
 
     logger.info(
-      `Successfully restored user from archive: id=${user.id}, alias=${user.alias}, ` +
+      `Successfully restored user from archive (legacy): id=${user.id}, alias=${user.alias}, ` +
       `reputation=${user.reputation}, role=${user.role}`
     );
 
@@ -285,6 +315,25 @@ export async function createUser(
       `archived_reason=${archivedUser.deletionReason}`
     );
 
+    // Try soft-unarchive first (user row still exists from soft-delete)
+    const existingUser = await getUserByTelegramIdIncludeArchived(telegramId);
+    if (existingUser?.is_archived) {
+      const user = await unarchiveUser(existingUser.id, {
+        resetWeeklyQuota: true,
+        requireReapproval: true,
+      });
+      if (user) {
+        await markArchiveAsRestored(archivedUser.archiveId);
+        await updateTelegramInfo(user.id, firstName, lastName, username, languageCode);
+        logger.info(
+          `Unarchived quota-failed user for re-approval: id=${user.id}, alias=${user.alias}, ` +
+          `reputation=${user.reputation}, needs_reapproval=true`
+        );
+        return user;
+      }
+    }
+
+    // Fallback for legacy hard-deleted users: INSERT new record
     let restoredRole = role;
     if (archivedUser.role === 'admin' || archivedUser.role === 'mod') {
       restoredRole = archivedUser.role;
@@ -380,7 +429,7 @@ export async function createUser(
     await markArchiveAsRestored(archivedUser.archiveId);
 
     logger.info(
-      `Restored quota-failed user for re-approval: id=${user.id}, alias=${user.alias}, ` +
+      `Restored quota-failed user for re-approval (legacy): id=${user.id}, alias=${user.alias}, ` +
       `reputation=${user.reputation}, needs_reapproval=true`
     );
 
@@ -503,12 +552,18 @@ export async function updateLastMediaAt(userId: number): Promise<void> {
  * @throws Error on database query failure
  */
 export async function deleteUser(userId: number): Promise<boolean> {
-  // Archive before deletion (default to 'other' if reason not specified)
+  // Archive before soft-delete (default to 'other' if reason not specified)
   // This is a fallback - callers should use deleteUserWithReason() for better tracking
   await archiveUser(userId, 'other');
 
-  const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
+  // Soft-delete: mark as archived instead of DELETE (preserves all FK-linked data)
+  const result = await query(
+    `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'other'
+     WHERE id = $1 AND is_archived = FALSE`,
+    [userId]
+  );
 
+  invalidateRecipientCache();
   return (result.rowCount ?? 0) > 0;
 }
 
@@ -535,9 +590,14 @@ export async function deleteUserWithReason(
     );
   }
 
-  // Then delete
-  const result = await query(`DELETE FROM users WHERE id = $1`, [userId]);
+  // Soft-delete: mark as archived instead of DELETE (preserves all FK-linked data)
+  const result = await query(
+    `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = $2
+     WHERE id = $1 AND is_archived = FALSE`,
+    [userId, reason]
+  );
 
+  invalidateRecipientCache();
   return (result.rowCount ?? 0) > 0;
 }
 
@@ -549,6 +609,7 @@ export async function getActiveUsers(): Promise<User[]> {
     `SELECT * FROM users
      WHERE is_banned = FALSE
      AND alias IS NOT NULL
+     AND is_archived = FALSE
      ORDER BY last_active_at DESC`
   );
 }
@@ -561,7 +622,7 @@ export async function getActiveUsers(): Promise<User[]> {
 export async function getActiveUserCount(): Promise<number> {
   const result = await queryOne<{ count: string }>(
     `SELECT COUNT(*) as count FROM users
-     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE`
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_approved = TRUE AND is_archived = FALSE`
   );
   return parseInt(result?.count || '0', 10);
 }
@@ -575,7 +636,7 @@ export async function getActiveUsersForList(): Promise<UserListFields[]> {
   return queryMany<UserListFields>(
     `SELECT id, telegram_id, alias, role, reputation, is_whitelisted, last_active_at
      FROM users
-     WHERE is_banned = FALSE AND alias IS NOT NULL
+     WHERE is_banned = FALSE AND alias IS NOT NULL AND is_archived = FALSE
      ORDER BY last_active_at DESC`
   );
 }
@@ -584,7 +645,7 @@ export async function getActiveUsersForList(): Promise<UserListFields[]> {
  * Get all users for admin/mod panel
  */
 export async function getAllUsers(): Promise<User[]> {
-  return queryMany<User>("SELECT * FROM users ORDER BY created_at DESC");
+  return queryMany<User>("SELECT * FROM users WHERE is_archived = FALSE ORDER BY created_at DESC");
 }
 
 /**
@@ -594,6 +655,7 @@ export async function getAllUsersForList(): Promise<UserListFields[]> {
   return queryMany<UserListFields>(
     `SELECT id, telegram_id, alias, role, reputation, is_whitelisted, last_active_at
      FROM users
+     WHERE is_archived = FALSE
      ORDER BY created_at DESC`
   );
 }
@@ -606,7 +668,7 @@ export async function getAllAdmins(): Promise<User[]> {
   return queryMany<User>(
     `SELECT u.* FROM users u
      LEFT JOIN roles r ON u.role_id = r.id
-     WHERE u.role = 'admin' OR r.name = 'admin'
+     WHERE (u.role = 'admin' OR r.name = 'admin') AND u.is_archived = FALSE
      ORDER BY u.last_active_at DESC`
   );
 }
@@ -619,7 +681,7 @@ export async function getAllMods(): Promise<User[]> {
   return queryMany<User>(
     `SELECT u.* FROM users u
      LEFT JOIN roles r ON u.role_id = r.id
-     WHERE u.role = 'mod' OR r.name = 'mod'
+     WHERE (u.role = 'mod' OR r.name = 'mod') AND u.is_archived = FALSE
      ORDER BY u.last_active_at DESC`
   );
 }
@@ -630,7 +692,7 @@ export async function getAllMods(): Promise<User[]> {
 export async function getAllWhitelistedUsers(): Promise<User[]> {
   return queryMany<User>(
     `SELECT * FROM users
-     WHERE is_whitelisted = TRUE
+     WHERE is_whitelisted = TRUE AND is_archived = FALSE
      ORDER BY last_active_at DESC`
   );
 }
@@ -652,6 +714,7 @@ export async function getInactiveUsersWithMissedQuota(
      AND alias IS NOT NULL
      AND role = 'user'
      AND is_whitelisted = FALSE
+     AND is_archived = FALSE
      AND last_active_at < NOW() - INTERVAL '1 day' * $1
      AND weekly_media_count < $2
      ORDER BY last_active_at ASC`,

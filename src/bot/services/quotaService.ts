@@ -259,6 +259,7 @@ export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
      AND COALESCE(r.bypass_weekly_quota, FALSE) = FALSE
      AND u.is_banned = FALSE
      AND u.is_approved = TRUE
+     AND u.is_archived = FALSE
      AND u.alias IS NOT NULL
      AND u.weekly_period_start < $1`,
     [weekAgo]
@@ -308,6 +309,7 @@ export async function getUsersFailingInitialQuota(): Promise<User[]> {
      AND u.alias IS NOT NULL
      AND u.joined_at IS NOT NULL
      AND u.is_banned = FALSE
+     AND u.is_archived = FALSE
      AND u.is_whitelisted = FALSE
      AND COALESCE(r.bypass_initial_quota, FALSE) = FALSE`,
     [now, settingsManager.getInitialMediaRequirement()]
@@ -349,6 +351,7 @@ export async function getUsersWithLowQuota(
      WHERE u.is_whitelisted = FALSE
      AND COALESCE(r.bypass_weekly_quota, FALSE) = FALSE
      AND u.is_banned = FALSE
+     AND u.is_archived = FALSE
      AND u.alias IS NOT NULL
      AND u.weekly_period_start IS NOT NULL
      ORDER BY u.weekly_media_count ASC`
@@ -440,6 +443,7 @@ export async function getUsersApproachingQuotaDeadline(): Promise<User[]> {
      AND COALESCE(r.bypass_weekly_quota, FALSE) = FALSE
      AND u.is_banned = FALSE
      AND u.is_approved = TRUE
+     AND u.is_archived = FALSE
      AND u.alias IS NOT NULL
      AND u.weekly_period_start IS NOT NULL
      AND u.weekly_period_start < $1

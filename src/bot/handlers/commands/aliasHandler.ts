@@ -125,11 +125,15 @@ aliasHandler.on("message:text", async (ctx, next) => {
       // Check if instant mode is enabled
       if (config.enabled && config.mode === "instant") {
         // Instant mode - trigger approval immediately
+        const initialReq = settingsManager.getInitialMediaRequirement();
+        const mediaNote = initialReq > 0
+          ? `\n📸 Send ${initialReq} media items to complete your initial requirement.`
+          : "";
         await ctx.reply(
           `✅ <b>Alias Set!</b>\n\n` +
             `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
             `⚡ <b>Instant Approval Mode</b>\n` +
-            `Your profile has been submitted for admin approval. You'll be notified once approved!\n\n` +
+            `Your profile has been submitted for admin approval. You'll be notified once approved!${mediaNote}\n\n` +
             `Type /help for more information while you wait.`,
           { parse_mode: "HTML" }
         );
@@ -140,6 +144,16 @@ aliasHandler.on("message:text", async (ctx, next) => {
 
         // Update user object with new alias
         user.alias = text;
+
+        // Set initial window for media submission (instant mode still tracks initial media)
+        if (initialReq > 0) {
+          const { query: dbQuery } = await import("../../../db");
+          const initialWindowMinutes = settingsManager.getInitialMediaWindowMinutes();
+          await dbQuery(
+            `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+            [user.id]
+          );
+        }
 
         // Trigger approval request
         const { sendApprovalRequest } = await import(

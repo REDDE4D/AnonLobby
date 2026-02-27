@@ -14,6 +14,7 @@ import {
   flagPreviewMessages,
   deleteFlagPreviewMessage,
 } from "../shared/helpers";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const flagViewActions = new Composer<BotContext>();
 
@@ -216,32 +217,42 @@ flagViewActions.callbackQuery(/^dismiss_flag:(\d+)$/, async (ctx) => {
 
     await updateFlagStatus(flagId, "dismissed");
 
-    // Delete preview message if it exists
-    const chatId = parseInt(config.adminGroupChatId);
-    await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    const dismissedText =
+      `✅ <b>Flag Dismissed</b>\n\n` +
+      `<b>Flag ID:</b> #${flag.id}\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+      `<b>Sender:</b> ${escapeHtml(sender?.alias || "Unknown")}\n` +
+      `<b>Reason:</b> ${escapeHtml(flag.reason || "No reason provided")}\n\n` +
+      `<b>Action:</b> Dismissed\n` +
+      `<b>Dismissed by:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-    // Update the notification message instead of deleting it
-    const callbackMessage = ctx.callbackQuery?.message;
-    if (callbackMessage && "message_id" in callbackMessage) {
-      try {
-        await ctx.api.editMessageText(
-          chatId,
-          callbackMessage.message_id,
-          `✅ <b>Flag Dismissed</b>\n\n` +
-            `<b>Flag ID:</b> #${flag.id}\n` +
-            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
-            `<b>Sender:</b> ${escapeHtml(sender?.alias || "Unknown")}\n` +
-            `<b>Reason:</b> ${escapeHtml(flag.reason || "No reason provided")}\n\n` +
-            `<b>Action:</b> Dismissed\n` +
-            `<b>Dismissed by:</b> @${ctx.from?.username || ctx.from?.id}\n` +
-            `<b>Date:</b> ${new Date().toLocaleString()}`,
-          { parse_mode: "HTML" }
-        );
-        logger.info(`Updated flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
-      } catch (error) {
-        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+    // Delete preview message if it exists
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+
+      // Update the notification message instead of deleting it
+      const callbackMessage = ctx.callbackQuery?.message;
+      if (callbackMessage && "message_id" in callbackMessage) {
+        try {
+          await ctx.api.editMessageText(
+            chatId,
+            callbackMessage.message_id,
+            dismissedText,
+            { parse_mode: "HTML" }
+          );
+          logger.info(`Updated flag notification message ${callbackMessage.message_id} for flag ${flagId}`);
+        } catch (error) {
+          logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+        }
       }
     }
+
+    // Update flag notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, dismissedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, "✅ Flag dismissed");
     logger.info(`Flag ${flagId} dismissed by ${user.alias}`);

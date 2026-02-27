@@ -90,17 +90,17 @@ export function getEnvSchema(): EnvVarMetadata[] {
     {
       key: 'ADMIN_GROUP_CHAT_ID',
       type: 'string',
-      category: 'Required',
-      required: true,
-      description: 'Chat ID for admin notifications',
+      category: 'Chat IDs',
+      required: false,
+      description: 'Chat ID for admin notifications (optional if topics mode enabled)',
       pattern: '^-?[0-9]+$',
     },
     {
       key: 'MOD_GROUP_CHAT_ID',
       type: 'string',
-      category: 'Required',
-      required: true,
-      description: 'Chat ID for moderator notifications',
+      category: 'Chat IDs',
+      required: false,
+      description: 'Chat ID for moderator notifications (optional if topics mode enabled)',
       pattern: '^-?[0-9]+$',
     },
     {

@@ -5,8 +5,8 @@ dotenv.config();
 interface Config {
   botToken: string;
   databaseUrl: string;
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  adminGroupChatId?: string;
+  modGroupChatId?: string;
   backupGroupChatId?: string;
   backupGroupReputationThreshold: number;
   lobbyName: string;
@@ -100,8 +100,6 @@ function parseConfig(): Config {
   const requiredVars = [
     "BOT_TOKEN",
     "DATABASE_URL",
-    "ADMIN_GROUP_CHAT_ID",
-    "MOD_GROUP_CHAT_ID",
     "LOBBY_NAME",
   ];
 
@@ -188,8 +186,8 @@ function parseConfig(): Config {
   const configObj: Config = {
     botToken: process.env.BOT_TOKEN!,
     databaseUrl,
-    adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID!,
-    modGroupChatId: process.env.MOD_GROUP_CHAT_ID!,
+    adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID || undefined,
+    modGroupChatId: process.env.MOD_GROUP_CHAT_ID || undefined,
     backupGroupChatId: process.env.BACKUP_GROUP_CHAT_ID,
     backupGroupReputationThreshold: parseIntWithValidation(
       process.env.BACKUP_GROUP_REPUTATION_THRESHOLD,

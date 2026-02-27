@@ -37,6 +37,7 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import { roleCache } from "../../bot/services/roleService";
 import * as topicService from "../../bot/services/topicService";
 
 /**
@@ -135,11 +136,12 @@ export async function processMediaGroupJob(
     // Get recipients (applies current block list; topic filtering if applicable)
     let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
 
-    // Pre-fetch recipient thread IDs for topic-scoped relay
+    // Pre-fetch (and lazily create) recipient thread IDs for topic-scoped relay
     let recipientThreadMap: Map<number, number> | undefined;
     if (data.topicId && settingsManager.getTopicsEnabled()) {
-      recipientThreadMap = await topicService.getThreadIdsForRecipients(
-        recipients.map((r) => r.id),
+      recipientThreadMap = await topicService.ensureThreadIdsForRecipients(
+        telegram,
+        recipients.map((r) => ({ id: r.id, telegram_id: r.telegram_id })),
         data.topicId
       );
     }
@@ -222,13 +224,13 @@ export async function processMediaGroupJob(
       const senderUser = await getUserById(data.userId);
       if (senderUser) {
         if (reconstructedMessages.length > 0) {
-          // Look up sender's thread ID for topic-scoped relay
+          // Look up (or lazily create) sender's thread ID for topic-scoped relay
           const senderThreadId = data.topicId
-            ? await topicService.getThreadIdForUser(data.userId, data.topicId)
+            ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
             : undefined;
 
           const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-          const senderRelayResult = await relayMediaGroupToRecipient(
+          let senderRelayResult = await relayMediaGroupToRecipient(
             { api: telegram, chat: { id: data.chatId } } as any,
             senderUser.telegram_id,
             reconstructedMessages as any,
@@ -245,6 +247,25 @@ export async function processMediaGroupJob(
             senderProtectContent,
             senderThreadId ?? undefined
           );
+
+          // Self-healing: if sender's topic thread was deleted, recreate and retry once
+          if (senderRelayResult.isThreadNotFound && data.topicId && senderThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(data.userId, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, senderUser.telegram_id, data.userId, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker media group), new thread_id=${newThreadId}`);
+                senderRelayResult = await relayMediaGroupToRecipient(
+                  { api: telegram, chat: { id: data.chatId } } as any,
+                  senderUser.telegram_id, reconstructedMessages as any, messageType,
+                  getRankEmoji(data.senderReputation), data.senderAlias, 1, repliedToAlias,
+                  undefined, undefined, data.senderRoleId, data.senderReputation,
+                  data.messageIds, senderProtectContent, newThreadId
+                );
+              }
+            }
+          }
 
           const senderMessages = senderRelayResult.message;
           if (
@@ -304,7 +325,11 @@ export async function processMediaGroupJob(
           const recipientThreadId = recipientThreadMap?.get(recipient.id);
 
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relayMediaGroupToRecipient(
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? data.chatId : undefined;
+          let relayResult = await relayMediaGroupToRecipient(
             minimalCtx as any,
             recipient.telegram_id,
             reconstructedMessages,
@@ -319,7 +344,8 @@ export async function processMediaGroupJob(
             data.senderReputation,
             data.messageIds, // Pass message IDs for rating buttons
             recipientProtectContent,
-            recipientThreadId
+            recipientThreadId,
+            recipientSenderTelegramId
           );
 
           // Check if user is deactivated/blocked
@@ -328,6 +354,25 @@ export async function processMediaGroupJob(
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mappings: [] };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && data.topicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (worker media group), new thread_id=${newThreadId}`);
+                relayResult = await relayMediaGroupToRecipient(
+                  minimalCtx as any, recipient.telegram_id, reconstructedMessages, messageType,
+                  rankEmoji, data.senderAlias || "Unknown", 1, repliedToAlias,
+                  recipientReplyToMessageId, undefined, data.senderRoleId,
+                  data.senderReputation, data.messageIds, recipientProtectContent, newThreadId,
+                  recipientSenderTelegramId
+                );
+              }
+            }
           }
 
           // relayMediaGroupToRecipient returns an ARRAY of messages

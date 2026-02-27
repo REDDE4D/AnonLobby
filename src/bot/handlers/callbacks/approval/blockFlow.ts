@@ -14,6 +14,7 @@ import {
 } from "../shared/helpers";
 import { cleanupApprovalMedia } from "./helpers";
 import { emitApprovalProcessed, telegramSource } from "../../../../events";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const blockFlow = new Composer<BotContext>();
 
@@ -116,29 +117,39 @@ blockFlow.callbackQuery(/^block_approval:(\d+)$/, async (ctx) => {
       });
     }
 
+    // Build the resolved notification text for reuse
+    const blockedText =
+      `🚫 <b>Blocked</b>\n\n` +
+      `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+      `🆔 User ID: ${targetUser.id}\n` +
+      `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+      `🚫 Status: Permanently Banned\n\n` +
+      `Blocked by: @${ctx.from?.username || ctx.from?.id}`;
+
     // Update the original approval notification message
     if (approval.notification_message_id) {
       try {
         const { config } = await import("../../../../utils/config");
-        const chatId = parseInt(config.adminGroupChatId);
-
-        await ctx.api.editMessageText(
-          chatId,
-          approval.notification_message_id,
-          `🚫 <b>Blocked</b>\n\n` +
-            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `🚫 Status: Permanently Banned\n\n` +
-            `Blocked by: @${ctx.from?.username || ctx.from?.id}`,
-          { parse_mode: "HTML" }
-        );
+        if (config.adminGroupChatId) {
+          const chatId = parseInt(config.adminGroupChatId, 10);
+          await ctx.api.editMessageText(
+            chatId,
+            approval.notification_message_id,
+            blockedText,
+            { parse_mode: "HTML" }
+          );
+        }
       } catch (e) {
         logger.error("Failed to update original approval notification message", {
           error: e instanceof Error ? e.message : e,
         });
       }
     }
+
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "approval", approvalId, blockedText).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, "🚫 User blocked");
     logger.info(

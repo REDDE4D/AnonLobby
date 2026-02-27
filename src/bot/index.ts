@@ -83,8 +83,16 @@ function logStartupInfo(): void {
   logger.info("=".repeat(60));
   logger.info(`Environment: ${config.nodeEnv}`);
   logger.info(`Lobby name: ${config.lobbyName}`);
-  logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
-  logger.info(`Mod Group Chat ID: ${config.modGroupChatId}`);
+  if (config.adminGroupChatId) {
+    logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
+  } else {
+    logger.info("Admin Group Chat ID: not configured");
+  }
+  if (config.modGroupChatId) {
+    logger.info(`Mod Group Chat ID: ${config.modGroupChatId}`);
+  } else {
+    logger.info("Mod Group Chat ID: not configured");
+  }
   logger.info(`Initial Media Requirement: ${settingsManager.getInitialMediaRequirement()}`);
   logger.info(`Weekly Media Requirement: ${settingsManager.getWeeklyMediaRequirement()}`);
   logger.info(`Initial Window Minutes: ${settingsManager.getInitialMediaWindowMinutes()}`);
@@ -152,6 +160,34 @@ async function initializeSettings(): Promise<void> {
   const logLevel = settingsManager.getLogLevel();
   setLogLevel(logLevel);
   logger.info(`Log level set to: ${logLevel}`);
+
+  // Seed notification topics if topics are already enabled (handles upgrade / restart)
+  if (settingsManager.getTopicsEnabled()) {
+    try {
+      const { seedNotificationTopics } = await import("./services/topicService");
+      const seeded = await seedNotificationTopics();
+      if (seeded.length > 0) {
+        logger.info(
+          `✅ Auto-seeded ${seeded.length} notification topics: ${seeded.map((t) => t.name).join(", ")}`
+        );
+        // Queue sync so the new topics get created in users' private chats
+        const { enqueueAdminOpsJob } = await import("../queue");
+        await enqueueAdminOpsJob({
+          adminUserId: 0,
+          adminChatId: 0,
+          adminAlias: "System",
+          operation: "syncTopics",
+          data: { topicIds: seeded.map((t) => t.id) },
+          createdAt: Date.now(),
+        });
+        logger.info(`✅ Queued sync for seeded notification topics`);
+      }
+    } catch (err) {
+      logger.warn("Failed to seed notification topics on startup", {
+        error: (err as Error).message,
+      });
+    }
+  }
 }
 
 /**

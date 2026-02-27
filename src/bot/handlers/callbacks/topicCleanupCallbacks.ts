@@ -197,6 +197,10 @@ async function clearTopicMessages(
   ctx: BotContext,
   topicId: number
 ): Promise<number> {
+  if (!config.adminGroupChatId) {
+    logger.warn("Admin group not configured, cannot clear topic messages");
+    return 0;
+  }
   const chatId = parseInt(config.adminGroupChatId, 10);
   let totalDeleted = 0;
 

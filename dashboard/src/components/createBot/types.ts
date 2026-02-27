@@ -9,6 +9,7 @@ export interface WizardState {
   tokenValidated: boolean;
 
   // Step 2
+  notificationMode: 'admin_group' | 'topics' | 'both';
   adminGroupChatId: string;
   modGroupChatId: string;
   modSameAsAdmin: boolean;
@@ -50,6 +51,7 @@ export const initialWizardState: WizardState = {
   botUsername: '',
   botFirstName: '',
   tokenValidated: false,
+  notificationMode: 'admin_group',
   adminGroupChatId: '',
   modGroupChatId: '',
   modSameAsAdmin: true,

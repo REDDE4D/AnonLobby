@@ -276,3 +276,128 @@ export async function processSyncTopicForUserOperation(
     throw error;
   }
 }
+
+/**
+ * Process closeTopicInChats operation
+ * Closes a topic in all users' private chats via Telegram API
+ */
+export async function processCloseTopicInChatsOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+  const topicId = data.data?.topicId as number | undefined;
+
+  if (!topicId) {
+    throw new Error("topicId is required");
+  }
+
+  const topic = await topicService.getTopicById(topicId);
+  if (!topic) {
+    logger.warn(`[TOPIC_SYNC] Topic ${topicId} not found for close operation`);
+    return;
+  }
+
+  // Get all users with thread mappings for this topic
+  const mappings = await queryMany<{ user_id: number; telegram_thread_id: number; telegram_id: number }>(
+    `SELECT utt.user_id, utt.telegram_thread_id, u.telegram_id
+     FROM user_topic_threads utt
+     JOIN users u ON u.id = utt.user_id
+     WHERE utt.lobby_topic_id = $1
+       AND u.is_banned = FALSE`,
+    [topicId]
+  );
+
+  logger.info(`[TOPIC_SYNC] Closing topic "${topic.name}" in ${mappings.length} user chats`);
+
+  let success = 0;
+  let failed = 0;
+
+  for (const mapping of mappings) {
+    const result = await topicService.closeTopicInUserChat(
+      telegram,
+      mapping.telegram_id,
+      mapping.telegram_thread_id
+    );
+    if (result) success++;
+    else failed++;
+    await delay(TOPIC_CREATION_DELAY_MS);
+  }
+
+  logger.info(`[TOPIC_SYNC] Close topic "${topic.name}": ${success} succeeded, ${failed} failed`);
+
+  try {
+    await telegram.sendMessage(
+      data.adminChatId,
+      `✅ <b>Topic Closed in User Chats</b>\n\n` +
+        `Topic: ${topic.name}\n` +
+        `Closed: ${success}\n` +
+        `Failed: ${failed}`,
+      { parse_mode: "HTML" }
+    );
+  } catch (e) {
+    // Ignore notification failure
+  }
+}
+
+/**
+ * Process reopenTopicInChats operation
+ * Reopens a topic in all users' private chats via Telegram API
+ */
+export async function processReopenTopicInChatsOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+  const topicId = data.data?.topicId as number | undefined;
+
+  if (!topicId) {
+    throw new Error("topicId is required");
+  }
+
+  const topic = await topicService.getTopicById(topicId);
+  if (!topic) {
+    logger.warn(`[TOPIC_SYNC] Topic ${topicId} not found for reopen operation`);
+    return;
+  }
+
+  const mappings = await queryMany<{ user_id: number; telegram_thread_id: number; telegram_id: number }>(
+    `SELECT utt.user_id, utt.telegram_thread_id, u.telegram_id
+     FROM user_topic_threads utt
+     JOIN users u ON u.id = utt.user_id
+     WHERE utt.lobby_topic_id = $1
+       AND u.is_banned = FALSE`,
+    [topicId]
+  );
+
+  logger.info(`[TOPIC_SYNC] Reopening topic "${topic.name}" in ${mappings.length} user chats`);
+
+  let success = 0;
+  let failed = 0;
+
+  for (const mapping of mappings) {
+    const result = await topicService.reopenTopicInUserChat(
+      telegram,
+      mapping.telegram_id,
+      mapping.telegram_thread_id
+    );
+    if (result) success++;
+    else failed++;
+    await delay(TOPIC_CREATION_DELAY_MS);
+  }
+
+  logger.info(`[TOPIC_SYNC] Reopen topic "${topic.name}": ${success} succeeded, ${failed} failed`);
+
+  try {
+    await telegram.sendMessage(
+      data.adminChatId,
+      `✅ <b>Topic Reopened in User Chats</b>\n\n` +
+        `Topic: ${topic.name}\n` +
+        `Reopened: ${success}\n` +
+        `Failed: ${failed}`,
+      { parse_mode: "HTML" }
+    );
+  } catch (e) {
+    // Ignore notification failure
+  }
+}

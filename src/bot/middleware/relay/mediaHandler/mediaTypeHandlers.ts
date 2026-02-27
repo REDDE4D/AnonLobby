@@ -40,7 +40,8 @@ export async function sendTextToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.TextMessage> {
   let formattedText = formatTextMessage(
     rankEmoji,
@@ -49,7 +50,8 @@ export async function sendTextToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -87,7 +89,8 @@ export async function sendPhotoToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.PhotoMessage> {
   // Log function entry to verify it's being called
   logger.info("[RATING] sendPhotoToRecipient called", {
@@ -103,7 +106,8 @@ export async function sendPhotoToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -177,7 +181,8 @@ export async function sendVideoToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.VideoMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -186,7 +191,8 @@ export async function sendVideoToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -253,7 +259,8 @@ export async function sendDocumentToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.DocumentMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -262,7 +269,8 @@ export async function sendDocumentToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -320,7 +328,8 @@ export async function sendAudioToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.AudioMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -329,7 +338,8 @@ export async function sendAudioToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -386,7 +396,8 @@ export async function sendVoiceToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.VoiceMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -395,7 +406,8 @@ export async function sendVoiceToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -452,7 +464,8 @@ export async function sendAnimationToRecipient(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.AnimationMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -461,7 +474,8 @@ export async function sendAnimationToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -519,10 +533,11 @@ export async function sendStickerToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
-  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, roleId, isWhitelisted, reputation);
+  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, roleId, isWhitelisted, reputation, senderTelegramId);
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {

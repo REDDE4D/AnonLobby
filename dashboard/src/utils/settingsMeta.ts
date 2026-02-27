@@ -143,6 +143,10 @@ export const SETTING_META: Record<string, SettingMeta> = {
     label: 'Block Usernames in Messages',
     subGroup: 'Content',
   },
+  relay_identity_link_enabled: {
+    label: 'Clickable Alias Links for Mods',
+    subGroup: 'Content',
+  },
   protect_content: {
     label: 'Protect Content (Disable Forwarding)',
     subGroup: 'Content Protection',
@@ -337,6 +341,52 @@ export const SETTING_META: Record<string, SettingMeta> = {
   dashboard_bot_id: {
     label: 'Dashboard Bot ID',
     subGroup: 'Dashboard Connection',
+  },
+
+  // === SYSTEM (Topics) ===
+  topics_enabled: {
+    label: 'Topics Mode',
+    subGroup: 'Topics',
+  },
+  topics_approval_routing: {
+    label: 'Approval Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_flag_routing: {
+    label: 'Flag Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_audit_routing: {
+    label: 'Audit Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_botlog_routing: {
+    label: 'Bot Log Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
   },
 };
 

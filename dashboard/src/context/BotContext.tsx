@@ -2,7 +2,11 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { getBots } from '../api/botClient';
 import type { Bot } from '../api/botClient';
 import { useAuth } from './AuthContext';
-import { setBotId } from '../api/client';
+import { setBotId, getSetting } from '../api/client';
+
+export interface BotFeatures {
+  topicsEnabled: boolean;
+}
 
 export interface BotContextValue {
   bots: Bot[];
@@ -13,6 +17,8 @@ export interface BotContextValue {
   error: string | null;
   hasBots: boolean;
   isMultiBot: boolean;
+  botFeatures: BotFeatures | null;
+  refreshBotFeatures: () => Promise<void>;
 }
 
 const BotContext = createContext<BotContextValue | null>(null);
@@ -27,6 +33,7 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
   });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [botFeatures, setBotFeatures] = useState<BotFeatures | null>(null);
 
   const refreshBots = useCallback(async () => {
     // Don't fetch if not authenticated
@@ -88,6 +95,30 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
     }
   }, [authLoading, isAuthenticated, refreshBots]);
 
+  // Fetch feature flags for the current bot
+  const refreshBotFeatures = useCallback(async () => {
+    if (!currentBotId || !isAuthenticated) {
+      setBotFeatures(null);
+      return;
+    }
+    try {
+      const setting = await getSetting('topics_enabled');
+      setBotFeatures({ topicsEnabled: setting.value === true });
+    } catch {
+      // Bot may not be reachable - default to null (hidden)
+      setBotFeatures(null);
+    }
+  }, [currentBotId, isAuthenticated]);
+
+  // Refresh features when bot changes
+  useEffect(() => {
+    if (!authLoading && isAuthenticated && currentBotId) {
+      refreshBotFeatures();
+    } else {
+      setBotFeatures(null);
+    }
+  }, [authLoading, isAuthenticated, currentBotId, refreshBotFeatures]);
+
   const setCurrentBot = useCallback((botId: string | null) => {
     setCurrentBotId(botId);
     setBotId(botId); // Sync with API client immediately
@@ -111,6 +142,8 @@ export function BotProvider({ children }: { children: React.ReactNode }) {
     error,
     hasBots,
     isMultiBot,
+    botFeatures,
+    refreshBotFeatures,
   };
 
   return <BotContext.Provider value={value}>{children}</BotContext.Provider>;

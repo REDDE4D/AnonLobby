@@ -97,10 +97,48 @@ router.post("/", requireAdmin, async (req: Request, res: Response) => {
       req.user?.id ?? null
     );
 
+    // Auto-sync to all users if topics are enabled
+    if (settingsManager.getTopicsEnabled()) {
+      try {
+        const { enqueueAdminOpsJob } = await import("../../queue");
+        await enqueueAdminOpsJob({
+          adminUserId: req.user?.id ?? 0,
+          adminChatId: 0,
+          adminAlias: req.user?.alias ?? "Dashboard",
+          operation: "syncTopics",
+          data: { topicIds: [topic.id] },
+          createdAt: Date.now(),
+        });
+        logger.info(`[API] Auto-queued sync for new topic "${name}" (id=${topic.id})`);
+      } catch (syncError) {
+        logger.error("[API] Failed to auto-queue sync for new topic", { syncError });
+      }
+    }
+
     res.status(201).json(topic);
   } catch (error) {
     logger.error("[API] Error creating topic", { error });
     res.status(500).json({ error: "Failed to create topic" });
+  }
+});
+
+/**
+ * PUT /reorder - Reorder topics
+ */
+router.put("/reorder", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { orderedIds } = req.body;
+
+    if (!Array.isArray(orderedIds) || orderedIds.some((id: any) => typeof id !== "number")) {
+      res.status(400).json({ error: "orderedIds must be an array of numbers" });
+      return;
+    }
+
+    await topicService.reorderTopics(orderedIds);
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("[API] Error reordering topics", { error });
+    res.status(500).json({ error: "Failed to reorder topics" });
   }
 });
 
@@ -177,6 +215,136 @@ router.delete("/:id", requireAdmin, async (req: Request, res: Response) => {
   } catch (error) {
     logger.error("[API] Error deleting topic", { error });
     res.status(500).json({ error: "Failed to delete topic" });
+  }
+});
+
+/**
+ * POST /:id/close - Close a topic
+ */
+router.post("/:id/close", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid topic ID" });
+      return;
+    }
+
+    const existing = await topicService.getTopicById(id);
+    if (!existing) {
+      res.status(404).json({ error: "Topic not found" });
+      return;
+    }
+
+    await topicService.closeTopic(id);
+
+    try {
+      const { enqueueAdminOpsJob } = await import("../../queue");
+      await enqueueAdminOpsJob({
+        adminUserId: req.user?.id ?? 0,
+        adminChatId: 0,
+        adminAlias: req.user?.alias ?? "Dashboard",
+        operation: "closeTopicInChats",
+        data: { topicId: id },
+        createdAt: Date.now(),
+      });
+    } catch (syncError) {
+      logger.error("[API] Failed to queue close topic job", { syncError });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("[API] Error closing topic", { error });
+    res.status(500).json({ error: "Failed to close topic" });
+  }
+});
+
+/**
+ * POST /:id/reopen - Reopen a topic
+ */
+router.post("/:id/reopen", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid topic ID" });
+      return;
+    }
+
+    const existing = await topicService.getTopicById(id);
+    if (!existing) {
+      res.status(404).json({ error: "Topic not found" });
+      return;
+    }
+
+    await topicService.reopenTopic(id);
+
+    try {
+      const { enqueueAdminOpsJob } = await import("../../queue");
+      await enqueueAdminOpsJob({
+        adminUserId: req.user?.id ?? 0,
+        adminChatId: 0,
+        adminAlias: req.user?.alias ?? "Dashboard",
+        operation: "reopenTopicInChats",
+        data: { topicId: id },
+        createdAt: Date.now(),
+      });
+    } catch (syncError) {
+      logger.error("[API] Failed to queue reopen topic job", { syncError });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("[API] Error reopening topic", { error });
+    res.status(500).json({ error: "Failed to reopen topic" });
+  }
+});
+
+/**
+ * POST /:id/pin - Pin a topic
+ */
+router.post("/:id/pin", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid topic ID" });
+      return;
+    }
+
+    const existing = await topicService.getTopicById(id);
+    if (!existing) {
+      res.status(404).json({ error: "Topic not found" });
+      return;
+    }
+
+    await topicService.pinTopic(id);
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("[API] Error pinning topic", { error });
+    res.status(500).json({ error: "Failed to pin topic" });
+  }
+});
+
+/**
+ * POST /:id/unpin - Unpin a topic
+ */
+router.post("/:id/unpin", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) {
+      res.status(400).json({ error: "Invalid topic ID" });
+      return;
+    }
+
+    const existing = await topicService.getTopicById(id);
+    if (!existing) {
+      res.status(404).json({ error: "Topic not found" });
+      return;
+    }
+
+    await topicService.unpinTopic(id);
+    res.json({ success: true });
+  } catch (error) {
+    logger.error("[API] Error unpinning topic", { error });
+    res.status(500).json({ error: "Failed to unpin topic" });
   }
 });
 

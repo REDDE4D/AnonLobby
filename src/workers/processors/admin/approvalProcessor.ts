@@ -104,9 +104,16 @@ export async function processRecreateApprovalsOperation(
 
         // IMPORTANT: Use admin group from job data if available, otherwise fall back to config
         // This ensures multi-instance deployments work correctly
-        const targetAdminGroupId = data.data?.adminGroupChatId
-          ? Number(data.data.adminGroupChatId)
-          : Number(config.adminGroupChatId);
+        const adminGroupChatId = data.data?.adminGroupChatId || config.adminGroupChatId;
+        if (!adminGroupChatId) {
+          logger.warn(
+            `Cannot send approval notification - adminGroupChatId not configured and not provided in job data`
+          );
+          failedCount++;
+          failedApprovals.push(`Approval #${approval.id} (no admin group configured)`);
+          continue;
+        }
+        const targetAdminGroupId = Number(adminGroupChatId);
 
         const result = await sendMessageRateLimited(
           telegram,
@@ -118,7 +125,7 @@ export async function processRecreateApprovalsOperation(
         await updateApprovalNotificationMessageId(approval.id, result.message_id);
 
         // Track in topic messages
-        if (config.approvalTopicId) {
+        if (config.approvalTopicId && config.adminGroupChatId) {
           await saveTopicMessage(
             result.message_id,
             Number(config.adminGroupChatId),

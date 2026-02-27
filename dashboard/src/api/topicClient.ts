@@ -12,7 +12,10 @@ export interface LobbyTopic {
   icon_color?: number | null;
   icon_custom_emoji_id?: string | null;
   is_admin_only: boolean;
+  is_closed: boolean;
+  is_pinned: boolean;
   display_order: number;
+  notification_type?: string | null;
   created_by?: number | null;
   created_at: string;
   updated_at: string;
@@ -124,5 +127,45 @@ export async function syncTopic(topicId: number): Promise<{ success: boolean; me
  */
 export async function syncAllTopics(): Promise<{ success: boolean; message: string }> {
   const { data } = await proxyApi.post('/topics/sync-all');
+  return data;
+}
+
+/**
+ * Close a topic (prevents relay + closes in user chats)
+ */
+export async function closeTopic(topicId: number): Promise<{ success: boolean }> {
+  const { data } = await proxyApi.post(`/topics/${topicId}/close`);
+  return data;
+}
+
+/**
+ * Reopen a closed topic
+ */
+export async function reopenTopic(topicId: number): Promise<{ success: boolean }> {
+  const { data } = await proxyApi.post(`/topics/${topicId}/reopen`);
+  return data;
+}
+
+/**
+ * Pin a topic (pinned topics appear at top)
+ */
+export async function pinTopic(topicId: number): Promise<{ success: boolean }> {
+  const { data } = await proxyApi.post(`/topics/${topicId}/pin`);
+  return data;
+}
+
+/**
+ * Unpin a topic
+ */
+export async function unpinTopic(topicId: number): Promise<{ success: boolean }> {
+  const { data } = await proxyApi.post(`/topics/${topicId}/unpin`);
+  return data;
+}
+
+/**
+ * Reorder topics by providing ordered array of topic IDs
+ */
+export async function reorderTopics(orderedIds: number[]): Promise<{ success: boolean }> {
+  const { data } = await proxyApi.put('/topics/reorder', { orderedIds });
   return data;
 }

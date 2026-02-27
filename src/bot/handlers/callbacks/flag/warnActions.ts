@@ -21,6 +21,7 @@ import {
   sendWarningNotification,
   sendWarningLobbyNotification,
 } from "../../../services/moderationNotificationService";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const flagWarnActions = new Composer<BotContext>();
 
@@ -161,7 +162,7 @@ flagWarnActions.callbackQuery(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
     const result = await issueWarning(targetUser.id, user.id, reason);
     const warningCount = await getUserWarnings(targetUser.id);
 
@@ -170,7 +171,9 @@ flagWarnActions.callbackQuery(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
@@ -195,6 +198,22 @@ flagWarnActions.callbackQuery(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
       warningCount.length,
       result.autoBanned
     );
+
+    // Update flag notification in all staff private topics
+    const resolvedText =
+      `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n\n` +
+      `<b>Action:</b> Warning issued\n` +
+      `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Warnings:</b> ${warningCount.length}/3\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}` +
+      (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
+
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     // Log success
     logger.info(`Flag ${flagId} resolved - auto warning issued to ${alias}`);
@@ -354,7 +373,7 @@ flagWarnActions.callbackQuery(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
     const result = await issueWarning(targetUser.id, user.id, reason);
     const warningCount = await getUserWarnings(targetUser.id);
 
@@ -363,7 +382,9 @@ flagWarnActions.callbackQuery(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
     const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
@@ -389,36 +410,46 @@ flagWarnActions.callbackQuery(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
       result.autoBanned
     );
 
-    // Update the notification message instead of deleting it
-    const cbMessage = ctx.callbackQuery?.message;
-    if (cbMessage && "message_id" in cbMessage) {
-      try {
-        const { getFlagById } = await import("../../../services/flagService");
+    // Build resolved text for reuse
+    const { getFlagById } = await import("../../../services/flagService");
+    const flag = await getFlagById(flagId);
+    const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
 
-        const flag = await getFlagById(flagId);
-        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+    const resolvedText =
+      `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n` +
+      `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+      `<b>Action:</b> Warning issued\n` +
+      `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Warnings:</b> ${warningCount.length}/3\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}` +
+      (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
 
-        await ctx.api.editMessageText(
-          chatId,
-          cbMessage.message_id,
-          `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
-            `<b>Flag ID:</b> #${flagId}\n` +
-            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
-            `<b>Sender:</b> ${escapeHtml(alias)}\n` +
-            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
-            `<b>Action:</b> Warning issued\n` +
-            `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
-            `<b>Warnings:</b> ${warningCount.length}/3\n` +
-            `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
-            `<b>Date:</b> ${new Date().toLocaleString()}` +
-            (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``),
-          { parse_mode: "HTML" }
-        );
-        logger.info(`Updated flag notification message ${cbMessage.message_id} for flag ${flagId}`);
-      } catch (error) {
-        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+    // Update the notification message in admin group
+    if (chatId) {
+      const cbMessage = ctx.callbackQuery?.message;
+      if (cbMessage && "message_id" in cbMessage) {
+        try {
+          await ctx.api.editMessageText(
+            chatId,
+            cbMessage.message_id,
+            resolvedText,
+            { parse_mode: "HTML" }
+          );
+          logger.info(`Updated flag notification message ${cbMessage.message_id} for flag ${flagId}`);
+        } catch (error) {
+          logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+        }
       }
     }
+
+    // Update flag notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);

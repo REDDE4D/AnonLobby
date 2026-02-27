@@ -8,7 +8,11 @@ export async function cleanupApprovalMedia(
 ): Promise<void> {
   // Get admin group chat ID from config
   const { config } = await import("../../../../utils/config");
-  const chatId = parseInt(config.adminGroupChatId);
+  if (!config.adminGroupChatId) {
+    logger.warn(`[CLEANUP] Admin group not configured, skipping cleanup for approval ${approvalId}`);
+    return;
+  }
+  const chatId = parseInt(config.adminGroupChatId, 10);
 
   // Track successfully deleted messages for database cleanup
   const successfullyDeleted: number[] = [];

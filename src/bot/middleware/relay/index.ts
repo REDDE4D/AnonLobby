@@ -80,6 +80,8 @@ export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
     return next();
   }
 
+  // Safe to capture here: the guard above ensures ctx.chat is a private chat
+  const chatId = ctx.chat.id;
   const msg = ctx.message;
 
   // PRIORITY #3: Skip commands (redundant safety check - commands are already handled upstream)
@@ -90,8 +92,7 @@ export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
   // Create unique message identifier
   const messageKey = `${ctx.dbUser.telegram_id}:${msg.message_id}`;
 
-  // CHANGED: Make check-and-set atomic with verification
-  // Check if we're already processing this exact message (race condition protection)
+  // Check if we're already processing this exact message (duplicate protection)
   if (processingMessages.has(messageKey)) {
     logger.warn(
       `[RELAY] Already processing message ${messageKey}, skipping duplicate`
@@ -103,23 +104,7 @@ export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
   enforceProcessingMessagesLimit();
 
   // Mark message as being processed with timestamp
-  const timestamp = Date.now();
-  const existingTimestamp = processingMessages.get(messageKey);
-  if (existingTimestamp) {
-    // Another process set it between our check and now
-    logger.warn(`[RELAY] Race detected for ${messageKey}, skipping duplicate`);
-    return;
-  }
-
-  // Mark as processing atomically
-  processingMessages.set(messageKey, timestamp);
-
-  // Double-check after set (paranoid verification)
-  const verifyTimestamp = processingMessages.get(messageKey);
-  if (verifyTimestamp !== timestamp) {
-    logger.warn(`[RELAY] Race detected after set for ${messageKey}, skipping`);
-    return;
-  }
+  processingMessages.set(messageKey, Date.now());
 
   try {
     // Wrap the entire relay process with timeout protection
@@ -149,7 +134,7 @@ export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
       try {
         await sendMessageRateLimited(
           ctx.api,
-          ctx.chat!.id,
+          chatId,
           "⚠️ <b>Processing Timeout</b>\n\n" +
             "Your message took too long to process due to high server load. " +
             "It may have been partially delivered. Please contact support if you continue experiencing issues.",
@@ -166,7 +151,7 @@ export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
       try {
         await sendMessageRateLimited(
           ctx.api,
-          ctx.chat!.id,
+          chatId,
           "⚠ An error occurred while processing your message."
         );
       } catch (replyError) {
@@ -197,6 +182,8 @@ async function relayMessageWithHandling(
   }
 
   const userId = ctx.dbUser!.id;
+  // Safe: this function is only called from relayMiddleware which guards for private chat
+  const chatId = ctx.chat!.id;
 
   // Check maintenance mode - block all messages for regular users
   // Roles with bypass_maintenance can bypass maintenance mode
@@ -233,7 +220,7 @@ async function relayMessageWithHandling(
 
       message += '\n\n<i>Please try again later.</i>';
 
-      await sendMessageRateLimited(ctx.api, ctx.chat!.id, message, { parse_mode: 'HTML' });
+      await sendMessageRateLimited(ctx.api, chatId, message, { parse_mode: 'HTML' });
       return;
     }
 
@@ -254,7 +241,7 @@ async function relayMessageWithHandling(
     if (messagesRestricted && messageType === "text") {
       await sendMessageRateLimited(
         ctx.api,
-        ctx.chat!.id,
+        chatId,
         "🔒 <b>Messages Restricted</b>\n\n" +
           "Text messages are currently restricted by administrators. " +
           "Only whitelisted users can send messages at this time.",
@@ -266,7 +253,7 @@ async function relayMessageWithHandling(
     if (mediaRestricted && messageType !== "text") {
       await sendMessageRateLimited(
         ctx.api,
-        ctx.chat!.id,
+        chatId,
         "🔒 <b>Media Restricted</b>\n\n" +
           "Media sharing is currently restricted by administrators. " +
           "Only whitelisted users can send media at this time.",
@@ -299,7 +286,7 @@ async function relayMessageWithHandling(
       // Queue is full - notify user
       await sendMessageRateLimited(
         ctx.api,
-        ctx.chat!.id,
+        chatId,
         "⚠️ <b>Too Many Messages</b>\n\n" +
           "You're sending messages too quickly. Please slow down and try again.",
         { parse_mode: "HTML" }
@@ -312,7 +299,7 @@ async function relayMessageWithHandling(
     if (stats && stats.queueLength > 0) {
       try {
         const feedbackMsg = await ctx.api.sendMessage(
-          ctx.chat!.id,
+          chatId,
           `📬 <b>Message Queued</b>\n\n` +
           `Position in queue: ${stats.queueLength}\n` +
           `Estimated relay time: ${Math.round(stats.queueLength * 0.5)} seconds`,
@@ -323,7 +310,7 @@ async function relayMessageWithHandling(
         setTimeout(async () => {
           try {
             await ctx.api.deleteMessage(
-              ctx.chat!.id,
+              chatId,
               feedbackMsg.message_id
             );
           } catch (e) {
@@ -353,7 +340,7 @@ async function relayMessageWithHandling(
   if (containsLinks(messageText) && !canPostLinks(ctx.dbUser!)) {
     await sendMessageRateLimited(
       ctx.api,
-      ctx.chat!.id,
+      chatId,
       "⚠️ <b>Links Not Allowed</b>\n\n" +
         "Only moderators and administrators can post links in the lobby.\n" +
         "Please remove any URLs from your message.",
@@ -377,7 +364,7 @@ async function relayMessageWithHandling(
     ) {
       await sendMessageRateLimited(
         ctx.api,
-        ctx.chat!.id,
+        chatId,
         "⚠️ <b>Usernames Not Allowed</b>\n\n" +
           "Only moderators and administrators can post Telegram usernames (@username) in the lobby.\n" +
           "Please remove any usernames from your message.",
@@ -391,7 +378,7 @@ async function relayMessageWithHandling(
   if (isForwardedFromBot(ctx, msg)) {
     await sendMessageRateLimited(
       ctx.api,
-      ctx.chat!.id,
+      chatId,
       "⚠️ <b>Forwarded Message Rejected</b>\n\n" +
         "You cannot forward messages from this bot back to the lobby.",
       { parse_mode: "HTML" }
@@ -404,7 +391,7 @@ async function relayMessageWithHandling(
   if (isBlocked) {
     await sendMessageRateLimited(
       ctx.api,
-      ctx.chat!.id,
+      chatId,
       "❌ This media has been blocked by moderators.",
       { parse_mode: "HTML" }
     );
@@ -428,7 +415,7 @@ async function relayMessageWithHandling(
     const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
     await sendMessageRateLimited(
       ctx.api,
-      ctx.chat!.id,
+      chatId,
       "⚠️ <b>Duplicate Media Detected</b>\n\n" +
         `You already sent this exact media within the last ${windowMinutes} minute${windowMinutes !== 1 ? 's' : ''}.\n` +
         "Please wait before sending it again.",
@@ -449,7 +436,7 @@ async function relayMessageWithHandling(
 
     await sendMessageRateLimited(
       ctx.api,
-      ctx.chat!.id,
+      chatId,
       `⚠️ <b>Message Rejected</b>\n\n${validationResult.reason}\n\n` +
         "Please modify your message and try again.",
       { parse_mode: "HTML" }
@@ -490,7 +477,7 @@ async function relayMessageWithHandling(
       }.</i>`;
     }
 
-    await sendMessageRateLimited(ctx.api, ctx.chat!.id, message, {
+    await sendMessageRateLimited(ctx.api, chatId, message, {
       parse_mode: "HTML",
     });
     return;

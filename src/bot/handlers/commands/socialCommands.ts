@@ -7,8 +7,11 @@ import { logger } from "../../../utils/logger";
 import { toggleBlock } from "../../services/blockService";
 import { checkCommandRateLimit } from "../../services/rateLimit";
 import { escapeHtml } from "../../../utils/telegram";
-import { invalidateRecipientCacheForBlockedUser } from "../../services/user/recipientFilter";
+import { invalidateRecipientCacheForBlockedUser, invalidateRecipientCacheForSender } from "../../services/user/recipientFilter";
 import { getRankEmoji } from "../../services/rankService";
+import * as topicService from "../../services/topicService";
+import { hasAnyPermission } from "../../services/roleService";
+import { sendMessageRateLimited } from "../../services/rateLimit";
 
 export const socialCommands = new Composer<BotContext>();
 
@@ -237,8 +240,9 @@ socialCommands.command("flag", async (ctx) => {
     // Create the flag
     const flag = await createFlag(user.id, dbMessageId, reason);
 
-    // Send notification to admin group
-    await sendFlagNotification(ctx, flag as any, dbMessageId, user.alias!, reason);
+    // Send flag notification (routed based on topics settings)
+    const { sendFlagNotification } = await import("../../services/flagNotificationService");
+    await sendFlagNotification(ctx.api, flag as any, dbMessageId, user.alias!, reason);
 
     await ctx.reply(
       "✅ <b>Content Flagged</b>\n\n" +
@@ -254,155 +258,6 @@ socialCommands.command("flag", async (ctx) => {
     await ctx.reply("❌ An error occurred while flagging. Please try again.");
   }
 });
-
-/**
- * Flag record from database
- */
-interface FlagRecord {
-  id: number;
-  message_id: number;
-  flagged_by_user_id: number;
-  reason?: string;
-  status: string;
-  created_at: Date;
-}
-
-/**
- * Send flag notification to admin group
- */
-async function sendFlagNotification(
-  ctx: BotContext,
-  flag: FlagRecord,
-  messageId: number,
-  flaggerAlias: string,
-  reason?: string
-) {
-  try {
-    const { getMessageById } = await import("../../services/mediaService");
-    const { getUserById } = await import("../../services/user");
-
-    const message = await getMessageById(messageId);
-    if (!message) {
-      logger.warn(`Message ${messageId} not found for flag ${flag.id}`);
-      return;
-    }
-
-    const sender = await getUserById(message.sender_user_id);
-    if (!sender) {
-      logger.warn(
-        `Sender ${message.sender_user_id} not found for flag ${flag.id}`
-      );
-      return;
-    }
-
-    const timestamp = new Date(message.created_at).toISOString().replace("T", " ").substring(0, 19) + " UTC";
-    const contentPreview = message.caption || message.type === "text"
-      ? (message.caption || "").substring(0, 200)
-      : null;
-
-    const notificationText =
-      `🚩 <b>CONTENT FLAGGED</b>\n\n` +
-      `<b>Flagged by:</b> ${escapeHtml(flaggerAlias)}\n` +
-      `<b>Reason:</b> <i>${escapeHtml(reason || "No reason provided")}</i>\n\n` +
-      `<b>📄 Message Details</b>\n` +
-      `<b>Author:</b> ${escapeHtml(sender.alias || "Unknown")} <code>(ID: ${sender.id})</code>\n` +
-      `<b>Type:</b> ${message.type}\n` +
-      `<b>Sent:</b> ${timestamp}\n` +
-      (contentPreview
-        ? `\n<b>Preview:</b>\n<i>${escapeHtml(contentPreview)}${(message.caption?.length || 0) > 200 ? "..." : ""}</i>\n`
-        : "") +
-      `\n<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
-      `<i>👁️ View content • ⚖️ Take action below</i>`;
-
-    const keyboard = new InlineKeyboard()
-      .text("👁️ View Content", `view_flag:${flag.id}`)
-      .text("✅ Dismiss", `dismiss_flag:${flag.id}`)
-      .row()
-      .text("⚠️ Warn (Auto)", `warn_from_flag:${sender.id}:${flag.id}`)
-      .text("⚠️ Warn (Custom)", `warn_custom_flag:${sender.id}:${flag.id}`)
-      .row()
-      .text("🚫 Ban User", `ban_from_flag:${sender.id}:${flag.id}`);
-
-    interface SendOptions {
-      parse_mode: "HTML";
-      reply_markup: InlineKeyboard;
-      message_thread_id?: number;
-    }
-
-    const sendOptions: SendOptions = {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    };
-
-    // Use flag topic ID if configured
-    if (config.flagTopicId) {
-      sendOptions.message_thread_id = config.flagTopicId;
-    }
-
-    const sentMessage = await ctx.api.sendMessage(
-      config.adminGroupChatId,
-      notificationText,
-      sendOptions
-    );
-
-    // Store the notification message ID for later editing (when flag is resolved)
-    const { updateFlagNotificationMessageId } = await import("../../services/flagService");
-    await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
-
-    // Track the flag notification message for cleanup
-    if (config.flagTopicId) {
-      const { saveTopicMessage } = await import("../../../db/index");
-      await saveTopicMessage(
-        sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.flagTopicId,
-        "flag"
-      );
-    }
-
-    // Try to forward the actual message to admin group for easy reference
-    try {
-      interface ForwardOptions {
-        message_thread_id?: number;
-      }
-
-      const forwardOptions: ForwardOptions = {};
-      if (config.flagTopicId) {
-        forwardOptions.message_thread_id = config.flagTopicId;
-      }
-
-      const forwardedMessage = await ctx.api.forwardMessage(
-        config.adminGroupChatId,
-        sender.telegram_id,
-        message.original_message_id,
-        forwardOptions
-      );
-
-      // Track the forwarded message for cleanup
-      if (config.flagTopicId) {
-        const { saveTopicMessage } = await import("../../../db/index");
-        await saveTopicMessage(
-          forwardedMessage.message_id,
-          parseInt(config.adminGroupChatId, 10),
-          config.flagTopicId,
-          "flag"
-        );
-      }
-
-      logger.info(`Forwarded flagged message ${message.id} to admin group`);
-    } catch (error) {
-      logger.warn(
-        `Could not forward flagged message ${message.id} to admin group`,
-        { error }
-      );
-      // Non-critical - notification was already sent
-    }
-
-    logger.info(`Flag notification sent for flag ${flag.id}`);
-  } catch (error) {
-    logger.error("Error sending flag notification", { error, flagId: flag.id });
-  }
-}
 
 /**
  * /invite (or /recommend) command - Recommend someone for an invite
@@ -476,37 +331,43 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
   );
 
   // Send notification to admin/mod group
-  try {
-    const rankEmoji = getRankEmoji(user.reputation);
-    const notificationText =
-      `🎟 <b>New Invite Recommendation</b>\n\n` +
-      `<b>From:</b> ${rankEmoji} ${escapeHtml(user.alias)}\n` +
-      `<b>Reason:</b> <i>${escapeHtml(reason || "No reason provided")}</i>\n\n` +
-      `<b>Pending invitations by this user:</b> ${(canInviteResult.currentCount || 0) + 1}/${canInviteResult.maxAllowed}\n` +
-      `<b>Invite strikes:</b> ${canInviteResult.strikeCount || 0}/${canInviteResult.strikeThreshold}\n\n` +
-      `<b>Invitation ID:</b> <code>#${invitation.id}</code>`;
+  if (config.modGroupChatId) {
+    try {
+      const rankEmoji = getRankEmoji(user.reputation);
+      const notificationText =
+        `🎟 <b>New Invite Recommendation</b>\n\n` +
+        `<b>From:</b> ${rankEmoji} ${escapeHtml(user.alias)}\n` +
+        `<b>Reason:</b> <i>${escapeHtml(reason || "No reason provided")}</i>\n\n` +
+        `<b>Pending invitations by this user:</b> ${(canInviteResult.currentCount || 0) + 1}/${canInviteResult.maxAllowed}\n` +
+        `<b>Invite strikes:</b> ${canInviteResult.strikeCount || 0}/${canInviteResult.strikeThreshold}\n\n` +
+        `<b>Invitation ID:</b> <code>#${invitation.id}</code>`;
 
-    const keyboard = new InlineKeyboard()
-      .text("✅ Approve Invite", `invite_approve:${invitation.id}`)
-      .text("❌ Reject Invite", `invite_reject:${invitation.id}`);
+      const keyboard = new InlineKeyboard()
+        .text("✅ Approve Invite", `invite_approve:${invitation.id}`)
+        .text("❌ Reject Invite", `invite_reject:${invitation.id}`);
 
-    const sentMessage = await ctx.api.sendMessage(
-      config.modGroupChatId,
-      notificationText,
-      {
-        parse_mode: "HTML",
-        reply_markup: keyboard,
-      }
-    );
+      const sentMessage = await ctx.api.sendMessage(
+        config.modGroupChatId,
+        notificationText,
+        {
+          parse_mode: "HTML",
+          reply_markup: keyboard,
+        }
+      );
 
-    // Store notification message ID for later editing
-    await updateInvitationNotificationMessageId(
-      invitation.id,
-      sentMessage.message_id
-    );
-  } catch (error) {
-    logger.error("Failed to send invite notification to admin group", {
-      error,
+      // Store notification message ID for later editing
+      await updateInvitationNotificationMessageId(
+        invitation.id,
+        sentMessage.message_id
+      );
+    } catch (error) {
+      logger.error("Failed to send invite notification to admin group", {
+        error,
+        invitationId: invitation.id,
+      });
+    }
+  } else {
+    logger.warn("Cannot send invite notification: modGroupChatId is not configured", {
       invitationId: invitation.id,
     });
   }
@@ -515,4 +376,106 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
     invitationId: invitation.id,
     reason,
   });
+});
+
+/**
+ * /blocktopic command - Mute/unmute a topic
+ * Must be used inside a topic thread
+ */
+socialCommands.command("blocktopic", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!settingsManager.getTopicsEnabled()) {
+    await ctx.reply("Topics are not enabled.");
+    return;
+  }
+
+  const msg = ctx.message!;
+  if (!msg.message_thread_id) {
+    await ctx.reply(
+      "❓ <b>Mute/Unmute Topic</b>\n\n" +
+        "Use this command inside a topic thread to mute or unmute it.\n" +
+        "Muted topics won't relay messages to you.",
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
+  const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+  if (!topic) {
+    await ctx.reply("❌ Could not identify this topic.", {
+      message_thread_id: msg.message_thread_id,
+    });
+    return;
+  }
+
+  const isBlocked = await topicService.isTopicBlockedByUser(user.id, topic.id);
+
+  if (isBlocked) {
+    await topicService.unblockTopicForUser(user.id, topic.id);
+    invalidateRecipientCacheForSender(user.id);
+    await ctx.reply(`✅ Unmuted topic: <b>${escapeHtml(topic.name)}</b>\n\nYou will receive messages from this topic again.`, {
+      parse_mode: "HTML",
+      message_thread_id: msg.message_thread_id,
+    });
+  } else {
+    await topicService.blockTopicForUser(user.id, topic.id);
+    invalidateRecipientCacheForSender(user.id);
+    await ctx.reply(`🔇 Muted topic: <b>${escapeHtml(topic.name)}</b>\n\nYou will no longer receive messages from this topic.\nUse /blocktopic again to unmute.`, {
+      parse_mode: "HTML",
+      message_thread_id: msg.message_thread_id,
+    });
+  }
+
+  logger.info(`User ${user.id} (${user.alias}) ${isBlocked ? "unmuted" : "muted"} topic "${topic.name}" (id=${topic.id})`);
+});
+
+/**
+ * /resynctopics command
+ * Creates only missing topic threads in the user's chat (does NOT delete existing ones)
+ */
+socialCommands.command("resynctopics", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!settingsManager.getTopicsEnabled()) {
+    await ctx.reply("Topics are not enabled.");
+    return;
+  }
+
+  const rateLimitCheck = checkCommandRateLimit(user.id, "resynctopics");
+  if (!rateLimitCheck.allowed) {
+    await ctx.reply(`⚠️ ${rateLimitCheck.reason}`);
+    return;
+  }
+
+  const statusMsg = await ctx.reply("🔄 <b>Resyncing topics...</b>\n\nThis may take a moment.", { parse_mode: "HTML" });
+
+  try {
+    // Determine if user has mod/admin access for admin-only topics
+    const isAdmin = hasAnyPermission(user, ["manage_topics", "manage_settings"]);
+
+    // Only create missing topics — existing mappings are preserved
+    const result = await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isAdmin);
+
+    const summary =
+      `✅ <b>Topics Resynced</b>\n\n` +
+      `Created: ${result.created}\n` +
+      `Already existed: ${result.skipped}\n` +
+      (result.failed > 0 ? `Failed: ${result.failed}\n` : "");
+
+    try {
+      await ctx.api.editMessageText(ctx.chat!.id, statusMsg.message_id, summary, { parse_mode: "HTML" });
+    } catch {
+      await sendMessageRateLimited(ctx.api, ctx.chat!.id, summary, { parse_mode: "HTML" });
+    }
+
+    logger.info(`[TOPIC_RESYNC] User ${user.id} (${user.alias}) resynced topics: created=${result.created}, skipped=${result.skipped}, failed=${result.failed}`);
+  } catch (error) {
+    logger.error(`[TOPIC_RESYNC] Failed for user ${user.id}`, { error });
+    try {
+      await ctx.api.editMessageText(ctx.chat!.id, statusMsg.message_id, "❌ Failed to resync topics. Please try again later.", { parse_mode: "HTML" });
+    } catch {
+      await ctx.reply("❌ Failed to resync topics. Please try again later.");
+    }
+  }
 });

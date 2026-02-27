@@ -514,7 +514,7 @@ async function showUserPicker(
   );
 
   const totalCount = await queryOne<any>(
-    `SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false AND joined_at IS NOT NULL`
+    `SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false AND is_archived = FALSE AND joined_at IS NOT NULL`
   );
 
   const total = totalCount?.count || 0;
@@ -584,7 +584,7 @@ async function showWhitelistedUsers(
   );
 
   const totalCount = await queryOne<any>(
-    `SELECT COUNT(*) as count FROM users WHERE is_whitelisted = true AND alias IS NOT NULL`
+    `SELECT COUNT(*) as count FROM users WHERE is_whitelisted = true AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const total = totalCount?.count || 0;
@@ -651,10 +651,10 @@ userManagementCallbacks.callbackQuery("admin_action:members", async (ctx) => {
 
   // Get member counts for display
   const activeCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND is_banned = false"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND is_banned = false AND is_archived = FALSE"
   );
   const inactiveCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL AND is_archived = FALSE"
   );
   const bannedCount = await getTotalBannedCount();
 

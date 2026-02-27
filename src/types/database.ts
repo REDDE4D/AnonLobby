@@ -206,6 +206,9 @@ export interface User {
   pinned_messages_reset_at?: Date | null; // Optional: only exists after migration 062 (rank perks)
   invited_by_user_id?: number | null; // Optional: only exists after migration 087 (invite system)
   invite_banned?: boolean; // Optional: only exists after migration 087 (invite system)
+  is_archived: boolean; // Soft-delete flag: exists after migration 102
+  archived_at?: Date | null; // When the user was archived: exists after migration 102
+  archived_reason?: string | null; // Reason for archival: exists after migration 102
 }
 
 export interface Message {
@@ -539,7 +542,10 @@ export interface LobbyTopic {
   icon_color: number | null;
   icon_custom_emoji_id: string | null;
   is_admin_only: boolean;
+  is_closed: boolean;
+  is_pinned: boolean;
   display_order: number;
+  notification_type: string | null;
   created_by: number | null;
   created_at: Date;
   updated_at: Date;
@@ -554,6 +560,16 @@ export interface UserTopicThread {
   user_id: number;
   lobby_topic_id: number;
   telegram_thread_id: number;
+  created_at: Date;
+}
+
+/**
+ * User topic block (mute/unsubscribe from a specific topic)
+ */
+export interface UserTopicBlock {
+  id: number;
+  user_id: number;
+  lobby_topic_id: number;
   created_at: Date;
 }
 

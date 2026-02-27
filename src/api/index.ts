@@ -24,10 +24,10 @@ import {
 
 // Import API routes
 import authRoutes from "./routes/authRoutes";
-import userRoutes from "./routes/userRoutes";
+import userRoutes from "./routes/users";
 import statsRoutes from "./routes/statsRoutes";
 import settingsRoutes from "./routes/settingsRoutes";
-import moderationRoutes from "./routes/moderationRoutes";
+import moderationRoutes from "./routes/moderation";
 import systemRoutes from "./routes/systemRoutes";
 import registrationRoutes from "./routes/registrationRoutes";
 import dashboardStatsRoutes from "./routes/dashboardStatsRoutes";

@@ -655,7 +655,7 @@ async function showUserPicker(
 
     // Get total count
     const countResult = await queryOne<any>(
-      "SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false"
+      "SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false AND is_archived = FALSE"
     );
     const totalUsers = countResult?.count || 0;
     const totalPages = Math.ceil(totalUsers / USERS_PER_PAGE);

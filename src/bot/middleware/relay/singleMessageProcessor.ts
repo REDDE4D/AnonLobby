@@ -3,6 +3,10 @@
  *
  * Handles processing and relaying of single messages (text or single media items)
  * including reply chain tracking and batch relay operations.
+ *
+ * Delegates to:
+ * - `userProgressTracker.ts` for batching rapid media upload progress messages
+ * - `replyResolver.ts` for resolving reply chains with retry-based mapping lookup
  */
 
 import { BotContext } from "../auth";
@@ -11,22 +15,16 @@ import { MessageType } from "../../../types/database";
 import {
   storeMessage,
   extractFileData,
-  getMessageById,
-  getMessageType,
 } from "../../services/mediaService";
 import { generateDedupKey } from "./dedupKey";
-import { getUserById, getRecipientsForRelay } from "../../services/user";
+import { getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
 import { settingsManager } from "../../../utils/settingsManager";
+import { roleCache } from "../../services/roleService";
 import {
-  formatQuotedMessage,
-  parseRelayedMessageHeader,
-} from "../../../utils/messageFormatting";
-import {
-  getOriginalMessageId,
   getRelayedMessageId,
   getRelayedMessageIdsBatch,
   storeMessageMapping,
@@ -58,106 +56,13 @@ import { getBlockedUsersFromList } from "../../../utils/blockedUsersCache";
 import { config } from "../../../utils/config";
 import { enqueueRelayJob } from "../../../queue";
 import * as topicService from "../../services/topicService";
-
-/**
- * User progress tracker for batching rapid single media sends
- */
-interface UserProgressTracker {
-  progressMessageId: number;
-  itemCount: number;
-  lastUpdateTime: number;
-  timeout: NodeJS.Timeout;
-  jobIds: string[];
-}
-
-/**
- * Map of userId to their active progress tracker
- * Used to reuse progress messages when users send multiple single media items rapidly
- */
-const userProgressTrackers = new Map<number, UserProgressTracker>();
-
-/**
- * Timeout window for batching single media items (3 seconds)
- * If another media arrives within this window, it reuses the same progress message
- */
-const SINGLE_MEDIA_BATCH_WINDOW_MS = 3000;
-
-/**
- * Cleanup stale progress trackers periodically
- */
-setInterval(() => {
-  const now = Date.now();
-  const staleThreshold = 30000; // 30 seconds
-  let cleanedCount = 0;
-
-  for (const [userId, tracker] of userProgressTrackers.entries()) {
-    if (now - tracker.lastUpdateTime > staleThreshold) {
-      clearTimeout(tracker.timeout);
-      userProgressTrackers.delete(userId);
-      cleanedCount++;
-    }
-  }
-
-  if (cleanedCount > 0) {
-    logger.debug(
-      `[USER_PROGRESS] Cleaned up ${cleanedCount} stale progress trackers`
-    );
-  }
-}, 30000); // Check every 30 seconds
-
-/**
- * Finalize user progress by showing the final processing message
- */
-async function finalizeUserProgress(
-  userId: number,
-  chatId: number,
-  telegram: any
-): Promise<void> {
-  const tracker = userProgressTrackers.get(userId);
-  if (!tracker) {
-    return;
-  }
-
-  // Build final message
-  const itemText =
-    tracker.itemCount === 1 ? "Media" : `${tracker.itemCount} Media`;
-  let queueInfo = "";
-  if (tracker.jobIds.length > 0) {
-    if (tracker.jobIds.length === 1) {
-      queueInfo = `\nQueue: #${tracker.jobIds[0]}`;
-    } else {
-      // Show first and last job IDs if multiple
-      queueInfo = `\nQueues: #${tracker.jobIds[0]}...#${
-        tracker.jobIds[tracker.jobIds.length - 1]
-      }`;
-    }
-  }
-  const finalText = `✅ ${itemText} received - PROCESSING please wait${queueInfo}`;
-
-  try {
-    await telegram.editMessageText(
-      chatId,
-      tracker.progressMessageId,
-      finalText
-    );
-  } catch (error) {
-    logger.debug("Failed to finalize progress message", { error });
-    // If edit fails, try sending new message
-    try {
-      await telegram.sendMessage(chatId, finalText);
-    } catch (e2) {
-      logger.error("Failed to send final progress message", { e2 });
-    }
-  }
-
-  // Clean up tracker
-  clearTimeout(tracker.timeout);
-  userProgressTrackers.delete(userId);
-
-  logger.debug(
-    `[USER_PROGRESS] Finalized progress for user ${userId}: ${tracker.itemCount} items`
-  );
-}
+import {
+  UserProgressTracker,
+  userProgressTrackers,
+  SINGLE_MEDIA_BATCH_WINDOW_MS,
+  finalizeUserProgress,
+} from "./userProgressTracker";
+import { resolveReplyChain } from "./replyResolver";
 
 /**
  * Handle single message (text or single media, including media group items)
@@ -174,119 +79,48 @@ export async function handleSingleMessage(
   );
 
   try {
-    // Check if this is a reply to another message
-    let replyToMessageId: number | undefined = undefined;
-    let repliedToAlias: string | undefined = undefined;
-    let quotedMessagePrefix: string | undefined = undefined;
-
-    // DEBUG: Log reply_to_message detection
-    const hasReplyProperty = "reply_to_message" in msg;
-    const replyValue = (msg as any).reply_to_message;
-    logger.info(`[REPLY_DEBUG] Checking for reply: hasProperty=${hasReplyProperty}, value=${replyValue ? 'present' : 'missing'}, msgId=${msg.message_id}`);
-    if (replyValue) {
-      logger.info(`[REPLY_DEBUG] reply_to_message details: message_id=${replyValue.message_id}, from=${JSON.stringify(replyValue.from)}`);
-    }
-
-    if ("reply_to_message" in msg && msg.reply_to_message) {
-      // Retry logic to handle race condition with batch storage
-      // When messages are relayed, mappings are batch-stored AFTER relay completes
-      // This creates a timing window where fast replies might not find the mapping yet
-      // CHANGED: More aggressive retry delays for large relays (can take 30-60 seconds)
-      const maxRetries = 5; // Increased from 3
-      const retryDelays = [200, 500, 1000, 2000, 3000]; // Total 6.7 seconds (was 800ms)
-      let originalDbMessageId: number | undefined;
-
-      for (let attempt = 0; attempt < maxRetries; attempt++) {
-        originalDbMessageId = await getOriginalMessageId(
-          user.telegram_id,
-          msg.reply_to_message.message_id,
-          user.id
-        );
-
-        if (originalDbMessageId) {
-          break; // Found it!
-        }
-
-        if (attempt < maxRetries - 1) {
-          // Wait before retry with exponential backoff
-          await new Promise((resolve) =>
-            setTimeout(resolve, retryDelays[attempt])
-          );
-          logger.debug(
-            `Retry ${attempt + 1}/${maxRetries} for reply mapping lookup - user ${
-              user.id
-            } replying to telegram_msg_id ${msg.reply_to_message.message_id}`
-          );
-        }
-      }
-
-      if (originalDbMessageId) {
-        // Found the mapping - fetch original message and sender
-        const originalMessage = await getMessageById(originalDbMessageId);
-        if (originalMessage) {
-          const originalSender = await getUserById(
-            originalMessage.sender_user_id
-          );
-          if (originalSender) {
-            replyToMessageId = originalDbMessageId;
-            repliedToAlias = originalSender.alias || undefined;
-            logger.debug(
-              `Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`
-            );
-
-            // Always prepare fallback quote in case some recipients don't have the original
-            // (e.g., they blocked the sender, or partial relay failure)
-            quotedMessagePrefix = formatQuotedMessage({
-              senderAlias: originalSender.alias || "Unknown",
-              senderRankEmoji: getRankEmoji(originalSender.reputation),
-              messageType: originalMessage.type,
-              content: originalMessage.caption || undefined,
-            });
-          }
-        }
-      } else {
-        // FALLBACK: Could not find reply mapping after retries
-        // This happens when:
-        // 1. User replied extremely fast (race condition with batch storage)
-        // 2. Mapping was never stored (partial batch failure)
-        // 3. Cache evicted and DB lookup failed
-        logger.warn(
-          `Reply mapping not found after ${maxRetries} retries, using quoted fallback ` +
-            `for user ${user.id} replying to telegram_msg_id ${msg.reply_to_message.message_id}`
-        );
-
-        // Try to extract info from the reply_to_message directly
-        // This is the relayed message the user is replying to
-        const replyMsg = msg.reply_to_message;
-        if ("text" in replyMsg || "caption" in replyMsg) {
-          const content =
-            ("text" in replyMsg ? replyMsg.text : replyMsg.caption) || "";
-
-          // Parse the relayed message format to extract alias/rank
-          // Format is usually: "[emoji] Alias\n\n[content]"
-          const parsed = parseRelayedMessageHeader(content);
-
-          quotedMessagePrefix = formatQuotedMessage({
-            senderAlias: parsed.alias || "Unknown",
-            senderRankEmoji: parsed.emoji || "",
-            messageType:
-              getMessageType({ message: replyMsg } as any) || "text",
-            content: parsed.content,
-          });
-
-          logger.info(
-            `Using fallback quote for reply: alias=${parsed.alias}, emoji=${parsed.emoji}`
-          );
-        }
-      }
-    }
+    // Resolve reply chain (retry-based mapping lookup with quoted fallback)
+    const replyResolution = await resolveReplyChain(msg, user.id, user.telegram_id);
+    const { replyToMessageId, repliedToAlias, quotedMessagePrefix } = replyResolution;
 
     // Resolve sender's topic (if topics are enabled and message has a thread ID)
     let lobbyTopicId: number | null = null;
     if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
       const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
       if (topic) {
+        // Reject messages to closed topics
+        if (topic.is_closed) {
+          await ctx.reply("This topic is currently closed.", {
+            message_thread_id: msg.message_thread_id,
+          });
+          return;
+        }
         lobbyTopicId = topic.id;
+      }
+    }
+
+    // Block messages sent to "All" / General thread when topics are synced for this user
+    if (settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "Please send your message in a specific topic, not the General thread.\n\n" +
+          "If you don't see any topics, contact an admin to resync your topics."
+        );
+        return;
+      }
+    }
+
+    // Reject when thread_id was provided but didn't match any known topic
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "This topic is not recognized. It may have been removed.\n" +
+          "Please use one of the active topics.",
+          { message_thread_id: msg.message_thread_id }
+        );
+        return;
       }
     }
 
@@ -621,11 +455,12 @@ export async function handleSingleMessage(
     // Get recipients (topic filtering applied inside when lobbyTopicId is set)
     let recipients = await getRecipientsForRelay(user.id, lobbyTopicId ?? undefined);
 
-    // Pre-fetch recipient thread IDs for topic-scoped relay
+    // Pre-fetch (and lazily create) recipient thread IDs for topic-scoped relay
     let recipientThreadMap: Map<number, number> | undefined;
     if (lobbyTopicId && settingsManager.getTopicsEnabled()) {
-      recipientThreadMap = await topicService.getThreadIdsForRecipients(
-        recipients.map((r) => r.id),
+      recipientThreadMap = await topicService.ensureThreadIdsForRecipients(
+        ctx.api,
+        recipients.map((r) => ({ id: r.id, telegram_id: r.telegram_id })),
         lobbyTopicId
       );
     }
@@ -706,28 +541,48 @@ export async function handleSingleMessage(
         }
       }
 
-      // Look up sender's thread ID for topic-scoped relay
+      // Look up (or lazily create) sender's thread ID for topic-scoped relay
       const senderThreadId = lobbyTopicId
-        ? await topicService.getThreadIdForUser(user.id, lobbyTopicId)
+        ? await topicService.ensureThreadIdForRecipient(ctx.api, user.telegram_id, user.id, lobbyTopicId)
         : undefined;
 
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
-      const senderMsg = await relaySenderSingleMessage(
+      let senderMsg = await relaySenderSingleMessage({
         ctx,
-        msg,
+        msg: msg as any,
         messageType,
         rankEmoji,
-        user.alias!,
-        repliedToAlias,
-        senderReplyToMessageId,
-        user.role_id,
-        user.is_whitelisted,
-        senderQuotedPrefix,
-        user.reputation,
-        dbMessage.id,
-        senderProtectContent,
-        senderThreadId ?? undefined
-      );
+        alias: user.alias!,
+        replyToAlias: repliedToAlias,
+        replyToMessageId: senderReplyToMessageId,
+        roleId: user.role_id,
+        isWhitelisted: user.is_whitelisted,
+        quotedMessagePrefix: senderQuotedPrefix,
+        reputation: user.reputation,
+        messageId: dbMessage.id,
+        protectContent: senderProtectContent,
+        messageThreadId: senderThreadId ?? undefined,
+      });
+
+      // Self-healing: if sender's topic thread was deleted, recreate and retry once
+      if (senderMsg?.isThreadNotFound && lobbyTopicId && senderThreadId) {
+        const topic = await topicService.getTopicById(lobbyTopicId);
+        if (topic) {
+          await topicService.deleteThreadMapping(user.id, lobbyTopicId);
+          const newThreadId = await topicService.createTopicInUserChat(ctx.api, user.telegram_id, user.id, topic);
+          if (newThreadId) {
+            logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${user.id}, new thread_id=${newThreadId}`);
+            senderMsg = await relaySenderSingleMessage({
+              ctx, msg: msg as any, messageType, rankEmoji, alias: user.alias!,
+              replyToAlias: repliedToAlias, replyToMessageId: senderReplyToMessageId,
+              roleId: user.role_id, isWhitelisted: user.is_whitelisted,
+              quotedMessagePrefix: senderQuotedPrefix, reputation: user.reputation,
+              messageId: dbMessage.id, protectContent: senderProtectContent,
+              messageThreadId: newThreadId,
+            });
+          }
+        }
+      }
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
         await addMappingToCache(user.telegram_id, senderMsg.message.message_id, dbMessage.id);
@@ -802,24 +657,28 @@ export async function handleSingleMessage(
           const recipientThreadId = recipientThreadMap?.get(recipient.id);
 
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relaySingleMessageToRecipient(
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? user.telegram_id : undefined;
+          let relayResult = await relaySingleMessageToRecipient({
             ctx,
-            recipient.telegram_id,
-            msg as any,
+            recipientTelegramId: recipient.telegram_id,
+            msg: msg as any,
             messageType,
             rankEmoji,
-            user.alias!,
-            repliedToAlias,
-            recipientReplyToMessageId,
-            undefined, // use default retries
-            user.role_id,
-            user.is_whitelisted,
-            quotedPrefixForRecipient, // Pass quoted fallback for recipients missing original
-            user.reputation, // Pass reputation for cosmetic perks
-            dbMessage.id, // Pass database message ID for rating buttons
-            recipientProtectContent,
-            recipientThreadId
-          );
+            alias: user.alias!,
+            replyToAlias: repliedToAlias,
+            replyToMessageId: recipientReplyToMessageId,
+            roleId: user.role_id,
+            isWhitelisted: user.is_whitelisted,
+            quotedMessagePrefix: quotedPrefixForRecipient,
+            reputation: user.reputation,
+            messageId: dbMessage.id,
+            protectContent: recipientProtectContent,
+            messageThreadId: recipientThreadId,
+            senderTelegramId: recipientSenderTelegramId,
+          });
 
           // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
@@ -827,6 +686,27 @@ export async function handleSingleMessage(
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mapping: null };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && lobbyTopicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(lobbyTopicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, lobbyTopicId);
+              const newThreadId = await topicService.createTopicInUserChat(ctx.api, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id}, new thread_id=${newThreadId}`);
+                relayResult = await relaySingleMessageToRecipient({
+                  ctx, recipientTelegramId: recipient.telegram_id, msg: msg as any,
+                  messageType, rankEmoji, alias: user.alias!, replyToAlias: repliedToAlias,
+                  replyToMessageId: recipientReplyToMessageId, roleId: user.role_id,
+                  isWhitelisted: user.is_whitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
+                  reputation: user.reputation, messageId: dbMessage.id,
+                  protectContent: recipientProtectContent, messageThreadId: newThreadId,
+                  senderTelegramId: recipientSenderTelegramId,
+                });
+              }
+            }
           }
 
           const relayedMsg = relayResult.message;

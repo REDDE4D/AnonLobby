@@ -56,6 +56,7 @@ export async function getLeaderboard(
         FROM users
         WHERE alias IS NOT NULL
           AND is_banned = FALSE
+          AND is_archived = FALSE
         ORDER BY reputation DESC, alias ASC
         LIMIT $1
       `;
@@ -78,6 +79,7 @@ export async function getLeaderboard(
           LEFT JOIN messages m ON u.id = m.sender_user_id
           WHERE u.alias IS NOT NULL
             AND u.is_banned = FALSE
+            AND u.is_archived = FALSE
             AND (m.type != 'text' OR m.type IS NULL)
             AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
           GROUP BY u.id, u.alias, u.reputation, u.role, u.is_whitelisted
@@ -100,6 +102,7 @@ export async function getLeaderboard(
           LEFT JOIN messages m ON u.id = m.sender_user_id
           WHERE u.alias IS NOT NULL
             AND u.is_banned = FALSE
+            AND u.is_archived = FALSE
             AND m.type != 'text'
             AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
             AND m.created_at >= NOW() - $2::interval

@@ -6,7 +6,7 @@
 
 import { Message as TelegramMessage } from "grammy/types";
 import { BotContext } from "../../auth";
-import { isUserDeactivatedError, isRateLimitError } from "../../../../utils/telegram";
+import { isUserDeactivatedError, isRateLimitError, isThreadNotFoundError } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
 import {
@@ -39,7 +39,31 @@ export type SupportedMessageTypes =
 export interface RelayResult {
   message: SupportedMessageTypes | null;
   isDeactivated: boolean;
+  isThreadNotFound: boolean;
   recipientTelegramId?: number;
+}
+
+/**
+ * Parameters for relaying a single message to a recipient
+ */
+export interface RelayParams {
+  ctx: BotContext;
+  recipientTelegramId: number;
+  msg: SupportedMessageTypes;
+  messageType: string;
+  rankEmoji: string;
+  alias: string;
+  replyToAlias?: string;
+  replyToMessageId?: number;
+  retries?: number;
+  roleId?: number;
+  isWhitelisted?: boolean;
+  quotedMessagePrefix?: string;
+  reputation?: number;
+  messageId?: number;
+  protectContent?: boolean;
+  messageThreadId?: number;
+  senderTelegramId?: number;
 }
 
 /**
@@ -47,23 +71,27 @@ export interface RelayResult {
  * Returns RelayResult with message (if successful) and deactivation status
  */
 export async function relaySingleMessageToRecipient(
-  ctx: BotContext,
-  recipientTelegramId: number,
-  msg: SupportedMessageTypes,
-  messageType: string,
-  rankEmoji: string,
-  alias: string,
-  replyToAlias?: string,
-  replyToMessageId?: number,
-  retries: number = RELAY_CONFIG.MAX_RETRIES,
-  roleId?: number,
-  isWhitelisted?: boolean,
-  quotedMessagePrefix?: string,
-  reputation?: number,
-  messageId?: number,
-  protectContent?: boolean,
-  messageThreadId?: number
+  params: RelayParams
 ): Promise<RelayResult> {
+  const {
+    ctx,
+    recipientTelegramId,
+    msg,
+    messageType,
+    rankEmoji,
+    alias,
+    replyToAlias,
+    replyToMessageId,
+    retries = RELAY_CONFIG.MAX_RETRIES,
+    roleId,
+    isWhitelisted,
+    quotedMessagePrefix,
+    reputation,
+    messageId,
+    protectContent,
+    messageThreadId,
+    senderTelegramId,
+  } = params;
   const maxRetries = retries;
   let lastError: unknown;
 
@@ -93,7 +121,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "photo" && "photo" in msg) {
         result = await sendPhotoToRecipient(
@@ -110,7 +139,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -127,7 +157,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -144,7 +175,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -161,7 +193,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -178,7 +211,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -195,7 +229,8 @@ export async function relaySingleMessageToRecipient(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -211,7 +246,8 @@ export async function relaySingleMessageToRecipient(
           quotedMessagePrefix,
           reputation,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       }
 
@@ -224,7 +260,7 @@ export async function relaySingleMessageToRecipient(
             attempt: attempt + 1,
           });
         }
-        return { message: result, isDeactivated: false };
+        return { message: result, isDeactivated: false, isThreadNotFound: false };
       }
     } catch (error) {
       lastError = error;
@@ -239,6 +275,23 @@ export async function relaySingleMessageToRecipient(
         return {
           message: null,
           isDeactivated: true,
+          isThreadNotFound: false,
+          recipientTelegramId,
+        };
+      }
+
+      // Check if error indicates a deleted/invalid topic thread (permanent for this thread_id)
+      if (messageThreadId && isThreadNotFoundError(error)) {
+        logger.warn("Topic thread not found - user may have deleted the topic", {
+          recipientTelegramId,
+          messageType,
+          messageThreadId,
+          error,
+        });
+        return {
+          message: null,
+          isDeactivated: false,
+          isThreadNotFound: true,
           recipientTelegramId,
         };
       }
@@ -285,7 +338,7 @@ export async function relaySingleMessageToRecipient(
     error: lastError,
   });
 
-  return { message: null, isDeactivated: false };
+  return { message: null, isDeactivated: false, isThreadNotFound: false };
 }
 
 /**
@@ -305,7 +358,8 @@ export async function relaySingleMediaGroupMessage(
   reputation?: number,
   messageId?: number,
   protectContent?: boolean,
-  messageThreadId?: number
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<SupportedMessageTypes | null> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -330,7 +384,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "video" && "video" in msg) {
         result = await sendVideoToRecipient(
@@ -347,7 +402,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "document" && "document" in msg) {
         result = await sendDocumentToRecipient(
@@ -364,7 +420,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "audio" && "audio" in msg) {
         result = await sendAudioToRecipient(
@@ -381,7 +438,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "animation" && "animation" in msg) {
         result = await sendAnimationToRecipient(
@@ -398,7 +456,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "voice" && "voice" in msg) {
         result = await sendVoiceToRecipient(
@@ -415,7 +474,8 @@ export async function relaySingleMediaGroupMessage(
           reputation,
           messageId,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       } else if (messageType === "sticker" && "sticker" in msg) {
         result = await sendStickerToRecipient(
@@ -431,7 +491,8 @@ export async function relaySingleMediaGroupMessage(
           undefined,
           reputation,
           protectContent,
-          messageThreadId
+          messageThreadId,
+          senderTelegramId
         );
       }
 

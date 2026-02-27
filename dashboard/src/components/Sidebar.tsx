@@ -193,7 +193,7 @@ interface SidebarProps {
 export default function Sidebar({ isOpen: sidebarOpen, onClose }: SidebarProps) {
   const { user, logout, isAdmin } = useAuth();
   const { isDark, toggleTheme } = useTheme();
-  const { currentBot, isMultiBot } = useBot();
+  const { currentBot, isMultiBot, botFeatures } = useBot();
   const { isOpen, toggle } = useCollapsibleSections(DEFAULT_OPEN);
   const location = useLocation();
 
@@ -263,7 +263,13 @@ export default function Sidebar({ isOpen: sidebarOpen, onClose }: SidebarProps) 
         <div className="space-y-1">
           {visibleSections.map((section) => {
             const visibleItems = section.items.filter(
-              (item) => item.roles.includes('mod') || (isAdmin && item.roles.includes('admin'))
+              (item) => {
+                const hasRole = item.roles.includes('mod') || (isAdmin && item.roles.includes('admin'));
+                if (!hasRole) return false;
+                // Hide Topics tab when topics feature is disabled for current bot
+                if (item.to === '/topics' && !botFeatures?.topicsEnabled) return false;
+                return true;
+              }
             );
             if (visibleItems.length === 0) return null;
 

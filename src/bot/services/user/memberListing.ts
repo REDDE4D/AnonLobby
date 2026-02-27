@@ -12,6 +12,7 @@ export async function getActiveMembersForList(): Promise<User[]> {
      LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
      WHERE u.is_banned = FALSE
        AND u.alias IS NOT NULL
+       AND u.is_archived = FALSE
        AND pa_pending.id IS NULL
        AND pa_rejected.id IS NULL
        AND u.is_approved = TRUE
@@ -30,6 +31,7 @@ export async function getInactiveMembersForList(): Promise<User[]> {
      LEFT JOIN pending_approvals pa_rejected ON (pa_rejected.user_id = u.id AND pa_rejected.status = 'rejected')
      WHERE u.is_banned = FALSE
        AND u.alias IS NOT NULL
+       AND u.is_archived = FALSE
        AND (
          pa_pending.id IS NOT NULL
          OR pa_rejected.id IS NOT NULL
@@ -45,7 +47,7 @@ export async function getInactiveMembersForList(): Promise<User[]> {
 export async function getBannedMembers(): Promise<User[]> {
   return queryMany<User>(
     `SELECT * FROM users
-     WHERE is_banned = TRUE
+     WHERE is_banned = TRUE AND is_archived = FALSE
      ORDER BY alias ASC NULLS LAST`
   );
 }
@@ -57,7 +59,7 @@ export async function getBannedMembers(): Promise<User[]> {
 export async function getTotalBannedCount(): Promise<number> {
   const result = await queryOne<{ count: string }>(
     `SELECT
-       (SELECT COUNT(*) FROM users WHERE is_banned = TRUE) +
+       (SELECT COUNT(*) FROM users WHERE is_banned = TRUE AND is_archived = FALSE) +
        (SELECT COUNT(*) FROM archived_users WHERE is_banned = TRUE)
      AS count`
   );

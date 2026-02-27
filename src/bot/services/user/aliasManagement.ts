@@ -60,7 +60,7 @@ export async function isAliasTaken(
 ): Promise<boolean> {
   const result = await queryOne<{ count: string }>(
     `SELECT COUNT(*) as count FROM users
-     WHERE alias = $1 AND ($2::INTEGER IS NULL OR id != $2)`,
+     WHERE alias = $1 AND ($2::INTEGER IS NULL OR id != $2) AND is_archived = FALSE`,
     [alias, excludeUserId || null]
   );
 
@@ -358,7 +358,7 @@ export async function findSimilarAliases(
 ): Promise<string[]> {
   // Get all users with aliases
   const users = await queryMany<User>(
-    `SELECT alias FROM users WHERE alias IS NOT NULL`
+    `SELECT alias FROM users WHERE alias IS NOT NULL AND is_archived = FALSE`
   );
 
   if (users.length === 0) {

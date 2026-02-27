@@ -76,7 +76,7 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
       : "admin_group";
 
     // Send to admin group unless routing is private_topics only
-    if (auditRouting === "admin_group" || auditRouting === "both") {
+    if (config.adminGroupChatId && (auditRouting === "admin_group" || auditRouting === "both")) {
       const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
 
       // If using a forum/topics group, specify the audit log topic ID
@@ -108,7 +108,7 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
     if (
       auditRouting === "private_topics" || auditRouting === "both"
     ) {
-      sendNotificationToStaffPrivateChats(botInstance.api, auditMessage).catch(
+      sendNotificationToStaffPrivateChats(botInstance.api, auditMessage, { notificationType: "audit" }).catch(
         (err) => {
           logger.error("Failed to send audit log to private chats", {
             error: err,
@@ -262,15 +262,6 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
       return;
     }
 
-    // Only send to Telegram if BOT_LOG_TOPIC_ID is configured
-    if (!config.botLogTopicId) {
-      logger.debug(
-        "Bot log topic not configured, skipping Telegram notification"
-      );
-      logger.info(`BOT_LOG: ${message}`, context);
-      return;
-    }
-
     const now = new Date();
     const timestamp =
       now.toISOString().replace("T", " ").substring(0, 19) + " UTC";
@@ -292,19 +283,25 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
       }
     }
 
-    const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
-      parse_mode: "HTML",
-      message_thread_id: config.botLogTopicId,
-    };
+    // Determine routing: admin_group (default), private_topics, or both
+    const botlogRouting = settingsManager.getTopicsEnabled()
+      ? settingsManager.getTopicsBotlogRouting()
+      : "admin_group";
 
-    const sentMessage = await botInstance.api.sendMessage(
-      config.adminGroupChatId,
-      logMessage,
-      sendOptions
-    );
+    // Send to admin group unless routing is private_topics only
+    if (config.adminGroupChatId && config.botLogTopicId && (botlogRouting === "admin_group" || botlogRouting === "both")) {
+      const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
+        parse_mode: "HTML",
+        message_thread_id: config.botLogTopicId,
+      };
 
-    // Track the message for cleanup
-    if (config.botLogTopicId) {
+      const sentMessage = await botInstance.api.sendMessage(
+        config.adminGroupChatId,
+        logMessage,
+        sendOptions
+      );
+
+      // Track the message for cleanup
       const { saveTopicMessage } = await import("../db/index");
       await saveTopicMessage(
         sentMessage.message_id,
@@ -315,6 +312,17 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
     }
 
     logger.info(`BOT_LOG: ${message}`, context);
+
+    // Send to staff private chats if routing includes private_topics
+    if (botlogRouting === "private_topics" || botlogRouting === "both") {
+      sendNotificationToStaffPrivateChats(botInstance.api, logMessage, { notificationType: "botlog" }).catch(
+        (err) => {
+          logger.error("Failed to send bot log to private chats", {
+            error: err,
+          });
+        }
+      );
+    }
   } catch (error) {
     logger.error("Failed to send bot log", { error, message, context });
   }
@@ -472,21 +480,23 @@ export async function sendPurchaseLog(message: string, context?: Record<string, 
       message_thread_id: config.purchaseTopicId,
     };
 
-    const sentMessage = await botInstance.api.sendMessage(
-      config.adminGroupChatId,
-      logMessage,
-      sendOptions
-    );
-
-    // Track the message for cleanup
-    if (config.purchaseTopicId) {
-      const { saveTopicMessage } = await import("../db/index");
-      await saveTopicMessage(
-        sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.purchaseTopicId,
-        "purchase_log"
+    if (config.adminGroupChatId) {
+      const sentMessage = await botInstance.api.sendMessage(
+        config.adminGroupChatId,
+        logMessage,
+        sendOptions
       );
+
+      // Track the message for cleanup
+      if (config.purchaseTopicId) {
+        const { saveTopicMessage } = await import("../db/index");
+        await saveTopicMessage(
+          sentMessage.message_id,
+          parseInt(config.adminGroupChatId, 10),
+          config.purchaseTopicId,
+          "purchase_log"
+        );
+      }
     }
 
     logger.info(`PURCHASE_LOG: ${message}`, context);

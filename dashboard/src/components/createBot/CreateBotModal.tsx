@@ -42,12 +42,19 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
   });
 
   const handleDeploy = () => {
+    const isTopicsMode = state.notificationMode !== 'admin_group';
+    const routingValue = state.notificationMode === 'topics' ? 'private_topics' as const
+      : state.notificationMode === 'both' ? 'both' as const
+      : 'admin_group' as const;
+
     const config: ProvisioningConfig = {
       botToken: state.botToken,
       lobbyName: state.lobbyName,
       botUsername: state.botUsername,
-      adminGroupChatId: state.adminGroupChatId,
-      modGroupChatId: state.modSameAsAdmin ? state.adminGroupChatId : state.modGroupChatId,
+      adminGroupChatId: state.adminGroupChatId || undefined,
+      modGroupChatId: state.notificationMode === 'topics'
+        ? undefined
+        : (state.modSameAsAdmin ? state.adminGroupChatId : state.modGroupChatId) || undefined,
       backupGroupChatId: state.backupGroupChatId || undefined,
       approvalTopicId: state.approvalTopicId || undefined,
       auditLogTopicId: state.auditLogTopicId || undefined,
@@ -67,6 +74,10 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
       initialMediaWindowMinutes: state.initialMediaWindowMinutes,
       maintenanceMode: state.maintenanceMode,
       healthCheckPort: state.healthCheckPort,
+      topicsEnabled: isTopicsMode,
+      topicsApprovalRouting: routingValue,
+      topicsFlagRouting: routingValue,
+      topicsAuditRouting: routingValue,
     };
 
     deployMutation.mutate(config);
@@ -75,7 +86,11 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
   const canProceed = (step: number): boolean => {
     switch (step) {
       case 1: return state.tokenValidated && !!state.lobbyName;
-      case 2: return !!state.adminGroupChatId && (state.modSameAsAdmin || !!state.modGroupChatId);
+      case 2:
+        if (state.notificationMode === 'topics') {
+          return true; // admin group optional, mod group not needed
+        }
+        return !!state.adminGroupChatId && (state.modSameAsAdmin || !!state.modGroupChatId);
       case 3: return !!state.dbName && !!state.dbUser && !!state.dbPassword && !!state.queuePrefix;
       case 4: return true;
       default: return true;

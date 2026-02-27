@@ -15,9 +15,16 @@ import {
   getSetting,
 } from "../../../services/settingsService";
 import { settingsManager } from "../../../../utils/settingsManager";
-import { SettingCategory } from "../../../../types/database";
+import { SettingCategory, BotSetting } from "../../../../types/database";
 import { auditAdminAction } from "../../../../utils/auditLog";
 import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
+import {
+  CATEGORY_DISPLAY,
+  CATEGORY_SUB_GROUPS,
+  getSubGroup,
+  getSubGroupForKey,
+  getSettingLabel,
+} from "../../../../utils/settingsMeta";
 
 export const settingsMenuCallbacks = new Composer<BotContext>();
 
@@ -96,55 +103,129 @@ for (const category of categoryHandlers) {
     // Clear any active edit session when navigating to category view
     clearSettingEditSession(user.telegram_id);
 
-    const settings = await getSettingsByCategory(category as SettingCategory);
+    const catDisplay = CATEGORY_DISPLAY[category];
+    const catMeta = CATEGORY_SUB_GROUPS[category];
 
-    if (settings.length === 0) {
-      await safeAnswerCallback(ctx, "No settings found");
-      return;
+    if (catMeta?.hasSubGroups) {
+      // Show sub-group navigation buttons
+      const keyboard = new InlineKeyboard();
+
+      const subGroupList = catMeta.subGroups
+        .map((sg) => `  ${sg.icon} <b>${sg.label}</b> — ${sg.keys.length} setting${sg.keys.length !== 1 ? "s" : ""}`)
+        .join("\n");
+
+      for (const sg of catMeta.subGroups) {
+        keyboard
+          .text(
+            `${sg.icon} ${sg.label} (${sg.keys.length})`,
+            `settings_sub:${category}:${sg.slug}`
+          )
+          .style("primary")
+          .row();
+      }
+
+      keyboard
+        .text("⬅️ Back to Menu", "settings_menu:back")
+        .text("❌ Close", "settings_menu:close").style("danger");
+
+      await safeEditMessageText(
+        ctx,
+        `${catDisplay.icon} <b>${catDisplay.label}</b>\n\n` +
+          `Select a section:\n\n${subGroupList}`,
+        { parse_mode: "HTML", reply_markup: keyboard }
+      );
+    } else {
+      // Flat view for small categories (Moderation, Aliases)
+      const settings = await getSettingsByCategory(category as SettingCategory);
+
+      if (settings.length === 0) {
+        await safeAnswerCallback(ctx, "No settings found");
+        return;
+      }
+
+      let message = `${catDisplay.icon} <b>${catDisplay.label}</b>\n\n`;
+      const keyboard = new InlineKeyboard();
+
+      for (const setting of settings) {
+        const displayValue = formatSettingValueForDisplay(setting);
+        const label = getSettingLabel(setting.key);
+        message += `<b>${label}:</b> ${displayValue}\n`;
+        message += `<i>${setting.description}</i>\n\n`;
+        keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
+      }
+
+      keyboard
+        .text("⬅️ Back to Menu", "settings_menu:back")
+        .text("❌ Close", "settings_menu:close").style("danger");
+
+      await safeEditMessageText(ctx, message, {
+        parse_mode: "HTML",
+        reply_markup: keyboard,
+      });
     }
-
-    // Build category display message
-    const categoryNames: Record<string, string> = {
-      quotas: "⚙️ Quota Settings",
-      moderation: "🛡️ Moderation Settings",
-      relay: "📨 Relay Settings",
-      aliases: "👤 Alias Settings",
-      rate_limits: "⚡ Rate Limit Settings",
-      approval: "✅ Approval Settings",
-      system: "🔧 System Settings",
-    };
-
-    let message = `<b>${categoryNames[category]}</b>\n\n`;
-
-    // Build inline keyboard with edit buttons
-    const keyboard = new InlineKeyboard();
-
-    for (const setting of settings) {
-      const displayValue = formatSettingValueForDisplay(setting);
-      const label = setting.key
-        .split("_")
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(" ");
-
-      message += `<b>${label}:</b> ${displayValue}\n`;
-      message += `<i>${setting.description}</i>\n\n`;
-
-      keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
-    }
-
-    // Add back and close buttons
-    keyboard
-      .text("⬅️ Back to Menu", "settings_menu:back")
-      .text("❌ Close", "settings_menu:close");
-
-    await safeEditMessageText(ctx, message, {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    });
 
     await safeAnswerCallback(ctx);
   });
 }
+
+/**
+ * Sub-group view - shows settings within a specific sub-group
+ */
+settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  clearSettingEditSession(user.telegram_id);
+
+  const category = ctx.match[1];
+  const slug = ctx.match[2];
+
+  const catDisplay = CATEGORY_DISPLAY[category];
+  const subGroup = getSubGroup(category, slug);
+
+  if (!subGroup || !catDisplay) {
+    await safeAnswerCallback(ctx, "❌ Unknown sub-group");
+    return;
+  }
+
+  // Fetch all settings for the category, then filter by sub-group keys
+  const allSettings = await getSettingsByCategory(category as SettingCategory);
+  const settings = subGroup.keys
+    .map((key) => allSettings.find((s) => s.key === key))
+    .filter((s): s is BotSetting => s != null);
+
+  if (settings.length === 0) {
+    await safeAnswerCallback(ctx, "No settings found in this section");
+    return;
+  }
+
+  let message = `${catDisplay.icon} ${catDisplay.label} / ${subGroup.icon} <b>${subGroup.label}</b>\n\n`;
+  const keyboard = new InlineKeyboard();
+
+  for (const setting of settings) {
+    const displayValue = formatSettingValueForDisplay(setting);
+    const label = getSettingLabel(setting.key);
+    message += `<b>${label}:</b> ${displayValue}\n`;
+    message += `<i>${setting.description}</i>\n\n`;
+    keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
+  }
+
+  // Back goes to category (sub-group list), not main menu
+  keyboard
+    .text(`⬅️ Back to ${catDisplay.label}`, `settings_menu:${category}`)
+    .text("❌ Close", "settings_menu:close").style("danger");
+
+  await safeEditMessageText(ctx, message, {
+    parse_mode: "HTML",
+    reply_markup: keyboard,
+  });
+
+  await safeAnswerCallback(ctx);
+});
 
 /**
  * Back to main settings menu
@@ -161,19 +242,19 @@ settingsMenuCallbacks.callbackQuery("settings_menu:back", async (ctx) => {
   clearSettingEditSession(user.telegram_id);
 
   const keyboard = new InlineKeyboard()
-    .text("⚙️ Quotas", "settings_menu:quotas")
-    .text("🛡️ Moderation", "settings_menu:moderation")
+    .text("⚙️ Quotas", "settings_menu:quotas").style("primary")
+    .text("🛡️ Moderation", "settings_menu:moderation").style("primary")
     .row()
-    .text("📨 Relay", "settings_menu:relay")
-    .text("👤 Aliases", "settings_menu:aliases")
+    .text("📨 Relay", "settings_menu:relay").style("primary")
+    .text("👤 Aliases", "settings_menu:aliases").style("primary")
     .row()
-    .text("⚡ Rate Limits", "settings_menu:rate_limits")
-    .text("✅ Approval", "settings_menu:approval")
+    .text("⚡ Rate Limits", "settings_menu:rate_limits").style("primary")
+    .text("✅ Approval", "settings_menu:approval").style("primary")
     .row()
-    .text("🔧 System", "settings_menu:system")
-    .text("📝 Rejections", "settings_menu:rejection_reasons")
+    .text("🔧 System", "settings_menu:system").style("primary")
+    .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary")
     .row()
-    .text("❌ Close", "settings_menu:close");
+    .text("❌ Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(
     ctx,
@@ -218,11 +299,7 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
     currentValue: setting.value,
   });
 
-  const label = setting.key
-    .split("_")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
-
+  const label = getSettingLabel(setting.key);
   const displayValue = formatSettingValueForDisplay(setting);
 
   let constraints = "";
@@ -244,8 +321,8 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
   // Add special buttons for boolean settings
   if (setting.type === "boolean") {
     keyboard
-      .text("✅ Enable", `set_setting:${key}:true`)
-      .text("❌ Disable", `set_setting:${key}:false`)
+      .text("✅ Enable", `set_setting:${key}:true`).style("success")
+      .text("❌ Disable", `set_setting:${key}:false`).style("danger")
       .row();
   }
 
@@ -269,10 +346,14 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
     }
   }
 
-  // Add cancel button
+  // Add cancel button - navigate back to sub-group if applicable
+  const cancelSubGroup = getSubGroupForKey(setting.category, setting.key);
+  const cancelCallback = cancelSubGroup
+    ? `settings_sub:${setting.category}:${cancelSubGroup}`
+    : `settings_menu:${setting.category}`;
   keyboard
-    .text("❌ Cancel", `settings_menu:${setting.category}`)
-    .text("🔒 Close", "settings_menu:close");
+    .text("❌ Cancel", cancelCallback)
+    .text("🔒 Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -323,6 +404,14 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) =>
     // Get the setting to find its category for back button
     const setting = await getSetting(key);
 
+    // Navigate back to sub-group if applicable
+    const backSubGroup = setting ? getSubGroupForKey(setting.category, setting.key) : null;
+    const backCallback = backSubGroup && setting
+      ? `settings_sub:${setting.category}:${backSubGroup}`
+      : setting
+        ? `settings_menu:${setting.category}`
+        : "settings_menu:back";
+
     // Show success message with back/close buttons
     await safeEditMessageText(
       ctx,
@@ -332,13 +421,8 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) =>
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text(
-            "⬅️ Back",
-            setting
-              ? `settings_menu:${setting.category}`
-              : "settings_menu:back"
-          )
-          .text("❌ Close", "settings_menu:close"),
+          .text("⬅️ Back", backCallback)
+          .text("❌ Close", "settings_menu:close").style("danger"),
       }
     );
   } catch (error) {

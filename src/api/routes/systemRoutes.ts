@@ -301,7 +301,7 @@ router.post("/check-blocked", async (req: Request, res: Response) => {
     const { queryMany: dbQueryMany } = await import("../../db");
 
     const users = await dbQueryMany<any>(
-      "SELECT id, telegram_id, alias, first_name, last_name, username FROM users WHERE joined_at IS NOT NULL ORDER BY id"
+      "SELECT id, telegram_id, alias, first_name, last_name, username FROM users WHERE joined_at IS NOT NULL AND is_archived = FALSE ORDER BY id"
     );
 
     // Set up SSE streaming
@@ -469,7 +469,7 @@ router.post("/check-blocked/delete", async (req: Request, res: Response) => {
       adminId
     );
 
-    // Delete in batches
+    // Soft-delete in batches
     const batchSize = 50;
     let deletedCount = 0;
 
@@ -477,13 +477,14 @@ router.post("/check-blocked/delete", async (req: Request, res: Response) => {
       const batch = telegramIds.slice(i, i + batchSize);
       const placeholders = batch.map((_: any, idx: number) => `$${idx + 1}`).join(",");
       const result = await dbQuery(
-        `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+        `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'account_blocked_bot'
+         WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
         batch
       );
       deletedCount += result.rowCount || 0;
     }
 
-    logger.info("[API] Deleted blocked users", {
+    logger.info("[API] Soft-deleted blocked users", {
       archived: archivedCount,
       deleted: deletedCount,
       deletedBy: req.user!.telegram_id,
@@ -526,7 +527,7 @@ router.post("/check-blocked/archive-migrate", async (req: Request, res: Response
       adminId
     );
 
-    // Delete in batches
+    // Soft-delete in batches
     const batchSize = 50;
     let deletedCount = 0;
 
@@ -534,7 +535,8 @@ router.post("/check-blocked/archive-migrate", async (req: Request, res: Response
       const batch = telegramIds.slice(i, i + batchSize);
       const placeholders = batch.map((_: any, idx: number) => `$${idx + 1}`).join(",");
       const result = await dbQuery(
-        `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+        `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'bot_migration'
+         WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
         batch
       );
       deletedCount += result.rowCount || 0;

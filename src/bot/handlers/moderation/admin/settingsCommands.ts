@@ -28,19 +28,19 @@ settingsCommandsHandler.command("settings", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⚙️ Quotas", "settings_menu:quotas")
-        .text("🛡️ Moderation", "settings_menu:moderation")
+        .text("⚙️ Quotas", "settings_menu:quotas").style("primary")
+        .text("🛡️ Moderation", "settings_menu:moderation").style("primary")
         .row()
-        .text("📨 Relay", "settings_menu:relay")
-        .text("👤 Aliases", "settings_menu:aliases")
+        .text("📨 Relay", "settings_menu:relay").style("primary")
+        .text("👤 Aliases", "settings_menu:aliases").style("primary")
         .row()
-        .text("⚡ Rate Limits", "settings_menu:rate_limits")
-        .text("✅ Approval", "settings_menu:approval")
+        .text("⚡ Rate Limits", "settings_menu:rate_limits").style("primary")
+        .text("✅ Approval", "settings_menu:approval").style("primary")
         .row()
-        .text("🔧 System", "settings_menu:system")
-        .text("📝 Rejections", "settings_menu:rejection_reasons")
+        .text("🔧 System", "settings_menu:system").style("primary")
+        .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary")
         .row()
-        .text("❌ Close", "settings_menu:close"),
+        .text("❌ Close", "settings_menu:close").style("danger"),
     }
   );
 
