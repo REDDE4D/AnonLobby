@@ -32,6 +32,7 @@ import mfaRoutes from './routes/mfaRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import crossBotStatsRoutes from './routes/crossBotStatsRoutes.js';
+import crossBotModerationRoutes from './routes/crossBotModerationRoutes.js';
 import provisioningRoutes from './routes/provisioningRoutes.js';
 import telegramRoutes from './routes/telegramRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
@@ -97,6 +98,9 @@ function createApp(): Express {
 
   // Cross-bot stats (aggregated data from all bots)
   app.use('/api/cross-bot-stats', apiRateLimiter, crossBotStatsRoutes);
+
+  // Cross-bot moderation (ban/preban across multiple bots)
+  app.use('/api/cross-bot-moderation', csrfProtection, apiRateLimiter, crossBotModerationRoutes);
 
   // Apply rate limiting to bot routes (CSRF applied inside router for protected routes only)
   app.use('/api/bots', apiRateLimiter, botRoutes);

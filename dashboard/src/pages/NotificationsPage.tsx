@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useBot } from '../context/BotContext';
 import {
@@ -9,6 +9,7 @@ import {
   deleteNotification,
 } from '../api/notificationClient';
 import type { Notification } from '../api/notificationClient';
+import { getNotificationLink } from '../utils/notificationLinks';
 
 // Event type color mapping
 const EVENT_COLORS: Record<string, { bg: string; text: string }> = {
@@ -49,6 +50,7 @@ function formatEventType(type: string): string {
 export default function NotificationsPage() {
   const { currentBot } = useBot();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const botId = currentBot?.id;
@@ -118,6 +120,17 @@ export default function NotificationsPage() {
     deleteMutation.mutate(id);
   };
 
+  const handleNotificationClick = (notification: Notification) => {
+    if (!notification.isRead) {
+      markReadMutation.mutate(notification.id);
+    }
+    const link = notification.link
+      || getNotificationLink(notification.eventType, notification.eventData as Record<string, unknown> | null);
+    if (link) {
+      navigate(link);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -183,11 +196,16 @@ export default function NotificationsPage() {
                 bg: 'bg-gray-100 dark:bg-gray-500/20',
                 text: 'text-gray-700 dark:text-gray-300',
               };
+              const navLink = notification.link
+                || getNotificationLink(notification.eventType, notification.eventData as Record<string, unknown> | null);
 
               return (
                 <div
                   key={notification.id}
-                  className={`px-5 py-4 flex items-start gap-4 transition-colors ${
+                  onClick={() => handleNotificationClick(notification)}
+                  className={`px-5 py-4 flex items-start gap-4 transition-colors hover:bg-gray-50 dark:hover:bg-white/[0.03] ${
+                    navLink ? 'cursor-pointer' : ''
+                  } ${
                     !notification.isRead ? 'bg-blue-50/30 dark:bg-blue-500/5' : ''
                   }`}
                 >
@@ -251,6 +269,11 @@ export default function NotificationsPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                       </svg>
                     </button>
+                    {navLink && (
+                      <svg className="w-4 h-4 text-gray-300 dark:text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                      </svg>
+                    )}
                   </div>
                 </div>
               );

@@ -199,6 +199,7 @@ export interface INotification {
   message: string;
   source: string;
   eventData?: any;
+  link?: string;
   isRead: boolean;
   createdAt: number;
   readAt?: number;
@@ -213,6 +214,7 @@ const notificationSchema = new Schema<INotification>({
   message: { type: String, required: true },
   source: { type: String, required: true, default: 'system' },
   eventData: Schema.Types.Mixed,
+  link: String,
   isRead: { type: Boolean, default: false },
   createdAt: { type: Number, required: true },
   readAt: Number,

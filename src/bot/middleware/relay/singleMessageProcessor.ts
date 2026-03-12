@@ -339,8 +339,11 @@ export async function handleSingleMessage(
       await sendMessageRateLimited(
         ctx.api,
         ctx.chat!.id,
-        permissionError,
-        { parse_mode: "HTML" }
+        permissionError.message,
+        {
+          parse_mode: "HTML",
+          ...(permissionError.replyMarkup && { reply_markup: permissionError.replyMarkup }),
+        }
       );
       return;
     }

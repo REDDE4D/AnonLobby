@@ -42,8 +42,8 @@ kickCommandHandler.command("kick", async (ctx) => {
     // Reply-based: all parts after command are the reason
     targetAlias = replyResult.alias;
     reason = parts.slice(1).join(" ") || "No reason provided";
-  } else if (replyResult.errorMessage) {
-    // Reply failed with specific error - show it to user
+  } else if (replyResult.errorMessage && parts.length < 2) {
+    // Reply failed and no arguments provided - user intended reply-based usage
     await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
     return;
   } else {

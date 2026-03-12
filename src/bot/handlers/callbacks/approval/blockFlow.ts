@@ -59,7 +59,7 @@ blockFlow.callbackQuery(/^block_approval:(\d+)$/, async (ctx) => {
     // Update approval status with optimistic locking FIRST (race condition protection)
     // This must be done before getting the user to handle cases where the user
     // was deleted by another admin action (e.g., reject flow)
-    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
+    const updatedApproval = await updateApprovalStatus(approvalId, "rejected", ctx.dbUser!.id);
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
       logger.warn(

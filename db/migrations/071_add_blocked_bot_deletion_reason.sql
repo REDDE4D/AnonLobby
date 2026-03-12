@@ -17,9 +17,10 @@ CHECK (deletion_reason IN (
   'account_blocked_bot',
   'account_deactivated',
   'bot_migration',
+  'preban',
   'other'
 ));
 
 -- Update comments for documentation
 COMMENT ON COLUMN archived_users.deletion_reason IS
-  'Why the user was deleted: quota_weekly, quota_initial, incomplete, admin_manual, account_blocked_bot, account_deactivated, bot_migration, or other';
+  'Why the user was deleted: quota_weekly, quota_initial, incomplete, admin_manual, account_blocked_bot, account_deactivated, bot_migration, preban, or other';

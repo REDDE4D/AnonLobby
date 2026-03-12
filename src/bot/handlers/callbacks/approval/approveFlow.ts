@@ -65,7 +65,7 @@ approveFlow.callbackQuery(/^approve:(\d+)$/, async (ctx) => {
     // Update approval status with optimistic locking FIRST (race condition protection)
     // This must be done before the capacity check to handle cases where the user
     // was deleted by another admin action (e.g., reject or block flow)
-    const updatedApproval = await updateApprovalStatus(approvalId, "approved");
+    const updatedApproval = await updateApprovalStatus(approvalId, "approved", ctx.dbUser!.id);
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
       logger.warn(

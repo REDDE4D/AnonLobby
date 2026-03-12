@@ -199,7 +199,7 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
     // Update approval status with optimistic locking FIRST (race condition protection)
     // This must be done before getting the user to handle cases where the user
     // was deleted by another admin action (e.g., block flow)
-    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
+    const updatedApproval = await updateApprovalStatus(approvalId, "rejected", user.id);
     if (!updatedApproval) {
       logger.warn(
         `Approval ${approvalId} was already processed (race condition detected)`
@@ -245,6 +245,20 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
 
     // Cleanup media messages BEFORE deleting user
     await cleanupApprovalMedia(ctx, approvalId);
+
+    // Soft-delete user's initial media so they don't appear in future approval attempts
+    try {
+      const { softDeleteUserInitialMedia } = await import("../../../services/mediaService");
+      const deletedCount = await softDeleteUserInitialMedia(targetUser.id);
+      if (deletedCount > 0) {
+        logger.info(`Soft-deleted ${deletedCount} initial media messages for rejected user ${targetUser.id}`);
+      }
+    } catch (e) {
+      logger.error("Failed to soft-delete initial media for rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
 
     // Notify user before deletion
     try {
@@ -476,7 +490,7 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
     // Update approval status with optimistic locking FIRST (race condition protection)
     // This must be done before getting the user to handle cases where the user
     // was deleted by another admin action (e.g., block flow)
-    const updatedApproval = await updateApprovalStatus(approvalId, "rejected");
+    const updatedApproval = await updateApprovalStatus(approvalId, "rejected", user.id);
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
       logger.warn(
@@ -513,6 +527,20 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
     // IMPORTANT: Must cleanup BEFORE user deletion to prevent cascade delete of topic_messages
     // (deleting user → cascades to pending_approvals → cascades to topic_messages)
     await cleanupApprovalMedia(ctx, approvalId);
+
+    // Soft-delete user's initial media so they don't appear in future approval attempts
+    try {
+      const { softDeleteUserInitialMedia } = await import("../../../services/mediaService");
+      const deletedCount = await softDeleteUserInitialMedia(targetUser.id);
+      if (deletedCount > 0) {
+        logger.info(`Soft-deleted ${deletedCount} initial media messages for rejected user ${targetUser.id}`);
+      }
+    } catch (e) {
+      logger.error("Failed to soft-delete initial media for rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
 
     // Notify user before deletion
     try {

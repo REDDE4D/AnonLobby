@@ -114,6 +114,17 @@ export async function getAliasFromReply(
     return { alias: null };
   }
 
+  // Ignore implicit forum topic service messages (not real user replies)
+  // In Telegram forum groups, messages in a topic can have reply_to_message
+  // pointing to the topic creation service message
+  if ('forum_topic_created' in replyMsg ||
+      'forum_topic_edited' in replyMsg ||
+      'forum_topic_closed' in replyMsg ||
+      'forum_topic_reopened' in replyMsg) {
+    logger.debug('[MODERATION] Ignoring reply to forum topic service message');
+    return { alias: null };
+  }
+
   // Get the database message ID from the mapping
   const { getOriginalMessageId } = await import(
     "../../middleware/relay/messageMapper"

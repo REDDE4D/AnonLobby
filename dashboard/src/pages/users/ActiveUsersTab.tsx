@@ -93,7 +93,7 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
       render: (user: User) => (
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center text-white font-medium text-sm">
-            {user.alias[0].toUpperCase()}
+            {(user.alias || '?')[0].toUpperCase()}
           </div>
           <div>
             <span className="font-medium text-gray-900 dark:text-white">{user.alias}</span>

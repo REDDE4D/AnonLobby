@@ -169,13 +169,15 @@ export interface Flag {
 }
 
 export interface ModerationAction {
-  type: 'warning' | 'kick' | 'ban' | 'mute';
+  type: 'warning' | 'kick' | 'ban' | 'mute' | 'approved' | 'rejected' | 'archived' | 'restored';
   id: number;
   uniqueId: string;
   userId: number;
   userAlias: string;
   reason: string;
   createdAt: string;
+  issuedByUserId?: number | null;
+  issuedByAlias?: string | null;
   moderatorId?: number;
   moderatorAlias?: string;
 }

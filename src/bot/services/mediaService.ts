@@ -358,11 +358,34 @@ export async function getInitialMediaMessages(
   return queryMany<Message>(
     `SELECT * FROM messages
      WHERE sender_user_id = $1
-     AND type != 'text'
+     AND type IN ('photo', 'video')
+     AND (is_deleted IS NULL OR is_deleted = FALSE)
      ORDER BY created_at DESC
      LIMIT $2`,
     [userId, count]
   ).then(messages => messages.reverse()); // Reverse to get oldest first
+}
+
+/**
+ * Soft-delete all photo/video media messages for a user
+ * Used when a user is rejected to prevent old media from appearing in future approval attempts
+ *
+ * @param userId - Database ID of the user
+ * @returns Number of messages soft-deleted
+ */
+export async function softDeleteUserInitialMedia(
+  userId: number
+): Promise<number> {
+  const { query } = await import("../../db");
+  const result = await query(
+    `UPDATE messages
+     SET is_deleted = TRUE, deleted_at = NOW()
+     WHERE sender_user_id = $1
+     AND type IN ('photo', 'video')
+     AND (is_deleted IS NULL OR is_deleted = FALSE)`,
+    [userId]
+  );
+  return result.rowCount || 0;
 }
 
 /**

@@ -74,7 +74,7 @@ router.use(csrfProtection);
 router.post('/', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
-    const { botId, eventType, title, message, source, eventData } = req.body;
+    const { botId, eventType, title, message, source, eventData, link } = req.body;
 
     if (!eventType || !title || !message) {
       res.status(400).json({ error: 'eventType, title, and message are required' });
@@ -89,6 +89,7 @@ router.post('/', async (req: Request, res: Response) => {
       message,
       source: source || 'system',
       eventData,
+      link,
     });
 
     res.status(201).json(notification);

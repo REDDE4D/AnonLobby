@@ -248,7 +248,7 @@ export default function StatsPage() {
                     #{entry.rank}
                   </span>
                   <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white text-sm font-medium ${avatarGradients[index % avatarGradients.length]}`}>
-                    {entry.alias.charAt(0).toUpperCase()}
+                    {(entry.alias || '?').charAt(0).toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-[15px] font-medium truncate text-gray-900 dark:text-white">

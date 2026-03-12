@@ -30,6 +30,8 @@ import BotEnvironmentPage from './pages/BotEnvironmentPage';
 import AuditLogsPage from './pages/AuditLogsPage';
 import VouchersPage from './pages/VouchersPage';
 import TopicsPage from './pages/TopicsPage';
+import MultiBanPage from './pages/MultiBanPage';
+import ArchiveIntegrityPage from './pages/ArchiveIntegrityPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -60,6 +62,7 @@ function App() {
                     <Route path="/stats" element={<StatsPage />} />
                     <Route path="/network" element={<CrossBotStatsPage />} />
                     <Route path="/moderation" element={<ModerationPage />} />
+                    <Route path="/multiban" element={<MultiBanPage />} />
                     <Route path="/admin" element={<AdminPage />} />
                     <Route path="/notifications" element={<NotificationsPage />} />
                     <Route path="/roles" element={<RolesPage />} />
@@ -72,6 +75,7 @@ function App() {
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="/environment" element={<BotEnvironmentPage />} />
                     <Route path="/system" element={<SystemPage />} />
+                    <Route path="/archive-integrity" element={<ArchiveIntegrityPage />} />
                     <Route path="/audit-logs" element={<AuditLogsPage />} />
                     <Route path="/security/mfa" element={<MfaSetupPage />} />
                     <Route path="/security/sessions" element={<SessionsPage />} />

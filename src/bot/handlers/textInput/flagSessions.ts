@@ -6,7 +6,7 @@ import {
   issueBan,
   getUserWarnings,
 } from "../../services/moderationService";
-import { getUserByAlias, getUserById, findSimilarAliases, banUser } from "../../services/user";
+import { getUserById, banUser } from "../../services/user";
 import { config } from "../../../utils/config";
 import { flagWarningSessionsMap, flagBanSessionsMap, deleteFlagPreviewMessage } from "../callbacks/shared/helpers";
 import {
@@ -28,20 +28,10 @@ export async function handleFlagWarningSession(
   const session = flagWarningSessionsMap.get(userId)!;
   const text = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '') : '';
 
-  // Process the warning
-  const targetUser = await getUserByAlias(session.alias);
+  // Process the warning - use getUserById (no archive filter) for consistency with ban sessions
+  const targetUser = await getUserById(session.userId);
   if (!targetUser) {
-    const suggestions = await findSimilarAliases(session.alias);
-    let message = `❌ User "${escapeHtml(session.alias)}" not found.`;
-
-    if (suggestions.length > 0) {
-      message += `\n\n<b>Did you mean:</b>\n`;
-      suggestions.forEach((alias) => {
-        message += `• ${escapeHtml(alias)}\n`;
-      });
-    }
-
-    await ctx.reply(message, { parse_mode: "HTML" });
+    await ctx.reply(`❌ User not found (ID: ${session.userId}).`, { parse_mode: "HTML" });
     flagWarningSessionsMap.delete(userId);
     return;
   }

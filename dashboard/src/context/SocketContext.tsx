@@ -29,6 +29,7 @@ import {
 } from "../utils/socket";
 import axios from "axios";
 import { storeNotification } from "../api/notificationClient";
+import { getNotificationLink } from "../utils/notificationLinks";
 
 interface Notification {
   id: string;
@@ -37,6 +38,7 @@ interface Notification {
   message: string;
   timestamp: number;
   source: "telegram" | "dashboard" | "system";
+  link: string | null;
 }
 
 interface SocketContextValue {
@@ -104,37 +106,75 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   // Generate notification message from event
   const createNotificationMessage = useCallback((event: DashboardEvent): string => {
     const data = event.data as Record<string, unknown>;
+    const user = (data.userAlias || "User") as string;
+    const mod = (data.moderatorAlias || "moderator") as string;
+    const reason = data.reason as string | undefined;
+
+    const withReason = (base: string) => reason ? `${base} — ${reason}` : base;
 
     switch (event.type) {
-      case "approval:approved":
-      case "approval:rejected":
-      case "approval:blocked":
-        return `${data.userAlias || "User"} by ${data.moderatorAlias || "moderator"}`;
-
       case "approval:created":
-        return `${data.userAlias || "User"} submitted for approval`;
+        return `${user} submitted for approval`;
+
+      case "approval:approved":
+        return `${user} approved by ${mod}`;
+
+      case "approval:rejected":
+        return withReason(`${user} rejected by ${mod}`);
+
+      case "approval:blocked":
+        return withReason(`${user} blocked by ${mod}`);
+
+      case "approval:failed":
+        return withReason(`${user} approval failed`);
 
       case "flag:created":
-        return `${data.flaggedAlias || "User"} flagged by ${data.reporterAlias || "someone"}`;
+        return withReason(
+          `${data.flaggedAlias || "User"} flagged by ${data.reporterAlias || "someone"}`
+        );
 
       case "flag:resolved":
+        return data.resolution
+          ? `Flag #${data.flagId} resolved by ${mod} — ${data.resolution}`
+          : `Flag #${data.flagId} resolved by ${mod}`;
+
       case "flag:dismissed":
-        return `Flag #${data.flagId} by ${data.moderatorAlias || "moderator"}`;
+        return `Flag #${data.flagId} dismissed by ${mod}`;
 
       case "user:banned":
-      case "user:warned":
-      case "user:muted":
-      case "user:kicked":
-      case "user:unbanned":
-        return `${data.userAlias || "User"} by ${data.moderatorAlias || "moderator"}`;
+        return withReason(`${user} banned by ${mod}`);
 
-      case "settings:changed":
-        return `${data.setting} changed by ${data.changedBy || "admin"}`;
+      case "user:warned": {
+        const count = data.warningCount ? ` (#${data.warningCount})` : "";
+        return withReason(`${user} warned by ${mod}${count}`);
+      }
+
+      case "user:muted": {
+        const duration = data.duration ? ` for ${data.duration}` : "";
+        return withReason(`${user} muted${duration} by ${mod}`);
+      }
+
+      case "user:kicked":
+        return withReason(`${user} kicked by ${mod}`);
+
+      case "user:unbanned":
+        return `${user} unbanned by ${mod}`;
+
+      case "settings:changed": {
+        const oldVal = data.oldValue !== undefined ? String(data.oldValue) : undefined;
+        const newVal = String(data.newValue ?? "");
+        const change = oldVal !== undefined ? `${oldVal} → ${newVal}` : newVal;
+        return `${data.setting}: ${change}${data.changedBy ? ` (by ${data.changedBy})` : ""}`;
+      }
 
       case "user:created":
+        return `${user} joined`;
+
       case "user:updated":
+        return `${user} updated`;
+
       case "user:deleted":
-        return data.userAlias as string || "User";
+        return data.userId ? `${user} (ID: ${data.userId}) deleted` : `${user} deleted`;
 
       default:
         return "Event occurred";
@@ -148,6 +188,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
       const title = EVENT_TITLES[event.type] || event.type;
       const message = createNotificationMessage(event);
+      const link = getNotificationLink(
+        event.type,
+        event.data as Record<string, unknown>
+      );
 
       // Create in-memory notification for toast display
       const notification: Notification = {
@@ -157,6 +201,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         message,
         timestamp: event.timestamp,
         source: event.source,
+        link,
       };
 
       // Add to toast notifications (keeping only the most recent)
@@ -164,6 +209,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         const updated = [notification, ...prev];
         return updated.slice(0, MAX_NOTIFICATIONS);
       });
+
+      // Optimistically increment bell badge count immediately
+      queryClient.setQueryData(
+        ["notification-unread-count", currentBot?.id],
+        (old: number | undefined) => (old ?? 0) + 1
+      );
 
       // Persist to backend for offline access
       storeNotification({
@@ -173,6 +224,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         message,
         source: event.source,
         eventData: event.data,
+        link,
       }).then(() => {
         // Invalidate notification queries so bell updates
         queryClient.invalidateQueries({ queryKey: ["notification-unread-count"] });

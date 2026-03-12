@@ -70,7 +70,7 @@ BEGIN
   -- Drop existing constraint
   ALTER TABLE archived_users DROP CONSTRAINT IF EXISTS archived_users_deletion_reason_check;
 
-  -- Add new constraint with updated reasons (includes bot_migration for forward-compat)
+  -- Add new constraint with updated reasons (includes bot_migration, preban for forward-compat)
   ALTER TABLE archived_users ADD CONSTRAINT archived_users_deletion_reason_check
     CHECK (deletion_reason IN (
       'quota_weekly',
@@ -80,9 +80,10 @@ BEGIN
       'account_blocked_bot',
       'account_deactivated',
       'bot_migration',
+      'preban',
       'other'
     ));
 END $$;
 
 COMMENT ON CONSTRAINT archived_users_deletion_reason_check ON archived_users IS
-  'Valid deletion reasons: quota_weekly, quota_initial, incomplete, admin_manual, account_blocked_bot, account_deactivated, bot_migration, other';
+  'Valid deletion reasons: quota_weekly, quota_initial, incomplete, admin_manual, account_blocked_bot, account_deactivated, bot_migration, preban, other';

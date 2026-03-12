@@ -6,6 +6,7 @@
  */
 
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useSocket } from "../context/SocketContext";
 import type { EventType } from "../utils/socket";
 
@@ -212,11 +213,13 @@ interface ToastProps {
   title: string;
   message: string;
   source: string;
+  link?: string | null;
   onDismiss: (id: string) => void;
 }
 
-function Toast({ id, type, title, message, source, onDismiss }: ToastProps) {
+function Toast({ id, type, title, message, source, link, onDismiss }: ToastProps) {
   const [isExiting, setIsExiting] = useState(false);
+  const navigate = useNavigate();
 
   const style = EVENT_STYLES[type] || EVENT_STYLES["user:updated"];
   const sourceStyle = SOURCE_STYLES[source] || SOURCE_STYLES.system;
@@ -236,13 +239,22 @@ function Toast({ id, type, title, message, source, onDismiss }: ToastProps) {
     setTimeout(() => onDismiss(id), 300);
   };
 
+  const handleClick = () => {
+    if (link) {
+      navigate(link);
+      handleDismiss();
+    }
+  };
+
   return (
     <div
+      onClick={handleClick}
       className={`
         max-w-sm w-full rounded-lg shadow-lg pointer-events-auto
         ${style.bgClass}
         transform transition-all duration-300 ease-in-out
         ${isExiting ? "opacity-0 translate-x-full" : "opacity-100 translate-x-0"}
+        ${link ? "cursor-pointer" : ""}
       `}
     >
       <div className="p-4">
@@ -305,6 +317,7 @@ export function NotificationToast() {
             title={notification.title}
             message={notification.message}
             source={notification.source}
+            link={notification.link}
             onDismiss={clearNotification}
           />
         ))}

@@ -247,6 +247,12 @@ export async function createUser(
           weekly_period_start = EXCLUDED.weekly_period_start,
           weekly_media_count = EXCLUDED.weekly_media_count,
           initial_media_count = EXCLUDED.initial_media_count,
+          is_archived = FALSE,
+          archived_at = NULL,
+          archived_reason = NULL,
+          is_banned = FALSE,
+          ban_reason = NULL,
+          banned_until = NULL,
           role = CASE
             WHEN users.role IN ('admin', 'mod') THEN users.role
             ELSE EXCLUDED.role
@@ -294,6 +300,18 @@ export async function createUser(
         `Failed to restore user from archive with telegram_id=${telegramId}. ` +
           `Database returned null. Check for constraint violations or connection issues.`
       );
+    }
+
+    // Clear any lingering pending warnings/quota warnings
+    try {
+      await query(`DELETE FROM pending_warnings WHERE user_id = $1`, [user.id]);
+      await query(
+        `UPDATE pending_quota_warnings SET status = 'acknowledged', acknowledged_at = NOW()
+         WHERE user_id = $1 AND status = 'pending'`,
+        [user.id]
+      );
+    } catch (clearError) {
+      logger.warn(`Failed to clear pending warnings for restored user ${user.id}`, { error: clearError });
     }
 
     // Mark the archive record as restored
@@ -375,6 +393,12 @@ export async function createUser(
           weekly_period_start = EXCLUDED.weekly_period_start,
           weekly_media_count = EXCLUDED.weekly_media_count,
           initial_media_count = EXCLUDED.initial_media_count,
+          is_archived = FALSE,
+          archived_at = NULL,
+          archived_reason = NULL,
+          is_banned = FALSE,
+          ban_reason = NULL,
+          banned_until = NULL,
           role = CASE
             WHEN users.role IN ('admin', 'mod') THEN users.role
             ELSE EXCLUDED.role
@@ -426,6 +450,18 @@ export async function createUser(
       );
     }
 
+    // Clear any lingering pending warnings/quota warnings
+    try {
+      await query(`DELETE FROM pending_warnings WHERE user_id = $1`, [user.id]);
+      await query(
+        `UPDATE pending_quota_warnings SET status = 'acknowledged', acknowledged_at = NOW()
+         WHERE user_id = $1 AND status = 'pending'`,
+        [user.id]
+      );
+    } catch (clearError) {
+      logger.warn(`Failed to clear pending warnings for re-approval user ${user.id}`, { error: clearError });
+    }
+
     await markArchiveAsRestored(archivedUser.archiveId);
 
     logger.info(
@@ -464,6 +500,11 @@ export async function createUser(
         last_name = EXCLUDED.last_name,
         username = EXCLUDED.username,
         language_code = EXCLUDED.language_code,
+        is_archived = FALSE,
+        archived_at = NULL,
+        archived_reason = NULL,
+        initial_media_count = 0,
+        initial_window_expires_at = EXCLUDED.initial_window_expires_at,
         role = CASE
           WHEN users.role IN ('admin', 'mod') THEN users.role
           WHEN EXCLUDED.role = 'admin' THEN 'admin'

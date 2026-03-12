@@ -102,8 +102,8 @@ muteCommandHandler.command("mute", async (ctx) => {
     }
 
     reason = parts.slice(2).join(" ") || "No reason provided";
-  } else if (replyResult.errorMessage) {
-    // Reply failed with specific error - show it to user
+  } else if (replyResult.errorMessage && parts.length < 2) {
+    // Reply failed and no arguments provided - user intended reply-based usage
     await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
     return;
   } else {

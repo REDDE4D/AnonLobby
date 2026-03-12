@@ -7,6 +7,17 @@ interface ModerationHistoryProps {
   clearWarningsMutation: UseMutationResult<unknown, Error, void>;
 }
 
+const badgeStyles: Record<string, string> = {
+  ban: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  warning: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
+  kick: 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400',
+  mute: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  approved: 'bg-green-500/10 text-green-600 dark:text-green-400',
+  rejected: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  archived: 'bg-gray-500/10 text-gray-600 dark:text-gray-400',
+  restored: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+};
+
 export default function ModerationHistory({
   history,
   removeWarningMutation,
@@ -40,23 +51,25 @@ export default function ModerationHistory({
               className="flex items-start gap-4 p-4 bg-gray-50 dark:bg-white/[0.04] rounded-xl"
             >
               <span
-                className={`px-2.5 py-1 text-[12px] font-medium rounded-lg ${
-                  action.type === 'ban'
-                    ? 'bg-red-500/10 text-red-600 dark:text-red-400'
-                    : action.type === 'warning'
-                    ? 'bg-orange-500/10 text-orange-600 dark:text-orange-400'
-                    : action.type === 'kick'
-                    ? 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400'
-                    : 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                className={`px-2.5 py-1 text-[12px] font-medium rounded-lg whitespace-nowrap ${
+                  badgeStyles[action.type] || 'bg-gray-500/10 text-gray-600 dark:text-gray-400'
                 }`}
               >
                 {action.type}
               </span>
-              <div className="flex-1">
-                <p className="text-[15px] text-gray-900 dark:text-white">{action.reason}</p>
-                <p className="text-[13px] text-gray-500 dark:text-gray-400 mt-1">
-                  {new Date(action.createdAt).toLocaleString()}
-                </p>
+              <div className="flex-1 min-w-0">
+                {action.reason && (
+                  <p className="text-[15px] text-gray-900 dark:text-white">{action.reason}</p>
+                )}
+                <div className="flex items-center gap-2 mt-1 text-[13px] text-gray-500 dark:text-gray-400">
+                  <span>{new Date(action.createdAt).toLocaleString()}</span>
+                  {action.issuedByAlias && (
+                    <>
+                      <span>·</span>
+                      <span>by {action.issuedByAlias}</span>
+                    </>
+                  )}
+                </div>
               </div>
               {action.type === 'warning' && (
                 <button

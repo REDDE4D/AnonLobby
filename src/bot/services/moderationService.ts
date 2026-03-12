@@ -466,70 +466,81 @@ export async function muteUser(
 }
 
 /**
- * Get full moderation history for a user
+ * Get full moderation history for a user, including approvals, rejections, and archive/restore events.
+ * Joins moderator alias for each action.
  */
 export interface ModerationHistoryItem {
-  type: "warning" | "kick" | "ban" | "mute";
+  type: "warning" | "kick" | "ban" | "mute" | "approved" | "rejected" | "archived" | "restored";
   id: number;
   reason: string;
   createdAt: Date;
   issuedByUserId: number | null;
+  issuedByAlias: string | null;
 }
 
 export async function getModerationHistory(
   userId: number
 ): Promise<ModerationHistoryItem[]> {
-  const [warnings, kicks, bans, mutes] = await Promise.all([
-    getUserWarnings(userId),
-    getUserKicks(userId),
-    getUserBans(userId),
-    getUserMutes(userId),
-  ]);
+  // Unified query that fetches all moderation events with moderator alias in one go
+  const rows = await queryMany<{
+    type: string;
+    id: number;
+    reason: string;
+    created_at: string;
+    issued_by_user_id: number | null;
+    issued_by_alias: string | null;
+  }>(
+    `SELECT type, id, reason, created_at, issued_by_user_id, issued_by_alias FROM (
+      SELECT 'warning' AS type, w.id, w.reason, w.created_at, w.issued_by_user_id, u.alias AS issued_by_alias
+      FROM warnings w LEFT JOIN users u ON u.id = w.issued_by_user_id
+      WHERE w.user_id = $1 AND w.is_deleted = FALSE
 
-  const history: ModerationHistoryItem[] = [];
+      UNION ALL
 
-  for (const w of warnings) {
-    history.push({
-      type: "warning",
-      id: w.id,
-      reason: w.reason,
-      createdAt: new Date(w.created_at),
-      issuedByUserId: w.issued_by_user_id,
-    });
-  }
+      SELECT 'kick' AS type, k.id, k.reason, k.created_at, k.issued_by_user_id, u.alias AS issued_by_alias
+      FROM kicks k LEFT JOIN users u ON u.id = k.issued_by_user_id
+      WHERE k.user_id = $1 AND k.is_deleted = FALSE
 
-  for (const k of kicks) {
-    history.push({
-      type: "kick",
-      id: k.id,
-      reason: k.reason,
-      createdAt: new Date(k.created_at),
-      issuedByUserId: k.issued_by_user_id,
-    });
-  }
+      UNION ALL
 
-  for (const b of bans) {
-    history.push({
-      type: "ban",
-      id: b.id,
-      reason: b.reason,
-      createdAt: new Date(b.created_at),
-      issuedByUserId: b.issued_by_user_id,
-    });
-  }
+      SELECT 'ban' AS type, b.id, b.reason, b.created_at, b.issued_by_user_id, u.alias AS issued_by_alias
+      FROM bans b LEFT JOIN users u ON u.id = b.issued_by_user_id
+      WHERE b.user_id = $1 AND b.is_deleted = FALSE
 
-  for (const m of mutes) {
-    history.push({
-      type: "mute",
-      id: m.id,
-      reason: m.reason,
-      createdAt: new Date(m.created_at),
-      issuedByUserId: m.issued_by_user_id,
-    });
-  }
+      UNION ALL
 
-  // Sort by date descending
-  history.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      SELECT 'mute' AS type, m.id, m.reason, m.created_at, m.issued_by_user_id, u.alias AS issued_by_alias
+      FROM mutes m LEFT JOIN users u ON u.id = m.issued_by_user_id
+      WHERE m.user_id = $1 AND m.is_deleted = FALSE
 
-  return history;
+      UNION ALL
+
+      SELECT pa.status AS type, pa.id, COALESCE(pa.introduction_text, '') AS reason, pa.updated_at AS created_at,
+             pa.reviewed_by_admin_id AS issued_by_user_id, u.alias AS issued_by_alias
+      FROM pending_approvals pa LEFT JOIN users u ON u.id = pa.reviewed_by_admin_id
+      WHERE pa.user_id = $1 AND pa.status IN ('approved', 'rejected')
+
+      UNION ALL
+
+      SELECT h.event_type AS type, h.id,
+             COALESCE(h.deletion_reason, '') AS reason,
+             h.created_at,
+             CASE WHEN h.event_type = 'archived' THEN h.deleted_by_admin_id ELSE h.restored_by_admin_id END AS issued_by_user_id,
+             u.alias AS issued_by_alias
+      FROM user_archive_history h
+      LEFT JOIN users u ON u.id = CASE WHEN h.event_type = 'archived' THEN h.deleted_by_admin_id ELSE h.restored_by_admin_id END
+      WHERE h.user_id = $1
+    ) combined
+    ORDER BY created_at DESC`,
+    [userId]
+  );
+
+  return rows.map((r) => ({
+    type: r.type as ModerationHistoryItem["type"],
+    id: r.id,
+    reason: r.reason,
+    createdAt: new Date(r.created_at),
+    issuedByUserId: r.issued_by_user_id,
+    issuedByAlias: r.issued_by_alias,
+  }));
 }

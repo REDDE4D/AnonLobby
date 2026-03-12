@@ -381,3 +381,39 @@ export async function restoreArchivedUser(archiveId: number): Promise<{
   const { data } = await getBotApi().post(`/users/archived/${archiveId}/restore`);
   return data;
 }
+
+// ---------------------------------------------------------------------------
+// Archive Integrity
+// ---------------------------------------------------------------------------
+
+export interface ArchiveConflict {
+  userId: number;
+  telegramId: string;
+  userAlias: string | null;
+  userRole: string;
+  userCreatedAt: string;
+  userLastActiveAt: string | null;
+  userIsBanned: boolean;
+  archiveId: number;
+  archiveAlias: string | null;
+  archivedAt: string;
+  deletionReason: string;
+}
+
+export async function getArchiveIntegrity(): Promise<{
+  count: number;
+  conflicts: ArchiveConflict[];
+}> {
+  const { data } = await getBotApi().get('/users/archived/integrity');
+  return data;
+}
+
+export async function resolveArchiveConflict(archiveId: number): Promise<{ success: boolean }> {
+  const { data } = await getBotApi().post(`/users/archived/integrity/resolve/${archiveId}`);
+  return data;
+}
+
+export async function resolveAllArchiveConflicts(): Promise<{ success: boolean; resolved: number }> {
+  const { data } = await getBotApi().post('/users/archived/integrity/resolve-all');
+  return data;
+}

@@ -600,43 +600,51 @@ contentManagementHandler.command("purge_user", async (ctx) => {
 
     let targetAlias: string | null = null;
     let count: number | undefined;
+    let purgeAll = false;
 
     // Check if replying to a message
     const replyResult = await getAliasFromReply(ctx);
 
     if (replyResult.alias) {
-      // Reply mode: /purge_user <count>
+      // Reply mode: /purge_user <count|all>
       targetAlias = replyResult.alias;
 
       if (parts.length === 0) {
         await ctx.reply(
           "❓ <b>Purge User Messages</b>\n\n" +
             "Usage when replying to a message:\n" +
-            "<code>/purge_user &lt;count&gt;</code>\n\n" +
-            "Example: <code>/purge_user 50</code>",
+            "<code>/purge_user &lt;count|all&gt;</code>\n\n" +
+            "Examples:\n" +
+            "<code>/purge_user 50</code>\n" +
+            "<code>/purge_user all</code>",
           { parse_mode: "HTML" }
         );
         return;
       }
 
-      count = parseInt(parts[0], 10);
-    } else if (replyResult.errorMessage && parts.length === 1 && /^\d+$/.test(parts[0])) {
+      if (parts[0].toLowerCase() === "all") {
+        purgeAll = true;
+      } else {
+        count = parseInt(parts[0], 10);
+      }
+    } else if (replyResult.errorMessage && parts.length === 1 && (/^\d+$/.test(parts[0]) || parts[0].toLowerCase() === "all")) {
       // Replying but couldn't resolve — show error
       await ctx.reply(replyResult.errorMessage, { parse_mode: "HTML" });
       return;
     } else {
-      // Non-reply mode: /purge_user <alias> <count>
+      // Non-reply mode: /purge_user <alias> <count|all>
       if (parts.length < 2) {
         await ctx.reply(
           "❓ <b>Purge User Messages</b>\n\n" +
-            "Delete the N most recent messages from a specific user.\n\n" +
+            "Delete messages from a specific user.\n\n" +
             "<b>Usage:</b>\n" +
-            "<code>/purge_user &lt;alias&gt; &lt;count&gt;</code>\n" +
-            "<code>/purge_user &lt;count&gt;</code> (reply to a message)\n\n" +
+            "<code>/purge_user &lt;alias&gt; &lt;count|all&gt;</code>\n" +
+            "<code>/purge_user &lt;count|all&gt;</code> (reply to a message)\n\n" +
             "<b>Examples:</b>\n" +
             "<code>/purge_user JohnDoe 50</code>\n" +
+            "<code>/purge_user JohnDoe all</code>\n" +
             "<code>/purge_user 100</code> (replying to a user's message)\n\n" +
-            "Maximum: 500 messages per purge.",
+            "Maximum: 500 messages per purge (or use <code>all</code> for no limit).",
           { parse_mode: "HTML" }
         );
         return;
@@ -656,7 +664,7 @@ contentManagementHandler.command("purge_user", async (ctx) => {
           });
         }
 
-        message += "\n<i>Usage: <code>/purge_user &lt;alias&gt; &lt;count&gt;</code></i>";
+        message += "\n<i>Usage: <code>/purge_user &lt;alias&gt; &lt;count|all&gt;</code></i>";
         await ctx.reply(message, { parse_mode: "HTML" });
         return;
       }
@@ -666,24 +674,30 @@ contentManagementHandler.command("purge_user", async (ctx) => {
       if (remainingArgs.length === 0) {
         await ctx.reply(
           `❌ Missing message count.\n\n` +
-            `Usage: <code>/purge_user ${escapeHtml(alias)} &lt;count&gt;</code>`,
+            `Usage: <code>/purge_user ${escapeHtml(alias)} &lt;count|all&gt;</code>`,
           { parse_mode: "HTML" }
         );
         return;
       }
 
-      count = parseInt(remainingArgs[0], 10);
+      if (remainingArgs[0].toLowerCase() === "all") {
+        purgeAll = true;
+      } else {
+        count = parseInt(remainingArgs[0], 10);
+      }
     }
 
-    // Validate count
-    if (!count || isNaN(count) || count < 1) {
-      await ctx.reply("❌ Count must be a positive number (1–500).");
-      return;
-    }
+    // Validate count (skip validation when purging all)
+    if (!purgeAll) {
+      if (!count || isNaN(count) || count < 1) {
+        await ctx.reply("❌ Count must be a positive number (1–500), or use <code>all</code>.", { parse_mode: "HTML" });
+        return;
+      }
 
-    if (count > 500) {
-      await ctx.reply("❌ Maximum purge count is 500 messages.");
-      return;
+      if (count > 500) {
+        await ctx.reply("❌ Maximum purge count is 500 messages. Use <code>all</code> for no limit.", { parse_mode: "HTML" });
+        return;
+      }
     }
 
     // Resolve target user
@@ -707,19 +721,24 @@ contentManagementHandler.command("purge_user", async (ctx) => {
       return;
     }
 
-    // Query N most recent non-deleted messages from target
+    // Query messages from target (all or N most recent)
     const messages = await queryMany<{
       id: number;
       type: string;
       media_group_id: string | null;
       created_at: Date;
     }>(
-      `SELECT id, type, media_group_id, created_at FROM messages
-       WHERE sender_user_id = $1
-         AND (is_deleted IS NULL OR is_deleted = FALSE)
-       ORDER BY created_at DESC
-       LIMIT $2`,
-      [targetUser.id, count]
+      purgeAll
+        ? `SELECT id, type, media_group_id, created_at FROM messages
+           WHERE sender_user_id = $1
+             AND (is_deleted IS NULL OR is_deleted = FALSE)
+           ORDER BY created_at DESC`
+        : `SELECT id, type, media_group_id, created_at FROM messages
+           WHERE sender_user_id = $1
+             AND (is_deleted IS NULL OR is_deleted = FALSE)
+           ORDER BY created_at DESC
+           LIMIT $2`,
+      purgeAll ? [targetUser.id] : [targetUser.id, count]
     );
 
     if (messages.length === 0) {
@@ -818,7 +837,7 @@ contentManagementHandler.command("purge_user", async (ctx) => {
       targetUserId: targetUser.id,
       targetTelegramId: targetUser.telegram_id,
       targetAlias: targetAlias,
-      requestedCount: count,
+      requestedCount: purgeAll ? allMessages.length : count!,
       messageIds: Array.from(allMessageIds),
       expandedFromCount: initialCount,
       typeBreakdown,
@@ -829,14 +848,17 @@ contentManagementHandler.command("purge_user", async (ctx) => {
 
     // Show confirmation
     const statusMsg = await ctx.reply(
-      `⚠️ <b>Confirm User Purge</b>\n\n` +
+      `⚠️ <b>Confirm User Purge${purgeAll ? " (ALL)" : ""}</b>\n\n` +
         `👤 <b>Target:</b> ${escapeHtml(targetAlias)}\n` +
-        `📊 <b>Messages to delete:</b> ${allMessages.length}\n` +
+        `📊 <b>Messages to delete:</b> ${allMessages.length}${purgeAll ? " (all)" : ""}\n` +
         breakdownStr + "\n\n" +
         `📅 <b>Oldest:</b> ${oldestMessageAt.toLocaleString()}\n` +
         `📅 <b>Newest:</b> ${newestMessageAt.toLocaleString()}\n` +
         `⏱️ <b>Time span:</b> ${timeSpanStr}` +
         expansionWarning + "\n\n" +
+        (purgeAll
+          ? "Messages &lt;48h will be <b>deleted</b>, messages &gt;48h will be <b>replaced</b> with a placeholder.\n"
+          : "") +
         "This will remove these messages from <b>ALL</b> recipients.\n" +
         "<b>This action cannot be undone.</b>",
       {
@@ -859,10 +881,10 @@ contentManagementHandler.command("purge_user", async (ctx) => {
     }
 
     logger.info(
-      `Admin ${user.alias} (${user.id}) initiated user purge: ${allMessages.length} messages from ${targetAlias}`,
+      `Admin ${user.alias} (${user.id}) initiated user purge: ${allMessages.length} messages from ${targetAlias}${purgeAll ? " (all)" : ""}`,
       {
         targetUserId: targetUser.id,
-        requestedCount: count,
+        requestedCount: purgeAll ? "all" : count,
         actualCount: allMessages.length,
         initialCount,
       }

@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS archived_users (
   archive_id SERIAL PRIMARY KEY,
   archived_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
   deletion_reason TEXT NOT NULL
-    CHECK (deletion_reason IN ('quota_weekly', 'quota_initial', 'incomplete', 'admin_manual', 'other')),
+    CHECK (deletion_reason IN ('quota_weekly', 'quota_initial', 'incomplete', 'admin_manual', 'account_blocked_bot', 'account_deactivated', 'bot_migration', 'preban', 'other')),
   deleted_by_admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
 
   -- Original user record (all columns from users table)

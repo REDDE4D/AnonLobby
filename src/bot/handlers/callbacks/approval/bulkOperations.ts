@@ -308,7 +308,8 @@ bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
         // Update approval status with optimistic locking
         const updatedApproval = await updateApprovalStatus(
           approval.id,
-          "approved"
+          "approved",
+          user.id
         );
         if (!updatedApproval) {
           // Already processed

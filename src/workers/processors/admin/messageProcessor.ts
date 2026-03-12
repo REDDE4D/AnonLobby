@@ -119,12 +119,52 @@ export async function processLobbyNotificationOperation(
 }
 
 /**
+ * Determine deletion strategy per message based on age and type:
+ * - <48h: delete (message disappears completely)
+ * - >48h: replace with placeholder (Telegram only allows editing after 48h)
+ *   - text → replace_text, editable media → replace_caption, non-editable → skip
+ */
+const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
+
+function getMessageStrategy(
+  type: string,
+  createdAt: Date,
+  isMediaGroup: boolean,
+  hasImage: boolean
+): "delete" | "replace_text" | "replace_caption" | "skip" {
+  const ageMs = Date.now() - new Date(createdAt).getTime();
+
+  if (ageMs < FORTY_EIGHT_HOURS_MS) {
+    return "delete";
+  }
+
+  // >48h: Telegram doesn't allow deletion, must replace
+  if (isMediaGroup) {
+    // Can't edit individual media group items
+    return "skip";
+  }
+
+  const isNonEditable = ["sticker", "voice", "video_note"].includes(type);
+  if (isNonEditable) {
+    return "skip";
+  }
+
+  if (!hasImage && type !== "text") {
+    // No placeholder image configured and it's media — can't meaningfully replace
+    return "skip";
+  }
+
+  return type === "text" ? "replace_text" : "replace_caption";
+}
+
+/**
  * Process delete message operation
  * Replaces or deletes a message from all recipients who received it
- * - Text messages: replaced with deletion notice
- * - Media messages: replaced with deleted placeholder image if configured
- * - Non-editable media (stickers, voice, video notes): deleted
- * - Fallback: delete if edit fails or no image configured
+ * - <48h: messages are fully deleted from Telegram
+ * - >48h text: replaced with deletion notice
+ * - >48h media: replaced with deleted placeholder image if configured
+ * - >48h non-editable (stickers, voice, video notes): skipped (can't edit or delete)
+ * - Fallback: if primary strategy fails, try the opposite approach
  */
 export async function processDeleteMessageOperation(
   job: Job<AdminOpsJobData>
@@ -150,20 +190,9 @@ export async function processDeleteMessageOperation(
 
     // Get settings and message info
     const deletedImageFileId = settingsManager.getDeletedMessageImageFileId();
+    const hasImage = deletedImageFileId !== null && deletedImageFileId !== 'null';
 
-    // Get message type from database (use first message for media groups)
-    const messageResult = await query<{ type: string }>(
-      `SELECT type FROM messages WHERE id = $1`,
-      [messageDbIds[0]]
-    );
-
-    if (messageResult.rows.length === 0) {
-      throw new Error(`Message ${messageDbIds[0]} not found in database`);
-    }
-
-    const messageType = messageResult.rows[0].type;
-
-    // Verify message is still marked as deleted before processing
+    // Verify at least one message is still marked as deleted before processing
     const verifyDeleted = await query<{ is_deleted: boolean }>(
       `SELECT is_deleted FROM messages WHERE id = $1`,
       [messageDbIds[0]]
@@ -202,41 +231,20 @@ export async function processDeleteMessageOperation(
       `Verified message ${messageDbIds[0]} is marked as deleted, proceeding with Telegram deletion`
     );
 
-    // Determine strategy based on message type and configuration
-    const isText = messageType === "text";
-    const isNonEditable = ["sticker", "voice", "video_note"].includes(messageType);
-    const hasImage = deletedImageFileId !== null && deletedImageFileId !== 'null';
-    const isMediaGroup = messageDbIds.length > 1;
-
-    let strategy: "replace_text" | "replace_caption" | "delete";
-    if (!hasImage) {
-      strategy = "delete"; // No image configured, fall back to deletion
-    } else if (isMediaGroup) {
-      // Telegram doesn't allow editing individual media items in a media group (album)
-      // to become standalone messages, so we must delete the entire group
-      strategy = "delete";
-    } else if (isText) {
-      strategy = "replace_text";
-    } else if (isNonEditable) {
-      strategy = "delete"; // Can't edit these message types
-    } else {
-      strategy = "replace_caption"; // Photo, video, document, audio, animation
-    }
-
-    logger.info(
-      `Using strategy "${strategy}" for message type "${messageType}" (has image: ${hasImage}, is media group: ${isMediaGroup})`
-    );
-
     // Format placeholder text
     const placeholder = formatDeletedMessagePlaceholder(reason);
 
-    // Get all relayed message IDs from database (handles both single and media group)
-    // CHANGED: Added JOIN to verify messages are actually deleted
+    // Get all relayed messages with age and type info for per-message strategy
     const relayedMessages = await query<{
       recipient_telegram_id: number;
       telegram_message_id: number;
+      message_type: string;
+      message_created_at: Date;
+      message_media_group_id: string | null;
     }>(
-      `SELECT u.telegram_id as recipient_telegram_id, rm.telegram_message_id
+      `SELECT u.telegram_id as recipient_telegram_id, rm.telegram_message_id,
+              m.type as message_type, m.created_at as message_created_at,
+              m.media_group_id as message_media_group_id
        FROM relayed_messages rm
        JOIN users u ON u.id = rm.recipient_user_id
        JOIN messages m ON m.id = rm.message_id
@@ -251,13 +259,26 @@ export async function processDeleteMessageOperation(
 
     let replacedCount = 0;
     let deletedCount = 0;
+    let skippedCount = 0;
     let failedCount = 0;
 
-    // Process each recipient's message
+    // Process each recipient's message with per-message age-based strategy
     for (const relayed of relayedMessages.rows) {
+      const isPartOfMediaGroup = relayed.message_media_group_id !== null;
+      const strategy = getMessageStrategy(
+        relayed.message_type,
+        relayed.message_created_at,
+        isPartOfMediaGroup,
+        hasImage
+      );
+
+      if (strategy === "skip") {
+        skippedCount++;
+        continue;
+      }
+
       try {
         if (strategy === "replace_text") {
-          // Edit text message
           await telegram.editMessageText(
             relayed.recipient_telegram_id,
             relayed.telegram_message_id,
@@ -266,7 +287,6 @@ export async function processDeleteMessageOperation(
           );
           replacedCount++;
         } else if (strategy === "replace_caption") {
-          // Replace media with deleted placeholder image
           await telegram.editMessageMedia(
             relayed.recipient_telegram_id,
             relayed.telegram_message_id,
@@ -279,7 +299,7 @@ export async function processDeleteMessageOperation(
           );
           replacedCount++;
         } else {
-          // Delete message
+          // delete
           await telegram.deleteMessage(
             relayed.recipient_telegram_id,
             relayed.telegram_message_id
@@ -295,12 +315,46 @@ export async function processDeleteMessageOperation(
         // Progress update every 50 operations
         if ((replacedCount + deletedCount) % 50 === 0) {
           logger.info(
-            `Progress: ${replacedCount} replaced, ${deletedCount} deleted (${relayedMessages.rows.length} total)`
+            `Progress: ${replacedCount} replaced, ${deletedCount} deleted, ${skippedCount} skipped (${relayedMessages.rows.length} total)`
           );
         }
       } catch (error) {
-        // Edit failed, try delete as fallback
-        if (strategy !== "delete") {
+        // Fallback: if delete fails (<48h), try replace; if replace fails (>48h), try delete
+        if (strategy === "delete") {
+          // Delete failed — message might actually be >48h (clock skew), try replace
+          try {
+            if (relayed.message_type === "text") {
+              await telegram.editMessageText(
+                relayed.recipient_telegram_id,
+                relayed.telegram_message_id,
+                placeholder,
+                { parse_mode: "HTML" }
+              );
+              replacedCount++;
+            } else if (hasImage && !isPartOfMediaGroup) {
+              await telegram.editMessageMedia(
+                relayed.recipient_telegram_id,
+                relayed.telegram_message_id,
+                {
+                  type: "photo",
+                  media: deletedImageFileId!,
+                  caption: placeholder,
+                  parse_mode: "HTML",
+                }
+              );
+              replacedCount++;
+            } else {
+              failedCount++;
+            }
+          } catch (editError) {
+            failedCount++;
+            logger.debug(
+              `Both delete and edit failed for recipient ${relayed.recipient_telegram_id}`,
+              { error, editError }
+            );
+          }
+        } else {
+          // Replace failed — try delete as last resort
           try {
             await telegram.deleteMessage(
               relayed.recipient_telegram_id,
@@ -317,12 +371,6 @@ export async function processDeleteMessageOperation(
               { error, deleteError }
             );
           }
-        } else {
-          failedCount++;
-          logger.debug(
-            `Failed to delete message from recipient ${relayed.recipient_telegram_id}`,
-            { error }
-          );
         }
       }
     }
@@ -330,22 +378,36 @@ export async function processDeleteMessageOperation(
     // Also replace/delete sender's original messages (handles media groups)
     // Skip this step for bulk purge operations where senderTelegramId is not provided
     if (senderTelegramId) {
-      const senderMessages = await query<{ original_message_id: number }>(
-        `SELECT original_message_id FROM messages WHERE id = ANY($1)`,
+      const senderMessages = await query<{
+        original_message_id: number;
+        type: string;
+        created_at: Date;
+        media_group_id: string | null;
+      }>(
+        `SELECT original_message_id, type, created_at, media_group_id FROM messages WHERE id = ANY($1)`,
         [messageDbIds]
       );
 
       if (senderMessages.rows.length > 0) {
         for (const senderMessage of senderMessages.rows) {
+          const senderStrategy = getMessageStrategy(
+            senderMessage.type,
+            senderMessage.created_at,
+            senderMessage.media_group_id !== null,
+            hasImage
+          );
+
+          if (senderStrategy === "skip") continue;
+
           try {
-            if (strategy === "replace_text") {
+            if (senderStrategy === "replace_text") {
               await telegram.editMessageText(
                 senderTelegramId,
                 senderMessage.original_message_id,
                 placeholder,
                 { parse_mode: "HTML" }
               );
-            } else if (strategy === "replace_caption") {
+            } else if (senderStrategy === "replace_caption") {
               await telegram.editMessageMedia(
                 senderTelegramId,
                 senderMessage.original_message_id,
@@ -363,8 +425,21 @@ export async function processDeleteMessageOperation(
               );
             }
           } catch (error) {
-            // Try delete as fallback
-            if (strategy !== "delete") {
+            // Fallback: try the opposite approach
+            if (senderStrategy === "delete") {
+              try {
+                if (senderMessage.type === "text") {
+                  await telegram.editMessageText(
+                    senderTelegramId,
+                    senderMessage.original_message_id,
+                    placeholder,
+                    { parse_mode: "HTML" }
+                  );
+                }
+              } catch (editError) {
+                logger.debug("Failed to replace/delete message from sender", { error, editError });
+              }
+            } else {
               try {
                 await telegram.deleteMessage(
                   senderTelegramId,
@@ -373,8 +448,6 @@ export async function processDeleteMessageOperation(
               } catch (deleteError) {
                 logger.debug("Failed to replace/delete message from sender", { error, deleteError });
               }
-            } else {
-              logger.debug("Failed to delete message from sender", { error });
             }
           }
         }
@@ -383,7 +456,7 @@ export async function processDeleteMessageOperation(
     }
 
     logger.info(
-      `Message deletion complete: ${replacedCount} replaced, ${deletedCount} deleted, ${failedCount} failed (${relayedMessages.rows.length} total)`
+      `Message deletion complete: ${replacedCount} replaced, ${deletedCount} deleted, ${skippedCount} skipped, ${failedCount} failed (${relayedMessages.rows.length} total)`
     );
 
     // Update the status message with completion results
@@ -411,9 +484,12 @@ export async function processDeleteMessageOperation(
         if (deletedCount > 0) {
           statusMessage += `🗑️ Deleted: ${deletedCount}/${totalRecipients} chats\n`;
         }
+        if (skippedCount > 0) {
+          statusMessage += `⏭️ Skipped: ${skippedCount}/${totalRecipients} (non-editable &gt;48h)\n`;
+        }
         if (failedCount > 0) {
           statusMessage += `⚠️ Failed: ${failedCount}/${totalRecipients} chats\n\n`;
-          statusMessage += `<i>Note: Failures often occur for messages older than 48 hours or users who blocked the bot.</i>`;
+          statusMessage += `<i>Note: Failures may occur for users who blocked the bot.</i>`;
         }
 
         // Summary line - shows actual success count

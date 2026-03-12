@@ -15,6 +15,7 @@ export interface NotificationResponse {
   message: string;
   source: string;
   eventData: unknown | null;
+  link: string | null;
   isRead: boolean;
   createdAt: number;
   readAt: number | null;
@@ -30,6 +31,7 @@ function docToResponse(doc: any): NotificationResponse {
     message: doc.message,
     source: doc.source,
     eventData: doc.eventData || null,
+    link: doc.link || null,
     isRead: doc.isRead || false,
     createdAt: doc.createdAt,
     readAt: doc.readAt || null,
@@ -47,6 +49,7 @@ export async function createNotification(data: {
   message: string;
   source: string;
   eventData?: unknown;
+  link?: string;
 }): Promise<NotificationResponse> {
   const id = crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);
@@ -60,6 +63,7 @@ export async function createNotification(data: {
     message: data.message,
     source: data.source,
     eventData: data.eventData || undefined,
+    link: data.link || undefined,
     createdAt: now,
   });
 

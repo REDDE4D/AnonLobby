@@ -1,4 +1,4 @@
-import { query, queryOne, queryMany } from "../../db";
+import { query, queryOne, queryMany, transaction } from "../../db";
 import { PendingApproval, ApprovalStatus } from "../../types/database";
 import { CreateApprovalEnhancedParams } from "../../types/approvalConfig";
 
@@ -160,14 +160,15 @@ export async function getPendingApproval(
  */
 export async function updateApprovalStatus(
   id: number,
-  status: "approved" | "rejected"
+  status: "approved" | "rejected",
+  reviewedByAdminId?: number | null
 ): Promise<PendingApproval | null> {
   const approval = await queryOne<PendingApproval>(
     `UPDATE pending_approvals
-     SET status = $1, updated_at = NOW()
+     SET status = $1, updated_at = NOW(), reviewed_by_admin_id = $3
      WHERE id = $2 AND status = 'pending'
      RETURNING *`,
-    [status, id]
+    [status, id, reviewedByAdminId ?? null]
   );
 
   // Returns null if no rows were updated (already processed)
@@ -264,7 +265,8 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
   if (maxLobbySize === 0) {
     const result = await query(
       `UPDATE users SET is_approved = TRUE, needs_reapproval = FALSE,
-       weekly_period_start = NOW(), weekly_media_count = 0
+       weekly_period_start = NOW(), weekly_media_count = 0, initial_media_count = 0,
+       initial_window_expires_at = NULL
        WHERE id = $1 AND is_approved = FALSE RETURNING id`,
       [userId]
     );
@@ -323,7 +325,8 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
   const result = await query(
     `UPDATE users
      SET is_approved = TRUE, needs_reapproval = FALSE,
-         weekly_period_start = NOW(), weekly_media_count = 0
+         weekly_period_start = NOW(), weekly_media_count = 0, initial_media_count = 0,
+         initial_window_expires_at = NULL
      WHERE id = $1
        AND is_approved = FALSE
        AND (
@@ -399,26 +402,24 @@ export async function approveUserWithCapacityCheck(userId: number): Promise<{
  * @param userId - The database ID of the user to mark for re-approval
  */
 export async function markUserForReapproval(userId: number): Promise<void> {
-  // 1. Set needs_reapproval flag and clear is_approved
-  await query(
-    `UPDATE users SET needs_reapproval = TRUE, is_approved = FALSE WHERE id = $1`,
-    [userId]
-  );
+  await transaction(async (client) => {
+    // 1. Set needs_reapproval flag, clear approval, and reset quota tracking atomically
+    await client.query(
+      `UPDATE users
+       SET needs_reapproval = TRUE,
+           is_approved = FALSE,
+           initial_media_count = 0,
+           initial_window_expires_at = NULL,
+           has_submitted_intro = FALSE,
+           intro_submitted_at = NULL
+       WHERE id = $1`,
+      [userId]
+    );
 
-  // 2. Delete existing approval records
-  await query(
-    `DELETE FROM pending_approvals WHERE user_id = $1`,
-    [userId]
-  );
-
-  // 3. Reset quota tracking
-  await query(
-    `UPDATE users
-     SET initial_media_count = 0,
-         initial_window_expires_at = NULL,
-         has_submitted_intro = FALSE,
-         intro_submitted_at = NULL
-     WHERE id = $1`,
-    [userId]
-  );
+    // 2. Delete existing approval records
+    await client.query(
+      `DELETE FROM pending_approvals WHERE user_id = $1`,
+      [userId]
+    );
+  });
 }

@@ -9,6 +9,7 @@ import {
   getUnreadCount,
 } from '../api/notificationClient';
 import type { Notification } from '../api/notificationClient';
+import { getNotificationLink } from '../utils/notificationLinks';
 
 // Event type color mapping
 const EVENT_COLORS: Record<string, string> = {
@@ -98,6 +99,13 @@ export default function NotificationBell() {
       markReadMutation.mutate(notification.id);
     }
     setIsOpen(false);
+
+    // Navigate to linked page (use stored link or compute from eventData as fallback)
+    const link = notification.link
+      || getNotificationLink(notification.eventType, notification.eventData as Record<string, unknown> | null);
+    if (link) {
+      navigate(link);
+    }
   };
 
   const notifications = recentData?.notifications || [];
@@ -154,7 +162,10 @@ export default function NotificationBell() {
                 </p>
               </div>
             ) : (
-              notifications.map((notification) => (
+              notifications.map((notification) => {
+                const navLink = notification.link
+                  || getNotificationLink(notification.eventType, notification.eventData as Record<string, unknown> | null);
+                return (
                 <button
                   key={notification.id}
                   onClick={() => handleNotificationClick(notification)}
@@ -187,10 +198,18 @@ export default function NotificationBell() {
                         {notification.message}
                       </p>
                     </div>
+
+                    {/* Navigate chevron */}
+                    {navLink && (
+                      <svg className="w-4 h-4 mt-1 shrink-0 text-gray-300 dark:text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                      </svg>
+                    )}
                   </div>
                 </button>
-              ))
-            )}
+                );
+              }))
+            }
           </div>
 
           {/* Footer */}

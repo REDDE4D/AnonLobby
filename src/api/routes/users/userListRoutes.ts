@@ -212,9 +212,8 @@ router.get("/search-all", requireAdmin, async (req: Request, res: Response) => {
       `SELECT archive_id, id as original_id, telegram_id, username, first_name, last_name, alias,
               role, reputation, is_whitelisted, deletion_reason, archived_at, joined_at, last_active_at
        FROM archived_users
-       WHERE restored_at IS NULL
-             AND (LOWER(alias) LIKE $1 OR LOWER(username) LIKE $1 OR LOWER(first_name) LIKE $1
-                  OR CAST(telegram_id AS TEXT) LIKE $1)
+       WHERE (LOWER(alias) LIKE $1 OR LOWER(username) LIKE $1 OR LOWER(first_name) LIKE $1
+              OR CAST(telegram_id AS TEXT) LIKE $1)
        ORDER BY alias ASC
        LIMIT $2`,
       [searchTerm, limit]
@@ -295,6 +294,7 @@ router.get("/inactive", async (req: Request, res: Response) => {
     const countResult = await queryOne<{ count: string }>(
       `SELECT COUNT(*) as count FROM users
        WHERE is_banned = FALSE
+       AND is_archived = FALSE
        AND alias IS NOT NULL
        AND role = 'user'
        AND is_whitelisted = FALSE
@@ -312,6 +312,7 @@ router.get("/inactive", async (req: Request, res: Response) => {
         weekly_media_count, last_active_at, joined_at
       FROM users
       WHERE is_banned = FALSE
+        AND is_archived = FALSE
         AND alias IS NOT NULL
         AND role = 'user'
         AND is_whitelisted = FALSE

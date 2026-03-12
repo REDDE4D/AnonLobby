@@ -73,7 +73,8 @@ export async function handlePendingRejection(
     // Update approval status with optimistic locking (race condition protection)
     const updatedApproval = await updateApprovalStatus(
       pendingRejection.approvalId,
-      "rejected"
+      "rejected",
+      moderator.id
     );
     if (!updatedApproval) {
       await ctx.reply("⚠️ Approval was already processed by another admin.");
@@ -182,6 +183,20 @@ export async function handlePendingRejection(
         `[CLEANUP] ⚠️ No preview messages found in cache for approval ${pendingRejection.approvalId}. ` +
         `This could mean: (1) "View Media" was never clicked, (2) cache entry was evicted, or (3) already cleaned up`
       );
+    }
+
+    // Soft-delete user's initial media so they don't appear in future approval attempts
+    try {
+      const { softDeleteUserInitialMedia } = await import("../../services/mediaService");
+      const deletedCount = await softDeleteUserInitialMedia(targetUser.id);
+      if (deletedCount > 0) {
+        logger.info(`Soft-deleted ${deletedCount} initial media messages for rejected user ${targetUser.id}`);
+      }
+    } catch (e) {
+      logger.error("Failed to soft-delete initial media for rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
     }
 
     // Notify user before deletion

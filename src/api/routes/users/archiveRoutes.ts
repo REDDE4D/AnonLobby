@@ -26,8 +26,8 @@ router.get("/", requireAdmin, async (req: Request, res: Response) => {
     const sortField = req.query.sortField as string;
     const sortDirection = req.query.sortDirection as string;
 
-    // Build query conditions
-    let whereConditions = ["restored_at IS NULL"]; // Only show non-restored archives
+    // Build query conditions (all entries in archived_users are active — no restored_at filter needed)
+    let whereConditions: string[] = [];
     const params: any[] = [];
     let paramIndex = 1;
 
@@ -47,7 +47,7 @@ router.get("/", requireAdmin, async (req: Request, res: Response) => {
       paramIndex++;
     }
 
-    const whereClause = whereConditions.join(" AND ");
+    const whereClause = whereConditions.length > 0 ? whereConditions.join(" AND ") : "TRUE";
 
     // Validate and build ORDER BY clause
     const allowedSortFields: Record<string, string> = {
@@ -124,6 +124,175 @@ router.get("/", requireAdmin, async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/users/archived/integrity
+ * Find users that exist in both users (active) and archived_users tables
+ */
+router.get(
+  "/integrity",
+  requireAdmin,
+  async (_req: Request, res: Response) => {
+    try {
+      const conflicts = await queryMany<{
+        user_id: number;
+        telegram_id: string;
+        user_alias: string | null;
+        user_role: string;
+        user_created_at: string;
+        user_last_active_at: string | null;
+        user_is_banned: boolean;
+        archive_id: number;
+        archive_alias: string | null;
+        archived_at: string;
+        deletion_reason: string;
+      }>(
+        `SELECT
+           u.id AS user_id,
+           u.telegram_id::text,
+           u.alias AS user_alias,
+           u.role AS user_role,
+           u.created_at AS user_created_at,
+           u.last_active_at AS user_last_active_at,
+           u.is_banned AS user_is_banned,
+           au.archive_id,
+           au.alias AS archive_alias,
+           au.archived_at,
+           au.deletion_reason
+         FROM archived_users au
+         JOIN users u ON u.telegram_id = au.telegram_id AND u.is_archived = FALSE
+         ORDER BY au.archived_at DESC`
+      );
+
+      res.json({
+        count: conflicts.length,
+        conflicts: conflicts.map((c) => ({
+          userId: c.user_id,
+          telegramId: c.telegram_id,
+          userAlias: c.user_alias,
+          userRole: c.user_role,
+          userCreatedAt: c.user_created_at,
+          userLastActiveAt: c.user_last_active_at,
+          userIsBanned: c.user_is_banned,
+          archiveId: c.archive_id,
+          archiveAlias: c.archive_alias,
+          archivedAt: c.archived_at,
+          deletionReason: c.deletion_reason,
+        })),
+      });
+    } catch (error) {
+      logger.error("[API] Error checking archive integrity", { error });
+      res.status(500).json({ error: "Failed to check archive integrity" });
+    }
+  }
+);
+
+/**
+ * POST /api/users/archived/integrity/resolve/:archiveId
+ * Resolve a conflict by removing the stale archived_users entry
+ */
+router.post(
+  "/integrity/resolve/:archiveId",
+  requireAdmin,
+  async (req: Request, res: Response) => {
+    try {
+      const archiveId = parseInt(req.params.archiveId);
+      if (isNaN(archiveId)) {
+        res.status(400).json({ error: "Invalid archive ID" });
+        return;
+      }
+
+      const conflict = await queryOne<{
+        archive_id: number;
+        telegram_id: string;
+        alias: string | null;
+      }>(
+        `SELECT au.archive_id, au.telegram_id::text, au.alias
+         FROM archived_users au
+         JOIN users u ON u.telegram_id = au.telegram_id AND u.is_archived = FALSE
+         WHERE au.archive_id = $1`,
+        [archiveId]
+      );
+
+      if (!conflict) {
+        res.status(404).json({ error: "Conflict not found or already resolved" });
+        return;
+      }
+
+      await query(`DELETE FROM archived_users WHERE archive_id = $1`, [archiveId]);
+
+      await query(
+        `INSERT INTO user_archive_history (telegram_id, alias, event_type, created_at)
+         VALUES ($1, $2, 'restored', NOW())
+         ON CONFLICT DO NOTHING`,
+        [BigInt(conflict.telegram_id), conflict.alias]
+      );
+
+      logger.info("[API] Resolved archive integrity conflict", {
+        archiveId,
+        telegramId: conflict.telegram_id,
+      });
+
+      res.json({ success: true });
+    } catch (error) {
+      logger.error("[API] Error resolving archive integrity conflict", { error });
+      res.status(500).json({ error: "Failed to resolve conflict" });
+    }
+  }
+);
+
+/**
+ * POST /api/users/archived/integrity/resolve-all
+ * Resolve all conflicts by removing stale archived_users entries
+ */
+router.post(
+  "/integrity/resolve-all",
+  requireAdmin,
+  async (_req: Request, res: Response) => {
+    try {
+      const conflicts = await queryMany<{
+        telegram_id: string;
+        alias: string | null;
+      }>(
+        `SELECT au.telegram_id::text, au.alias
+         FROM archived_users au
+         JOIN users u ON u.telegram_id = au.telegram_id AND u.is_archived = FALSE`
+      );
+
+      if (conflicts.length === 0) {
+        res.json({ success: true, resolved: 0 });
+        return;
+      }
+
+      const result = await query(
+        `DELETE FROM archived_users
+         WHERE telegram_id IN (
+           SELECT telegram_id FROM users WHERE is_archived = FALSE
+         )`
+      );
+
+      for (const c of conflicts) {
+        await query(
+          `INSERT INTO user_archive_history (telegram_id, alias, event_type, created_at)
+           VALUES ($1, $2, 'restored', NOW())
+           ON CONFLICT DO NOTHING`,
+          [BigInt(c.telegram_id), c.alias]
+        );
+      }
+
+      logger.info("[API] Resolved all archive integrity conflicts", {
+        resolved: result.rowCount,
+      });
+
+      res.json({ success: true, resolved: result.rowCount });
+    } catch (error) {
+      logger.error("[API] Error resolving all archive integrity conflicts", {
+        error,
+      });
+      res.status(500).json({ error: "Failed to resolve conflicts" });
+    }
+  }
+);
+
+/**
  * GET /api/users/archived/:archiveId
  * Get a single archived user's details (admin only)
  */
@@ -147,7 +316,7 @@ router.get("/:archiveId", requireAdmin, async (req: Request, res: Response) => {
         profile_bio, custom_reactions, language_code,
         pinned_messages_used_this_week, alias_changed_at
       FROM archived_users
-      WHERE archive_id = $1 AND restored_at IS NULL`,
+      WHERE archive_id = $1`,
       [archiveId]
     );
 
@@ -209,7 +378,7 @@ router.get("/:archiveId/cooldown", requireAdmin, async (req: Request, res: Respo
 
     // Get the archived user's telegram_id
     const archived = await queryOne<{ telegram_id: number }>(
-      `SELECT telegram_id FROM archived_users WHERE archive_id = $1 AND restored_at IS NULL`,
+      `SELECT telegram_id FROM archived_users WHERE archive_id = $1`,
       [archiveId]
     );
 
@@ -278,7 +447,7 @@ router.patch("/:archiveId/cooldown", requireAdmin, async (req: Request, res: Res
 
     // Get the archived user's telegram_id
     const archived = await queryOne<{ telegram_id: number; alias: string }>(
-      `SELECT telegram_id, alias FROM archived_users WHERE archive_id = $1 AND restored_at IS NULL`,
+      `SELECT telegram_id, alias FROM archived_users WHERE archive_id = $1`,
       [archiveId]
     );
 
@@ -345,12 +514,12 @@ router.post("/:archiveId/restore", requireAdmin, async (req: Request, res: Respo
               profile_bio, custom_reactions, archived_at, deletion_reason, joined_at,
               first_name, last_name, username, language_code
        FROM archived_users
-       WHERE archive_id = $1 AND restored_at IS NULL`,
+       WHERE archive_id = $1`,
       [archiveId]
     );
 
     if (!archived) {
-      res.status(404).json({ error: "Archived user not found or already restored" });
+      res.status(404).json({ error: "Archived user not found" });
       return;
     }
 
@@ -439,7 +608,7 @@ router.get("/:archiveId/media-activity", requireAdmin, async (req: Request, res:
     }
 
     const result = await queryOne<{ daily_media_activity: any }>(
-      `SELECT daily_media_activity FROM archived_users WHERE archive_id = $1 AND restored_at IS NULL`,
+      `SELECT daily_media_activity FROM archived_users WHERE archive_id = $1`,
       [archiveId]
     );
 

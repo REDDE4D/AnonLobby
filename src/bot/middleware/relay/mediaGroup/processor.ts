@@ -808,8 +808,9 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
       // Delete original messages with batched error logging
       await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
-      await sendMessageRateLimited(telegram as any, chatId, permissionError, {
+      await sendMessageRateLimited(telegram as any, chatId, permissionError.message, {
         parse_mode: "HTML",
+        ...(permissionError.replyMarkup && { reply_markup: permissionError.replyMarkup }),
       });
       return;
     }

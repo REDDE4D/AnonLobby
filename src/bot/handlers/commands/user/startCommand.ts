@@ -345,8 +345,51 @@ startCommand.command("start", async (ctx) => {
     return;
   }
 
+  // Fix contradictory state: user has alias but is not approved and not flagged for re-approval.
+  // This can happen after: approval rejection, worker failure creating pending approval,
+  // or any other state corruption. Put them back into the re-approval flow.
+  if (user.alias && !user.is_approved && !user.needs_reapproval) {
+    // Check if they have a pending approval first - if so, just tell them to wait
+    const { isAwaitingApproval } = await import("../../../services/quotaService");
+    if (await isAwaitingApproval(user.id)) {
+      await ctx.reply(
+        `⏳ <b>Awaiting Approval</b>\n\n` +
+          `Your submission is still pending admin review.\n` +
+          `You'll be notified once they approve or reject your submission.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // No pending approval - fix the state by setting needs_reapproval
+    logger.warn(
+      `Fixing contradictory state for user ${user.id} (${user.alias}): ` +
+        `has alias but is_approved=FALSE and needs_reapproval=FALSE. Setting needs_reapproval=TRUE.`
+    );
+    const { query: fixQuery } = await import("../../../../db");
+    await fixQuery(
+      `UPDATE users SET needs_reapproval = TRUE WHERE id = $1`,
+      [user.id]
+    );
+    user.needs_reapproval = true;
+    // Fall through to the re-approval flow below
+  }
+
   // Check if user needs re-approval (e.g., after being kicked)
   if (user.needs_reapproval) {
+    // If they already have a pending approval, just tell them to wait instead of
+    // restarting the flow (prevents the user from being silently dropped after /start)
+    const { isAwaitingApproval } = await import("../../../services/quotaService");
+    if (await isAwaitingApproval(user.id)) {
+      await ctx.reply(
+        `⏳ <b>Awaiting Approval</b>\n\n` +
+          `Your submission is still pending admin review.\n` +
+          `You'll be notified once they approve or reject your submission.`,
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
     const approvalConfig = settingsManager.getApprovalConfiguration();
     const approvalMode = approvalConfig.mode;
     const { query } = await import("../../../../db");
@@ -489,15 +532,37 @@ startCommand.command("start", async (ctx) => {
         { parse_mode: "HTML" }
       );
     } else if (approvalMode === "media") {
+      const initialRequirement = settingsManager.getInitialMediaRequirement();
+
+      // Check if user already has enough media from a previous attempt
+      // This prevents a loop where sendApprovalRequest failed (registration closed,
+      // capacity full, etc.) and the user's count is already at the requirement
+      if (user.initial_media_count >= initialRequirement) {
+        const { getInitialMediaMessages } = await import(
+          "../../../services/mediaService"
+        );
+        const existingMedia = await getInitialMediaMessages(user.id, initialRequirement);
+
+        if (existingMedia.length >= initialRequirement) {
+          // User already has enough media — retry approval directly
+          const messageIds = existingMedia.slice(0, initialRequirement).map((msg) => msg.id);
+          const { sendApprovalRequest } = await import(
+            "../../../middleware/relay/approvalFlow"
+          );
+          await sendApprovalRequest(ctx, user as any, messageIds);
+          return;
+        }
+      }
+
+      // Reset count and start fresh media collection
       const initialWindowMinutes =
         settingsManager.getInitialMediaWindowMinutes();
       await query(
-        `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+        `UPDATE users SET initial_media_count = 0, initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
         [user.id]
       );
 
       const rankEmoji = getRankEmoji(user.reputation);
-      const initialRequirement = settingsManager.getInitialMediaRequirement();
       await ctx.reply(
         `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
           `📸 <b>Re-Approval Required</b>\n\n` +
@@ -510,27 +575,50 @@ startCommand.command("start", async (ctx) => {
       await ctx.reply(
         `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
           `📝 <b>Re-Approval Required</b>\n\n` +
-          `Please send a text introduction to request re-approval.\n\n` +
+          `Please submit a text introduction to request re-approval.\n\n` +
+          `Use /intro to write your introduction.\n\n` +
           `Tell us a bit about yourself or why you'd like to rejoin the lobby.`,
         { parse_mode: "HTML" }
       );
     } else {
       // hybrid mode
+      const initialRequirement = settingsManager.getInitialMediaRequirement();
+
+      // Check if user already meets all hybrid requirements from a previous attempt
+      const { checkApprovalRequirements } = await import(
+        "../../../services/approvalRequirementService"
+      );
+      const requirements = await checkApprovalRequirements(user as any);
+
+      if (requirements.shouldTriggerApproval) {
+        // All requirements met — retry approval directly
+        const { getInitialMediaMessages } = await import(
+          "../../../services/mediaService"
+        );
+        const existingMedia = await getInitialMediaMessages(user.id, initialRequirement);
+        const messageIds = existingMedia.slice(0, initialRequirement).map((msg) => msg.id);
+        const { sendApprovalRequest } = await import(
+          "../../../middleware/relay/approvalFlow"
+        );
+        await sendApprovalRequest(ctx, user as any, messageIds.length > 0 ? messageIds : []);
+        return;
+      }
+
+      // Reset count and start fresh collection
       const initialWindowMinutes =
         settingsManager.getInitialMediaWindowMinutes();
       await query(
-        `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+        `UPDATE users SET initial_media_count = 0, initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
         [user.id]
       );
 
       const rankEmoji = getRankEmoji(user.reputation);
-      const initialRequirement = settingsManager.getInitialMediaRequirement();
       await ctx.reply(
         `👋 <b>Welcome back</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
           `📋 <b>Re-Approval Required</b>\n\n` +
           `Please submit:\n` +
           `• <b>${initialRequirement} media items</b> within <b>${initialWindowMinutes} minutes</b>\n` +
-          `• <b>A text introduction</b> about yourself\n\n` +
+          `• <b>A text introduction</b> — use /intro to write it\n\n` +
           `Once you've submitted both, the admins will review your request.`,
         { parse_mode: "HTML" }
       );

@@ -286,6 +286,8 @@ export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
  * Get all users who failed to meet their initial onboarding quota
  *
  * Returns users who:
+ * - Are NOT approved (approved users already completed onboarding)
+ * - Are not awaiting approval (have a pending approval request)
  * - Are not whitelisted (VIPs are exempt)
  * - Are not admins or mods (staff are exempt)
  * - Have an expired initial window (default: 30 minutes)
@@ -294,7 +296,7 @@ export async function getUsersFailingWeeklyQuota(): Promise<User[]> {
  * - Have a joined_at timestamp
  * - Are not banned
  *
- * Used by the daily quota enforcement cron job to remove users who didn't complete onboarding.
+ * Used by the hourly quota enforcement cron job to remove users who didn't complete onboarding.
  *
  * @returns Promise resolving to array of User objects failing initial quota
  */
@@ -306,12 +308,17 @@ export async function getUsersFailingInitialQuota(): Promise<User[]> {
      LEFT JOIN roles r ON u.role_id = r.id
      WHERE u.initial_window_expires_at < $1
      AND u.initial_media_count < $2
+     AND u.is_approved = FALSE
      AND u.alias IS NOT NULL
      AND u.joined_at IS NOT NULL
      AND u.is_banned = FALSE
      AND u.is_archived = FALSE
      AND u.is_whitelisted = FALSE
-     AND COALESCE(r.bypass_initial_quota, FALSE) = FALSE`,
+     AND COALESCE(r.bypass_initial_quota, FALSE) = FALSE
+     AND NOT EXISTS (
+       SELECT 1 FROM pending_approvals pa
+       WHERE pa.user_id = u.id AND pa.status = 'pending'
+     )`,
     [now, settingsManager.getInitialMediaRequirement()]
   );
 

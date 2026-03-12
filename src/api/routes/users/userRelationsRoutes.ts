@@ -156,8 +156,10 @@ router.get("/:id/approval-history", async (req: Request, res: Response) => {
     }
 
     const approvals = await queryMany(
-      `SELECT pa.id, pa.status, pa.introduction_text, pa.created_at, pa.updated_at
+      `SELECT pa.id, pa.status, pa.introduction_text, pa.created_at, pa.updated_at,
+              pa.reviewed_by_admin_id, u.alias AS moderator_alias
        FROM pending_approvals pa
+       LEFT JOIN users u ON u.id = pa.reviewed_by_admin_id
        WHERE pa.user_id = $1
        ORDER BY pa.created_at DESC
        LIMIT 20`,
@@ -169,6 +171,7 @@ router.get("/:id/approval-history", async (req: Request, res: Response) => {
         id: a.id,
         status: a.status,
         introductionText: a.introduction_text,
+        moderatorAlias: a.moderator_alias || null,
         createdAt: a.created_at,
         updatedAt: a.updated_at,
       })),
@@ -349,25 +352,27 @@ router.get("/:id/archives", requireAdmin, async (req: Request, res: Response) =>
       return;
     }
 
+    // Query user_archive_history for full event log (archival + restoration events)
     const archives = await queryMany<any>(
-      `SELECT archive_id, alias, role, reputation, deletion_reason,
-              archived_at, restored_at, joined_at, last_active_at,
-              deleted_by_admin_id
-       FROM archived_users
+      `SELECT id, alias, role, reputation, event_type, deletion_reason,
+              created_at, joined_at, last_active_at,
+              deleted_by_admin_id, restored_by_admin_id
+       FROM user_archive_history
        WHERE telegram_id = $1
-       ORDER BY archived_at DESC`,
+       ORDER BY created_at DESC`,
       [user.telegram_id]
     );
 
     res.json({
       archives: archives.map((a: any) => ({
-        archiveId: a.archive_id,
+        archiveId: a.id,
         alias: a.alias,
         role: a.role,
         reputation: a.reputation,
+        eventType: a.event_type,
         deletionReason: a.deletion_reason,
-        archivedAt: a.archived_at,
-        restoredAt: a.restored_at,
+        archivedAt: a.event_type === 'archived' ? a.created_at : null,
+        restoredAt: a.event_type === 'restored' ? a.created_at : null,
         joinedAt: a.joined_at,
         lastActiveAt: a.last_active_at,
       })),

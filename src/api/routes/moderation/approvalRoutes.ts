@@ -98,7 +98,7 @@ router.post("/:id/approve", async (req: Request, res: Response) => {
     }
 
     // Update approval status with optimistic locking FIRST (race condition protection)
-    const updated = await updateApprovalStatus(approvalId, "approved");
+    const updated = await updateApprovalStatus(approvalId, "approved", req.user!.id);
     if (!updated) {
       res.status(400).json({ error: "Failed to approve - may have been processed already" });
       return;
@@ -300,7 +300,7 @@ router.post("/:id/reject", async (req: Request, res: Response) => {
     }
 
     // Update approval status
-    const updated = await updateApprovalStatus(approvalId, "rejected");
+    const updated = await updateApprovalStatus(approvalId, "rejected", req.user!.id);
     if (!updated) {
       res.status(400).json({ error: "Failed to reject - may have been processed already" });
       return;

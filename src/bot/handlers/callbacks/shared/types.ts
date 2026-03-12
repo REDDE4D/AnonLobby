@@ -7,6 +7,7 @@ export interface RuleEditSession {
 
 export interface FlagWarningSession {
   alias: string;
+  userId: number;
   flagId: number;
   previewMessageId?: number;
   notificationMessageId?: number;

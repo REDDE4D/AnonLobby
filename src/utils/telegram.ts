@@ -8,39 +8,39 @@ import { roleCache } from "../bot/services/roleService";
  */
 
 /**
- * Add role suffix to alias (helper function to avoid duplication)
- * Note: This function returns HTML-safe output. The alias is escaped internally.
- *
- * Uses roleId to look up the role's display_tag and emoji from the roleCache.
- * Falls back to [VIP] for whitelisted users when the role has no display_tag.
+ * Create an HTML-safe alias, optionally wrapped in a clickable profile link.
+ * This produces ONLY the alias text (no role suffix) so rank styling
+ * can be applied without creating nested same-type HTML tags.
  */
-function addRoleSuffix(
-  alias: string,
-  roleId?: number,
-  isWhitelisted?: boolean,
-  senderTelegramId?: number
-): string {
-  // Escape the alias to prevent XSS, but keep the role suffix HTML intact
+function createLinkedAlias(alias: string, senderTelegramId?: number): string {
   const escapedAlias = escapeHtml(alias);
-
-  // Wrap alias in clickable profile link for privileged recipients
-  const displayAlias = senderTelegramId
+  return senderTelegramId
     ? `<a href="tg://user?id=${senderTelegramId}">${escapedAlias}</a>`
     : escapedAlias;
+}
 
+/**
+ * Append role display tag or VIP suffix to a styled alias.
+ * Called AFTER rank styling so the role's <b> tag is never nested
+ * inside another <b> from rank effects.
+ */
+function appendRoleSuffix(
+  styledAlias: string,
+  roleId?: number,
+  isWhitelisted?: boolean
+): string {
   if (roleId !== undefined) {
     const role = roleCache.getById(roleId);
     if (role?.display_tag) {
       const emojiPrefix = role.emoji ? `${role.emoji} ` : "";
-      return `${displayAlias} | <b>${emojiPrefix}${escapeHtml(role.display_tag)}</b>`;
+      return `${styledAlias} | <b>${emojiPrefix}${escapeHtml(role.display_tag)}</b>`;
     }
   }
 
-  // Fallback: no display_tag on role, check whitelisted
   if (isWhitelisted) {
-    return `${displayAlias} | <b>[VIP]</b>`;
+    return `${styledAlias} | <b>[VIP]</b>`;
   }
-  return displayAlias;
+  return styledAlias;
 }
 
 /**
@@ -107,15 +107,16 @@ export function formatAlias(
   reputation?: number,
   senderTelegramId?: number
 ): string {
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
+  // Pipeline: link → style → suffix (prevents nested same-type HTML tags)
+  let displayAlias = createLinkedAlias(alias, senderTelegramId);
 
-  // Apply rank styling if reputation is provided
-  const styledAlias =
-    reputation !== undefined
-      ? applyRankStyling(displayAlias, reputation)
-      : displayAlias;
+  if (reputation !== undefined) {
+    displayAlias = applyRankStyling(displayAlias, reputation);
+  }
 
-  return `${rankEmoji} ${styledAlias}`;
+  displayAlias = appendRoleSuffix(displayAlias, roleId, isWhitelisted);
+
+  return `${rankEmoji} ${displayAlias}`;
 }
 
 /**
@@ -140,16 +141,16 @@ export function formatTextMessage(
   reputation?: number,
   senderTelegramId?: number
 ): string {
-  // addRoleSuffix handles HTML escaping of the alias internally
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
+  // Pipeline: link → style → suffix (prevents nested same-type HTML tags)
+  let displayAlias = createLinkedAlias(alias, senderTelegramId);
 
-  // Apply rank styling if reputation is provided
-  const styledAlias =
-    reputation !== undefined
-      ? applyRankStyling(displayAlias, reputation)
-      : displayAlias;
+  if (reputation !== undefined) {
+    displayAlias = applyRankStyling(displayAlias, reputation);
+  }
 
-  let header = `${rankEmoji} ${styledAlias}`;
+  displayAlias = appendRoleSuffix(displayAlias, roleId, isWhitelisted);
+
+  let header = `${rankEmoji} ${displayAlias}`;
 
   // Add reply indicator if this is a reply
   if (replyToAlias) {
@@ -208,16 +209,16 @@ export function formatMediaCaption(
     return `[System Error]\n\n${originalCaption || ""}`;
   }
 
-  // addRoleSuffix handles HTML escaping of the alias internally
-  const displayAlias = addRoleSuffix(alias, roleId, isWhitelisted, senderTelegramId);
+  // Pipeline: link → style → suffix (prevents nested same-type HTML tags)
+  let displayAlias = createLinkedAlias(alias, senderTelegramId);
 
-  // Apply rank styling if reputation is provided
-  const styledAlias =
-    reputation !== undefined
-      ? applyRankStyling(displayAlias, reputation)
-      : displayAlias;
+  if (reputation !== undefined) {
+    displayAlias = applyRankStyling(displayAlias, reputation);
+  }
 
-  let header = `${rankEmoji} ${styledAlias}`;
+  displayAlias = appendRoleSuffix(displayAlias, roleId, isWhitelisted);
+
+  let header = `${rankEmoji} ${displayAlias}`;
 
   // Add reply indicator if this is a reply
   if (replyToAlias) {

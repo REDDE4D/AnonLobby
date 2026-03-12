@@ -24,12 +24,10 @@ SERVER_HOST="10.25.25.21"
 INSTANCES=(
     "/home/redde4d/lobbybot|NutHouse|NutHouse-worker|NutHouse (Primary)"
     "/home/redde4d/lob|SilentLobby|SilentLobby-worker|SilentLobby"
-    "/home/redde4d/todlob|ToddLobby|ToddLobby-worker|ToddLobby"
     "/home/redde4d/lobby3|NoRules|NoRules-worker|NoRules"
     "/home/redde4d/galaxus|Galaxus|Galaxus-worker|Galaxus"
     "/home/redde4d/bluelagoon|BlueLagoon|BlueLagoon-worker|BlueLagoon"
     "/home/redde4d/bots/bmg_2026|BMG2026|BMG2026-worker|BMG2026"
-    "/home/redde4d/bots/testbot|Test|Test-worker|Test"
     "/home/redde4d/bots/bmg_topics|BMGTopics|BMGTopics-worker|BMGTopics"
 )
 

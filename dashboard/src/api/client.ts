@@ -77,6 +77,9 @@ export {
   getArchivedUserCooldown,
   updateArchivedUserCooldown,
   restoreArchivedUser,
+  getArchiveIntegrity,
+  resolveArchiveConflict,
+  resolveAllArchiveConflicts,
 } from './userApi';
 export type {
   UserBlockRelationship,
@@ -86,6 +89,7 @@ export type {
   MediaActivityEntry,
   GlobalSearchResult,
   UserRemovalInfo,
+  ArchiveConflict,
 } from './userApi';
 
 // Moderation
@@ -169,6 +173,20 @@ export {
   updateSetting,
   refreshSettings,
 } from './settingsApi';
+
+// Cross-bot moderation
+export {
+  multiBan,
+  multiPreban,
+} from './crossBotApi';
+export type {
+  MultiBanRequest,
+  MultiBanResult,
+  MultiBanResponse,
+  MultiPrebanRequest,
+  MultiPrebanResult,
+  MultiPrebanResponse,
+} from './crossBotApi';
 
 // Rules
 export {

@@ -22,7 +22,7 @@ import { User } from "../../../types/database";
 import { settingsManager } from "../../../utils/settingsManager";
 import { enqueueApprovalOpsJob } from "../../../queue/index";
 import { getActiveUserCount } from "../../services/user";
-import { query as dbQuery } from "../../../db";
+
 
 /**
  * Send approval request to admin group
@@ -183,23 +183,13 @@ export async function sendApprovalRequest(
           `✅ Approval notification job enqueued successfully (job ID: ${result.jobId}) for user ${user.alias} (${user.id})`
         );
 
-        // Clear needs_reapproval flag now that the user has completed their submission.
-        // This prevents a loop where the user submits media, triggers approval, but
-        // checkUserMessagePermission() still sees needs_reapproval=TRUE and blocks them.
-        try {
-          await dbQuery(
-            `UPDATE users SET needs_reapproval = FALSE WHERE id = $1`,
-            [user.id]
-          );
-          logger.info(
-            `Cleared needs_reapproval for user ${user.id} after successful approval submission`
-          );
-        } catch (clearError) {
-          logger.error(
-            `Failed to clear needs_reapproval for user ${user.id}`,
-            { error: clearError }
-          );
-        }
+        // NOTE: needs_reapproval is NOT cleared here. It stays TRUE while the approval is pending.
+        // This is safe because checkUserMessagePermission() now checks isAwaitingApproval() BEFORE
+        // needs_reapproval, so the user sees "Awaiting Approval" instead of "Re-Approval Required".
+        // The flag is only cleared when the user is actually approved via approveUserWithCapacityCheck().
+        // Previously clearing it here caused a stuck state: if approval was rejected, the user had
+        // needs_reapproval=FALSE + is_approved=FALSE, and /start would just say "Welcome back!"
+        // without letting them re-enter the approval flow.
       } else {
         throw new Error(
           result.error || "Failed to enqueue approval notification job"

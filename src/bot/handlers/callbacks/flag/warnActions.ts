@@ -260,6 +260,7 @@ flagWarnActions.callbackQuery(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
   if (moderatorId) {
     flagWarningSessionsMap.set(moderatorId, {
       alias,
+      userId: targetUser.id,
       flagId,
       notificationMessageId
     });
@@ -500,6 +501,7 @@ flagWarnActions.callbackQuery(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   if (moderatorId) {
     flagWarningSessionsMap.set(moderatorId, {
       alias,
+      userId: targetUser.id,
       flagId,
       notificationMessageId
     });
