@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { getArchivedUsers, restoreArchivedUser } from '../api/client';
+import { getArchivedUsers, restoreArchivedUser, bulkRestoreArchivedUsers } from '../api/client';
 import type { ArchivedUser } from '../api/client';
 import DataTable from '../components/DataTable';
 import type { Column } from '../components/DataTable';
@@ -33,6 +33,11 @@ export default function ArchivedUsersPage() {
  // Restore confirmation state
  const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
  const [userToRestore, setUserToRestore] = useState<ArchivedUser | null>(null);
+
+ // Bulk selection state
+ const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+ const [showBulkRestoreConfirm, setShowBulkRestoreConfirm] = useState(false);
+ const [bulkResult, setBulkResult] = useState<{ restoredCount: number; failedCount: number } | null>(null);
 
  const updateParams = useCallback((updates: Record<string, string | undefined>) => {
  const newParams = new URLSearchParams(searchParams);
@@ -77,6 +82,17 @@ export default function ArchivedUsersPage() {
  },
  });
 
+ // Bulk restore mutation
+ const bulkRestoreMutation = useMutation({
+ mutationFn: (archiveIds: number[]) => bulkRestoreArchivedUsers(archiveIds),
+ onSuccess: (result) => {
+ queryClient.invalidateQueries({ queryKey: ['archived-users'] });
+ setShowBulkRestoreConfirm(false);
+ setSelectedIds(new Set());
+ setBulkResult({ restoredCount: result.restoredCount, failedCount: result.failedCount });
+ },
+ });
+
  const handleRestoreClick = (user: ArchivedUser, e: React.MouseEvent) => {
  e.stopPropagation();
  setUserToRestore(user);
@@ -86,6 +102,29 @@ export default function ArchivedUsersPage() {
  const handleConfirmRestore = () => {
  if (userToRestore) {
  restoreMutation.mutate(userToRestore.archiveId);
+ }
+ };
+
+ const handleBulkRestore = () => {
+ if (selectedIds.size > 0) {
+ bulkRestoreMutation.mutate(Array.from(selectedIds));
+ }
+ };
+
+ const toggleSelection = (archiveId: number) => {
+ const next = new Set(selectedIds);
+ if (next.has(archiveId)) next.delete(archiveId);
+ else next.add(archiveId);
+ setSelectedIds(next);
+ };
+
+ const toggleSelectAll = () => {
+ const usersOnPage = data?.users ?? [];
+ const allSelected = usersOnPage.length > 0 && usersOnPage.every((u) => selectedIds.has(u.archiveId));
+ if (allSelected) {
+ setSelectedIds(new Set());
+ } else {
+ setSelectedIds(new Set(usersOnPage.map((u) => u.archiveId)));
  }
  };
 
@@ -101,7 +140,23 @@ export default function ArchivedUsersPage() {
  });
  };
 
+ const usersLength = data?.users?.length ?? 0;
+ const allOnPageSelected = usersLength > 0 && (data?.users ?? []).every((u) => selectedIds.has(u.archiveId));
+
  const columns: Column<ArchivedUser>[] = [
+ {
+ key: 'select',
+ header: '',
+ render: (user: ArchivedUser) => (
+ <input
+ type="checkbox"
+ checked={selectedIds.has(user.archiveId)}
+ onChange={() => toggleSelection(user.archiveId)}
+ onClick={(e) => e.stopPropagation()}
+ className="w-4 h-4 rounded border-[var(--color-border-strong)] text-blue-500 focus:ring-indigo-500"
+ />
+ ),
+ },
  {
  key: 'alias',
  header: 'User',
@@ -258,6 +313,25 @@ export default function ArchivedUsersPage() {
  </select>
  </div>
 
+ {usersLength > 0 && (
+ <button
+ onClick={toggleSelectAll}
+ className="px-3 py-2 text-[14px] font-medium text-[var(--color-text-primary)] bg-[var(--color-surface-tertiary)] rounded-lg hover:bg-[var(--color-surface-tertiary)] transition-colors"
+ >
+ {allOnPageSelected ? 'Deselect All' : 'Select All'}
+ </button>
+ )}
+
+ {selectedIds.size > 0 && (
+ <button
+ onClick={() => setShowBulkRestoreConfirm(true)}
+ disabled={bulkRestoreMutation.isPending}
+ className="px-4 py-2.5 text-[15px] font-medium bg-blue-500 text-white rounded-xl hover:bg-blue-600 transition-colors disabled:opacity-50"
+ >
+ Restore Selected ({selectedIds.size})
+ </button>
+ )}
+
  <button
  onClick={() => refetch()}
  className="px-4 py-2.5 text-[15px] font-medium bg-[var(--color-surface-tertiary)] text-[var(--color-text-primary)] rounded-xl hover:bg-[var(--color-surface-tertiary)] transition-colors"
@@ -342,6 +416,67 @@ export default function ArchivedUsersPage() {
  className="px-4 py-2 text-[14px] font-medium bg-blue-500 text-white rounded-xl hover:bg-blue-600 transition-colors disabled:opacity-50"
  >
  {restoreMutation.isPending ? 'Restoring...' : 'Restore User'}
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
+
+ {/* Bulk Restore Confirmation Modal */}
+ {showBulkRestoreConfirm && (
+ <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+ <div className="glass-panel rounded-2xl p-6 max-w-md w-full mx-4 shadow-[var(--shadow-xl)]">
+ <h3 className="text-lg font-semibold text-[var(--color-text-primary)] mb-2">
+ Restore {selectedIds.size} User{selectedIds.size !== 1 ? 's' : ''}
+ </h3>
+ <p className="text-[var(--color-text-secondary)] mb-4">
+ Are you sure you want to restore <strong>{selectedIds.size}</strong> archived user{selectedIds.size !== 1 ? 's' : ''}?
+ They will all be added back to the lobby with their previous reputation.
+ </p>
+ <div className="bg-yellow-500/10 rounded-lg p-3 mb-4">
+ <p className="text-sm text-yellow-400">
+ <strong>Note:</strong> Each user will be immediately approved. If any individual restore fails, the others still proceed.
+ </p>
+ </div>
+ <div className="flex justify-end gap-3">
+ <button
+ onClick={() => setShowBulkRestoreConfirm(false)}
+ className="px-4 py-2 text-[14px] font-medium text-[var(--color-text-primary)] bg-[var(--color-surface-tertiary)] rounded-xl hover:bg-[var(--color-surface-tertiary)] transition-colors"
+ >
+ Cancel
+ </button>
+ <button
+ onClick={handleBulkRestore}
+ disabled={bulkRestoreMutation.isPending}
+ className="px-4 py-2 text-[14px] font-medium bg-blue-500 text-white rounded-xl hover:bg-blue-600 transition-colors disabled:opacity-50"
+ >
+ {bulkRestoreMutation.isPending ? 'Restoring...' : `Restore ${selectedIds.size}`}
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
+
+ {/* Bulk Restore Result Toast */}
+ {bulkResult && (
+ <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+ <div className="glass-panel rounded-2xl p-6 max-w-md w-full mx-4 shadow-[var(--shadow-xl)]">
+ <h3 className="text-lg font-semibold text-[var(--color-text-primary)] mb-2">
+ Bulk Restore Complete
+ </h3>
+ <p className="text-[var(--color-text-secondary)] mb-4">
+ Restored <strong className="text-blue-400">{bulkResult.restoredCount}</strong> user{bulkResult.restoredCount !== 1 ? 's' : ''}
+ {bulkResult.failedCount > 0 && (
+ <>, with <strong className="text-red-400">{bulkResult.failedCount}</strong> failure{bulkResult.failedCount !== 1 ? 's' : ''}</>
+ )}
+ .
+ </p>
+ <div className="flex justify-end">
+ <button
+ onClick={() => setBulkResult(null)}
+ className="px-4 py-2 text-[14px] font-medium bg-blue-500 text-white rounded-xl hover:bg-blue-600 transition-colors"
+ >
+ OK
  </button>
  </div>
  </div>

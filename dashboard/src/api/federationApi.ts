@@ -159,6 +159,20 @@ export async function transferUser(
   return data;
 }
 
+/**
+ * Clear federation-transfer marker on one or more users so they can rejoin this bot.
+ * Accepts either a single telegramId or an array of telegramIds.
+ */
+export async function clearFederationTransfer(
+  telegramIds: number | number[],
+): Promise<{ success: boolean; cleared: number }> {
+  const body = Array.isArray(telegramIds)
+    ? { telegramIds }
+    : { telegramId: telegramIds };
+  const { data } = await api.post(`/federation/clear-transfer`, body);
+  return data;
+}
+
 export interface FederationUser {
   telegramId: number;
   assignedBotId: string;

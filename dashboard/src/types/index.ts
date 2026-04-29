@@ -37,6 +37,10 @@ export interface User {
   initialWindowExpiresAt?: string | null;
   pinnedMessagesUsedThisWeek?: number;
   lastArchivePurchaseAt?: string | null;
+  /** Federation transfer marker — set when user has been transferred to another bot */
+  federationTransferredTo?: number | string | null;
+  archivedAt?: string | null;
+  archivedReason?: string | null;
   stats?: UserStats;
   extendedStats?: ExtendedStats;
   activeMute?: {

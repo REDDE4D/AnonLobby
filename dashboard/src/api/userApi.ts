@@ -33,6 +33,7 @@ export async function getUsers(params: {
   reputationMin?: number;
   reputationMax?: number;
   lastActiveAfter?: string;
+  federationTransferred?: boolean;
 }): Promise<{
   users: User[];
   pagination: {
@@ -290,6 +291,8 @@ export interface ArchivedUser {
   languageCode: string | null;
   pinnedMessagesUsedThisWeek: number | null;
   aliasChangedAt: string | null;
+  /** Set when this archive row corresponds to a federation transfer */
+  federationTransferredTo?: number | string | null;
 }
 
 export async function getArchivedUsers(params: {
@@ -297,6 +300,7 @@ export async function getArchivedUsers(params: {
   limit?: number;
   search?: string;
   reason?: string;
+  federationTransferred?: boolean;
   sortField?: string;
   sortDirection?: 'asc' | 'desc';
 }): Promise<{
