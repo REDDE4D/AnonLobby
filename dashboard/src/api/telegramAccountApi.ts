@@ -161,6 +161,9 @@ export async function verifyPhoneLogin(args: {
   code: string;
   password?: string;
   label: string;
+  /** Set when re-authenticating an existing saved account; the verify will
+   * fail if the resulting telegramUserId doesn't match. */
+  expectedTelegramUserId?: number;
 }): Promise<VerifyLoginResult> {
   const { data } = await api.post('/login/phone/verify', args);
   return data;
@@ -212,6 +215,7 @@ export async function mintBotToken(args: {
   botName: string;
   botUsername: string;
   commands?: { command: string; description: string }[];
+  profileId?: string;
 }): Promise<MintTokenResult> {
   const csrf = getCsrfTokenFromCookie();
   const { data } = await axios.post('/api/provisioning/mint-token', args, {
@@ -225,15 +229,41 @@ export async function mintBotToken(args: {
 // Token replacement (on bot detail)
 // ---------------------------------------------------------------------------
 
-export async function replaceBotToken(args: {
+export type ReplaceTokenMode = 'revoke' | 'newbot';
+
+export interface ReplaceTokenArgs {
   botId: string;
   telegramAccountId: string;
   restart?: boolean;
-}): Promise<{ success: boolean; restarted?: boolean; error?: string; code?: string }> {
+  mode?: ReplaceTokenMode;
+  // newbot-mode only:
+  newBotName?: string;
+  newBotUsername?: string;
+  profileId?: string;
+}
+
+export async function replaceBotToken(args: ReplaceTokenArgs): Promise<{
+  success: boolean;
+  mode?: ReplaceTokenMode;
+  botUsername?: string;
+  restarted?: boolean;
+  error?: string;
+  code?: string;
+}> {
   const csrf = getCsrfTokenFromCookie();
+  const body: Record<string, any> = {
+    telegramAccountId: args.telegramAccountId,
+    restart: args.restart ?? true,
+    mode: args.mode || 'revoke',
+  };
+  if (args.mode === 'newbot') {
+    body.newBotName = args.newBotName;
+    body.newBotUsername = args.newBotUsername;
+    if (args.profileId) body.profileId = args.profileId;
+  }
   const { data } = await axios.post(
     `/api/bots/${args.botId}/replace-token`,
-    { telegramAccountId: args.telegramAccountId, restart: args.restart ?? true },
+    body,
     {
       withCredentials: true,
       headers: csrf ? { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' },

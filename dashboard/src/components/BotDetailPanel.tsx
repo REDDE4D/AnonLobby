@@ -17,6 +17,7 @@ import LogViewer from './LogViewer';
 import BotStatsPanel from './BotStatsPanel';
 import DatabaseMigrationModal from './DatabaseMigrationModal';
 import ReplaceTokenModal from './ReplaceTokenModal';
+import ApplyProfileModal from './ApplyProfileModal';
 
 interface BotDetailPanelProps {
  botId: string;
@@ -59,6 +60,7 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  const [showDbMigration, setShowDbMigration] = useState(false);
  const [showDeactivateConfirm, setShowDeactivateConfirm] = useState(false);
  const [showReplaceToken, setShowReplaceToken] = useState(false);
+ const [showApplyProfile, setShowApplyProfile] = useState(false);
 
  // Process status query
  const processQuery = useQuery({
@@ -228,6 +230,14 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  title="Talk to @BotFather as a saved Telegram account, revoke this bot's token, and rotate it."
  >
  Replace Token
+ </button>
+ <button
+ onClick={() => setShowApplyProfile(true)}
+ disabled={isAnyLoading}
+ className="px-3 py-1.5 bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 hover:bg-indigo-500/30 text-sm rounded-lg font-medium transition-colors disabled:opacity-50"
+ title="Apply a saved bot profile (name, description, commands, picture)."
+ >
+ Apply Profile
  </button>
  </div>
 
@@ -506,6 +516,11 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  queryClient.invalidateQueries({ queryKey: ['bots'] });
  }}
  />
+ )}
+
+ {/* Apply Profile Modal */}
+ {showApplyProfile && (
+ <ApplyProfileModal botId={botId} onClose={() => setShowApplyProfile(false)} />
  )}
  </div>
  );

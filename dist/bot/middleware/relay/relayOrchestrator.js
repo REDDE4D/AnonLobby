@@ -102,7 +102,7 @@ function getCurrentBackoffDelay() {
  * @param parallelBatches Number of batches to process in parallel (default: 1)
  * @returns Array of settled promise results
  */
-async function processBatched(items, batchSize, processor, onBatchComplete, parallelBatches = 1, shouldCancel) {
+async function processBatched(items, batchSize, processor, onBatchComplete, parallelBatches = 1, shouldCancel, onBatchResolved) {
     const results = [];
     const totalBatches = Math.ceil(items.length / batchSize);
     // Process batches in parallel groups
@@ -135,6 +135,19 @@ async function processBatched(items, batchSize, processor, onBatchComplete, para
         // Wait for all parallel batches to complete
         const parallelResults = await Promise.all(parallelPromises);
         parallelResults.forEach((batchResults) => results.push(...batchResults));
+        // Persist per-batch results before moving on. Doing this progressively (rather
+        // than once at the end) is what protects against retries re-relaying to users
+        // who already received the message when a job is interrupted mid-relay.
+        if (onBatchResolved) {
+            for (const batchResults of parallelResults) {
+                try {
+                    await onBatchResolved(batchResults);
+                }
+                catch (error) {
+                    logger_1.logger.error("[RELAY] onBatchResolved callback threw", { error });
+                }
+            }
+        }
         // Small delay between parallel batch groups to prevent rate limit spikes
         if (i + batchSize * parallelBatches < items.length &&
             exports.RELAY_BATCH_DELAY_MS > 0) {

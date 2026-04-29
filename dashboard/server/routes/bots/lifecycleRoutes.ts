@@ -26,9 +26,10 @@ import {
 import { getBotById } from '../../services/botRegistry.js';
 import { logAuditEvent } from '../../services/auditLogService.js';
 import { requireManagedBot } from './helpers.js';
-import { revokeBotToken } from '../../services/botFatherService.js';
+import { createBotViaBotFather, revokeBotToken } from '../../services/botFatherService.js';
 import { encryptToString } from '../../services/encryptionService.js';
 import { BotModel } from '../../db/models.js';
+import { consumeUsernameNumber } from '../../services/botProfileService.js';
 
 const router = Router();
 
@@ -240,12 +241,28 @@ router.post('/:id/run-migrations', requirePermission('system.manage'), requireMa
 /**
  * POST /api/bots/:id/replace-token
  *
- * Use a saved Telegram user-account session to talk to @BotFather, revoke the
- * current token, persist the new one to the bot's .env + Mongo, and restart
- * the PM2 process so it picks up the change.
+ * Two modes:
+ *   mode = "revoke" (default) — talk to @BotFather as the saved Telegram
+ *      account, /revoke the current token, persist the new one. Use when the
+ *      account still owns the bot.
  *
- * Request body:
- *   { telegramAccountId: string, restart?: boolean (default true) }
+ *   mode = "newbot" — talk to @BotFather and /newbot to mint a brand-new bot
+ *      under a new username. Use when the original bot is deleted, frozen,
+ *      or owned by a different account. The bot's lobby data (DB, settings)
+ *      stays intact — only the Telegram identity changes.
+ *
+ * Request body (revoke mode):
+ *   { mode?: "revoke", telegramAccountId: string, restart?: boolean }
+ *
+ * Request body (newbot mode):
+ *   {
+ *     mode: "newbot",
+ *     telegramAccountId: string,
+ *     newBotName: string,
+ *     newBotUsername: string,           // must end in "bot", 5-32 chars
+ *     profileId?: string,               // optional — bumps usernameNextNumber
+ *     restart?: boolean
+ *   }
  */
 router.post(
   '/:id/replace-token',
@@ -254,9 +271,21 @@ router.post(
   async (req: Request, res: Response) => {
     try {
       const botId = req.params.id;
-      const { telegramAccountId, restart = true } = req.body || {};
+      const {
+        telegramAccountId,
+        restart = true,
+        mode = 'revoke',
+        newBotName,
+        newBotUsername,
+        profileId,
+      } = req.body || {};
+
       if (!telegramAccountId || typeof telegramAccountId !== 'string') {
         res.status(400).json({ error: 'telegramAccountId is required' });
+        return;
+      }
+      if (mode !== 'revoke' && mode !== 'newbot') {
+        res.status(400).json({ error: 'mode must be "revoke" or "newbot"' });
         return;
       }
 
@@ -265,45 +294,114 @@ router.post(
         res.status(404).json({ error: 'Bot not found' });
         return;
       }
-      const username = bot.telegramBotUsername;
-      if (!username) {
-        res.status(400).json({
-          error: 'Bot has no telegramBotUsername on record. Set it before replacing the token.',
+
+      let newToken: string;
+      let newUsername: string;
+      const oldUsername = bot.telegramBotUsername;
+
+      if (mode === 'revoke') {
+        if (!oldUsername) {
+          res.status(400).json({
+            error: 'Bot has no telegramBotUsername on record. Use mode="newbot" instead.',
+          });
+          return;
+        }
+        console.log(`[Bots] replace-token mode=revoke bot=${botId} username=@${oldUsername}`);
+        const result = await revokeBotToken({
+          telegramAccountId,
+          botUsername: oldUsername,
+        });
+        if (!result.ok) {
+          console.warn(`[Bots] revokeBotToken failed: ${result.error}: ${result.message}`);
+          res.status(502).json({
+            error: result.message || `BotFather /revoke failed (${result.error})`,
+            code: result.error,
+          });
+          return;
+        }
+        newToken = result.token;
+        newUsername = oldUsername;
+      } else {
+        // mode === "newbot"
+        if (!newBotName || !newBotUsername) {
+          res.status(400).json({
+            error: 'newBotName and newBotUsername are required for mode="newbot"',
+          });
+          return;
+        }
+        if (!/^[A-Za-z0-9_]{5,32}$/.test(String(newBotUsername)) || !/bot$/i.test(String(newBotUsername))) {
+          res.status(400).json({
+            error: 'newBotUsername must be 5-32 characters, alphanumeric/underscore, ending in "bot"',
+          });
+          return;
+        }
+
+        console.log(`[Bots] replace-token mode=newbot bot=${botId} new=@${newBotUsername}`);
+        const createResult = await createBotViaBotFather({
+          telegramAccountId,
+          botName: String(newBotName).slice(0, 64),
+          botUsername: String(newBotUsername),
+          createdByTelegramId: req.dashboardUser?.telegramId || 0,
+          // commands intentionally omitted — operator can re-apply a profile after
+        });
+        if (!createResult.ok) {
+          console.warn(`[Bots] createBotViaBotFather failed: ${createResult.error}: ${createResult.message}`);
+          res.status(502).json({
+            error: createResult.message || `BotFather /newbot failed (${createResult.error})`,
+            code: createResult.error,
+          });
+          return;
+        }
+        newToken = createResult.token;
+        newUsername = createResult.botUsername;
+
+        // Bump profile counter when applicable.
+        if (typeof profileId === 'string' && profileId) {
+          try {
+            await consumeUsernameNumber(profileId, newUsername);
+          } catch (err) {
+            console.warn('[Bots] consumeUsernameNumber failed:', err);
+          }
+        }
+      }
+
+      // Persist: .env BOT_TOKEN + Mongo (botTokenEncrypted, telegramBotUsername)
+      try {
+        await updateBotEnvConfig(botId, { BOT_TOKEN: newToken });
+      } catch (err: any) {
+        console.error('[Bots] updateBotEnvConfig failed:', err);
+        res.status(500).json({
+          error: `Token captured from BotFather, but writing it to .env failed: ${err.message || err}`,
+          code: 'env_write_failed',
+          tokenCaptured: true,
         });
         return;
       }
-
-      const result = await revokeBotToken({
-        telegramAccountId,
-        botUsername: username,
-      });
-
-      if (!result.ok) {
-        res.status(502).json({
-          error: result.message,
-          code: result.error,
-        });
-        return;
+      const update: Record<string, any> = {
+        botTokenEncrypted: encryptToString(newToken),
+        updatedAt: Math.floor(Date.now() / 1000),
+      };
+      if (newUsername !== oldUsername) {
+        update.telegramBotUsername = newUsername;
       }
+      await BotModel.updateOne({ _id: botId }, { $set: update });
 
-      // Persist: .env file (BOT_TOKEN) + Mongo botTokenEncrypted
-      await updateBotEnvConfig(botId, { BOT_TOKEN: result.token });
-      await BotModel.updateOne(
-        { _id: botId },
-        {
-          $set: {
-            botTokenEncrypted: encryptToString(result.token),
-            updatedAt: Math.floor(Date.now() / 1000),
-          },
-        },
-      );
-
+      // Restart is non-fatal. The token has been swapped successfully even if
+      // PM2 has trouble; a manual restart will pick the new token up.
+      let restartError: string | null = null;
       if (restart) {
-        await restartBot(botId);
+        try {
+          await restartBot(botId);
+        } catch (err: any) {
+          const stderr = err?.stderr?.toString?.() || '';
+          const stdout = err?.stdout?.toString?.() || '';
+          restartError = (stderr || stdout || err.message || String(err)).slice(0, 500);
+          console.warn('[Bots] restartBot failed (non-fatal):', restartError);
+        }
       }
 
       await logAuditEvent({
-        event: 'bot.token_replaced',
+        event: mode === 'newbot' ? 'bot.identity_replaced' : 'bot.token_replaced',
         resourceType: 'bot',
         resourceId: botId,
         userTelegramId: req.dashboardUser?.telegramId,
@@ -311,14 +409,27 @@ router.post(
         data: {
           botName: bot.name,
           telegramAccountId,
+          mode,
+          oldUsername,
+          newUsername,
           restarted: !!restart,
         },
       });
 
-      res.json({ success: true, restarted: !!restart });
+      res.json({
+        success: true,
+        mode,
+        botUsername: newUsername,
+        restarted: !!restart && !restartError,
+        restartError: restartError || undefined,
+      });
     } catch (error: any) {
+      const detail = error?.stderr?.toString?.() || error?.message || String(error);
       console.error('[Bots] Error replacing token:', error);
-      res.status(500).json({ error: error.message || 'Failed to replace token' });
+      res.status(500).json({
+        error: `replace-token crashed: ${detail.slice(0, 500)}`,
+        code: 'unexpected_exception',
+      });
     }
   },
 );

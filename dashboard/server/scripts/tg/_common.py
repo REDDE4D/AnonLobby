@@ -23,6 +23,12 @@ from telethon.errors import (
     AuthKeyUnregisteredError,
     UserDeactivatedBanError,
 )
+# AuthKeyNotFound is a transport-layer error; AuthKeyUnregisteredError is the
+# RPC-layer counterpart. Both mean "this session is no longer valid".
+try:
+    from telethon.errors.common import AuthKeyNotFound  # type: ignore
+except ImportError:  # pragma: no cover — older telethon versions
+    AuthKeyNotFound = None  # type: ignore
 from telethon.sessions import StringSession
 
 
@@ -67,9 +73,19 @@ def run(coro_factory: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
     except SessionPasswordNeededError:
         emit_error("password_required", "Two-step verification password is required.")
     except AuthKeyUnregisteredError:
-        emit_error("logged_out", "This Telegram session has been logged out.")
+        emit_error("logged_out", "This Telegram session has been logged out — please re-login the account.")
     except UserDeactivatedBanError:
         emit_error("frozen", "This Telegram account is frozen or deactivated.")
     except Exception as exc:  # noqa: BLE001 — surface anything else as JSON
+        # AuthKeyNotFound (telethon.errors.common) is the transport-layer
+        # equivalent of AuthKeyUnregisteredError — same fix from the operator's
+        # POV: re-login. Match by class name to avoid a brittle import.
+        cls_name = exc.__class__.__name__
+        if cls_name in ("AuthKeyNotFound", "AuthKeyError", "AuthKeyInvalidError"):
+            emit_error(
+                "logged_out",
+                "Telegram no longer accepts this saved session. Re-login the account from the Telegram Accounts page.",
+            )
+            return
         traceback.print_exc(file=sys.stderr)
-        emit_error("unexpected", str(exc) or exc.__class__.__name__)
+        emit_error("unexpected", str(exc) or cls_name)

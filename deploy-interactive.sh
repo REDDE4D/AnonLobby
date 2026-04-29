@@ -280,6 +280,15 @@ sync_files_to_instance() {
     local instance_dir=$1
     local instance_label=$2
 
+    # Safety: refuse to sync if the local dist/ is missing or empty. With
+    # rsync --delete that would wipe the remote dist/ and ship nothing —
+    # exactly how every instance got bricked the last time.
+    if [ ! -d dist ] || [ -z "$(find dist -type f -print -quit 2>/dev/null)" ]; then
+        echo -e "    ${RED}✗ Refusing to sync: local dist/ is missing or empty.${NC}"
+        echo -e "    ${RED}  Run 'npm run build' first (or remove --skip-build).${NC}"
+        return 1
+    fi
+
     local rsync_flags="-az"
     $VERBOSE && rsync_flags="-avz"
     $DRY_RUN && rsync_flags="${rsync_flags}n"
@@ -1150,10 +1159,9 @@ run_preflight_checks() {
         echo -e "  ${GREEN}✓ package.json${NC}"
     fi
 
-    if $SKIP_BUILD && [ ! -d "dist" ]; then
-        echo -e "  ${RED}✗ dist/ not found (cannot --skip-build)${NC}"
-        errors=$((errors + 1))
-    fi
+    # Note: missing/incomplete dist/ is no longer a preflight error —
+    # run_build() self-corrects (and also runs for rollback flows that
+    # don't need a local dist at all).
 
     echo ""
 
@@ -1254,30 +1262,94 @@ display_menu() {
 # Build step
 # ============================================================
 
-run_build() {
-    if ! $SKIP_BUILD; then
-        echo -e "${YELLOW}Step 1: Cleaning dist/...${NC}"
-        if ! $DRY_RUN; then
-            if ! rm -rf dist 2>/dev/null; then
-                echo -e "${YELLOW}  ⚠ rm failed, retrying...${NC}"
-                sleep 2
-                rm -rf dist || {
-                    find dist -type f -delete 2>/dev/null || true
-                    find dist -type d -empty -delete 2>/dev/null || true
-                }
-            fi
-        fi
-        echo -e "${GREEN}✓ Cleaned${NC}\n"
+# Files that *must* exist after a successful build. If any are missing the
+# deploy is unsafe — `rsync --delete` would wipe the remote tree without
+# replacing it.
+REQUIRED_DIST_FILES=(
+    "dist/bot/index.js"
+    "dist/utils/config.js"
+    "dist/db/index.js"
+    "dist/workers/relayWorker.js"
+)
 
-        echo -e "${YELLOW}Step 2: Building...${NC}"
-        if ! $DRY_RUN; then
-            npm run build
-        else
-            echo "[DRY-RUN] Would run: npm run build"
+# Returns 0 if every REQUIRED_DIST_FILES path exists locally.
+# Prints details on failure when $1 is "verbose".
+local_build_is_complete() {
+    local missing=()
+    local f
+    for f in "${REQUIRED_DIST_FILES[@]}"; do
+        [ -f "$f" ] || missing+=("$f")
+    done
+    if [ ${#missing[@]} -gt 0 ]; then
+        if [ "${1:-}" = "verbose" ]; then
+            echo -e "    ${RED}✗ Missing built files:${NC}"
+            for f in "${missing[@]}"; do
+                echo -e "      ${RED}- $f${NC}"
+            done
         fi
-        echo -e "${GREEN}✓ Build complete${NC}\n"
+        return 1
+    fi
+    return 0
+}
+
+run_build() {
+    # If the operator passed --skip-build but the dist/ tree is broken or
+    # missing, override and build anyway. A silent skip here is what bricks
+    # every instance via rsync --delete.
+    if $SKIP_BUILD && ! $DRY_RUN; then
+        if ! local_build_is_complete; then
+            echo -e "${YELLOW}⚠ --skip-build set, but local dist/ is missing or incomplete.${NC}"
+            echo -e "${YELLOW}  Forcing a build to avoid wiping remote instances.${NC}\n"
+            SKIP_BUILD=false
+        else
+            echo -e "\n${YELLOW}Skipping build (--skip-build, dist/ verified)${NC}\n"
+            return 0
+        fi
+    fi
+
+    if $SKIP_BUILD; then
+        # Dry-run path with --skip-build: just announce and move on.
+        echo -e "\n${YELLOW}Skipping build (--skip-build, dry-run)${NC}\n"
+        return 0
+    fi
+
+    echo -e "${YELLOW}Step 1: Cleaning dist/...${NC}"
+    if ! $DRY_RUN; then
+        if ! rm -rf dist 2>/dev/null; then
+            echo -e "${YELLOW}  ⚠ rm failed, retrying...${NC}"
+            sleep 2
+            rm -rf dist || {
+                find dist -type f -delete 2>/dev/null || true
+                find dist -type d -empty -delete 2>/dev/null || true
+            }
+        fi
+        # Wipe tsc's incremental cache too — stale .tsbuildinfo can result
+        # in tsc emitting nothing into the cleaned dist/.
+        rm -f tsconfig.tsbuildinfo 2>/dev/null || true
+    fi
+    echo -e "${GREEN}✓ Cleaned${NC}\n"
+
+    echo -e "${YELLOW}Step 2: Building...${NC}"
+    if ! $DRY_RUN; then
+        if ! npm run build; then
+            echo -e "\n${RED}✗ npm run build failed. Aborting deploy.${NC}"
+            exit 1
+        fi
     else
-        echo -e "\n${YELLOW}Skipping build (--skip-build)${NC}\n"
+        echo "[DRY-RUN] Would run: npm run build"
+    fi
+    echo -e "${GREEN}✓ Build complete${NC}\n"
+
+    # Verify the build actually produced the files we'll ship.
+    if ! $DRY_RUN; then
+        echo -e "${YELLOW}Step 2a: Verifying local build output...${NC}"
+        if ! local_build_is_complete verbose; then
+            echo -e "\n${RED}✗ Build did not produce the expected files. Aborting deploy.${NC}"
+            echo -e "${RED}  Without these, rsync --delete would wipe the remote instances.${NC}"
+            exit 1
+        fi
+        local file_count=$(find dist -type f | wc -l | tr -d ' ')
+        echo -e "${GREEN}✓ Build verified ($file_count files in dist/)${NC}\n"
     fi
 }
 

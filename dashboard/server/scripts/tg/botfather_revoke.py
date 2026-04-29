@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from _botfather import BOTFATHER, extract_token, reset_botfather, text_indicates_error
+from _botfather import (
+    BOTFATHER,
+    drain_for_token,
+    log_bf,
+    reset_botfather,
+    text_indicates_error,
+)
 from _common import emit, emit_error, make_client, run
 
 
@@ -29,23 +35,30 @@ async def main(data: dict[str, Any]) -> None:
             return
 
         await reset_botfather(client)
+        log_bf(f"revoke start handle={handle}")
 
         async with client.conversation(BOTFATHER, timeout=45) as conv:
             await conv.send_message("/revoke")
             picker = (await conv.get_response()).message or ""
-            if "choose a bot" not in picker.lower():
-                emit_error("botfather_unexpected", picker or "BotFather did not show the bot picker.")
+            log_bf(f"picker: {picker[:140]!r}")
+
+            # Don't validate exact picker wording — BotFather changes copy
+            # sometimes. If it sent us an obvious error (e.g. flood), bail
+            # early; otherwise just send the bot handle and drain replies.
+            if text_indicates_error(picker):
+                emit_error("botfather_error", picker)
                 return
 
             await conv.send_message(handle)
-            reply = (await conv.get_response()).message or ""
-            token = extract_token(reply)
-            if token is None:
-                code = "bot_not_owned" if text_indicates_error(reply) else "botfather_unexpected"
-                emit_error(code, reply or "BotFather did not return a new token.")
+
+            token, last_text = await drain_for_token(conv, max_messages=8)
+            if token:
+                log_bf("revoke ok")
+                emit({"ok": True, "token": token, "botUsername": bot_username})
                 return
 
-            emit({"ok": True, "token": token, "botUsername": bot_username})
+            code = "bot_not_owned" if text_indicates_error(last_text) else "botfather_unexpected"
+            emit_error(code, last_text or "BotFather did not return a new token.")
     finally:
         await client.disconnect()
 

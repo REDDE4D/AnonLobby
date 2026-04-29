@@ -6,6 +6,7 @@ import {
   mintBotToken,
   type TelegramAccount,
 } from '../../api/telegramAccountApi';
+import { listBotProfiles } from '../../api/botProfileApi';
 import type { WizardState } from './types';
 
 interface Step1Props {
@@ -26,6 +27,11 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
    queryFn: listTelegramAccounts,
    enabled: tokenSource === 'auto',
  });
+ const profilesQuery = useQuery({
+   queryKey: ['bot-profiles'],
+   queryFn: listBotProfiles,
+ });
+ const selectedProfile = (profilesQuery.data || []).find((p) => p.id === state.profileId) || null;
  const eligibleAccounts: TelegramAccount[] = (accountsQuery.data || []).filter(
    (a) => a.status === 'active' && a.botsCreatedCount < a.botCap,
  );
@@ -35,6 +41,8 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
      telegramAccountId: autoAccountId,
      botName: autoDisplayName.trim(),
      botUsername: autoUsername.trim(),
+     commands: selectedProfile?.commands,
+     profileId: state.profileId || undefined,
    }),
    onSuccess: (res) => {
      if (res.ok && res.token && res.botUsername) {
@@ -43,6 +51,7 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
          botUsername: res.botUsername,
          botFirstName: autoDisplayName.trim(),
          tokenValidated: true,
+         mintedByAccountId: autoAccountId,
        });
        setAutoError(null);
      } else {
@@ -80,6 +89,40 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
  <p className="text-sm text-[var(--color-text-secondary)]">
  Enter your bot token from @BotFather and choose a lobby name.
  </p>
+ </div>
+
+ {/* Saved profile picker (optional, applies to either token source) */}
+ <div>
+ <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
+ Saved profile (optional)
+ </label>
+ <select
+ value={state.profileId || ''}
+ onChange={(e) => {
+ const id = e.target.value || null;
+ const p = (profilesQuery.data || []).find((x) => x.id === id);
+ onChange({ profileId: id });
+ if (p?.name) setAutoDisplayName(p.name);
+ if (p?.suggestedUsername) setAutoUsername(p.suggestedUsername);
+ }}
+ className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+ >
+ <option value="">— No profile (configure manually later) —</option>
+ {(profilesQuery.data || []).map((p) => (
+ <option key={p.id} value={p.id}>
+ {p.label}{p.name ? ` — ${p.name}` : ''}{p.suggestedUsername ? ` (next: @${p.suggestedUsername})` : ''}
+ </option>
+ ))}
+ </select>
+ {selectedProfile && (
+ <p className="text-[12px] text-slate-500 mt-1">
+ Will be applied to the bot after deployment (name, description, commands{selectedProfile.hasPicture ? ', profile picture' : ''}).
+ {selectedProfile.suggestedUsername && (
+ <>{' '}Next username: <code className="text-slate-300">@{selectedProfile.suggestedUsername}</code>{' '}
+ (counter auto-increments after a successful mint).</>
+ )}
+ </p>
+ )}
  </div>
 
  {/* Token source picker */}

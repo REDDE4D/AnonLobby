@@ -35,6 +35,7 @@ export default function TelegramAccountsPage() {
   const [showTdataModal, setShowTdataModal] = useState(false);
   const [renameTarget, setRenameTarget] = useState<TelegramAccount | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TelegramAccount | null>(null);
+  const [reloginTarget, setReloginTarget] = useState<TelegramAccount | null>(null);
 
   const { data: accounts, isLoading } = useQuery({
     queryKey: ['telegram-accounts'],
@@ -125,7 +126,7 @@ export default function TelegramAccountsPage() {
                       <td className="py-2 pr-4 text-slate-300">{a.botsCreatedCount}/{a.botCap}</td>
                       <td className="py-2 pr-4 text-slate-400">{formatDate(a.lastUsedAt)}</td>
                       <td className="py-2 text-right">
-                        <div className="flex justify-end gap-2">
+                        <div className="flex justify-end gap-2 flex-wrap">
                           <Button
                             variant="ghost"
                             size="sm"
@@ -133,6 +134,14 @@ export default function TelegramAccountsPage() {
                             disabled={refreshMutation.isPending && refreshMutation.variables === a.id}
                           >
                             Refresh
+                          </Button>
+                          <Button
+                            variant={a.status === 'active' ? 'ghost' : 'warning'}
+                            size="sm"
+                            onClick={() => setReloginTarget(a)}
+                            title="Refresh this account's Telegram session via phone-code login"
+                          >
+                            Re-login
                           </Button>
                           <Button variant="ghost" size="sm" onClick={() => setRenameTarget(a)}>
                             Rename
@@ -173,6 +182,17 @@ export default function TelegramAccountsPage() {
           onAdded={() => {
             qc.invalidateQueries({ queryKey: ['telegram-accounts'] });
             setShowPhoneModal(false);
+          }}
+        />
+      )}
+
+      {reloginTarget && (
+        <PhoneLoginModal
+          existing={reloginTarget}
+          onClose={() => setReloginTarget(null)}
+          onAdded={() => {
+            qc.invalidateQueries({ queryKey: ['telegram-accounts'] });
+            setReloginTarget(null);
           }}
         />
       )}
@@ -307,13 +327,24 @@ function ApiCredentialsModal({
 // Phone-code login modal
 // ============================================================================
 
-function PhoneLoginModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+function PhoneLoginModal({
+  onClose,
+  onAdded,
+  existing,
+}: {
+  onClose: () => void;
+  onAdded: () => void;
+  /** When set, this is a re-login flow for an already-saved account. The
+   *  resulting telegramUserId is required to match `existing.telegramUserId`. */
+  existing?: TelegramAccount;
+}) {
+  const isRelogin = !!existing;
   const [step, setStep] = useState<'phone' | 'code'>('phone');
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(existing?.phoneNumber || '');
   const [pendingId, setPendingId] = useState('');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
-  const [label, setLabel] = useState('');
+  const [label, setLabel] = useState(existing?.label || '');
   const [error, setError] = useState('');
   const [needPassword, setNeedPassword] = useState(false);
 
@@ -341,6 +372,7 @@ function PhoneLoginModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
       code: code.trim(),
       password: needPassword ? password : undefined,
       label: label.trim() || phone,
+      expectedTelegramUserId: existing?.telegramUserId,
     }),
     onSuccess: (res) => {
       if (res.ok) {
@@ -349,6 +381,11 @@ function PhoneLoginModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
         if (res.error === 'password_required') {
           setNeedPassword(true);
           setError('This account has 2FA — supply the cloud password.');
+        } else if (res.error === 'wrong_account') {
+          setError(
+            (res.message || 'This phone now belongs to a different Telegram user.')
+            + ' Cancel and use "Add account" instead to add it as a new account.',
+          );
         } else {
           setError(res.message || res.error || 'Verification failed');
         }
@@ -362,11 +399,15 @@ function PhoneLoginModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
     onClose();
   };
 
+  const title = isRelogin
+    ? `Re-login "${existing!.label}" (${existing!.phoneNumber})`
+    : 'Add Telegram account (phone login)';
+
   return (
     <Modal
       isOpen
       onClose={handleClose}
-      title="Add Telegram account (phone login)"
+      title={title}
       footer={
         step === 'phone' ? (
           <>
@@ -395,9 +436,17 @@ function PhoneLoginModal({ onClose, onAdded }: { onClose: () => void; onAdded: (
     >
       {step === 'phone' ? (
         <div className="space-y-4">
-          <p className="text-[13px] text-slate-400">
-            Telegram will send a login code to this number (in the official app for active sessions, or as SMS).
-          </p>
+          {isRelogin ? (
+            <p className="text-[13px] text-amber-300">
+              Re-authenticating <span className="text-white font-medium">{existing!.label}</span>. Telegram
+              will send a login code to the number below. After verification, the saved session is
+              refreshed; bots and the audit trail keep their existing account ID.
+            </p>
+          ) : (
+            <p className="text-[13px] text-slate-400">
+              Telegram will send a login code to this number (in the official app for active sessions, or as SMS).
+            </p>
+          )}
           <Input
             label="Phone number (E.164)"
             value={phone}

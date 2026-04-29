@@ -17,6 +17,7 @@ import {
 import type { ProvisioningConfig } from '../services/provisioningService.js';
 import { getDashboardIO } from '../socketServer.js';
 import { createBotViaBotFather } from '../services/botFatherService.js';
+import { consumeUsernameNumber } from '../services/botProfileService.js';
 
 const router = Router();
 
@@ -115,7 +116,7 @@ router.post('/create-topics', async (req: Request, res: Response) => {
  */
 router.post('/mint-token', async (req: Request, res: Response) => {
   try {
-    const { telegramAccountId, botName, botUsername, commands } = req.body;
+    const { telegramAccountId, botName, botUsername, commands, profileId } = req.body;
     if (!telegramAccountId || !botName || !botUsername) {
       res.status(400).json({
         error: 'telegramAccountId, botName and botUsername are required',
@@ -136,6 +137,17 @@ router.post('/mint-token', async (req: Request, res: Response) => {
       commands: Array.isArray(commands) ? commands : [],
       createdByTelegramId: telegramId || 0,
     });
+
+    // If the bot was created from a profile with a numbered username pattern,
+    // bump the counter so the next provision gets the next number.
+    if (result.ok && typeof profileId === 'string' && profileId) {
+      try {
+        await consumeUsernameNumber(profileId, result.botUsername);
+      } catch (err) {
+        console.warn('[Provisioning] Failed to consume username number:', err);
+      }
+    }
+
     res.json(result);
   } catch (error: any) {
     console.error('[Provisioning] Error minting token:', error);

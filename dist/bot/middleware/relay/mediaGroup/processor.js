@@ -234,37 +234,47 @@ async function handleMediaGroupItem(ctx, msg, messageType, mediaGroupId) {
                 }
             }
         }
-        // Resolve sender's topic (if topics are enabled and message has a thread ID)
+        // Resolve topic. For follow-up items in an album we INHERIT the topic decided
+        // by the first accepted item — skipping the per-item rejection paths. Telegram
+        // can deliver album items with inconsistent or missing message_thread_id, and
+        // running the topic-not-recognized / general-thread checks per item caused
+        // items 2..N to be silently dropped, leaving only the first image in the lobby.
         let lobbyTopicId = null;
-        if (settingsManager_1.settingsManager.getTopicsEnabled() && msg.message_thread_id) {
-            const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
-            if (topic) {
-                // Reject messages to closed topics
-                if (topic.is_closed) {
-                    await ctx.reply("This topic is currently closed.", {
-                        message_thread_id: msg.message_thread_id,
-                    });
+        const existingBufferForTopic = buffer_1.mediaGroupBuffers.get(mediaGroupId);
+        const inheritFromExistingBuffer = !!existingBufferForTopic &&
+            existingBufferForTopic.userId === user.id &&
+            !existingBufferForTopic.isProcessing;
+        if (inheritFromExistingBuffer) {
+            lobbyTopicId = existingBufferForTopic.topicId ?? null;
+        }
+        else if (settingsManager_1.settingsManager.getTopicsEnabled()) {
+            if (msg.message_thread_id) {
+                const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+                if (topic) {
+                    if (topic.is_closed) {
+                        await ctx.reply("This topic is currently closed.", {
+                            message_thread_id: msg.message_thread_id,
+                        });
+                        return;
+                    }
+                    lobbyTopicId = topic.id;
+                }
+            }
+            if (!msg.message_thread_id) {
+                const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+                if (hasSyncedTopics) {
+                    await ctx.reply("Please send your message in a specific topic, not the General thread.\n\n" +
+                        "If you don't see any topics, contact an admin to resync your topics.");
                     return;
                 }
-                lobbyTopicId = topic.id;
             }
-        }
-        // Block messages sent to "All" / General thread when topics are synced for this user
-        if (settingsManager_1.settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
-            const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
-            if (hasSyncedTopics) {
-                await ctx.reply("Please send your message in a specific topic, not the General thread.\n\n" +
-                    "If you don't see any topics, contact an admin to resync your topics.");
-                return;
-            }
-        }
-        // Reject when thread_id was provided but didn't match any known topic
-        if (settingsManager_1.settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
-            const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
-            if (hasSyncedTopics) {
-                await ctx.reply("This topic is not recognized. It may have been removed.\n" +
-                    "Please use one of the active topics.", { message_thread_id: msg.message_thread_id });
-                return;
+            if (msg.message_thread_id && !lobbyTopicId) {
+                const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+                if (hasSyncedTopics) {
+                    await ctx.reply("This topic is not recognized. It may have been removed.\n" +
+                        "Please use one of the active topics.", { message_thread_id: msg.message_thread_id });
+                    return;
+                }
             }
         }
         // Store message in DB

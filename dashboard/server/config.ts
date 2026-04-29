@@ -51,6 +51,7 @@ export interface DashboardConfig {
   tdataVenvPython: string;
   tdataScriptsDir: string;
   tdataUploadDir: string;
+  botProfilePicturesDir: string;
 }
 
 function parseAdminIds(value: string | undefined): number[] {
@@ -144,6 +145,8 @@ export function loadConfig(): DashboardConfig {
       || path.join(__dirname, 'scripts', 'tg'),
     tdataUploadDir: process.env.TDATA_UPLOAD_DIR
       || path.join(process.cwd(), 'data', 'tdata-uploads'),
+    botProfilePicturesDir: process.env.BOT_PROFILE_PICTURES_DIR
+      || path.join(process.cwd(), 'data', 'bot-profile-pictures'),
   };
 }
 

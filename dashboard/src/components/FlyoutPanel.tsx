@@ -82,6 +82,7 @@ const flyoutSections: FlyoutSection[] = [
       { to: '/bots', label: 'Bots', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/admin-management', label: 'Manage Admins', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/telegram-accounts', label: 'Telegram Accounts', superAdminOnly: true, permission: 'bots.manage' },
+      { to: '/bot-profiles', label: 'Bot Profiles', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/sessions', label: 'Sessions' },
       { to: '/mfa-setup', label: 'MFA Setup' },
       { to: '/account-settings', label: 'Account Settings' },

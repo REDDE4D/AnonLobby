@@ -176,7 +176,7 @@ router.post('/login/phone/start', csrfProtection, async (req: Request, res: Resp
 
 router.post('/login/phone/verify', csrfProtection, async (req: Request, res: Response) => {
   try {
-    const { pendingId, code, password, label } = req.body;
+    const { pendingId, code, password, label, expectedTelegramUserId } = req.body;
     if (typeof pendingId !== 'string' || typeof code !== 'string' || typeof label !== 'string') {
       res.status(400).json({ error: 'pendingId, code and label are required' });
       return;
@@ -188,6 +188,8 @@ router.post('/login/phone/verify', csrfProtection, async (req: Request, res: Res
       password: typeof password === 'string' && password.length > 0 ? password : undefined,
       label: label.trim().slice(0, 64),
       createdByTelegramId: telegramId,
+      expectedTelegramUserId:
+        typeof expectedTelegramUserId === 'number' ? expectedTelegramUserId : undefined,
     });
     if (result.ok && result.account) {
       await logAuditEvent({

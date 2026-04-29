@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { deployBot } from '../../api/botClient';
+import { applyProfileToBot, type ApplyProfileResult } from '../../api/botProfileApi';
 import type { ProvisioningConfig } from '../../api/botClient';
 import type { WizardState } from './types';
 import { initialWizardState } from './types';
@@ -117,9 +118,26 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
  onClose();
  };
 
- const handleDeployComplete = useCallback((_botId: string) => {
- // Will be called by DeploymentProgress when done
- }, []);
+ const [profileApplyResult, setProfileApplyResult] = useState<ApplyProfileResult | null>(null);
+ const [profileApplyError, setProfileApplyError] = useState<string | null>(null);
+ const [profileApplyPending, setProfileApplyPending] = useState(false);
+
+ const handleDeployComplete = useCallback(async (botId: string) => {
+ if (!state.profileId) return;
+ setProfileApplyPending(true);
+ try {
+ const result = await applyProfileToBot({
+ profileId: state.profileId,
+ botId,
+ telegramAccountId: state.mintedByAccountId || undefined,
+ });
+ setProfileApplyResult(result);
+ } catch (err: any) {
+ setProfileApplyError(err.response?.data?.error || err.message || 'Failed to apply profile');
+ } finally {
+ setProfileApplyPending(false);
+ }
+ }, [state.profileId, state.mintedByAccountId]);
 
  const handleDone = () => {
  setState({ ...initialWizardState });
@@ -155,10 +173,37 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
  jobId={state.deployJobId!}
  onComplete={handleDeployComplete}
  />
+
+ {/* Profile auto-apply status */}
+ {state.profileId && (profileApplyPending || profileApplyResult || profileApplyError) && (
+ <div className="mt-6 p-4 rounded-lg border border-white/[0.08] bg-white/[0.02]">
+ <h4 className="text-sm font-semibold text-white mb-2">Applying saved profile…</h4>
+ {profileApplyPending && (
+ <p className="text-[13px] text-slate-400">Talking to {state.mintedByAccountId ? '@BotFather' : 'the Bot API'}…</p>
+ )}
+ {profileApplyError && (
+ <p className="text-[13px] text-red-400">{profileApplyError}</p>
+ )}
+ {profileApplyResult && (
+ <ul className="text-[13px] space-y-1">
+ {Object.entries(profileApplyResult.applied).map(([k, v]) => (
+ <li key={k} className={v ? 'text-emerald-400' : 'text-amber-400'}>
+ {v ? '✓' : '!'} {k}{!v && profileApplyResult.errors[k] ? ` — ${profileApplyResult.errors[k]}` : ''}
+ </li>
+ ))}
+ {Object.entries(profileApplyResult.errors).filter(([k]) => !(k in profileApplyResult.applied)).map(([k, v]) => (
+ <li key={k} className="text-amber-400">! {k} — {v}</li>
+ ))}
+ </ul>
+ )}
+ </div>
+ )}
+
  <div className="flex justify-end mt-6">
  <button
  onClick={handleDone}
- className="px-6 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-medium transition-colors"
+ disabled={profileApplyPending}
+ className="px-6 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
  >
  Done
  </button>

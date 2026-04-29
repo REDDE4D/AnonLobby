@@ -36,6 +36,11 @@ export interface WizardState {
   healthCheckPort: number;
   federationId: string;
 
+  // Saved bot profile to apply after deploy
+  profileId: string | null;
+  // Telegram account that minted the bot — used to apply the profile via @BotFather (covers picture)
+  mintedByAccountId: string | null;
+
   // Deployment state
   isDeploying: boolean;
   deployJobId: string | null;
@@ -72,6 +77,8 @@ export const initialWizardState: WizardState = {
   maintenanceMode: false,
   healthCheckPort: 3100,
   federationId: '',
+  profileId: null,
+  mintedByAccountId: null,
   isDeploying: false,
   deployJobId: null,
   deployBotId: null,

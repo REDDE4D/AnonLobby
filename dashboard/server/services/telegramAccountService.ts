@@ -236,6 +236,12 @@ export async function completePhoneLogin(args: {
   password?: string;
   label: string;
   createdByTelegramId: number;
+  /**
+   * If supplied, the verified telegramUserId MUST match this. Used by the
+   * "Re-login" flow to prevent overwriting one saved account with a session
+   * for a different Telegram user.
+   */
+  expectedTelegramUserId?: number;
 }): Promise<PyResult & { account?: TelegramAccountView }> {
   gcPendingLogins();
   const pending = pendingLogins.get(args.pendingId);
@@ -260,6 +266,22 @@ export async function completePhoneLogin(args: {
   if (!result.ok) {
     // Don't drop the pending — caller may retry the code, or supply password.
     return result;
+  }
+
+  // Re-login safeguard: if the operator initiated re-login for a specific
+  // saved account, refuse to update it with a session for a different
+  // Telegram user. They can still add the new identity as a separate account.
+  if (
+    typeof args.expectedTelegramUserId === 'number'
+    && result.telegramUserId !== args.expectedTelegramUserId
+  ) {
+    return {
+      ok: false,
+      error: 'wrong_account',
+      message:
+        `This phone now belongs to a different Telegram user (id ${result.telegramUserId}, expected ${args.expectedTelegramUserId}). `
+        + `Add it as a new account from the dashboard instead of re-logging.`,
+    };
   }
 
   const account = await persistAccount({

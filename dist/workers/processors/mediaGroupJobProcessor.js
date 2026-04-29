@@ -105,15 +105,17 @@ async function processMediaGroupJob(job, token) {
             return; // Another worker processing, skip gracefully
         }
         logger_1.logger.info(`[WORKER] Acquired Redis lock for media group: ${dedupKey} (worker: ${workerId}, ttl: 900s)`);
-        // FALLBACK CHECK: Database-level deduplication (safety net)
-        // Redis is primary, but check DB in case of Redis failure or manual intervention
-        // IMPORTANT: Exclude sender's own mappings (recipient_user_id = sender's user_id)
-        // because sender mappings are stored BEFORE recipient relay. If the job fails
-        // mid-relay and retries, we must not count sender mappings as "already relayed".
-        const existingMappings = await (0, db_1.query)(`SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1) AND recipient_user_id != $2`, [data.messageIds, data.userId]);
-        if (existingMappings.rows[0].count > 0) {
-            logger_1.logger.info(`[WORKER] Media group already relayed: ${data.mediaGroupId} (${existingMappings.rows[0].count} recipient mappings) - skipping`);
-            return; // Job succeeds but does nothing
+        // RESUME-AWARE DEDUP: load every recipient that already has a mapping for any
+        // of these messages so a retried job re-delivers ONLY to the users who didn't
+        // get the album the first time. The previous all-or-nothing skip caused the
+        // opposite failure mode (duplicate delivery to all 1000+ users) when relays
+        // were interrupted before the final batch DB write. We now persist mappings
+        // per batch (see onBatchResolved below) so this set is always accurate.
+        const alreadyDeliveredResult = await (0, db_1.query)(`SELECT DISTINCT recipient_user_id FROM relayed_messages WHERE message_id = ANY($1)`, [data.messageIds]);
+        const alreadyDeliveredUserIds = new Set(alreadyDeliveredResult.rows.map((r) => Number(r.recipient_user_id)));
+        const senderAlreadyDelivered = alreadyDeliveredUserIds.has(data.userId);
+        if (alreadyDeliveredUserIds.size > 0) {
+            logger_1.logger.info(`[WORKER] Media group ${data.mediaGroupId} resuming: ${alreadyDeliveredUserIds.size} users already delivered (sender included: ${senderAlreadyDelivered})`);
         }
         if (validMessages.length !== data.messageIds.length) {
             logger_1.logger.warn(`[WORKER] Some messages missing for media group ${data.mediaGroupId}: ` +
@@ -123,6 +125,15 @@ async function processMediaGroupJob(job, token) {
         const telegram = (0, botClient_1.getWorkerBotClient)();
         // Get recipients (applies current block list; topic filtering if applicable)
         let recipients = await (0, user_1.getRecipientsForRelay)(data.userId, data.topicId ?? undefined);
+        // Drop recipients that already received this album on a previous attempt
+        if (alreadyDeliveredUserIds.size > 0 && recipients.length > 0) {
+            const beforeCount = recipients.length;
+            recipients = recipients.filter((r) => !alreadyDeliveredUserIds.has(r.id));
+            const skipped = beforeCount - recipients.length;
+            if (skipped > 0) {
+                logger_1.logger.info(`[WORKER] Media group ${data.mediaGroupId} retry: skipping ${skipped} already-delivered recipients (${beforeCount} → ${recipients.length})`);
+            }
+        }
         // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
         let recipientThreadMap;
         if (data.topicId && settingsManager_1.settingsManager.getTopicsEnabled()) {
@@ -174,57 +185,63 @@ async function processMediaGroupJob(job, token) {
         // Get message type from first message
         const messageType = validMessages[0].type;
         // ===== SENDER-FIRST RELAY =====
-        // Relay to sender BEFORE recipients for instant feedback
-        try {
-            const senderUser = await (0, user_1.getUserById)(data.userId);
-            if (senderUser) {
-                if (reconstructedMessages.length > 0) {
-                    // Look up (or lazily create) sender's thread ID for topic-scoped relay
-                    const senderThreadId = data.topicId
-                        ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
-                        : undefined;
-                    const senderProtectContent = settingsManager_1.settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-                    let senderRelayResult = await (0, index_1.relayMediaGroupToRecipient)({ api: telegram, chat: { id: data.chatId } }, senderUser.telegram_id, reconstructedMessages, messageType, (0, rankService_1.getRankEmoji)(data.senderReputation), data.senderAlias, 1, repliedToAlias, undefined, // no reply message ID for simplicity (same as original)
-                    undefined, data.senderRoleId, data.senderReputation, data.messageIds, senderProtectContent, senderThreadId ?? undefined);
-                    // Self-healing: if sender's topic thread was deleted, recreate and retry once
-                    if (senderRelayResult.isThreadNotFound && data.topicId && senderThreadId) {
-                        const topic = await topicService.getTopicById(data.topicId);
-                        if (topic) {
-                            await topicService.deleteThreadMapping(data.userId, data.topicId);
-                            const newThreadId = await topicService.createTopicInUserChat(telegram, senderUser.telegram_id, data.userId, topic);
-                            if (newThreadId) {
-                                logger_1.logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker media group), new thread_id=${newThreadId}`);
-                                senderRelayResult = await (0, index_1.relayMediaGroupToRecipient)({ api: telegram, chat: { id: data.chatId } }, senderUser.telegram_id, reconstructedMessages, messageType, (0, rankService_1.getRankEmoji)(data.senderReputation), data.senderAlias, 1, repliedToAlias, undefined, undefined, data.senderRoleId, data.senderReputation, data.messageIds, senderProtectContent, newThreadId);
+        // Relay to sender BEFORE recipients for instant feedback. Skipped on retry if
+        // the sender's mapping already exists in the DB — otherwise the sender ends
+        // up with a duplicate copy of the album every time the job retries.
+        if (senderAlreadyDelivered) {
+            logger_1.logger.info(`[WORKER] Skipping sender-first relay for media group ${data.mediaGroupId}: sender mapping already in DB (retry)`);
+        }
+        if (!senderAlreadyDelivered)
+            try {
+                const senderUser = await (0, user_1.getUserById)(data.userId);
+                if (senderUser) {
+                    if (reconstructedMessages.length > 0) {
+                        // Look up (or lazily create) sender's thread ID for topic-scoped relay
+                        const senderThreadId = data.topicId
+                            ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
+                            : undefined;
+                        const senderProtectContent = settingsManager_1.settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
+                        let senderRelayResult = await (0, index_1.relayMediaGroupToRecipient)({ api: telegram, chat: { id: data.chatId } }, senderUser.telegram_id, reconstructedMessages, messageType, (0, rankService_1.getRankEmoji)(data.senderReputation), data.senderAlias, 1, repliedToAlias, undefined, // no reply message ID for simplicity (same as original)
+                        undefined, data.senderRoleId, data.senderReputation, data.messageIds, senderProtectContent, senderThreadId ?? undefined);
+                        // Self-healing: if sender's topic thread was deleted, recreate and retry once
+                        if (senderRelayResult.isThreadNotFound && data.topicId && senderThreadId) {
+                            const topic = await topicService.getTopicById(data.topicId);
+                            if (topic) {
+                                await topicService.deleteThreadMapping(data.userId, data.topicId);
+                                const newThreadId = await topicService.createTopicInUserChat(telegram, senderUser.telegram_id, data.userId, topic);
+                                if (newThreadId) {
+                                    logger_1.logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker media group), new thread_id=${newThreadId}`);
+                                    senderRelayResult = await (0, index_1.relayMediaGroupToRecipient)({ api: telegram, chat: { id: data.chatId } }, senderUser.telegram_id, reconstructedMessages, messageType, (0, rankService_1.getRankEmoji)(data.senderReputation), data.senderAlias, 1, repliedToAlias, undefined, undefined, data.senderRoleId, data.senderReputation, data.messageIds, senderProtectContent, newThreadId);
+                                }
                             }
                         }
-                    }
-                    const senderMessages = senderRelayResult.message;
-                    if (senderMessages &&
-                        Array.isArray(senderMessages) &&
-                        senderMessages.length > 0) {
-                        const senderMappings = [];
-                        for (let i = 0; i < senderMessages.length && i < data.messageIds.length; i++) {
-                            if (senderMessages[i]?.message_id) {
-                                senderMappings.push({
-                                    recipientTelegramId: senderUser.telegram_id,
-                                    relayedMessageId: senderMessages[i].message_id,
-                                    originalMessageDbId: data.messageIds[i],
-                                    recipientUserId: senderUser.id,
-                                });
+                        const senderMessages = senderRelayResult.message;
+                        if (senderMessages &&
+                            Array.isArray(senderMessages) &&
+                            senderMessages.length > 0) {
+                            const senderMappings = [];
+                            for (let i = 0; i < senderMessages.length && i < data.messageIds.length; i++) {
+                                if (senderMessages[i]?.message_id) {
+                                    senderMappings.push({
+                                        recipientTelegramId: senderUser.telegram_id,
+                                        relayedMessageId: senderMessages[i].message_id,
+                                        originalMessageDbId: data.messageIds[i],
+                                        recipientUserId: senderUser.id,
+                                    });
+                                }
                             }
-                        }
-                        if (senderMappings.length > 0) {
-                            await (0, messageMapper_1.addMappingsToCacheBatch)(senderMappings);
-                            await (0, messageMapper_1.storeMessageMappingBatch)(senderMappings);
+                            if (senderMappings.length > 0) {
+                                await (0, messageMapper_1.addMappingsToCacheBatch)(senderMappings);
+                                await (0, messageMapper_1.storeMessageMappingBatch)(senderMappings);
+                            }
                         }
                     }
                 }
             }
-        }
-        catch (senderRelayError) {
-            // Log but don't fail - recipient relay should still proceed
-            logger_1.logger.error("[WORKER] Failed to relay media group to sender (sender-first)", { userId: data.userId, mediaGroupId: data.mediaGroupId, senderRelayError });
-        }
+            catch (senderRelayError) {
+                // Log but don't fail - recipient relay should still proceed
+                logger_1.logger.error("[WORKER] Failed to relay media group to sender (sender-first)", { userId: data.userId, mediaGroupId: data.mediaGroupId, senderRelayError });
+            }
         // Track deactivated users
         const deactivatedUserTelegramIds = [];
         // Relay to all recipients using batched processing
@@ -331,19 +348,23 @@ async function processMediaGroupJob(job, token) {
                 return true;
             }
             return false;
-        });
-        // Collect all message mappings from successful relays
-        const allMappingsToStore = [];
-        for (const result of relayResults) {
-            if (result.status === "fulfilled" && result.value.mappings.length > 0) {
-                allMappingsToStore.push(...result.value.mappings);
+        }, 
+        // Persist this batch's mappings to DB before moving on. If the worker dies
+        // or BullMQ retries the job, the resume-aware dedup at the top of this
+        // function reads these rows and skips the recipients we already covered.
+        async (batchResults) => {
+            const batchMappings = [];
+            for (const result of batchResults) {
+                if (result.status === "fulfilled" && result.value.mappings.length > 0) {
+                    batchMappings.push(...result.value.mappings);
+                }
             }
-        }
-        if (allMappingsToStore.length > 0) {
-            // Persist to database (cache already populated per-recipient during relay)
-            await (0, messageMapper_1.storeMessageMappingBatch)(allMappingsToStore);
-            logger_1.logger.info(`[WORKER] Persisted ${allMappingsToStore.length} message mappings for media group (cached per-recipient during relay)`);
-        }
+            if (batchMappings.length > 0) {
+                await (0, messageMapper_1.storeMessageMappingBatch)(batchMappings);
+            }
+        });
+        // Mappings are persisted progressively per batch (see onBatchResolved above),
+        // so the final DB write is no longer needed.
         // Remove deactivated users
         await (0, deactivatedUserHandler_1.removeDeactivatedUsers)(deactivatedUserTelegramIds);
         const successfulRelays = relayResults.filter((r) => r.status === "fulfilled" && r.value.success).length;

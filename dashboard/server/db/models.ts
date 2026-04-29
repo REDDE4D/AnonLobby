@@ -846,3 +846,61 @@ export const BotCreationRequestModel = mongoose.model<IBotCreationRequest>(
   'BotCreationRequest',
   botCreationRequestSchema,
 );
+
+// ============================================================================
+// BotProfile (reusable preset of bot settings — applied via @BotFather/Bot API)
+// ============================================================================
+
+export type BotPrivacyMode = 'on' | 'off' | 'unset';
+export type BotJoinGroupsMode = 'enable' | 'disable' | 'unset';
+export type BotInlineMode = 'enable' | 'disable' | 'unset';
+
+export interface IBotProfile {
+  _id: string;
+  label: string;                    // operator-facing template name
+  name?: string;                    // displayed bot name (max 64)
+  description?: string;             // long description (max 512)
+  aboutText?: string;               // short bio (max 120)
+  commands: IBotCommandSpec[];
+  privacy: BotPrivacyMode;
+  joinGroups: BotJoinGroupsMode;
+  inline: BotInlineMode;
+  inlinePlaceholder?: string;
+  // Profile picture stored on disk; path is relative to TDATA_UPLOAD_DIR's parent
+  // (config.tdataUploadDir lives under data/, so we share data/ for both).
+  profilePicturePath?: string;
+  profilePictureUploadedAt?: number;
+  // Auto-incrementing username support. Pattern must contain exactly one '*'
+  // which is replaced by usernameNextNumber when the wizard suggests a name
+  // (e.g. "anonlobbyV*Bot" + 5 → "anonlobbyV5Bot").
+  usernamePattern?: string;
+  usernameNextNumber?: number;
+  createdAt: number;
+  updatedAt: number;
+  createdByTelegramId: number;
+}
+
+const botProfileSchema = new Schema<IBotProfile>({
+  _id: { type: String, required: true },
+  label: { type: String, required: true },
+  name: String,
+  description: String,
+  aboutText: String,
+  commands: { type: [botCommandSpecSchema], default: [] },
+  privacy: { type: String, enum: ['on', 'off', 'unset'], default: 'unset' },
+  joinGroups: { type: String, enum: ['enable', 'disable', 'unset'], default: 'unset' },
+  inline: { type: String, enum: ['enable', 'disable', 'unset'], default: 'unset' },
+  inlinePlaceholder: String,
+  profilePicturePath: String,
+  profilePictureUploadedAt: Number,
+  usernamePattern: String,
+  usernameNextNumber: Number,
+  createdAt: { type: Number, required: true },
+  updatedAt: { type: Number, required: true },
+  createdByTelegramId: { type: Number, required: true },
+}, { _id: false, collection: 'bot_profiles' });
+
+botProfileSchema.index({ label: 1 });
+botProfileSchema.index({ createdAt: -1 });
+
+export const BotProfileModel = mongoose.model<IBotProfile>('BotProfile', botProfileSchema);

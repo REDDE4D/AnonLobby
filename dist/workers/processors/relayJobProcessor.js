@@ -147,21 +147,30 @@ async function processRelayJob(job, token) {
             return; // Another worker processing, skip gracefully
         }
         logger_1.logger.info(`[WORKER] Acquired Redis lock: ${dedupKey} (worker: ${workerId}, ttl: 900s)`);
-        // FALLBACK CHECK: Database-level deduplication (safety net)
-        // Redis is primary, but check DB in case of Redis failure or manual intervention
-        // IMPORTANT: Exclude sender's own mapping (recipient_user_id = sender's user_id)
-        // because the sender mapping is stored BEFORE recipient relay. If the job fails
-        // mid-relay and retries, we must not count the sender mapping as "already relayed"
-        // or recipients will never receive the message.
-        const existingMappings = await (0, db_1.query)(`SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1 AND recipient_user_id != $2`, [data.dbMessageId, data.userId]);
-        if (existingMappings.rows[0].count > 0) {
-            logger_1.logger.info(`[WORKER] Already relayed: ${data.dbMessageId} (${existingMappings.rows[0].count} recipient mappings) - skipping`);
-            return; // Job succeeds but does nothing
+        // RESUME-AWARE DEDUP: load every recipient that already has a mapping for
+        // this message so a retried job re-delivers ONLY to the users who didn't
+        // get it the first time. The previous all-or-nothing skip caused duplicates
+        // to all users when relays were interrupted before the final DB write — we
+        // now persist mappings per batch (see onBatchResolved below).
+        const alreadyDeliveredResult = await (0, db_1.query)(`SELECT DISTINCT recipient_user_id FROM relayed_messages WHERE message_id = $1`, [data.dbMessageId]);
+        const alreadyDeliveredUserIds = new Set(alreadyDeliveredResult.rows.map((r) => Number(r.recipient_user_id)));
+        const senderAlreadyDelivered = alreadyDeliveredUserIds.has(data.userId);
+        if (alreadyDeliveredUserIds.size > 0) {
+            logger_1.logger.info(`[WORKER] Message ${data.dbMessageId} resuming: ${alreadyDeliveredUserIds.size} users already delivered (sender included: ${senderAlreadyDelivered})`);
         }
         // Get Telegram API client
         const telegram = (0, botClient_1.getWorkerBotClient)();
         // Get recipients (applies current block list, not stale; topic filtering if applicable)
         let recipients = await (0, user_1.getRecipientsForRelay)(data.userId, data.topicId ?? undefined);
+        // Drop recipients that already received this message on a previous attempt
+        if (alreadyDeliveredUserIds.size > 0 && recipients.length > 0) {
+            const beforeCount = recipients.length;
+            recipients = recipients.filter((r) => !alreadyDeliveredUserIds.has(r.id));
+            const skipped = beforeCount - recipients.length;
+            if (skipped > 0) {
+                logger_1.logger.info(`[WORKER] Message ${data.dbMessageId} retry: skipping ${skipped} already-delivered recipients (${beforeCount} → ${recipients.length})`);
+            }
+        }
         // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
         let recipientThreadMap;
         if (data.topicId && settingsManager_1.settingsManager.getTopicsEnabled()) {
@@ -221,78 +230,84 @@ async function processRelayJob(job, token) {
         // The worker doesn't have the original Telegram update, so we create a minimal message object
         const reconstructedMessage = reconstructMessageFromDb(dbMessage, data.messageType, data.caption, fileData, data.effectId, data.showCaptionAboveMedia);
         // ===== SENDER-FIRST RELAY =====
-        // Relay to sender BEFORE recipients for instant feedback
-        try {
-            const minimalCtxForSender = {
-                api: telegram,
-                chat: { id: data.chatId },
-                dbUser: user,
-            };
-            let senderReplyToMessageId = undefined;
-            let senderQuotedPrefix = undefined;
-            if (data.replyToMessageId) {
-                const relayedMsgId = await (0, messageMapper_1.getRelayedMessageIdsBatch)(data.replyToMessageId, [data.userId]);
-                const senderMsgId = relayedMsgId.get(data.userId);
-                if (senderMsgId) {
-                    senderReplyToMessageId = senderMsgId;
-                }
-                else if (data.quotedMessagePrefix) {
-                    senderQuotedPrefix = data.quotedMessagePrefix;
-                }
-            }
-            // Look up (or lazily create) sender's thread ID for topic-scoped relay
-            const senderThreadId = data.topicId
-                ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
-                : undefined;
-            const senderProtectContent = settingsManager_1.settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-            let senderMsg = await (0, index_1.relaySenderSingleMessage)({
-                ctx: minimalCtxForSender,
-                msg: reconstructedMessage,
-                messageType: data.messageType,
-                rankEmoji,
-                alias: data.senderAlias,
-                replyToAlias: data.repliedToAlias,
-                replyToMessageId: senderReplyToMessageId,
-                roleId: data.senderRoleId,
-                isWhitelisted: data.senderIsWhitelisted,
-                quotedMessagePrefix: senderQuotedPrefix,
-                reputation: data.senderReputation,
-                messageId: data.dbMessageId,
-                protectContent: senderProtectContent,
-                messageThreadId: senderThreadId ?? undefined,
-            });
-            // Self-healing: if sender's topic thread was deleted, recreate and retry once
-            if (senderMsg?.isThreadNotFound && data.topicId && senderThreadId) {
-                const topic = await topicService.getTopicById(data.topicId);
-                if (topic) {
-                    await topicService.deleteThreadMapping(data.userId, data.topicId);
-                    const newThreadId = await topicService.createTopicInUserChat(telegram, data.chatId, data.userId, topic);
-                    if (newThreadId) {
-                        logger_1.logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker), new thread_id=${newThreadId}`);
-                        senderMsg = await (0, index_1.relaySenderSingleMessage)({
-                            ctx: minimalCtxForSender, msg: reconstructedMessage,
-                            messageType: data.messageType, rankEmoji, alias: data.senderAlias,
-                            replyToAlias: data.repliedToAlias, replyToMessageId: senderReplyToMessageId,
-                            roleId: data.senderRoleId, isWhitelisted: data.senderIsWhitelisted,
-                            quotedMessagePrefix: senderQuotedPrefix, reputation: data.senderReputation,
-                            messageId: data.dbMessageId, protectContent: senderProtectContent,
-                            messageThreadId: newThreadId,
-                        });
+        // Relay to sender BEFORE recipients for instant feedback. Skipped on retry
+        // when the sender's mapping already exists in the DB so retries don't
+        // re-deliver a duplicate copy to the sender.
+        if (senderAlreadyDelivered) {
+            logger_1.logger.info(`[WORKER] Skipping sender-first relay for message ${data.dbMessageId}: sender mapping already in DB (retry)`);
+        }
+        if (!senderAlreadyDelivered)
+            try {
+                const minimalCtxForSender = {
+                    api: telegram,
+                    chat: { id: data.chatId },
+                    dbUser: user,
+                };
+                let senderReplyToMessageId = undefined;
+                let senderQuotedPrefix = undefined;
+                if (data.replyToMessageId) {
+                    const relayedMsgId = await (0, messageMapper_1.getRelayedMessageIdsBatch)(data.replyToMessageId, [data.userId]);
+                    const senderMsgId = relayedMsgId.get(data.userId);
+                    if (senderMsgId) {
+                        senderReplyToMessageId = senderMsgId;
+                    }
+                    else if (data.quotedMessagePrefix) {
+                        senderQuotedPrefix = data.quotedMessagePrefix;
                     }
                 }
+                // Look up (or lazily create) sender's thread ID for topic-scoped relay
+                const senderThreadId = data.topicId
+                    ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
+                    : undefined;
+                const senderProtectContent = settingsManager_1.settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
+                let senderMsg = await (0, index_1.relaySenderSingleMessage)({
+                    ctx: minimalCtxForSender,
+                    msg: reconstructedMessage,
+                    messageType: data.messageType,
+                    rankEmoji,
+                    alias: data.senderAlias,
+                    replyToAlias: data.repliedToAlias,
+                    replyToMessageId: senderReplyToMessageId,
+                    roleId: data.senderRoleId,
+                    isWhitelisted: data.senderIsWhitelisted,
+                    quotedMessagePrefix: senderQuotedPrefix,
+                    reputation: data.senderReputation,
+                    messageId: data.dbMessageId,
+                    protectContent: senderProtectContent,
+                    messageThreadId: senderThreadId ?? undefined,
+                });
+                // Self-healing: if sender's topic thread was deleted, recreate and retry once
+                if (senderMsg?.isThreadNotFound && data.topicId && senderThreadId) {
+                    const topic = await topicService.getTopicById(data.topicId);
+                    if (topic) {
+                        await topicService.deleteThreadMapping(data.userId, data.topicId);
+                        const newThreadId = await topicService.createTopicInUserChat(telegram, data.chatId, data.userId, topic);
+                        if (newThreadId) {
+                            logger_1.logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker), new thread_id=${newThreadId}`);
+                            senderMsg = await (0, index_1.relaySenderSingleMessage)({
+                                ctx: minimalCtxForSender, msg: reconstructedMessage,
+                                messageType: data.messageType, rankEmoji, alias: data.senderAlias,
+                                replyToAlias: data.repliedToAlias, replyToMessageId: senderReplyToMessageId,
+                                roleId: data.senderRoleId, isWhitelisted: data.senderIsWhitelisted,
+                                quotedMessagePrefix: senderQuotedPrefix, reputation: data.senderReputation,
+                                messageId: data.dbMessageId, protectContent: senderProtectContent,
+                                messageThreadId: newThreadId,
+                            });
+                        }
+                    }
+                }
+                if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
+                    await (0, messageMapper_1.addMappingToCache)(data.chatId, senderMsg.message.message_id, data.dbMessageId);
+                    await (0, messageMapper_1.storeMessageMapping)(data.chatId, senderMsg.message.message_id, data.dbMessageId, data.userId);
+                }
             }
-            if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
-                await (0, messageMapper_1.addMappingToCache)(data.chatId, senderMsg.message.message_id, data.dbMessageId);
-                await (0, messageMapper_1.storeMessageMapping)(data.chatId, senderMsg.message.message_id, data.dbMessageId, data.userId);
+            catch (senderRelayError) {
+                // Log but don't fail - recipient relay should still proceed
+                logger_1.logger.error("[WORKER] Failed to relay message to sender (sender-first)", {
+                    userId: data.userId,
+                    error: senderRelayError,
+                });
             }
-        }
-        catch (senderRelayError) {
-            // Log but don't fail - recipient relay should still proceed
-            logger_1.logger.error("[WORKER] Failed to relay message to sender (sender-first)", {
-                userId: data.userId,
-                error: senderRelayError,
-            });
-        }
         // Track deactivated users for removal
         const deactivatedUserTelegramIds = [];
         // Track completed batches for progress updates
@@ -431,18 +446,23 @@ async function processRelayJob(job, token) {
                 return true;
             }
             return false;
-        });
-        // Batch persist mappings to DB (cache already populated per-recipient during relay)
-        const mappingsToStore = [];
-        for (const result of relayResults) {
-            if (result.status === "fulfilled" && result.value.mapping !== null) {
-                mappingsToStore.push(result.value.mapping);
+        }, 
+        // Persist this batch's mappings to DB before moving on. If the worker dies
+        // or BullMQ retries the job, the resume-aware dedup at the top of this
+        // function reads these rows and skips the recipients we already covered.
+        async (batchResults) => {
+            const batchMappings = [];
+            for (const result of batchResults) {
+                if (result.status === "fulfilled" && result.value.mapping !== null) {
+                    batchMappings.push(result.value.mapping);
+                }
             }
-        }
-        if (mappingsToStore.length > 0) {
-            await (0, messageMapper_1.storeMessageMappingBatch)(mappingsToStore);
-            logger_1.logger.info(`[WORKER] Persisted ${mappingsToStore.length} mappings to DB (cached per-recipient during relay)`);
-        }
+            if (batchMappings.length > 0) {
+                await (0, messageMapper_1.storeMessageMappingBatch)(batchMappings);
+            }
+        });
+        // Mappings are persisted progressively per batch (see onBatchResolved above),
+        // so the final DB write is no longer needed.
         // Update progress after storing mappings (fire-and-forget)
         job.updateProgress({
             stage: 'mappings_stored',
