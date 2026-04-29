@@ -113,7 +113,8 @@ export async function processBatched<T, U = T>(
   processor: (item: U) => Promise<T>,
   onBatchComplete?: (batchNumber: number, totalBatches: number) => void,
   parallelBatches: number = 1,
-  shouldCancel?: () => Promise<boolean>
+  shouldCancel?: () => Promise<boolean>,
+  onBatchResolved?: (batchResults: PromiseSettledResult<T>[]) => Promise<void>
 ): Promise<PromiseSettledResult<T>[]> {
   const results: PromiseSettledResult<T>[] = [];
   const totalBatches = Math.ceil(items.length / batchSize);
@@ -155,6 +156,19 @@ export async function processBatched<T, U = T>(
     // Wait for all parallel batches to complete
     const parallelResults = await Promise.all(parallelPromises);
     parallelResults.forEach((batchResults) => results.push(...batchResults));
+
+    // Persist per-batch results before moving on. Doing this progressively (rather
+    // than once at the end) is what protects against retries re-relaying to users
+    // who already received the message when a job is interrupted mid-relay.
+    if (onBatchResolved) {
+      for (const batchResults of parallelResults) {
+        try {
+          await onBatchResolved(batchResults);
+        } catch (error) {
+          logger.error("[RELAY] onBatchResolved callback threw", { error });
+        }
+      }
+    }
 
     // Small delay between parallel batch groups to prevent rate limit spikes
     if (

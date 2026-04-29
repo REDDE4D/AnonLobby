@@ -113,20 +113,25 @@ export async function processMediaGroupJob(
       `[WORKER] Acquired Redis lock for media group: ${dedupKey} (worker: ${workerId}, ttl: 900s)`
     );
 
-    // FALLBACK CHECK: Database-level deduplication (safety net)
-    // Redis is primary, but check DB in case of Redis failure or manual intervention
-    // IMPORTANT: Exclude sender's own mappings (recipient_user_id = sender's user_id)
-    // because sender mappings are stored BEFORE recipient relay. If the job fails
-    // mid-relay and retries, we must not count sender mappings as "already relayed".
-    const existingMappings = await query(
-      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1) AND recipient_user_id != $2`,
-      [data.messageIds, data.userId]
+    // RESUME-AWARE DEDUP: load every recipient that already has a mapping for any
+    // of these messages so a retried job re-delivers ONLY to the users who didn't
+    // get the album the first time. The previous all-or-nothing skip caused the
+    // opposite failure mode (duplicate delivery to all 1000+ users) when relays
+    // were interrupted before the final batch DB write. We now persist mappings
+    // per batch (see onBatchResolved below) so this set is always accurate.
+    const alreadyDeliveredResult = await query(
+      `SELECT DISTINCT recipient_user_id FROM relayed_messages WHERE message_id = ANY($1)`,
+      [data.messageIds]
     );
-    if (existingMappings.rows[0].count > 0) {
+    const alreadyDeliveredUserIds = new Set<number>(
+      alreadyDeliveredResult.rows.map((r: any) => Number(r.recipient_user_id))
+    );
+    const senderAlreadyDelivered = alreadyDeliveredUserIds.has(data.userId);
+
+    if (alreadyDeliveredUserIds.size > 0) {
       logger.info(
-        `[WORKER] Media group already relayed: ${data.mediaGroupId} (${existingMappings.rows[0].count} recipient mappings) - skipping`
+        `[WORKER] Media group ${data.mediaGroupId} resuming: ${alreadyDeliveredUserIds.size} users already delivered (sender included: ${senderAlreadyDelivered})`
       );
-      return; // Job succeeds but does nothing
     }
 
     if (validMessages.length !== data.messageIds.length) {
@@ -141,6 +146,18 @@ export async function processMediaGroupJob(
 
     // Get recipients (applies current block list; topic filtering if applicable)
     let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
+
+    // Drop recipients that already received this album on a previous attempt
+    if (alreadyDeliveredUserIds.size > 0 && recipients.length > 0) {
+      const beforeCount = recipients.length;
+      recipients = recipients.filter((r) => !alreadyDeliveredUserIds.has(r.id));
+      const skipped = beforeCount - recipients.length;
+      if (skipped > 0) {
+        logger.info(
+          `[WORKER] Media group ${data.mediaGroupId} retry: skipping ${skipped} already-delivered recipients (${beforeCount} → ${recipients.length})`
+        );
+      }
+    }
 
     // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
     let recipientThreadMap: Map<number, number> | undefined;
@@ -224,8 +241,15 @@ export async function processMediaGroupJob(
     const messageType = validMessages[0]!.type;
 
     // ===== SENDER-FIRST RELAY =====
-    // Relay to sender BEFORE recipients for instant feedback
-    try {
+    // Relay to sender BEFORE recipients for instant feedback. Skipped on retry if
+    // the sender's mapping already exists in the DB — otherwise the sender ends
+    // up with a duplicate copy of the album every time the job retries.
+    if (senderAlreadyDelivered) {
+      logger.info(
+        `[WORKER] Skipping sender-first relay for media group ${data.mediaGroupId}: sender mapping already in DB (retry)`
+      );
+    }
+    if (!senderAlreadyDelivered) try {
       const senderUser = await getUserById(data.userId);
       if (senderUser) {
         if (reconstructedMessages.length > 0) {
@@ -451,24 +475,30 @@ export async function processMediaGroupJob(
           return true;
         }
         return false;
+      },
+      // Persist this batch's mappings to DB before moving on. If the worker dies
+      // or BullMQ retries the job, the resume-aware dedup at the top of this
+      // function reads these rows and skips the recipients we already covered.
+      async (batchResults) => {
+        const batchMappings: Array<{
+          recipientTelegramId: number;
+          relayedMessageId: number;
+          originalMessageDbId: number;
+          recipientUserId: number;
+        }> = [];
+        for (const result of batchResults) {
+          if (result.status === "fulfilled" && result.value.mappings.length > 0) {
+            batchMappings.push(...result.value.mappings);
+          }
+        }
+        if (batchMappings.length > 0) {
+          await storeMessageMappingBatch(batchMappings);
+        }
       }
     );
 
-    // Collect all message mappings from successful relays
-    const allMappingsToStore = [];
-    for (const result of relayResults) {
-      if (result.status === "fulfilled" && result.value.mappings.length > 0) {
-        allMappingsToStore.push(...result.value.mappings);
-      }
-    }
-
-    if (allMappingsToStore.length > 0) {
-      // Persist to database (cache already populated per-recipient during relay)
-      await storeMessageMappingBatch(allMappingsToStore);
-      logger.info(
-        `[WORKER] Persisted ${allMappingsToStore.length} message mappings for media group (cached per-recipient during relay)`
-      );
-    }
+    // Mappings are persisted progressively per batch (see onBatchResolved above),
+    // so the final DB write is no longer needed.
 
     // Remove deactivated users
     await removeDeactivatedUsers(deactivatedUserTelegramIds);
