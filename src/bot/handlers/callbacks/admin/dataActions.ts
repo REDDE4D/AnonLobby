@@ -4,7 +4,7 @@
  * Handles viewing and managing data: approvals, incomplete users, flags, rate limits
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -20,7 +20,7 @@ export const dataActionsCallbacks = new Composer<BotContext>();
 /**
  * View pending approvals
  */
-dataActionsCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:pendingapprovals", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -48,12 +48,9 @@ dataActionsCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
           `All approval requests have been processed.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:pending"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:pending")
+            .text("❌ Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -76,12 +73,9 @@ dataActionsCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:pending"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:pending")
+        .text("❌ Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -94,7 +88,7 @@ dataActionsCallbacks.action("admin_action:pendingapprovals", async (ctx) => {
 /**
  * View incomplete users
  */
-dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:incompleteusers", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -128,12 +122,9 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
           `All recent users have completed their initial requirements.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:pending"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:pending")
+            .text("❌ Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -173,26 +164,25 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
       (u) => new Date(u.created_at).getTime() < Date.now() - 2 * 60 * 60 * 1000
     ).length;
 
-    const buttons = [
-      [
-        Markup.button.callback("⬅️ Back", "admin_action:pending"),
-        Markup.button.callback("❌ Close", "admin_action:close"),
-      ],
-    ];
+    const keyboard = new InlineKeyboard();
 
     // Add delete all button if there are incomplete users older than 2h
     if (oldEnough > 0) {
-      buttons.unshift([
-        Markup.button.callback(
+      keyboard
+        .text(
           `🗑️ Delete Incomplete >2h (${oldEnough})`,
           "admin_action:delete_incomplete"
-        ),
-      ]);
+        )
+        .row();
     }
+
+    keyboard
+      .text("⬅️ Back", "admin_action:pending")
+      .text("❌ Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -205,7 +195,7 @@ dataActionsCallbacks.action("admin_action:incompleteusers", async (ctx) => {
 /**
  * Delete all incomplete users
  */
-dataActionsCallbacks.action("admin_action:delete_incomplete", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:delete_incomplete", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -254,12 +244,9 @@ dataActionsCallbacks.action("admin_action:delete_incomplete", async (ctx) => {
         `Removed users who haven't completed initial requirements and were created more than 2 hours ago.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:pending"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:pending")
+          .text("❌ Close", "admin_action:close"),
       }
     );
   } catch (error) {
@@ -271,7 +258,7 @@ dataActionsCallbacks.action("admin_action:delete_incomplete", async (ctx) => {
 /**
  * View flagged content
  */
-dataActionsCallbacks.action("admin_action:flags", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -301,12 +288,9 @@ dataActionsCallbacks.action("admin_action:flags", async (ctx) => {
         `✅ <b>No Active Flags</b>\n\n` + `All flags have been resolved.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:lobby")
+            .text("❌ Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -331,12 +315,9 @@ dataActionsCallbacks.action("admin_action:flags", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:lobby")
+        .text("❌ Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -349,7 +330,7 @@ dataActionsCallbacks.action("admin_action:flags", async (ctx) => {
 /**
  * View rate limited users
  */
-dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:ratelimits", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -373,12 +354,9 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
           `No users are currently auto-blocked for rate limiting.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:lobby")
+            .text("❌ Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -423,12 +401,9 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:lobby")
+        .text("❌ Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -441,7 +416,7 @@ dataActionsCallbacks.action("admin_action:ratelimits", async (ctx) => {
 /**
  * View queue statistics (redirect to system control)
  */
-dataActionsCallbacks.action("admin_action:queuestats", async (ctx) => {
+dataActionsCallbacks.callbackQuery("admin_action:queuestats", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -463,13 +438,11 @@ dataActionsCallbacks.action("admin_action:queuestats", async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🔄 Refresh", "control:queuestats:refresh")],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:lobby"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🔄 Refresh", "control:queuestats:refresh")
+        .row()
+        .text("⬅️ Back", "admin_action:lobby")
+        .text("❌ Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);

@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 import { logger } from "../../../utils/logger";
@@ -11,7 +11,7 @@ export const topicCleanupCallbacks = new Composer<BotContext>();
 /**
  * Confirm clear bot log topic (queued)
  */
-topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
+topicCleanupCallbacks.callbackQuery("confirm_clear_botlog", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -68,7 +68,7 @@ topicCleanupCallbacks.action("confirm_clear_botlog", async (ctx) => {
 /**
  * Confirm clear approvals topic
  */
-topicCleanupCallbacks.action("confirm_clear_approvals", async (ctx) => {
+topicCleanupCallbacks.callbackQuery("confirm_clear_approvals", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -109,7 +109,7 @@ topicCleanupCallbacks.action("confirm_clear_approvals", async (ctx) => {
 /**
  * Confirm clear audit log topic
  */
-topicCleanupCallbacks.action("confirm_clear_audit", async (ctx) => {
+topicCleanupCallbacks.callbackQuery("confirm_clear_audit", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -150,7 +150,7 @@ topicCleanupCallbacks.action("confirm_clear_audit", async (ctx) => {
 /**
  * Confirm clear flag topic
  */
-topicCleanupCallbacks.action("confirm_clear_flag", async (ctx) => {
+topicCleanupCallbacks.callbackQuery("confirm_clear_flag", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -197,12 +197,16 @@ async function clearTopicMessages(
   ctx: BotContext,
   topicId: number
 ): Promise<number> {
+  if (!config.adminGroupChatId) {
+    logger.warn("Admin group not configured, cannot clear topic messages");
+    return 0;
+  }
   const chatId = parseInt(config.adminGroupChatId, 10);
   let totalDeleted = 0;
 
   try {
     // Get chat to verify it's a forum
-    const chat = await ctx.telegram.getChat(chatId);
+    const chat = await ctx.api.getChat(chatId);
 
     if (!("is_forum" in chat) || !chat.is_forum) {
       throw new Error("Admin group is not a forum/supergroup with topics");
@@ -229,7 +233,7 @@ async function clearTopicMessages(
     );
 
     // Send a status message
-    const statusMsg = await ctx.telegram.sendMessage(
+    const statusMsg = await ctx.api.sendMessage(
       chatId,
       `🧹 Deleting ${messageIds.length} messages from topic...\n\nNote: Only messages less than 48 hours old can be deleted.`,
       { message_thread_id: topicId }
@@ -241,7 +245,7 @@ async function clearTopicMessages(
     // Attempt to delete each message
     for (const messageId of messageIds) {
       try {
-        await ctx.telegram.deleteMessage(chatId, messageId);
+        await ctx.api.deleteMessage(chatId, messageId);
         successfullyDeleted.push(messageId);
         totalDeleted++;
 
@@ -253,10 +257,9 @@ async function clearTopicMessages(
         // Progress update every 50 successful deletions
         if (totalDeleted % 50 === 0) {
           try {
-            await ctx.telegram.editMessageText(
+            await ctx.api.editMessageText(
               chatId,
               statusMsg.message_id,
-              undefined,
               `🧹 Deleted ${totalDeleted}/${messageIds.length} messages...`
             );
           } catch {
@@ -275,7 +278,7 @@ async function clearTopicMessages(
     }
 
     // Delete the status message
-    await ctx.telegram.deleteMessage(chatId, statusMsg.message_id);
+    await ctx.api.deleteMessage(chatId, statusMsg.message_id);
 
     // Remove successfully deleted messages from the database
     if (successfullyDeleted.length > 0) {

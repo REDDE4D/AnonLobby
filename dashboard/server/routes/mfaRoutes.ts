@@ -17,6 +17,16 @@ import {
   getRecoveryCodeCount,
   regenerateRecoveryCodes,
 } from '../services/totpService.js';
+import {
+  getRegistrationOptions,
+  completeRegistration,
+  getAuthenticationOptions,
+  completeAuthentication,
+  getCredentials,
+  deleteCredential,
+  renameCredential,
+  isWebAuthnEnabled,
+} from '../services/webauthnService.js';
 
 const router = Router();
 
@@ -40,14 +50,19 @@ setInterval(() => {
  * GET /api/mfa/status
  * Check MFA status for current user
  */
-router.get('/status', (req: Request, res: Response) => {
+router.get('/status', async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
 
-  const enabled = isMfaEnabled(telegramId);
-  const recoveryCodeCount = enabled ? getRecoveryCodeCount(telegramId) : 0;
+  const totpEnabled = await isMfaEnabled(telegramId);
+  const webauthnEnabled = await isWebAuthnEnabled(telegramId);
+  const recoveryCodeCount = totpEnabled ? await getRecoveryCodeCount(telegramId) : 0;
+  const credentials = webauthnEnabled ? await getCredentials(telegramId) : [];
 
   res.json({
-    enabled,
+    enabled: totpEnabled || webauthnEnabled,
+    totpEnabled,
+    webauthnEnabled,
+    webauthnCredentialCount: credentials.length,
     recoveryCodeCount,
   });
 });
@@ -60,7 +75,7 @@ router.post('/setup', csrfProtection, sensitiveRateLimiter, async (req: Request,
   const telegramId = req.dashboardUser!.telegramId;
 
   // Check if MFA is already enabled
-  if (isMfaEnabled(telegramId)) {
+  if (await isMfaEnabled(telegramId)) {
     res.status(400).json({ error: 'MFA is already enabled' });
     return;
   }
@@ -132,7 +147,7 @@ router.post('/verify-setup', csrfProtection, sensitiveRateLimiter, async (req: R
  * Verify MFA token during login
  * Note: This is typically called after initial auth but before full session
  */
-router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/verify', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -141,7 +156,7 @@ router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res:
     return;
   }
 
-  const isValid = verifyMfaToken(telegramId, token);
+  const isValid = await verifyMfaToken(telegramId, token);
 
   if (!isValid) {
     res.status(401).json({ error: 'Invalid verification code' });
@@ -155,7 +170,7 @@ router.post('/verify', csrfProtection, sensitiveRateLimiter, (req: Request, res:
  * POST /api/mfa/recovery
  * Use a recovery code for login
  */
-router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/recovery', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { code } = req.body;
 
@@ -164,14 +179,14 @@ router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, re
     return;
   }
 
-  const isValid = useRecoveryCode(telegramId, code);
+  const isValid = await useRecoveryCode(telegramId, code);
 
   if (!isValid) {
     res.status(401).json({ error: 'Invalid recovery code' });
     return;
   }
 
-  const remainingCodes = getRecoveryCodeCount(telegramId);
+  const remainingCodes = await getRecoveryCodeCount(telegramId);
 
   res.json({
     success: true,
@@ -184,7 +199,7 @@ router.post('/recovery', csrfProtection, sensitiveRateLimiter, (req: Request, re
  * POST /api/mfa/regenerate-codes
  * Regenerate recovery codes (requires current TOTP verification)
  */
-router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -194,12 +209,12 @@ router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Req
   }
 
   // Verify current TOTP first
-  if (!verifyMfaToken(telegramId, token)) {
+  if (!await verifyMfaToken(telegramId, token)) {
     res.status(401).json({ error: 'Invalid verification code' });
     return;
   }
 
-  const newCodes = regenerateRecoveryCodes(telegramId);
+  const newCodes = await regenerateRecoveryCodes(telegramId);
 
   if (!newCodes) {
     res.status(400).json({ error: 'MFA is not enabled' });
@@ -217,7 +232,7 @@ router.post('/regenerate-codes', csrfProtection, sensitiveRateLimiter, (req: Req
  * DELETE /api/mfa
  * Disable MFA (requires current TOTP verification)
  */
-router.delete('/', csrfProtection, sensitiveRateLimiter, (req: Request, res: Response) => {
+router.delete('/', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { token } = req.body;
 
@@ -227,12 +242,12 @@ router.delete('/', csrfProtection, sensitiveRateLimiter, (req: Request, res: Res
   }
 
   // Verify current TOTP first
-  if (!verifyMfaToken(telegramId, token)) {
+  if (!await verifyMfaToken(telegramId, token)) {
     res.status(401).json({ error: 'Invalid verification code' });
     return;
   }
 
-  const disabled = disableMfa(telegramId);
+  const disabled = await disableMfa(telegramId);
 
   if (!disabled) {
     res.status(400).json({ error: 'MFA is not enabled or could not be disabled' });
@@ -243,6 +258,179 @@ router.delete('/', csrfProtection, sensitiveRateLimiter, (req: Request, res: Res
     success: true,
     message: 'MFA has been disabled',
   });
+});
+
+// ============================================================================
+// WebAuthn / Passkey Routes
+// ============================================================================
+
+/**
+ * GET /api/mfa/webauthn/credentials
+ * List registered passkeys
+ */
+router.get('/webauthn/credentials', async (req: Request, res: Response) => {
+  const telegramId = req.dashboardUser!.telegramId;
+  const credentials = await getCredentials(telegramId);
+  res.json({ credentials });
+});
+
+/**
+ * POST /api/mfa/webauthn/register-options
+ * Generate registration challenge for a new passkey
+ */
+router.post('/webauthn/register-options', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const username = req.dashboardUser!.username || `user_${telegramId}`;
+    const options = await getRegistrationOptions(telegramId, username);
+    res.json(options);
+  } catch (error) {
+    console.error('[MFA] WebAuthn register-options error:', error);
+    res.status(500).json({ error: 'Failed to generate registration options' });
+  }
+});
+
+/**
+ * POST /api/mfa/webauthn/register-verify
+ * Complete passkey registration
+ */
+router.post('/webauthn/register-verify', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const { response, friendlyName } = req.body;
+
+    if (!response) {
+      res.status(400).json({ error: 'Registration response required' });
+      return;
+    }
+
+    const name = typeof friendlyName === 'string' && friendlyName.trim()
+      ? friendlyName.trim().slice(0, 50)
+      : 'Passkey';
+
+    const result = await completeRegistration(telegramId, response, name);
+
+    if (!result.verified) {
+      res.status(400).json({ error: result.error || 'Registration failed' });
+      return;
+    }
+
+    res.json({ verified: true });
+  } catch (error) {
+    console.error('[MFA] WebAuthn register-verify error:', error);
+    res.status(500).json({ error: 'Failed to complete registration' });
+  }
+});
+
+/**
+ * POST /api/mfa/webauthn/auth-options
+ * Generate authentication challenge (used during MFA login)
+ */
+router.post('/webauthn/auth-options', csrfProtection, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const options = await getAuthenticationOptions(telegramId);
+
+    if (!options) {
+      res.status(400).json({ error: 'No passkeys registered' });
+      return;
+    }
+
+    res.json(options);
+  } catch (error) {
+    console.error('[MFA] WebAuthn auth-options error:', error);
+    res.status(500).json({ error: 'Failed to generate authentication options' });
+  }
+});
+
+/**
+ * POST /api/mfa/webauthn/auth-verify
+ * Verify passkey authentication (used during MFA login)
+ */
+router.post('/webauthn/auth-verify', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const { response } = req.body;
+
+    if (!response) {
+      res.status(400).json({ error: 'Authentication response required' });
+      return;
+    }
+
+    const result = await completeAuthentication(telegramId, response);
+
+    if (!result.verified) {
+      res.status(401).json({ error: result.error || 'Authentication failed' });
+      return;
+    }
+
+    res.json({ verified: true });
+  } catch (error) {
+    console.error('[MFA] WebAuthn auth-verify error:', error);
+    res.status(500).json({ error: 'Failed to verify authentication' });
+  }
+});
+
+/**
+ * DELETE /api/mfa/webauthn/credentials/:credentialId
+ * Remove a passkey
+ */
+router.delete('/webauthn/credentials/:credentialId', csrfProtection, sensitiveRateLimiter, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const { credentialId } = req.params;
+
+    if (!credentialId) {
+      res.status(400).json({ error: 'Credential ID required' });
+      return;
+    }
+
+    const deleted = await deleteCredential(telegramId, credentialId);
+
+    if (!deleted) {
+      res.status(404).json({ error: 'Credential not found' });
+      return;
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('[MFA] WebAuthn delete credential error:', error);
+    res.status(500).json({ error: 'Failed to delete credential' });
+  }
+});
+
+/**
+ * PUT /api/mfa/webauthn/credentials/:credentialId
+ * Rename a passkey
+ */
+router.put('/webauthn/credentials/:credentialId', csrfProtection, async (req: Request, res: Response) => {
+  try {
+    const telegramId = req.dashboardUser!.telegramId;
+    const { credentialId } = req.params;
+    const { friendlyName } = req.body;
+
+    if (!credentialId) {
+      res.status(400).json({ error: 'Credential ID required' });
+      return;
+    }
+
+    if (!friendlyName || typeof friendlyName !== 'string' || friendlyName.trim().length === 0) {
+      res.status(400).json({ error: 'Name is required' });
+      return;
+    }
+
+    const renamed = await renameCredential(telegramId, credentialId, friendlyName.trim().slice(0, 50));
+
+    if (!renamed) {
+      res.status(404).json({ error: 'Credential not found' });
+      return;
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('[MFA] WebAuthn rename credential error:', error);
+    res.status(500).json({ error: 'Failed to rename credential' });
+  }
 });
 
 export default router;

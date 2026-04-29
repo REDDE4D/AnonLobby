@@ -3,7 +3,7 @@
  * Handles pagination, tab switching, and letter jumping
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -22,7 +22,7 @@ export const memberListNavigation = new Composer<BotContext>();
 /**
  * Handle back to members callback
  */
-memberListNavigation.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
+memberListNavigation.callbackQuery(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -44,20 +44,9 @@ memberListNavigation.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
-        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-        `members_tab:active:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
-          counts.inactive
-        })`,
-        `members_tab:inactive:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-        `members_tab:banned:0`
-      ),
+      { text: `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`, callback_data: `members_tab:active:0` },
+      { text: `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`, callback_data: `members_tab:inactive:0` },
+      { text: `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`, callback_data: `members_tab:banned:0` },
     ];
 
     // Create letter range buttons (all in one row since we have at most 5)
@@ -65,12 +54,10 @@ memberListNavigation.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
     const letterButtons =
       letterGroups.length > 0
         ? [
-            letterGroups.map((lg) =>
-              Markup.button.callback(
-                lg.label,
-                `jump_to_letter:${currentTab}:${lg.page}`
-              )
-            ),
+            letterGroups.map((lg) => ({
+              text: lg.label,
+              callback_data: `jump_to_letter:${currentTab}:${lg.page}`,
+            })),
           ]
         : [];
 
@@ -81,8 +68,8 @@ memberListNavigation.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [{ text: "🔍 Search Members", callback_data: "search_members" }],
     ];
 
     await safeEditMessageText(
@@ -108,7 +95,7 @@ memberListNavigation.action(/^back_to_members:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle member list pagination
  */
-memberListNavigation.action(/^members:(.+):(\d+)$/, async (ctx) => {
+memberListNavigation.callbackQuery(/^members:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -129,20 +116,9 @@ memberListNavigation.action(/^members:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
-        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-        `members_tab:active:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
-          counts.inactive
-        })`,
-        `members_tab:inactive:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-        `members_tab:banned:0`
-      ),
+      { text: `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`, callback_data: `members_tab:active:0` },
+      { text: `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`, callback_data: `members_tab:inactive:0` },
+      { text: `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`, callback_data: `members_tab:banned:0` },
     ];
 
     // Create letter range buttons (all in one row since we have at most 5)
@@ -150,12 +126,10 @@ memberListNavigation.action(/^members:(.+):(\d+)$/, async (ctx) => {
     const letterButtons =
       letterGroups.length > 0
         ? [
-            letterGroups.map((lg) =>
-              Markup.button.callback(
-                lg.label,
-                `jump_to_letter:${currentTab}:${lg.page}`
-              )
-            ),
+            letterGroups.map((lg) => ({
+              text: lg.label,
+              callback_data: `jump_to_letter:${currentTab}:${lg.page}`,
+            })),
           ]
         : [];
 
@@ -163,12 +137,12 @@ memberListNavigation.action(/^members:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [{ text: "🔍 Search Members", callback_data: "search_members" }],
     ];
 
     await ctx.editMessageReplyMarkup({
-      inline_keyboard: allButtons,
+      reply_markup: { inline_keyboard: allButtons },
     });
     await safeAnswerCallback(ctx, `Page ${page + 1}/${totalPages}`);
   } catch (error) {
@@ -180,7 +154,7 @@ memberListNavigation.action(/^members:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle jump to letter callback
  */
-memberListNavigation.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
+memberListNavigation.callbackQuery(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
   const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
   const page = parseInt(ctx.match[2]);
 
@@ -201,20 +175,9 @@ memberListNavigation.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 
     // Create tab buttons
     const tabButtons = [
-      Markup.button.callback(
-        `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-        `members_tab:active:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "inactive" ? "●" : "○"} Inactive (${
-          counts.inactive
-        })`,
-        `members_tab:inactive:0`
-      ),
-      Markup.button.callback(
-        `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-        `members_tab:banned:0`
-      ),
+      { text: `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`, callback_data: `members_tab:active:0` },
+      { text: `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`, callback_data: `members_tab:inactive:0` },
+      { text: `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`, callback_data: `members_tab:banned:0` },
     ];
 
     // Create letter range buttons (all in one row since we have at most 5)
@@ -222,12 +185,10 @@ memberListNavigation.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
     const letterButtons =
       letterGroups.length > 0
         ? [
-            letterGroups.map((lg) =>
-              Markup.button.callback(
-                lg.label,
-                `jump_to_letter:${currentTab}:${lg.page}`
-              )
-            ),
+            letterGroups.map((lg) => ({
+              text: lg.label,
+              callback_data: `jump_to_letter:${currentTab}:${lg.page}`,
+            })),
           ]
         : [];
 
@@ -235,12 +196,12 @@ memberListNavigation.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
     const allButtons = [
       tabButtons,
       ...letterButtons,
-      ...keyboard.reply_markup.inline_keyboard,
-      [Markup.button.callback("🔍 Search Members", "search_members")],
+      ...keyboard.inline_keyboard,
+      [{ text: "🔍 Search Members", callback_data: "search_members" }],
     ];
 
     await ctx.editMessageReplyMarkup({
-      inline_keyboard: allButtons,
+      reply_markup: { inline_keyboard: allButtons },
     });
     await safeAnswerCallback(ctx, `Jumped to page ${page + 1}`);
   } catch (error) {
@@ -252,7 +213,7 @@ memberListNavigation.action(/^jump_to_letter:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle tab switching in members list
  */
-memberListNavigation.action(
+memberListNavigation.callbackQuery(
   /^members_tab:(active|inactive|banned):(\d+)$/,
   async (ctx) => {
     const currentTab = ctx.match[1] as "active" | "inactive" | "banned";
@@ -281,20 +242,9 @@ memberListNavigation.action(
 
       // Create tab buttons
       const tabButtons = [
-        Markup.button.callback(
-          `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`,
-          `members_tab:active:0`
-        ),
-        Markup.button.callback(
-          `${currentTab === "inactive" ? "●" : "○"} Inactive (${
-            counts.inactive
-          })`,
-          `members_tab:inactive:0`
-        ),
-        Markup.button.callback(
-          `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`,
-          `members_tab:banned:0`
-        ),
+        { text: `${currentTab === "active" ? "●" : "○"} Active (${counts.active})`, callback_data: `members_tab:active:0` },
+        { text: `${currentTab === "inactive" ? "●" : "○"} Inactive (${counts.inactive})`, callback_data: `members_tab:inactive:0` },
+        { text: `${currentTab === "banned" ? "●" : "○"} Banned (${counts.banned})`, callback_data: `members_tab:banned:0` },
       ];
 
       // Create letter range buttons (all in one row since we have at most 5)
@@ -302,12 +252,10 @@ memberListNavigation.action(
       const letterButtons =
         letterGroups.length > 0
           ? [
-              letterGroups.map((lg) =>
-                Markup.button.callback(
-                  lg.label,
-                  `jump_to_letter:${currentTab}:${lg.page}`
-                )
-              ),
+              letterGroups.map((lg) => ({
+                text: lg.label,
+                callback_data: `jump_to_letter:${currentTab}:${lg.page}`,
+              })),
             ]
           : [];
 
@@ -318,8 +266,8 @@ memberListNavigation.action(
       const allButtons = [
         tabButtons,
         ...letterButtons,
-        ...keyboard.reply_markup.inline_keyboard,
-        [Markup.button.callback("🔍 Search Members", "search_members")],
+        ...keyboard.inline_keyboard,
+        [{ text: "🔍 Search Members", callback_data: "search_members" }],
       ];
 
       await safeEditMessageText(

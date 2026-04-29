@@ -11,7 +11,7 @@
  * - All validation already done by main bot
  */
 
-import { Job } from "bullmq";
+import { Job, DelayedError } from "bullmq";
 import { RelayJobData } from "../../queue/jobSchemas";
 import { query } from "../../db";
 import { getWorkerBotClient } from "../shared/botClient";
@@ -50,13 +50,17 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import { roleCache } from "../../bot/services/roleService";
+import * as topicService from "../../bot/services/topicService";
+import { isCrosspostEnabled, isCheckedType, checkCrosspost } from "../../bot/services/crosspostService";
+import { blockMedia } from "../../bot/services/blockedMediaService";
 
 /**
  * Process a relay job
  *
  * @param job - BullMQ job containing RelayJobData
  */
-export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
+export async function processRelayJob(job: Job<RelayJobData>, token?: string): Promise<void> {
   const data = job.data;
 
   logger.info(
@@ -76,8 +80,10 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       `[WORKER] Maintenance mode active, delaying job ${job.id} for 2 minutes`
     );
     // Re-queue job with 2-minute delay so it will be retried after maintenance
-    await job.moveToDelayed(Date.now() + 120000);
-    return;
+    // IMPORTANT: Must pass token and throw DelayedError so BullMQ knows the job
+    // was intentionally delayed (otherwise it conflicts with internal lifecycle)
+    await job.moveToDelayed(Date.now() + 120000, token);
+    throw new DelayedError();
   }
 
   // Get dedup key and lock key from job data
@@ -125,6 +131,33 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       return; // Job succeeds but doesn't relay
     }
 
+    // Crosspost detection check (only for opted-in bots with checked media types)
+    if (isCrosspostEnabled() && dbMessage.type && isCheckedType(dbMessage.type)) {
+      const fileData = await getFileDataForMessage(dbMessage);
+      const fileUniqueId = fileData?.file_unique_id;
+
+      if (fileUniqueId) {
+        const crosspostResult = await checkCrosspost(
+          fileUniqueId,
+          dbMessage.type,
+          user.telegram_id
+        );
+
+        if (!crosspostResult.safe) {
+          logger.warn(
+            `[WORKER] Crosspost detected for file ${fileUniqueId} by user ${user.alias} (${user.telegram_id}) - ` +
+            `matched on ${crosspostResult.matchedBots?.length ?? 0} other bot(s), skipping relay`
+          );
+          try {
+            await blockMedia(fileUniqueId, user.id, "Crosspost detected - auto-blocked");
+          } catch (blockError) {
+            logger.error("[WORKER] Failed to block crossposted media locally", { blockError, fileUniqueId });
+          }
+          return; // Skip relay
+        }
+      }
+    }
+
     // LAYER 3: REDIS DISTRIBUTED LOCK
     // Acquire distributed lock (atomic, sub-millisecond latency)
     // This prevents race conditions across multiple workers
@@ -143,13 +176,17 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
     // FALLBACK CHECK: Database-level deduplication (safety net)
     // Redis is primary, but check DB in case of Redis failure or manual intervention
+    // IMPORTANT: Exclude sender's own mapping (recipient_user_id = sender's user_id)
+    // because the sender mapping is stored BEFORE recipient relay. If the job fails
+    // mid-relay and retries, we must not count the sender mapping as "already relayed"
+    // or recipients will never receive the message.
     const existingMappings = await query(
-      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
-      [data.dbMessageId]
+      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1 AND recipient_user_id != $2`,
+      [data.dbMessageId, data.userId]
     );
     if (existingMappings.rows[0].count > 0) {
       logger.info(
-        `[WORKER] Already relayed: ${data.dbMessageId} (${existingMappings.rows[0].count} mappings) - skipping`
+        `[WORKER] Already relayed: ${data.dbMessageId} (${existingMappings.rows[0].count} recipient mappings) - skipping`
       );
       return; // Job succeeds but does nothing
     }
@@ -157,8 +194,17 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
     // Get Telegram API client
     const telegram = getWorkerBotClient();
 
-    // Get recipients (applies current block list, not stale)
-    let recipients = await getRecipientsForRelay(data.userId);
+    // Get recipients (applies current block list, not stale; topic filtering if applicable)
+    let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (data.topicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        data.topicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent jobs try to send to blocked users
@@ -178,11 +224,13 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       }
     }
 
-    // Update job progress to prevent stalling during long operations
-    await job.updateProgress({
+    // Update job progress (fire-and-forget to prevent Redis blips from aborting relay)
+    job.updateProgress({
       stage: 'recipients_loaded',
       recipientCount: recipients.length,
       progress: 10,
+    }).catch((err) => {
+      logger.warn('[WORKER] Failed to update job progress (recipients_loaded)', { err: err.message });
     });
 
     if (recipients.length === 0) {
@@ -216,11 +264,13 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       }
     }
 
-    // Update progress before starting relay
-    await job.updateProgress({
+    // Update progress before starting relay (fire-and-forget)
+    job.updateProgress({
       stage: 'starting_relay',
       recipientCount: recipients.length,
       progress: 20,
+    }).catch((err) => {
+      logger.warn('[WORKER] Failed to update job progress (starting_relay)', { err: err.message });
     });
 
     // Get file data - prefer from job data, fallback to database
@@ -236,14 +286,16 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
       dbMessage,
       data.messageType,
       data.caption,
-      fileData
+      fileData,
+      data.effectId,
+      data.showCaptionAboveMedia
     );
 
     // ===== SENDER-FIRST RELAY =====
     // Relay to sender BEFORE recipients for instant feedback
     try {
       const minimalCtxForSender = {
-        telegram,
+        api: telegram,
         chat: { id: data.chatId },
         dbUser: user,
       };
@@ -263,22 +315,49 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
         }
       }
 
+      // Look up (or lazily create) sender's thread ID for topic-scoped relay
+      const senderThreadId = data.topicId
+        ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
+        : undefined;
+
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-      const senderMsg = await relaySenderSingleMessage(
-        minimalCtxForSender as any,
-        reconstructedMessage,
-        data.messageType,
+      let senderMsg = await relaySenderSingleMessage({
+        ctx: minimalCtxForSender as any,
+        msg: reconstructedMessage as any,
+        messageType: data.messageType,
         rankEmoji,
-        data.senderAlias,
-        data.repliedToAlias,
-        senderReplyToMessageId,
-        data.senderRoleId,
-        data.senderIsWhitelisted,
-        senderQuotedPrefix,
-        data.senderReputation,
-        data.dbMessageId,
-        senderProtectContent
-      );
+        alias: data.senderAlias,
+        replyToAlias: data.repliedToAlias,
+        replyToMessageId: senderReplyToMessageId,
+        roleId: data.senderRoleId,
+        isWhitelisted: data.senderIsWhitelisted,
+        quotedMessagePrefix: senderQuotedPrefix,
+        reputation: data.senderReputation,
+        messageId: data.dbMessageId,
+        protectContent: senderProtectContent,
+        messageThreadId: senderThreadId ?? undefined,
+      });
+
+      // Self-healing: if sender's topic thread was deleted, recreate and retry once
+      if (senderMsg?.isThreadNotFound && data.topicId && senderThreadId) {
+        const topic = await topicService.getTopicById(data.topicId);
+        if (topic) {
+          await topicService.deleteThreadMapping(data.userId, data.topicId);
+          const newThreadId = await topicService.createTopicInUserChat(telegram, data.chatId, data.userId, topic);
+          if (newThreadId) {
+            logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker), new thread_id=${newThreadId}`);
+            senderMsg = await relaySenderSingleMessage({
+              ctx: minimalCtxForSender as any, msg: reconstructedMessage as any,
+              messageType: data.messageType, rankEmoji, alias: data.senderAlias,
+              replyToAlias: data.repliedToAlias, replyToMessageId: senderReplyToMessageId,
+              roleId: data.senderRoleId, isWhitelisted: data.senderIsWhitelisted,
+              quotedMessagePrefix: senderQuotedPrefix, reputation: data.senderReputation,
+              messageId: data.dbMessageId, protectContent: senderProtectContent,
+              messageThreadId: newThreadId,
+            });
+          }
+        }
+      }
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
         await addMappingToCache(
@@ -330,28 +409,36 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
           // Create minimal context for relay function
           const minimalCtx = {
-            telegram,
+            api: telegram,
             chat: { id: data.chatId },
           };
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relaySingleMessageToRecipient(
-            minimalCtx as any,
-            recipient.telegram_id,
-            reconstructedMessage as any,
-            data.messageType,
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? data.chatId : undefined;
+          let relayResult = await relaySingleMessageToRecipient({
+            ctx: minimalCtx as any,
+            recipientTelegramId: recipient.telegram_id,
+            msg: reconstructedMessage as any,
+            messageType: data.messageType,
             rankEmoji,
-            data.senderAlias,
-            data.repliedToAlias,
-            recipientReplyToMessageId,
-            undefined, // use default retries
-            data.senderRoleId,
-            data.senderIsWhitelisted,
-            quotedPrefixForRecipient,
-            data.senderReputation, // Pass reputation for cosmetic perks
-            data.dbMessageId, // Pass database message ID for rating buttons
-            recipientProtectContent
-          );
+            alias: data.senderAlias,
+            replyToAlias: data.repliedToAlias,
+            replyToMessageId: recipientReplyToMessageId,
+            roleId: data.senderRoleId,
+            isWhitelisted: data.senderIsWhitelisted,
+            quotedMessagePrefix: quotedPrefixForRecipient,
+            reputation: data.senderReputation,
+            messageId: data.dbMessageId,
+            protectContent: recipientProtectContent,
+            messageThreadId: recipientThreadId,
+            senderTelegramId: recipientSenderTelegramId,
+          });
 
           // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
@@ -361,10 +448,39 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
             return { success: false, isDeactivated: true, mapping: null };
           }
 
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && data.topicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (worker), new thread_id=${newThreadId}`);
+                relayResult = await relaySingleMessageToRecipient({
+                  ctx: minimalCtx as any, recipientTelegramId: recipient.telegram_id,
+                  msg: reconstructedMessage as any, messageType: data.messageType,
+                  rankEmoji, alias: data.senderAlias, replyToAlias: data.repliedToAlias,
+                  replyToMessageId: recipientReplyToMessageId, roleId: data.senderRoleId,
+                  isWhitelisted: data.senderIsWhitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
+                  reputation: data.senderReputation, messageId: data.dbMessageId,
+                  protectContent: recipientProtectContent, messageThreadId: newThreadId,
+                  senderTelegramId: recipientSenderTelegramId,
+                });
+              }
+            }
+          }
+
           const relayedMsg = relayResult.message;
 
-          // Return mapping data for batch insert
+          // Cache mapping IMMEDIATELY so mod commands work right away
+          // (don't wait for all batches to complete)
           if (relayedMsg && relayedMsg.message_id) {
+            await addMappingToCache(
+              recipient.telegram_id,
+              relayedMsg.message_id,
+              data.dbMessageId
+            );
+
             return {
               success: true,
               isDeactivated: false,
@@ -418,40 +534,42 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
           );
         }
       },
-      PARALLEL_BATCHES
+      PARALLEL_BATCHES,
+      // Check if message was deleted mid-relay (admin used /delete)
+      async () => {
+        const msg = await getMessageById(data.dbMessageId);
+        if (msg?.is_deleted) {
+          logger.info(
+            `[WORKER] Message ${data.dbMessageId} was deleted mid-relay, stopping remaining batches`
+          );
+          return true;
+        }
+        return false;
+      }
     );
 
-    // OPTIMISTIC CACHE: Populate cache immediately for fast mod actions, then batch store to DB
+    // Batch persist mappings to DB (cache already populated per-recipient during relay)
     const mappingsToStore = [];
-    let totalCached = 0;
 
     for (const result of relayResults) {
       if (result.status === "fulfilled" && result.value.mapping !== null) {
-        const mapping = result.value.mapping;
-
-        // OPTIMISTIC CACHE: Populate cache immediately (must await for mod commands to work)
-        await addMappingToCache(
-          mapping.recipientTelegramId,
-          mapping.relayedMessageId,
-          mapping.originalMessageDbId
-        );
-        totalCached++;
-
-        mappingsToStore.push(mapping);
+        mappingsToStore.push(result.value.mapping);
       }
     }
 
     if (mappingsToStore.length > 0) {
       await storeMessageMappingBatch(mappingsToStore);
       logger.info(
-        `[WORKER] Optimistically cached ${totalCached} mappings, persisted ${mappingsToStore.length} to DB`
+        `[WORKER] Persisted ${mappingsToStore.length} mappings to DB (cached per-recipient during relay)`
       );
     }
 
-    // Update progress after storing mappings
-    await job.updateProgress({
+    // Update progress after storing mappings (fire-and-forget)
+    job.updateProgress({
       stage: 'mappings_stored',
       progress: 85,
+    }).catch((err) => {
+      logger.warn('[WORKER] Failed to update job progress (mappings_stored)', { err: err.message });
     });
 
     // Remove deactivated users from database
@@ -479,10 +597,12 @@ export async function processRelayJob(job: Job<RelayJobData>): Promise<void> {
 
     // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
 
-    // Final progress update before completion
-    await job.updateProgress({
+    // Final progress update before completion (fire-and-forget)
+    job.updateProgress({
       stage: 'completed',
       progress: 100,
+    }).catch((err) => {
+      logger.warn('[WORKER] Failed to update job progress (completed)', { err: err.message });
     });
 
     logger.info(
@@ -540,12 +660,15 @@ function reconstructMessageFromDb(
   dbMessage: any,
   messageType: string,
   caption: string | undefined,
-  fileData: any
+  fileData: any,
+  effectId?: string,
+  showCaptionAboveMedia?: boolean
 ): any {
   const baseMessage = {
     message_id: dbMessage.original_message_id,
     date: Math.floor(new Date(dbMessage.created_at).getTime() / 1000),
     chat: { id: 0, type: "private" }, // Placeholder, not used in relay
+    ...(effectId && { effect_id: effectId }),
   };
 
   // Text message
@@ -560,6 +683,7 @@ function reconstructMessageFromDb(
   const mediaMessage = {
     ...baseMessage,
     caption,
+    ...(showCaptionAboveMedia && { show_caption_above_media: true }),
   };
 
   // Add media-specific fields based on type

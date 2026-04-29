@@ -3,7 +3,7 @@
  * Handles kick-related callbacks
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logCriticalError } from "../../../../utils/auditLog";
 import { getUserById } from "../../../services/user";
@@ -25,7 +25,7 @@ export const moderationKickActions = new Composer<BotContext>();
 /**
  * Handle kick callback - prompts for reason
  */
-moderationKickActions.action(/^kick:(\d+)$/, async (ctx) => {
+moderationKickActions.callbackQuery(/^kick:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -54,19 +54,16 @@ moderationKickActions.action(/^kick:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `👢 <b>Kick User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this kick, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `kick_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `kick_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("No Reason", `kick_confirm:${userId}:none`).style("danger")
+        .text("❌ Cancel", `kick_cancel:${userId}`),
     }
   );
 
@@ -82,7 +79,7 @@ moderationKickActions.action(/^kick:(\d+)$/, async (ctx) => {
 /**
  * Handle kick confirmation with no reason
  */
-moderationKickActions.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
+moderationKickActions.callbackQuery(/^kick_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -114,7 +111,7 @@ moderationKickActions.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
     );
 
     await sendKickNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
@@ -154,7 +151,7 @@ moderationKickActions.action(/^kick_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle kick cancellation
  */
-moderationKickActions.action(/^kick_cancel:(\d+)$/, async (ctx) => {
+moderationKickActions.callbackQuery(/^kick_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Kick cancelled");
@@ -174,7 +171,7 @@ moderationKickActions.action(/^kick_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle delete kick callback
  */
-moderationKickActions.action(/^delkick:(.+)$/, async (ctx) => {
+moderationKickActions.callbackQuery(/^delkick:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
   const { getUserByAlias } = await import("../../../services/user");
 

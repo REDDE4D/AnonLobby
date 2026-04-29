@@ -6,7 +6,8 @@
  */
 
 import { BotContext } from "../../auth";
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType, User } from "../../../../types/database";
 import {
   storeMessage,
@@ -34,19 +35,20 @@ import {
   lockTimestamps,
 } from "./buffer";
 import { relayMediaGroupToUsers } from "./relay";
+import * as topicService from "../../../services/topicService";
 
 /**
  * Helper to delete messages with batched error logging
  * Reduces log spam when many deletions fail
  */
 async function deleteMessagesWithBatchedLogging(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   messages: TelegramMessage[]
 ): Promise<void> {
   const results = await Promise.allSettled(
     messages.map((msg) =>
-      (telegram as any).deleteMessage(chatId, msg.message_id)
+      telegram.deleteMessage(chatId, msg.message_id)
     )
   );
 
@@ -76,7 +78,7 @@ async function deleteMessagesWithBatchedLogging(
  * @returns message_id of the progress message, or undefined if failed
  */
 async function sendOrUpdateProgressMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   itemCount: number,
   existingMessageId?: number
@@ -88,16 +90,15 @@ async function sendOrUpdateProgressMessage(
   try {
     if (existingMessageId) {
       // Edit existing message
-      await (telegram as any).editMessageText(
+      await telegram.editMessageText(
         chatId,
         existingMessageId,
-        undefined,
         progressText
       );
       return existingMessageId;
     } else {
       // Send new message
-      const msg = await (telegram as any).sendMessage(chatId, progressText);
+      const msg = await telegram.sendMessage(chatId, progressText);
       return msg.message_id;
     }
   } catch (error) {
@@ -105,22 +106,22 @@ async function sendOrUpdateProgressMessage(
 
     // Handle "message is not modified" error (content is identical)
     if (
-      err?.response?.description?.includes("message is not modified") ||
-      err?.response?.description?.includes("not modified")
+      err?.description?.includes("message is not modified") ||
+      err?.description?.includes("not modified")
     ) {
       return existingMessageId;
     }
 
     // Handle "message to edit not found" error
     if (
-      err?.response?.description?.includes("message to edit not found") ||
-      err?.response?.description?.includes("message not found")
+      err?.description?.includes("message to edit not found") ||
+      err?.description?.includes("message not found")
     ) {
       logger.warn(
         `Progress message ${existingMessageId} not found, sending new one`
       );
       try {
-        const msg = await (telegram as any).sendMessage(chatId, progressText);
+        const msg = await telegram.sendMessage(chatId, progressText);
         return msg.message_id;
       } catch (fallbackError) {
         logger.error("Failed to send fallback progress message", {
@@ -139,7 +140,7 @@ async function sendOrUpdateProgressMessage(
  * Send final "PROCESSING" message with job ID
  */
 async function sendProcessingMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   itemCount: number,
   jobId?: string,
@@ -152,26 +153,25 @@ async function sendProcessingMessage(
   try {
     if (progressMessageId) {
       // Try to edit the existing progress message
-      await (telegram as any).editMessageText(
+      await telegram.editMessageText(
         chatId,
         progressMessageId,
-        undefined,
         finalText
       );
     } else {
       // Send new message if no progress message exists
-      await (telegram as any).sendMessage(chatId, finalText);
+      await telegram.sendMessage(chatId, finalText);
     }
   } catch (error) {
     const err = error as any;
     // If edit fails, send a new message
     if (
-      err?.response?.description?.includes("message to edit not found") ||
-      err?.response?.description?.includes("message not found")
+      err?.description?.includes("message to edit not found") ||
+      err?.description?.includes("message not found")
     ) {
       logger.warn("Progress message not found, sending new processing message");
       try {
-        await (telegram as any).sendMessage(chatId, finalText);
+        await telegram.sendMessage(chatId, finalText);
       } catch (fallbackError) {
         logger.error("Failed to send processing message", { fallbackError });
       }
@@ -292,6 +292,47 @@ export async function handleMediaGroupItem(
       }
     }
 
+    // Resolve sender's topic (if topics are enabled and message has a thread ID)
+    let lobbyTopicId: number | null = null;
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
+      const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+      if (topic) {
+        // Reject messages to closed topics
+        if (topic.is_closed) {
+          await ctx.reply("This topic is currently closed.", {
+            message_thread_id: msg.message_thread_id,
+          });
+          return;
+        }
+        lobbyTopicId = topic.id;
+      }
+    }
+
+    // Block messages sent to "All" / General thread when topics are synced for this user
+    if (settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "Please send your message in a specific topic, not the General thread.\n\n" +
+          "If you don't see any topics, contact an admin to resync your topics."
+        );
+        return;
+      }
+    }
+
+    // Reject when thread_id was provided but didn't match any known topic
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "This topic is not recognized. It may have been removed.\n" +
+          "Please use one of the active topics.",
+          { message_thread_id: msg.message_thread_id }
+        );
+        return;
+      }
+    }
+
     // Store message in DB
     const fileData = extractFileData(msg);
     const caption = ("caption" in msg && msg.caption) || undefined;
@@ -303,7 +344,8 @@ export async function handleMediaGroupItem(
       mediaGroupId,
       replyToMessageId,
       repliedToAlias,
-      fileData
+      fileData,
+      lobbyTopicId
     );
 
     // Get or create buffer for this media group
@@ -316,12 +358,13 @@ export async function handleMediaGroupItem(
         messageType,
         userId: user.id,
         dbMessageIds: [],
-        telegram: ctx.telegram as any,
+        telegram: ctx.api as any,
         chatId: ctx.chat!.id,
         isProcessing: false,
         cancelled: false,
         itemCount: 0,
         progressMessageId: undefined,
+        topicId: lobbyTopicId,
         timeout: setTimeout(() => {
           // Check cancellation flag to prevent memory leak from stale promise chains
           const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -388,12 +431,13 @@ export async function handleMediaGroupItem(
           messageType,
           userId: user.id,
           dbMessageIds: [],
-          telegram: ctx.telegram as any,
+          telegram: ctx.api as any,
           chatId: ctx.chat!.id,
           isProcessing: false,
           cancelled: false,
           itemCount: 0,
           progressMessageId: undefined,
+          topicId: lobbyTopicId,
           timeout: setTimeout(() => {
             // Check cancellation flag to prevent memory leak from stale promise chains
             const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
@@ -490,7 +534,7 @@ export async function handleMediaGroupItem(
     const maxSize = config.maxMediaGroupSize;
     if (buffer!.messages.length >= maxSize) {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `⚠️ <b>Media Group Too Large</b>\n\n` +
           `This media group has reached the maximum size of ${maxSize} items. ` +
@@ -520,7 +564,7 @@ export async function handleMediaGroupItem(
         }.</i>`;
       }
 
-      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, {
+      await sendMessageRateLimited(ctx.api, ctx.chat!.id, message, {
         parse_mode: "HTML",
       });
       logger.warn(
@@ -542,7 +586,7 @@ export async function handleMediaGroupItem(
     // Update or send progress message showing item count
     buffer!.itemCount = buffer!.messages.length;
     const updatedMessageId = await sendOrUpdateProgressMessage(
-      ctx.telegram as any,
+      ctx.api as any,
       ctx.chat!.id,
       buffer!.itemCount,
       buffer!.progressMessageId
@@ -609,7 +653,7 @@ export async function processMediaGroup(mediaGroupId: string) {
   // Remove from buffers
   mediaGroupBuffers.delete(mediaGroupId);
 
-  const { messages, messageType, userId, dbMessageIds, telegram, chatId } =
+  const { messages, messageType, userId, dbMessageIds, telegram, chatId, topicId } =
     buffer;
 
   // Fetch fresh user data from DB instead of using stale ctx
@@ -628,7 +672,7 @@ export async function processMediaGroup(mediaGroupId: string) {
   try {
     // Wrap the entire processing logic with timeout protection (120 seconds)
     await withTimeout(
-      processMediaGroupInternal(
+      processMediaGroupInternal({
         messages,
         messageType,
         userId,
@@ -637,9 +681,10 @@ export async function processMediaGroup(mediaGroupId: string) {
         telegram,
         chatId,
         mediaGroupId,
-        buffer.itemCount,
-        buffer.progressMessageId
-      ),
+        itemCount: buffer.itemCount,
+        progressMessageId: buffer.progressMessageId,
+        topicId,
+      }),
       120000, // 2 minute timeout
       `Media group processing timed out for ${mediaGroupId}`
     );
@@ -673,34 +718,41 @@ export async function processMediaGroup(mediaGroupId: string) {
 /**
  * Internal media group processing logic (separated for timeout wrapping)
  */
-async function processMediaGroupInternal(
-  messages: TelegramMessage[],
-  messageType: MessageType,
-  userId: number,
-  user: User,
-  dbMessageIds: number[],
-  telegram: Telegram,
-  chatId: number,
-  mediaGroupId: string,
-  itemCount: number,
-  progressMessageId?: number
-) {
+interface MediaGroupProcessParams {
+  messages: TelegramMessage[];
+  messageType: MessageType;
+  userId: number;
+  user: User;
+  dbMessageIds: number[];
+  telegram: Api;
+  chatId: number;
+  mediaGroupId: string;
+  itemCount: number;
+  progressMessageId?: number;
+  topicId?: number | null;
+}
+
+async function processMediaGroupInternal(params: MediaGroupProcessParams) {
+  const {
+    messages, messageType, userId, user, dbMessageIds,
+    telegram, chatId, mediaGroupId, itemCount, progressMessageId, topicId,
+  } = params;
   try {
     // Create minimal context object for functions that need it
     const minimalCtx = {
-      telegram: telegram as any,
+      api: telegram,
       chat: { id: chatId },
       dbUser: user, // Add dbUser property that quotaManager requires
       reply: async (text: string, extra?: Record<string, unknown>) => {
         return await sendMessageRateLimited(
-          telegram as any,
+          telegram,
           chatId,
           text,
           extra
         );
       },
       deleteMessage: async (messageId: number) => {
-        return await (telegram as any).deleteMessage(chatId, messageId);
+        return await telegram.deleteMessage(chatId, messageId);
       },
     } as any as BotContext;
 
@@ -756,8 +808,9 @@ async function processMediaGroupInternal(
       // Delete original messages with batched error logging
       await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
-      await sendMessageRateLimited(telegram as any, chatId, permissionError, {
+      await sendMessageRateLimited(telegram as any, chatId, permissionError.message, {
         parse_mode: "HTML",
+        ...(permissionError.replyMarkup && { reply_markup: permissionError.replyMarkup }),
       });
       return;
     }
@@ -790,6 +843,7 @@ async function processMediaGroupInternal(
           senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
+          topicId: topicId,
           createdAt: Date.now(),
           dedupKey, // Add dedup key for Redis locking and job ID
         });
@@ -851,6 +905,14 @@ async function processMediaGroupInternal(
       progressMessageId
     );
 
+    // Recover reply target (if any) from the first stored DB message — the
+    // buffer path doesn't carry this through, so we read it back from the row
+    // populated in handleMediaGroupItem.
+    const firstStored = dbMessageIds[0]
+      ? await getMessageById(dbMessageIds[0])
+      : null;
+    const replyToMessageId = firstStored?.reply_to_message_id ?? undefined;
+
     await relayMediaGroupToUsers(
       minimalCtx,
       messages,
@@ -859,7 +921,9 @@ async function processMediaGroupInternal(
       dbMessageIds,
       telegram,
       chatId,
-      mediaGroupId
+      mediaGroupId,
+      topicId,
+      replyToMessageId
     );
   } catch (error) {
     logError(error as Error, { userId, mediaGroupId });

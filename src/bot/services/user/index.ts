@@ -4,6 +4,7 @@ export type { User, UserRole } from "../../../types/database";
 // Re-export all functions from submodules
 export {
   getUserByTelegramId,
+  getUserByTelegramIdIncludeArchived,
   getUserByTelegramIdForAuth,
   getUserById,
   getUserByIdForRelay,
@@ -16,6 +17,7 @@ export {
   updateLastMediaAt,
   deleteUser,
   deleteUserWithReason,
+  replaceTelegramId,
   getActiveUsers,
   getActiveUserCount,
   getActiveUsersForList,
@@ -60,6 +62,8 @@ export {
 
 export {
   getActiveMembersForList,
+  getActiveMembersPage,
+  getActiveMembersCount,
   getInactiveMembersForList,
   getBannedMembers,
   getTotalBannedCount,

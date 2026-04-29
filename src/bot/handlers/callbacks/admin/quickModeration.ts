@@ -3,7 +3,7 @@
  * Interactive moderation flows with user picker, duration selector, and active mutes viewer
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -13,6 +13,7 @@ import {
   hasModerationPermission,
 } from "../shared/helpers";
 import { auditAdminAction } from "../../../../utils/auditLog";
+import { escapeHtml } from "../../../../utils/telegram";
 import { query, queryOne, queryMany } from "../../../../db";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { canModerate } from "../../../services/roleService";
@@ -103,7 +104,7 @@ export function setModerationActionSession(
  * Moderation Submenu (from /admin)
  * Consolidates quick mod actions, active mutes, and view warnings
  */
-quickModerationCallbacks.action("admin:moderation", async (ctx) => {
+quickModerationCallbacks.callbackQuery("admin:moderation", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -117,17 +118,12 @@ quickModerationCallbacks.action("admin:moderation", async (ctx) => {
       "Select an action:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("⚡ Quick Mod Actions", "admin:quickmod")],
-        [
-          Markup.button.callback("👁️ Active Mutes", "quickmod:activemutes"),
-          Markup.button.callback("📋 View Warnings", "warnings:list"),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⚡ Quick Mod Actions", "admin:quickmod")
+        .row()
+        .text("👁️ Active Mutes", "quickmod:activemutes").text("📋 View Warnings", "warnings:list")
+        .row()
+        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -137,7 +133,7 @@ quickModerationCallbacks.action("admin:moderation", async (ctx) => {
 /**
  * Quick Moderation Main Menu
  */
-quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
+quickModerationCallbacks.callbackQuery("admin:quickmod", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -151,21 +147,14 @@ quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback("⚠️ Warn User", "quickmod:warn"),
-        Markup.button.callback("🔇 Mute User", "quickmod:mute"),
-      ],
-      [
-        Markup.button.callback("👢 Kick User", "quickmod:kick"),
-        Markup.button.callback("🚫 Ban User", "quickmod:ban"),
-      ],
-      [Markup.button.callback("👁️ Active Mutes", "quickmod:activemutes")],
-      [
-        Markup.button.callback("⬅️ Back", "admin:moderation"),
-        Markup.button.callback("❌ Close", "admin_action:close"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text("⚠️ Warn User", "quickmod:warn").text("🔇 Mute User", "quickmod:mute")
+      .row()
+      .text("👢 Kick User", "quickmod:kick").text("🚫 Ban User", "quickmod:ban")
+      .row()
+      .text("👁️ Active Mutes", "quickmod:activemutes")
+      .row()
+      .text("⬅️ Back", "admin:moderation").text("❌ Close", "admin_action:close"),
   });
 
   await safeAnswerCallback(ctx);
@@ -174,7 +163,7 @@ quickModerationCallbacks.action("admin:quickmod", async (ctx) => {
 /**
  * Active Mutes Viewer - Shows all currently muted users
  */
-quickModerationCallbacks.action(/^quickmod:activemutes(?::refresh)?$/, async (ctx) => {
+quickModerationCallbacks.callbackQuery(/^quickmod:activemutes(?::refresh)?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -240,37 +229,33 @@ quickModerationCallbacks.action(/^quickmod:activemutes(?::refresh)?$/, async (ct
       }
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Add unmute buttons (up to 10 users)
     if (mutes.length > 0) {
       message += `Select a user to unmute:`;
 
-      const unmuteButtons: any[] = [];
-      mutes.slice(0, 10).forEach((mute, index) => {
-        unmuteButtons.push(
-          Markup.button.callback(
-            `${index + 1}. ${mute.alias.substring(0, 15)}`,
-            `quickmod:unmute:${mute.user_id}`
-          )
-        );
-      });
+      const unmuteItems = mutes.slice(0, 10).map((mute, index) => ({
+        text: `${index + 1}. ${mute.alias.substring(0, 15)}`,
+        data: `quickmod:unmute:${mute.user_id}`,
+      }));
 
       // Arrange unmute buttons in rows of 2
-      for (let i = 0; i < unmuteButtons.length; i += 2) {
-        buttons.push(unmuteButtons.slice(i, i + 2));
+      for (let i = 0; i < unmuteItems.length; i++) {
+        keyboard.text(unmuteItems[i].text, unmuteItems[i].data);
+        if (i % 2 === 1 || i === unmuteItems.length - 1) {
+          keyboard.row();
+        }
       }
     }
 
-    buttons.push([Markup.button.callback("🔄 Refresh", "quickmod:activemutes:refresh")]);
-    buttons.push([
-      Markup.button.callback("🔙 Back", "admin:quickmod"),
-      Markup.button.callback("🔒 Close", "admin_action:close"),
-    ]);
+    keyboard.text("🔄 Refresh", "quickmod:activemutes:refresh");
+    keyboard.row();
+    keyboard.text("🔙 Back", "admin:quickmod").text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -287,7 +272,7 @@ quickModerationCallbacks.action(/^quickmod:activemutes(?::refresh)?$/, async (ct
 /**
  * Unmute user
  */
-quickModerationCallbacks.action(/^quickmod:unmute:(\d+)$/, async (ctx) => {
+quickModerationCallbacks.callbackQuery(/^quickmod:unmute:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -340,7 +325,7 @@ quickModerationCallbacks.action(/^quickmod:unmute:(\d+)$/, async (ctx) => {
 /**
  * Warn User - Start user picker
  */
-quickModerationCallbacks.action("quickmod:warn", async (ctx) => {
+quickModerationCallbacks.callbackQuery("quickmod:warn", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -361,7 +346,7 @@ quickModerationCallbacks.action("quickmod:warn", async (ctx) => {
 /**
  * Mute User - Start user picker
  */
-quickModerationCallbacks.action("quickmod:mute", async (ctx) => {
+quickModerationCallbacks.callbackQuery("quickmod:mute", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -381,7 +366,7 @@ quickModerationCallbacks.action("quickmod:mute", async (ctx) => {
 /**
  * Kick User - Start user picker
  */
-quickModerationCallbacks.action("quickmod:kick", async (ctx) => {
+quickModerationCallbacks.callbackQuery("quickmod:kick", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -401,7 +386,7 @@ quickModerationCallbacks.action("quickmod:kick", async (ctx) => {
 /**
  * Ban User - Start user picker
  */
-quickModerationCallbacks.action("quickmod:ban", async (ctx) => {
+quickModerationCallbacks.callbackQuery("quickmod:ban", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -421,7 +406,7 @@ quickModerationCallbacks.action("quickmod:ban", async (ctx) => {
 /**
  * User Picker - Pagination handler
  */
-quickModerationCallbacks.action(/^quickmod:picker:(\w+):(\d+)$/, async (ctx) => {
+quickModerationCallbacks.callbackQuery(/^quickmod:picker:(\w+):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -439,7 +424,7 @@ quickModerationCallbacks.action(/^quickmod:picker:(\w+):(\d+)$/, async (ctx) => 
 /**
  * User Selected - Show duration or reason prompt
  */
-quickModerationCallbacks.action(/^quickmod:select:(\d+)$/, async (ctx) => {
+quickModerationCallbacks.callbackQuery(/^quickmod:select:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -510,11 +495,8 @@ quickModerationCallbacks.action(/^quickmod:select:(\d+)$/, async (ctx) => {
         `<i>Type your reason below (or /cancel to abort):</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("❌ Cancel", "admin:quickmod"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "admin:quickmod"),
       }
     );
 
@@ -540,7 +522,7 @@ async function showDurationSelector(ctx: BotContext, targetUser: any) {
     `Muting: <b>${escapeHtml(targetUser.alias)}</b>\n\n` +
     `Select mute duration:\n\n`;
 
-  const buttons: any[][] = [];
+  const keyboard = new InlineKeyboard();
 
   // Preset durations
   muteDurations.forEach((duration) => {
@@ -555,19 +537,17 @@ async function showDurationSelector(ctx: BotContext, targetUser: any) {
       label = `${minutes / 1440}d`;
     }
 
-    buttons.push([
-      Markup.button.callback(label, `quickmod:duration:${minutes}`),
-    ]);
+    keyboard.text(label, `quickmod:duration:${minutes}`).row();
   });
 
   // Add permanent and custom options
-  buttons.push([Markup.button.callback("♾️ Permanent", "quickmod:duration:permanent")]);
-  buttons.push([Markup.button.callback("⏱️ Custom Duration", "quickmod:duration:custom")]);
-  buttons.push([Markup.button.callback("❌ Cancel", "admin:quickmod")]);
+  keyboard.text("♾️ Permanent", "quickmod:duration:permanent").row();
+  keyboard.text("⏱️ Custom Duration", "quickmod:duration:custom").row();
+  keyboard.text("❌ Cancel", "admin:quickmod");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: keyboard,
   });
 
   await safeAnswerCallback(ctx);
@@ -576,7 +556,7 @@ async function showDurationSelector(ctx: BotContext, targetUser: any) {
 /**
  * Duration Selected - Prompt for reason
  */
-quickModerationCallbacks.action(/^quickmod:duration:(permanent|custom|\d+)$/, async (ctx) => {
+quickModerationCallbacks.callbackQuery(/^quickmod:duration:(permanent|custom|\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -602,9 +582,8 @@ quickModerationCallbacks.action(/^quickmod:duration:(permanent|custom|\d+)$/, as
         `<i>Example: 120 (for 2 hours)</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "admin:quickmod")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "admin:quickmod"),
       }
     );
 
@@ -643,9 +622,8 @@ quickModerationCallbacks.action(/^quickmod:duration:(permanent|custom|\d+)$/, as
       `<i>Type your reason below (or /cancel to abort):</i>`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("❌ Cancel", "admin:quickmod")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("❌ Cancel", "admin:quickmod"),
     }
   );
 
@@ -664,21 +642,25 @@ async function showUserPicker(
   const offset = page * USERS_PER_PAGE;
 
   try {
-    // Get active users (exclude banned, ordered by last active)
+    // Get active users (exclude banned and archived, ordered by last active).
+    // Keep broader scope than /members (includes unapproved users so mods can
+    // still act on them), but the SELECT and COUNT must apply the same filters
+    // so pagination totals stay honest.
     const sql = `
       SELECT id, alias, reputation, last_active_at
       FROM users
       WHERE alias IS NOT NULL
         AND is_banned = false
+        AND is_archived = FALSE
       ORDER BY last_active_at DESC NULLS LAST
       LIMIT $1 OFFSET $2
     `;
 
     const users = await queryMany<any>(sql, [USERS_PER_PAGE, offset]);
 
-    // Get total count
+    // Get total count (must match the SELECT filters exactly)
     const countResult = await queryOne<any>(
-      "SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false"
+      "SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false AND is_archived = FALSE"
     );
     const totalUsers = countResult?.count || 0;
     const totalPages = Math.ceil(totalUsers / USERS_PER_PAGE);
@@ -693,42 +675,36 @@ async function showUserPicker(
       `Page ${page + 1} of ${totalPages}\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (users.length === 0) {
       message += `<i>No users found.</i>`;
     } else {
       users.forEach((user, index) => {
         const rankEmoji = getRankEmoji(user.reputation);
-        buttons.push([
-          Markup.button.callback(
-            `${index + 1}. ${rankEmoji} ${user.alias.substring(0, 20)}`,
-            `quickmod:select:${user.id}`
-          ),
-        ]);
+        keyboard.text(
+          `${index + 1}. ${rankEmoji} ${user.alias.substring(0, 20)}`,
+          `quickmod:select:${user.id}`
+        ).row();
       });
     }
 
     // Pagination buttons
-    const navButtons: any[] = [];
     if (page > 0) {
-      navButtons.push(Markup.button.callback("⬅️ Prev", `quickmod:picker:${action}:${page - 1}`));
+      keyboard.text("⬅️ Prev", `quickmod:picker:${action}:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      navButtons.push(Markup.button.callback("➡️ Next", `quickmod:picker:${action}:${page + 1}`));
+      keyboard.text("➡️ Next", `quickmod:picker:${action}:${page + 1}`);
     }
-    if (navButtons.length > 0) {
-      buttons.push(navButtons);
+    if (page > 0 || page < totalPages - 1) {
+      keyboard.row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔙 Back", "admin:quickmod"),
-      Markup.button.callback("🔒 Close", "admin_action:close"),
-    ]);
+    keyboard.text("🔙 Back", "admin:quickmod").text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -753,17 +729,6 @@ function getRankEmoji(reputation: number): string {
   return "🥉";
 }
 
-/**
- * Helper: Escape HTML special characters
- */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 /**
  * Helper: Format time ago

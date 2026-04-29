@@ -11,6 +11,7 @@ import {
 import { logger } from "./logger";
 import { config } from "./config";
 import { roleCache } from "../bot/services/roleService";
+import { MessageType } from "../types/database";
 
 class SettingsManager {
   private cache: Map<string, any> = new Map();
@@ -384,7 +385,18 @@ class SettingsManager {
     // New path: use role_id to check protect_content_exempt on the Role object
     if (roleId !== undefined) {
       const role = roleCache.getById(roleId);
-      if (role?.protect_content_exempt) return false;
+      if (role?.protect_content_exempt) {
+        // For system roles (admin/mod), also verify the corresponding global
+        // exemption setting is enabled. This allows admins to disable exemptions
+        // for entire role classes via bot settings, overriding the role-level flag.
+        if (role.is_system && role.name === 'admin' && !this.getProtectContentExemptAdmins()) {
+          // Admin exemption disabled globally - don't exempt
+        } else if (role.is_system && role.name === 'mod' && !this.getProtectContentExemptMods()) {
+          // Mod exemption disabled globally - don't exempt
+        } else {
+          return false; // Exempt
+        }
+      }
     } else {
       // Legacy path: fall back to role string when role_id is not provided
       if (recipientRole === "admin" && this.getProtectContentExemptAdmins()) return false;
@@ -489,6 +501,64 @@ class SettingsManager {
 
   getMediaRestricted(): boolean {
     return this.getOrDefault("media_restricted", false);
+  }
+
+  getStickersRestricted(): boolean {
+    return this.getOrDefault("stickers_restricted", false);
+  }
+
+  getGifsRestricted(): boolean {
+    return this.getOrDefault("gifs_restricted", false);
+  }
+
+  getPhotosRestricted(): boolean {
+    return this.getOrDefault("photos_restricted", false);
+  }
+
+  getVideosRestricted(): boolean {
+    return this.getOrDefault("videos_restricted", false);
+  }
+
+  getAudioRestricted(): boolean {
+    return this.getOrDefault("audio_restricted", false);
+  }
+
+  getVoiceRestricted(): boolean {
+    return this.getOrDefault("voice_restricted", false);
+  }
+
+  getVideoNotesRestricted(): boolean {
+    return this.getOrDefault("video_notes_restricted", false);
+  }
+
+  getDocumentsRestricted(): boolean {
+    return this.getOrDefault("documents_restricted", false);
+  }
+
+  /**
+   * Check if a specific media type is restricted.
+   * Master switch (media_restricted) overrides all individual toggles.
+   * Text messages are handled separately (messages_restricted) and not covered here.
+   */
+  isMediaTypeRestricted(messageType: MessageType): boolean {
+    // Text is handled by messages_restricted, not here
+    if (messageType === "text") return false;
+
+    // Master switch overrides everything
+    if (this.getMediaRestricted()) return true;
+
+    // Check individual type toggles
+    switch (messageType) {
+      case "photo": return this.getPhotosRestricted();
+      case "video": return this.getVideosRestricted();
+      case "audio": return this.getAudioRestricted();
+      case "voice": return this.getVoiceRestricted();
+      case "video_note": return this.getVideoNotesRestricted();
+      case "document": return this.getDocumentsRestricted();
+      case "sticker": return this.getStickersRestricted();
+      case "animation": return this.getGifsRestricted();
+      default: return false;
+    }
   }
 
   // Rating Settings
@@ -677,6 +747,53 @@ class SettingsManager {
    */
   getInviteStrikeThreshold(): number {
     return this.getOrDefault("invite_strike_threshold", 3);
+  }
+
+  // ==================== Topics Settings ====================
+
+  /**
+   * Whether native Telegram forum topics are enabled in bot private chats
+   */
+  getTopicsEnabled(): boolean {
+    return this.getOrDefault("topics_enabled", false);
+  }
+
+  /**
+   * Where to route approval notifications: admin_group, private_topics, both, or none
+   */
+  getTopicsApprovalRouting(): "admin_group" | "private_topics" | "both" | "none" {
+    return this.getOrDefault("topics_approval_routing", "admin_group");
+  }
+
+  /**
+   * Where to route flag notifications: admin_group, private_topics, both, or none
+   */
+  getTopicsFlagRouting(): "admin_group" | "private_topics" | "both" | "none" {
+    return this.getOrDefault("topics_flag_routing", "admin_group");
+  }
+
+  /**
+   * Where to route audit log entries: admin_group, private_topics, both, or none
+   */
+  getTopicsAuditRouting(): "admin_group" | "private_topics" | "both" | "none" {
+    return this.getOrDefault("topics_audit_routing", "admin_group");
+  }
+
+  /**
+   * Where to route bot log entries: admin_group, private_topics, both, or none
+   */
+  getTopicsBotlogRouting(): "admin_group" | "private_topics" | "both" | "none" {
+    return this.getOrDefault("topics_botlog_routing", "admin_group");
+  }
+
+  /**
+   * Default lobby topic ID for initial media relay.
+   * When set, newly approved users' initial media is relayed to this topic.
+   * When null, auto-detects the first non-admin, non-closed topic.
+   */
+  getDefaultRelayTopicId(): number | null {
+    const value = this.getOrDefault<number | null>("default_relay_topic_id", null);
+    return value && typeof value === "number" ? value : null;
   }
 
   // ==================== Debug/Admin Methods ====================

@@ -24,6 +24,8 @@ import {
   NotificationTypes,
   FieldEmojis,
 } from "../../../utils/notificationFormatting";
+import { settingsManager } from "../../../utils/settingsManager";
+import { sendNotificationToStaffPrivateChats } from "../../../utils/notificationRouting";
 
 /**
  * Process recreate approvals operation
@@ -93,38 +95,77 @@ export async function processRecreateApprovalsOperation(
           approval.id.toString()
         );
 
-        const sendOptions: any = {
-          parse_mode: "HTML",
-          reply_markup: keyboard.reply_markup,
-        };
+        // Determine routing: admin_group (default), private_topics, or both
+        const approvalRouting = settingsManager.getTopicsEnabled()
+          ? settingsManager.getTopicsApprovalRouting()
+          : "admin_group";
 
-        if (config.approvalTopicId) {
-          sendOptions.message_thread_id = config.approvalTopicId;
+        let sent = false;
+
+        // Send to admin group unless routing is private_topics only
+        if (approvalRouting === "admin_group" || approvalRouting === "both") {
+          const adminGroupChatId = data.data?.adminGroupChatId || config.adminGroupChatId;
+          if (adminGroupChatId) {
+            try {
+              const sendOptions: any = {
+                parse_mode: "HTML",
+                reply_markup: keyboard,
+              };
+
+              if (config.approvalTopicId) {
+                sendOptions.message_thread_id = config.approvalTopicId;
+              }
+
+              const targetAdminGroupId = Number(adminGroupChatId);
+
+              const result = await sendMessageRateLimited(
+                telegram,
+                targetAdminGroupId,
+                notificationMessage,
+                sendOptions
+              );
+
+              await updateApprovalNotificationMessageId(approval.id, result.message_id);
+
+              // Track in topic messages
+              if (config.approvalTopicId && config.adminGroupChatId) {
+                await saveTopicMessage(
+                  result.message_id,
+                  Number(config.adminGroupChatId),
+                  config.approvalTopicId,
+                  "approval"
+                );
+              }
+              sent = true;
+            } catch (adminGroupError) {
+              logger.error(`Failed to send approval #${approval.id} to admin group`, {
+                error: adminGroupError instanceof Error ? adminGroupError.message : adminGroupError,
+              });
+            }
+          } else {
+            logger.warn(
+              `Cannot send approval notification to admin group - adminGroupChatId not configured`
+            );
+          }
         }
 
-        // IMPORTANT: Use admin group from job data if available, otherwise fall back to config
-        // This ensures multi-instance deployments work correctly
-        const targetAdminGroupId = data.data?.adminGroupChatId
-          ? Number(data.data.adminGroupChatId)
-          : Number(config.adminGroupChatId);
-
-        const result = await sendMessageRateLimited(
-          telegram,
-          targetAdminGroupId,
-          notificationMessage,
-          sendOptions
-        );
-
-        await updateApprovalNotificationMessageId(approval.id, result.message_id);
-
-        // Track in topic messages
-        if (config.approvalTopicId) {
-          await saveTopicMessage(
-            result.message_id,
-            Number(config.adminGroupChatId),
-            config.approvalTopicId,
-            "approval"
+        // Send to admin private chats if routing includes private_topics
+        if (approvalRouting === "private_topics" || approvalRouting === "both") {
+          await sendNotificationToStaffPrivateChats(
+            telegram,
+            notificationMessage,
+            { notificationType: "approval", reply_markup: keyboard, trackingEntityId: approval.id }
           );
+          sent = true;
+        }
+
+        if (!sent) {
+          logger.warn(
+            `Approval #${approval.id} not sent anywhere - routing=${approvalRouting}, no admin group configured`
+          );
+          failedCount++;
+          failedApprovals.push(`Approval #${approval.id} (no valid routing target)`);
+          continue;
         }
 
         successCount++;

@@ -129,3 +129,34 @@ export async function testRedisConnection(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Wait for Redis to become available with retries.
+ * Used during startup to handle cases where Redis container
+ * starts after the bot/workers (e.g., after server reboot).
+ *
+ * @param maxRetries - Maximum number of connection attempts (default: 30)
+ * @param retryIntervalMs - Delay between retries in ms (default: 2000)
+ */
+export async function waitForRedis(
+  maxRetries: number = 30,
+  retryIntervalMs: number = 2000
+): Promise<void> {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    const connected = await testRedisConnection();
+    if (connected) {
+      return;
+    }
+
+    if (attempt < maxRetries) {
+      logger.warn(
+        `[REDIS] Connection attempt ${attempt}/${maxRetries} failed, retrying in ${retryIntervalMs}ms...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, retryIntervalMs));
+    }
+  }
+
+  throw new Error(
+    `[REDIS] Failed to connect after ${maxRetries} attempts. Is Redis running?`
+  );
+}

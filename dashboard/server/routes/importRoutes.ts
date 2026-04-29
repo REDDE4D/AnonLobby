@@ -4,7 +4,8 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import path from 'path';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { csrfProtection } from '../middleware/csrf.js';
 import {
   validateBotDirectory,
@@ -19,8 +20,37 @@ import {
 
 const router = Router();
 
-// All routes require authentication
+/**
+ * Validate an install directory path for safety.
+ * Rejects path traversal sequences, non-absolute paths, and null bytes.
+ */
+function isValidInstallDir(dir: string): { valid: boolean; error?: string } {
+  if (!dir || typeof dir !== 'string') {
+    return { valid: false, error: 'installDir is required' };
+  }
+  if (dir.includes('\0')) {
+    return { valid: false, error: 'installDir contains invalid characters' };
+  }
+  if (!path.isAbsolute(dir)) {
+    return { valid: false, error: 'installDir must be an absolute path' };
+  }
+  // Normalize and compare to detect traversal (e.g. /foo/../bar)
+  const normalized = path.resolve(dir);
+  if (normalized !== path.normalize(dir)) {
+    return { valid: false, error: 'installDir contains path traversal sequences' };
+  }
+  if (/\.\.([/\\]|$)/.test(dir)) {
+    return { valid: false, error: 'installDir must not contain ".." segments' };
+  }
+  if (dir.includes('//')) {
+    return { valid: false, error: 'installDir must not contain "//" sequences' };
+  }
+  return { valid: true };
+}
+
+// All routes require authentication + super-admin
 router.use(requireAuth);
+router.use(requireAdmin);
 
 /**
  * POST /api/bots/:id/validate-directory
@@ -30,8 +60,9 @@ router.post('/:id/validate-directory', csrfProtection, (req: Request, res: Respo
   try {
     const { installDir } = req.body;
 
-    if (!installDir || typeof installDir !== 'string') {
-      return res.status(400).json({ error: 'installDir is required' });
+    const dirCheck = isValidInstallDir(installDir);
+    if (!dirCheck.valid) {
+      return res.status(400).json({ error: dirCheck.error });
     }
 
     const validation = validateBotDirectory(installDir);
@@ -57,13 +88,14 @@ router.post('/:id/validate-directory', csrfProtection, (req: Request, res: Respo
  * Convert an unmanaged bot to managed status
  * CSRF protected - sensitive operation
  */
-router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Response) => {
+router.post('/:id/convert-to-managed', csrfProtection, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { installDir } = req.body;
 
-    if (!installDir || typeof installDir !== 'string') {
-      return res.status(400).json({ error: 'installDir is required' });
+    const dirCheck = isValidInstallDir(installDir);
+    if (!dirCheck.valid) {
+      return res.status(400).json({ error: dirCheck.error });
     }
 
     // Get user's Telegram ID from session
@@ -72,7 +104,7 @@ router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Respo
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const result = convertToManaged(id, installDir, telegramId);
+    const result = await convertToManaged(id, installDir, telegramId);
 
     if (!result.success) {
       return res.status(400).json({ error: result.message });
@@ -90,7 +122,7 @@ router.post('/:id/convert-to-managed', csrfProtection, (req: Request, res: Respo
  * Scan server for bot instances via PM2
  * CSRF protected
  */
-router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
+router.post('/scan-server', csrfProtection, async (req: Request, res: Response) => {
   try {
     // Get user's Telegram ID from session
     const telegramId = (req as any).dashboardUser?.telegramId;
@@ -98,7 +130,7 @@ router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const results = scanServer(telegramId);
+    const results = await scanServer(telegramId);
     res.json(results);
   } catch (error: any) {
     console.error('[importRoutes] Error scanning server:', error);
@@ -110,11 +142,11 @@ router.post('/scan-server', csrfProtection, (req: Request, res: Response) => {
  * GET /api/bots/scan-results/:scanId
  * Get cached scan results
  */
-router.get('/scan-results/:scanId', (req: Request, res: Response) => {
+router.get('/scan-results/:scanId', async (req: Request, res: Response) => {
   try {
     const { scanId } = req.params;
 
-    const results = getScanResults(scanId);
+    const results = await getScanResults(scanId);
     if (!results) {
       return res.status(404).json({ error: 'Scan results not found or expired' });
     }
@@ -131,7 +163,7 @@ router.get('/scan-results/:scanId', (req: Request, res: Response) => {
  * Register multiple bots from scan results
  * CSRF protected - sensitive operation
  */
-router.post('/bulk-register', csrfProtection, (req: Request, res: Response) => {
+router.post('/bulk-register', csrfProtection, async (req: Request, res: Response) => {
   try {
     const { scanId, selectedBotIds } = req.body;
 
@@ -149,7 +181,7 @@ router.post('/bulk-register', csrfProtection, (req: Request, res: Response) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    const result = bulkRegister(scanId, selectedBotIds, telegramId);
+    const result = await bulkRegister(scanId, selectedBotIds, telegramId);
     res.json(result);
   } catch (error: any) {
     console.error('[importRoutes] Error bulk registering bots:', error);

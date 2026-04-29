@@ -1,25 +1,30 @@
 /**
  * Dashboard Authentication Middleware
- * JWT-based authentication with central admin list
+ * JWT-based authentication with MongoDB admin lookup
  */
 
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
+import { DashboardAdminModel } from '../db/models.js';
 
 // JWT configuration
 const JWT_EXPIRY = '24h';
+const PRE_AUTH_EXPIRY = '10m';
 const COOKIE_NAME = 'dashboard_session';
 
 export interface JwtPayload {
   telegramId: number;
-  firstName: string;
-  lastName?: string;
   username?: string;
-  isAdmin: boolean;
-  mfaRequired?: boolean;  // True if user has MFA enabled
-  mfaVerified?: boolean;  // True if MFA has been verified this session
+  displayName?: string;
+  isSuperAdmin?: boolean;
+  botPermissions?: { botId: string; permissions: string[] }[];
+  // MFA fields
+  mfaRequired?: boolean;
+  mfaVerified?: boolean;
+  // Pre-auth fields (OTP verification)
+  otpVerified?: boolean;
   iat?: number;
   exp?: number;
 }
@@ -86,10 +91,25 @@ export function verifyTelegramAuth(authData: TelegramAuthData, botToken: string)
 }
 
 /**
- * Check if a Telegram ID is in the admin list
+ * Simple in-memory cache for admin lookups to avoid DB hit per request
  */
-export function isDashboardAdmin(telegramId: number): boolean {
-  return config.adminIds.includes(telegramId);
+const adminCache = new Map<number, { isActive: boolean; cachedAt: number }>();
+const ADMIN_CACHE_TTL_MS = 10_000; // 10 seconds
+
+/**
+ * Check if a Telegram ID is an active dashboard admin (MongoDB lookup with cache)
+ */
+export async function isDashboardAdmin(telegramId: number): Promise<boolean> {
+  const cached = adminCache.get(telegramId);
+  if (cached && Date.now() - cached.cachedAt < ADMIN_CACHE_TTL_MS) {
+    return cached.isActive;
+  }
+
+  const admin = await DashboardAdminModel.findById(telegramId, { isActive: 1 }).lean();
+  const isActive = admin?.isActive === true;
+
+  adminCache.set(telegramId, { isActive, cachedAt: Date.now() });
+  return isActive;
 }
 
 /**
@@ -100,11 +120,22 @@ export function createToken(payload: Omit<JwtPayload, 'iat' | 'exp'>): string {
 }
 
 /**
+ * Create a short-lived pre-auth token after OTP verification (10 minutes)
+ */
+export function createPreAuthToken(telegramId: number): string {
+  return jwt.sign(
+    { telegramId, otpVerified: true },
+    config.jwtSecret,
+    { expiresIn: PRE_AUTH_EXPIRY }
+  );
+}
+
+/**
  * Verify and decode a JWT token
  */
 export function verifyToken(token: string): JwtPayload | null {
   try {
-    return jwt.verify(token, config.jwtSecret) as JwtPayload;
+    return jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as JwtPayload;
   } catch {
     return null;
   }
@@ -115,9 +146,7 @@ export function verifyToken(token: string): JwtPayload | null {
  */
 export function setSessionCookie(res: Response, token: string): void {
   res.cookie(COOKIE_NAME, token, {
-    // Note: httpOnly is false to allow WebSocket client to read token for auth
-    // The token is JWT-signed so tampering is not a concern
-    httpOnly: false,
+    httpOnly: true,
     secure: config.secureCookies,
     sameSite: 'lax',
     maxAge: 24 * 60 * 60 * 1000, // 24 hours
@@ -126,11 +155,41 @@ export function setSessionCookie(res: Response, token: string): void {
 }
 
 /**
+ * WebSocket ticket store - short-lived tickets for Socket.IO auth
+ * Replaces non-httpOnly cookie approach
+ */
+const wsTickets = new Map<string, { telegramId: number; expiresAt: number }>();
+
+// Clean up expired tickets every minute
+setInterval(() => {
+  const now = Date.now();
+  for (const [ticket, data] of wsTickets) {
+    if (data.expiresAt < now) wsTickets.delete(ticket);
+  }
+}, 60000);
+
+export function createWsTicket(telegramId: number): string {
+  const ticket = crypto.randomBytes(32).toString('hex');
+  wsTickets.set(ticket, { telegramId, expiresAt: Date.now() + 30000 }); // 30 seconds
+  return ticket;
+}
+
+export function consumeWsTicket(ticket: string): number | null {
+  const data = wsTickets.get(ticket);
+  if (!data || data.expiresAt < Date.now()) {
+    wsTickets.delete(ticket);
+    return null;
+  }
+  wsTickets.delete(ticket);
+  return data.telegramId;
+}
+
+/**
  * Clear session cookie
  */
 export function clearSessionCookie(res: Response): void {
   res.clearCookie(COOKIE_NAME, {
-    httpOnly: false,
+    httpOnly: true,
     secure: config.secureCookies,
     sameSite: 'lax',
     path: '/',
@@ -140,7 +199,7 @@ export function clearSessionCookie(res: Response): void {
 /**
  * Require authentication middleware
  */
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = req.cookies[COOKIE_NAME];
 
   if (!token) {
@@ -155,10 +214,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
 
-  // Verify user is still an admin
-  if (!isDashboardAdmin(payload.telegramId)) {
+  // Verify user is still an active admin in MongoDB (cached for 60s)
+  const isActive = await isDashboardAdmin(payload.telegramId);
+  if (!isActive) {
     clearSessionCookie(res);
-    res.status(403).json({ error: 'Access denied - not an admin' });
+    res.status(403).json({ error: 'Access denied - not an active admin' });
     return;
   }
 
@@ -169,13 +229,16 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 /**
  * Optional authentication middleware
  */
-export function optionalAuth(req: Request, res: Response, next: NextFunction): void {
+export async function optionalAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = req.cookies[COOKIE_NAME];
 
   if (token) {
     const payload = verifyToken(token);
-    if (payload && isDashboardAdmin(payload.telegramId)) {
-      req.dashboardUser = payload;
+    if (payload) {
+      const isActive = await isDashboardAdmin(payload.telegramId);
+      if (isActive) {
+        req.dashboardUser = payload;
+      }
     }
   }
 
@@ -186,8 +249,8 @@ export function optionalAuth(req: Request, res: Response, next: NextFunction): v
  * Require admin middleware (must be used after requireAuth)
  */
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  if (!req.dashboardUser?.isAdmin) {
-    res.status(403).json({ error: 'Admin access required' });
+  if (!req.dashboardUser?.isSuperAdmin) {
+    res.status(403).json({ error: 'Super admin access required' });
     return;
   }
   next();
@@ -212,7 +275,7 @@ export function requireMfaVerified(req: Request, res: Response, next: NextFuncti
  * Create a token with MFA pending state
  * Used after initial auth when user has MFA enabled
  */
-export function createMfaPendingToken(payload: Omit<JwtPayload, 'iat' | 'exp' | 'mfaRequired' | 'mfaVerified'>): string {
+export function createMfaPendingToken(payload: Omit<JwtPayload, 'iat' | 'exp' | 'mfaRequired' | 'mfaVerified' | 'otpVerified'>): string {
   return jwt.sign(
     { ...payload, mfaRequired: true, mfaVerified: false },
     config.jwtSecret,
@@ -224,7 +287,7 @@ export function createMfaPendingToken(payload: Omit<JwtPayload, 'iat' | 'exp' | 
  * Upgrade a token to MFA verified
  * Used after successful MFA verification
  */
-export function createMfaVerifiedToken(payload: Omit<JwtPayload, 'iat' | 'exp' | 'mfaRequired' | 'mfaVerified'>): string {
+export function createMfaVerifiedToken(payload: Omit<JwtPayload, 'iat' | 'exp' | 'mfaRequired' | 'mfaVerified' | 'otpVerified'>): string {
   return jwt.sign(
     { ...payload, mfaRequired: true, mfaVerified: true },
     config.jwtSecret,

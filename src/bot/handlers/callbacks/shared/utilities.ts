@@ -3,7 +3,6 @@
  * Extracted from multiple callback files to reduce duplication
  */
 
-import { Markup } from "telegraf";
 import { logger } from "../../../../utils/logger";
 
 /**
@@ -223,7 +222,7 @@ export function formatBullMQStatsMessage(stats: {
 
 /**
  * Create common back/close button markup
- * Reduces repetitive Markup.inlineKeyboard definitions
+ * Reduces repetitive InlineKeyboard definitions
  */
 export function createBackCloseButtons(
   backAction: string,
@@ -231,8 +230,8 @@ export function createBackCloseButtons(
 ): Array<Array<{ text: string; callback_data: string }>> {
   return [
     [
-      Markup.button.callback("⬅️ Back", backAction),
-      Markup.button.callback("❌ Close", closeAction),
+      { text: "⬅️ Back", callback_data: backAction },
+      { text: "❌ Close", callback_data: closeAction },
     ],
   ];
 }
@@ -249,12 +248,12 @@ export function createPaginationButtons(
 
   if (page > 0) {
     buttons.push(
-      Markup.button.callback("⬅️ Previous", `${actionPrefix}:${page - 1}`)
+      { text: "⬅️ Previous", callback_data: `${actionPrefix}:${page - 1}` }
     );
   }
   if (page < totalPages - 1) {
     buttons.push(
-      Markup.button.callback("Next ➡️", `${actionPrefix}:${page + 1}`)
+      { text: "Next ➡️", callback_data: `${actionPrefix}:${page + 1}` }
     );
   }
 

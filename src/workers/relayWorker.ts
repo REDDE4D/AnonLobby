@@ -1,3 +1,16 @@
+// Deactivation check — reads .env directly before dotenv loads
+import { readFileSync } from 'fs';
+import { join } from 'path';
+try {
+  const envContent = readFileSync(join(__dirname, '../.env'), 'utf-8');
+  if (/^BOT_DEACTIVATED=true$/m.test(envContent)) {
+    console.error('[Worker] Bot is deactivated. Remove BOT_DEACTIVATED from .env or activate via dashboard to start.');
+    process.exit(0);
+  }
+} catch {
+  // .env not found, proceed normally
+}
+
 /**
  * Relay Worker Entry Point
  *
@@ -11,7 +24,7 @@
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
 import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData } from "../queue/jobSchemas";
-import { defaultWorkerOptions } from "../queue/queueConfig";
+import { defaultWorkerOptions, waitForRedis } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
 import { processAdminOpsJob } from "./processors/admin";
@@ -27,6 +40,7 @@ import { settingsManager } from "../utils/settingsManager";
 import { closeLockClient } from "../utils/redisLock";
 import { closeBlockedCacheClient } from "../utils/blockedUsersCache";
 import { closeMappingCacheClient } from "../utils/messageMappingCache";
+import { refreshSettings as refreshCrosspostSettings } from "../bot/services/crosspostService";
 
 /**
  * Worker instances
@@ -52,6 +66,9 @@ async function startWorker() {
   logger.info("[RELAY_WORKER] Starting relay worker...");
 
   try {
+    // Wait for Redis to be available (handles startup order after reboot)
+    await waitForRedis();
+
     // Initialize settings manager
     logger.info("[RELAY_WORKER] Initializing settings manager...");
     await settingsManager.initialize();
@@ -62,6 +79,33 @@ async function startWorker() {
     roleCache.startAutoRefresh(5 * 60 * 1000);
     logger.info("[RELAY_WORKER] Role cache initialized");
 
+    // Initialize recipient cache invalidation bus (cross-process invalidation via Redis pub/sub)
+    const { initializeRecipientCacheBus } = await import(
+      "../bot/services/user/recipientCacheBus"
+    );
+    const { applyRecipientCacheInvalidationMessage } = await import(
+      "../bot/services/user/recipientFilter"
+    );
+    await initializeRecipientCacheBus(applyRecipientCacheInvalidationMessage);
+    logger.info("[RELAY_WORKER] Recipient cache bus initialized");
+
+    // Initialize crosspost settings from dashboard
+    try {
+      await refreshCrosspostSettings(true);
+      logger.info("[RELAY_WORKER] Crosspost settings initialized");
+    } catch (error) {
+      logger.warn("[RELAY_WORKER] Failed to initialize crosspost settings (will retry periodically)", { error });
+    }
+
+    // Periodically refresh crosspost settings (every 5 minutes)
+    setInterval(async () => {
+      try {
+        await refreshCrosspostSettings();
+      } catch (error) {
+        logger.warn("[RELAY_WORKER] Failed to refresh crosspost settings", { error });
+      }
+    }, 5 * 60 * 1000);
+
     // Apply log level from settings
     const logLevel = settingsManager.getLogLevel();
     logger.level = logLevel;
@@ -70,8 +114,8 @@ async function startWorker() {
     // Create BullMQ Worker for relay queue (single messages)
     relayWorker = new Worker<RelayJobData>(
       QueueNames.RELAY,
-      async (job) => {
-        await processRelayJob(job);
+      async (job, token) => {
+        await processRelayJob(job, token);
       },
       defaultWorkerOptions
     );
@@ -79,8 +123,8 @@ async function startWorker() {
     // Create BullMQ Worker for media group relay queue
     mediaGroupWorker = new Worker<MediaGroupRelayJobData>(
       QueueNames.MEDIA_GROUP_RELAY,
-      async (job) => {
-        await processMediaGroupJob(job);
+      async (job, token) => {
+        await processMediaGroupJob(job, token);
       },
       defaultWorkerOptions
     );
@@ -495,6 +539,11 @@ async function shutdown(signal: string) {
     await closeBlockedCacheClient();
     logger.info("[RELAY_WORKER] Closing message mapping cache client...");
     await closeMappingCacheClient();
+    logger.info("[RELAY_WORKER] Closing recipient cache bus...");
+    const { shutdownRecipientCacheBus } = await import(
+      "../bot/services/user/recipientCacheBus"
+    );
+    await shutdownRecipientCacheBus();
 
     // Close bot client
     logger.info("[RELAY_WORKER] Closing bot client...");

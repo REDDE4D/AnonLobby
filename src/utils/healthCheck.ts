@@ -1,5 +1,5 @@
 import http from "http";
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { pool } from "../db";
 import { logger } from "./logger";
 
@@ -13,13 +13,13 @@ interface HealthStatus {
 }
 
 let server: http.Server | null = null;
-let telegramBot: Telegraf | null = null;
+let telegramBot: Bot | null = null;
 
 /**
  * Set the bot instance for health checks
- * @param bot - The Telegraf bot instance
+ * @param bot - The grammY Bot instance
  */
-export function setHealthCheckBot(bot: Telegraf): void {
+export function setHealthCheckBot(bot: Bot): void {
   telegramBot = bot;
 }
 
@@ -47,10 +47,20 @@ async function checkTelegram(): Promise<boolean> {
   }
 
   try {
-    await telegramBot.telegram.getMe();
-    return true;
+    // Race getMe against a 10s timeout to prevent hanging on slow/unresponsive Telegram API
+    const result = await Promise.race([
+      telegramBot.api.getMe().then(() => true),
+      new Promise<false>((resolve) => setTimeout(() => resolve(false), 10000)),
+    ]);
+    if (!result) {
+      logger.warn("Health check Telegram timeout (10s)");
+    }
+    return result;
   } catch (error) {
-    logger.error("Health check Telegram error:", error);
+    logger.error(
+      "Health check Telegram error:",
+      error instanceof Error ? error.message : String(error)
+    );
     return false;
   }
 }

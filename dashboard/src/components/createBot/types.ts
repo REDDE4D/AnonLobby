@@ -9,9 +9,8 @@ export interface WizardState {
   tokenValidated: boolean;
 
   // Step 2
+  notificationMode: 'admin_group' | 'topics' | 'both' | 'dashboard';
   adminGroupChatId: string;
-  modGroupChatId: string;
-  modSameAsAdmin: boolean;
   backupGroupChatId: string;
   approvalTopicId: string;
   auditLogTopicId: string;
@@ -35,6 +34,7 @@ export interface WizardState {
   initialMediaWindowMinutes: number;
   maintenanceMode: boolean;
   healthCheckPort: number;
+  federationId: string;
 
   // Deployment state
   isDeploying: boolean;
@@ -50,9 +50,8 @@ export const initialWizardState: WizardState = {
   botUsername: '',
   botFirstName: '',
   tokenValidated: false,
+  notificationMode: 'admin_group',
   adminGroupChatId: '',
-  modGroupChatId: '',
-  modSameAsAdmin: true,
   backupGroupChatId: '',
   approvalTopicId: '',
   auditLogTopicId: '',
@@ -72,6 +71,7 @@ export const initialWizardState: WizardState = {
   initialMediaWindowMinutes: 30,
   maintenanceMode: false,
   healthCheckPort: 3100,
+  federationId: '',
   isDeploying: false,
   deployJobId: null,
   deployBotId: null,

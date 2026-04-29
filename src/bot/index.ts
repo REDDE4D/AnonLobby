@@ -1,3 +1,16 @@
+// Deactivation check — reads .env directly before dotenv loads
+import { readFileSync } from 'fs';
+import { join } from 'path';
+try {
+  const envContent = readFileSync(join(__dirname, '../.env'), 'utf-8');
+  if (/^BOT_DEACTIVATED=true$/m.test(envContent)) {
+    console.error('[Bot] Bot is deactivated. Remove BOT_DEACTIVATED from .env or activate via dashboard to start.');
+    process.exit(0);
+  }
+} catch {
+  // .env not found, proceed normally
+}
+
 /**
  * Bot Entry Point
  * Main bot initialization and startup orchestration
@@ -21,6 +34,7 @@ import {
   setDashboardBot,
 } from "../api";
 import { startBullBoard } from "../queue/bullBoard";
+import { waitForRedis } from "../queue/queueConfig";
 import { setDashboardBotInstance } from "./services/dashboardService";
 
 // Module imports
@@ -83,8 +97,11 @@ function logStartupInfo(): void {
   logger.info("=".repeat(60));
   logger.info(`Environment: ${config.nodeEnv}`);
   logger.info(`Lobby name: ${config.lobbyName}`);
-  logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
-  logger.info(`Mod Group Chat ID: ${config.modGroupChatId}`);
+  if (config.adminGroupChatId) {
+    logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
+  } else {
+    logger.info("Admin Group Chat ID: not configured");
+  }
   logger.info(`Initial Media Requirement: ${settingsManager.getInitialMediaRequirement()}`);
   logger.info(`Weekly Media Requirement: ${settingsManager.getWeeklyMediaRequirement()}`);
   logger.info(`Initial Window Minutes: ${settingsManager.getInitialMediaWindowMinutes()}`);
@@ -148,10 +165,58 @@ async function initializeSettings(): Promise<void> {
   roleCache.startAutoRefresh(5 * 60 * 1000); // Refresh every 5 minutes
   logger.info("✅ Role cache initialized");
 
+  // Initialize recipient cache invalidation bus (cross-process invalidation via Redis pub/sub)
+  const { initializeRecipientCacheBus } = await import(
+    "./services/user/recipientCacheBus"
+  );
+  const { applyRecipientCacheInvalidationMessage } = await import(
+    "./services/user/recipientFilter"
+  );
+  await initializeRecipientCacheBus(applyRecipientCacheInvalidationMessage);
+  logger.info("✅ Recipient cache bus initialized");
+
+  // Initialize federation cache (lobby federation system)
+  if (settingsManager.isDashboardConnected()) {
+    const { refreshFederationInfo, startFederationRefresh } = await import(
+      "./services/federationService"
+    );
+    await refreshFederationInfo();
+    startFederationRefresh(5 * 60 * 1000); // Refresh every 5 minutes
+    logger.info("✅ Federation cache initialized");
+  }
+
   // Apply log level from settings
   const logLevel = settingsManager.getLogLevel();
   setLogLevel(logLevel);
   logger.info(`Log level set to: ${logLevel}`);
+
+  // Seed notification topics if topics are already enabled (handles upgrade / restart)
+  if (settingsManager.getTopicsEnabled()) {
+    try {
+      const { seedNotificationTopics } = await import("./services/topicService");
+      const seeded = await seedNotificationTopics();
+      if (seeded.length > 0) {
+        logger.info(
+          `✅ Auto-seeded ${seeded.length} notification topics: ${seeded.map((t) => t.name).join(", ")}`
+        );
+        // Queue sync so the new topics get created in users' private chats
+        const { enqueueAdminOpsJob } = await import("../queue");
+        await enqueueAdminOpsJob({
+          adminUserId: 0,
+          adminChatId: 0,
+          adminAlias: "System",
+          operation: "syncTopics",
+          data: { topicIds: seeded.map((t) => t.id) },
+          createdAt: Date.now(),
+        });
+        logger.info(`✅ Queued sync for seeded notification topics`);
+      }
+    } catch (err) {
+      logger.warn("Failed to seed notification topics on startup", {
+        error: (err as Error).message,
+      });
+    }
+  }
 }
 
 /**
@@ -164,10 +229,10 @@ async function clearPendingUpdates(bot: ReturnType<typeof createBot>): Promise<v
 
   logger.info("🗑️  Deleting all pending updates...");
   try {
-    const botInfo = await bot.telegram.getMe();
+    const botInfo = await bot.api.getMe();
     logger.info(`Bot username: @${botInfo.username}`);
 
-    await bot.telegram.deleteWebhook({ drop_pending_updates: true });
+    await bot.api.deleteWebhook({ drop_pending_updates: true });
     logger.info("✅ Successfully deleted all pending updates from Telegram servers");
   } catch (error) {
     logger.error("Failed to delete pending updates", { error });
@@ -196,19 +261,19 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
   // Force Telegram to refresh allowed_updates configuration
   try {
     logger.info("🔄 Forcing Telegram to refresh allowed updates configuration...");
-    await bot.telegram.callApi("getUpdates", {
+    await bot.api.raw.getUpdates({
       offset: -1,
       limit: 1,
-      allowed_updates: allowedUpdates,
+      allowed_updates: [...allowedUpdates],
     });
     logger.info("✅ Telegram allowed updates refreshed successfully");
   } catch (error) {
     logger.warn("Failed to refresh allowed updates, continuing anyway", { error });
   }
 
-  bot.launch({
-    dropPendingUpdates: config.skipPendingUpdatesOnRestart,
-    allowedUpdates: allowedUpdates as any,
+  bot.start({
+    drop_pending_updates: config.skipPendingUpdatesOnRestart,
+    allowed_updates: [...allowedUpdates],
   });
 
   logger.info("✅ Bot started successfully!");
@@ -230,6 +295,7 @@ async function main(): Promise<void> {
   try {
     // Initialize core services
     await validateDatabaseConnection();
+    await waitForRedis();
     await initializeSettings();
 
     // Create and configure bot
@@ -243,7 +309,7 @@ async function main(): Promise<void> {
     setAuditBotInstance(bot);
     setDashboardBot(bot);
     setJobsBotInstance(bot);
-    setMaintenanceTelegramInstance(bot.telegram);
+    setMaintenanceTelegramInstance(bot.api);
     setDashboardBotInstance(bot);
 
     // Clear queues if configured

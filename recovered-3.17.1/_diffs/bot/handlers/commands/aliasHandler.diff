@@ -1,0 +1,17 @@
+================================================================================
+  Diff: bot/handlers/commands/aliasHandler.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/handlers/commands/aliasHandler.js
++++ 3.17.1/bot/handlers/commands/aliasHandler.js
+@@ -181,7 +181,7 @@
+                             const { roleCache } = await Promise.resolve().then(() => __importStar(require("../../services/roleService")));
+                             const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+                             const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+-                            await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff);
++                            await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff, user.is_whitelisted);
+                             logger_1.logger.info(`Synced lobby topics for auto-approved user ${user.id}`);
+                         }
+                     }

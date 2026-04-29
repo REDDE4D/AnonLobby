@@ -6,9 +6,9 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { getDatabase } from '../db/index.js';
-import { config } from '../config.js';
 import crypto from 'crypto';
+import { BotModel, AuditLogModel } from '../db/models.js';
+import { config } from '../config.js';
 
 export interface BotDirectoryValidation {
   valid: boolean;
@@ -212,17 +212,13 @@ export function detectPm2Processes(installDir: string): Pm2ProcessMatch[] {
 /**
  * Convert an unmanaged bot to managed status
  */
-export function convertToManaged(
+export async function convertToManaged(
   botId: string,
   installDir: string,
   telegramId: number
-): ConversionResult {
-  const db = getDatabase();
-
+): Promise<ConversionResult> {
   // Verify bot exists and is unmanaged
-  const bot = db.prepare(`
-    SELECT id, managed FROM bots WHERE id = ?
-  `).get(botId) as any;
+  const bot = await BotModel.findById(botId, { managed: 1 }).lean();
 
   if (!bot) {
     return {
@@ -232,7 +228,7 @@ export function convertToManaged(
     };
   }
 
-  if (bot.managed === 1) {
+  if (bot.managed) {
     return {
       success: false,
       botId,
@@ -324,51 +320,39 @@ export function convertToManaged(
 
   // Update bot record
   const now = Math.floor(Date.now() / 1000);
-  db.prepare(`
-    UPDATE bots
-    SET
-      managed = 1,
-      install_dir = ?,
-      pm2_bot_name = ?,
-      pm2_worker_name = ?,
-      pg_database = ?,
-      pg_user = ?,
-      api_url = ?,
-      api_key = ?,
-      health_check_port = ?,
-      import_source = 'conversion',
-      imported_at = ?,
-      updated_at = ?
-    WHERE id = ?
-  `).run(
-    installDir,
-    botProcess?.name || null,
-    workerProcess?.name || null,
-    pgDatabase,
-    pgUser,
-    apiUrl,
-    apiKey,
-    healthCheckPort,
-    now,
-    now,
-    botId
+  await BotModel.updateOne(
+    { _id: botId },
+    {
+      $set: {
+        managed: true,
+        installDir,
+        pm2BotName: botProcess?.name || undefined,
+        pm2WorkerName: workerProcess?.name || undefined,
+        pgDatabase: pgDatabase || undefined,
+        pgUser: pgUser || undefined,
+        apiUrl,
+        apiKey,
+        healthCheckPort,
+        importSource: 'conversion',
+        importedAt: now,
+        updatedAt: now,
+      },
+    }
   );
 
   // Log to audit log
-  db.prepare(`
-    INSERT INTO audit_log (id, event, data, created_at)
-    VALUES (?, 'bot_converted_to_managed', ?, ?)
-  `).run(
-    crypto.randomUUID(),
-    JSON.stringify({
+  await AuditLogModel.create({
+    _id: crypto.randomUUID(),
+    event: 'bot_converted_to_managed',
+    data: {
       botId,
       installDir,
       pm2BotName: botProcess?.name || null,
       pm2WorkerName: workerProcess?.name || null,
       convertedBy: telegramId,
-    }),
-    now
-  );
+    },
+    createdAt: now,
+  });
 
   return {
     success: true,

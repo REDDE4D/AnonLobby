@@ -6,7 +6,7 @@
 import { Router, Request, Response } from "express";
 import { logger } from "../../utils/logger";
 import { requireAuthOrApiKey } from "../middleware/authMiddleware";
-import { requireMod, requireAdmin, canModerateUser } from "../middleware/roleMiddleware";
+import { requireMod, requireAdmin } from "../middleware/roleMiddleware";
 import { queryMany, queryOne, query } from "../../db";
 import {
   getAllPendingApprovals,
@@ -14,7 +14,7 @@ import {
   updateApprovalStatus,
   approveUserWithCapacityCheck,
 } from "../../bot/services/approvalService";
-import { getUserById, getUserByTelegramId, getUserByAlias, getUserByUsername, getRecipientsForRelay, invalidateRecipientCache, tempBanUser } from "../../bot/services/user";
+import { getUserById, getRecipientsForRelay, invalidateRecipientCache } from "../../bot/services/user";
 import { getDashboardBot } from "../index";
 import { getMessagesByIds, getFileDataForMessage } from "../../bot/services/mediaService";
 import { config } from "../../utils/config";
@@ -145,7 +145,7 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
     }
 
     // Update approval status with optimistic locking FIRST (race condition protection)
-    const updated = await updateApprovalStatus(approvalId, "approved");
+    const updated = await updateApprovalStatus(approvalId, "approved", req.user!.id);
     if (!updated) {
       res.status(400).json({ error: "Failed to approve - may have been processed already" });
       return;
@@ -215,13 +215,12 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
 
     if (bot && user) {
       // Edit admin group notification message first
-      if (approval.notification_message_id) {
+      if (approval.notification_message_id && config.adminGroupChatId) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
-            approval.notification_message_id,
-            undefined,
+            Number(approval.notification_message_id),
             `✅ <b>Approved</b>\n\n` +
               `👤 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
               `🆔 <b>User ID:</b> ${user.id}\n` +
@@ -248,7 +247,7 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
       (async () => {
         try {
           // Send welcome message with rules
-          await sendApprovalWelcomeMessage(bot.telegram, user.telegram_id);
+          await sendApprovalWelcomeMessage(bot.api, user.telegram_id);
 
           // Relay user's initial media to the lobby
           const messageIds = JSON.parse(approval.message_ids) as number[];
@@ -258,12 +257,26 @@ router.post("/approvals/:id/approve", async (req: Request, res: Response) => {
             const recipients = await getRecipientsForRelay(user.id);
             const rankEmoji = getRankEmoji(user.reputation);
 
+            // Determine default topic for initial media relay
+            let defaultTopicId: number | null = null;
+            const { settingsManager } = await import("../../utils/settingsManager");
+            if (settingsManager.getTopicsEnabled()) {
+              defaultTopicId = settingsManager.getDefaultRelayTopicId();
+              if (!defaultTopicId) {
+                const topicService = await import("../../bot/services/topicService");
+                const topics = await topicService.getAllTopics();
+                const defaultTopic = topics.find((t: any) => !t.is_admin_only && !t.is_closed);
+                defaultTopicId = defaultTopic?.id ?? null;
+              }
+            }
+
             await relayInitialMediaToLobby(
-              bot.telegram,
+              bot.api,
               messages,
               user,
               recipients,
-              rankEmoji
+              rankEmoji,
+              defaultTopicId
             );
             logger.info("[API] Initial media relayed for approved user", {
               userId: user.id,
@@ -348,7 +361,7 @@ router.post("/approvals/:id/reject", async (req: Request, res: Response) => {
     }
 
     // Update approval status
-    const updated = await updateApprovalStatus(approvalId, "rejected");
+    const updated = await updateApprovalStatus(approvalId, "rejected", req.user!.id);
     if (!updated) {
       res.status(400).json({ error: "Failed to reject - may have been processed already" });
       return;
@@ -376,19 +389,18 @@ router.post("/approvals/:id/reject", async (req: Request, res: Response) => {
         const message = finalReasonText
           ? `❌ Your membership application was rejected.\n\nReason: ${finalReasonText}`
           : "❌ Your membership application was rejected.";
-        await bot.telegram.sendMessage(user.telegram_id, message);
+        await bot.api.sendMessage(user.telegram_id, message);
       } catch (telegramError) {
         logger.warn("[API] Failed to send rejection notification", { telegramError });
       }
 
       // Edit admin group notification message
-      if (approval.notification_message_id) {
+      if (approval.notification_message_id && config.adminGroupChatId) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
-            approval.notification_message_id,
-            undefined,
+            Number(approval.notification_message_id),
             `❌ <b>Rejected</b>\n\n` +
               `👤 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
               `🆔 <b>User ID:</b> ${user.id}\n` +
@@ -571,12 +583,11 @@ router.post("/flags/:id/resolve", async (req: Request, res: Response) => {
       `<b>Resolved by:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-    if (bot && flag.notification_message_id) {
+    if (bot && config.adminGroupChatId && flag.notification_message_id) {
       try {
-        await bot.telegram.editMessageText(
+        await bot.api.editMessageText(
           config.adminGroupChatId,
-          flag.notification_message_id,
-          undefined,
+          Number(flag.notification_message_id),
           resolvedMessage,
           { parse_mode: "HTML" }
         );
@@ -592,18 +603,18 @@ router.post("/flags/:id/resolve", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, resolvedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
           logger.error("[API] Failed to send fallback flag resolution message", { sendError });
         }
       }
-    } else if (bot) {
+    } else if (bot && config.adminGroupChatId) {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.telegram.sendMessage(config.adminGroupChatId, resolvedMessage, {
+        await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -694,12 +705,11 @@ router.post("/flags/:id/dismiss", async (req: Request, res: Response) => {
       `<b>Dismissed by:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-    if (bot && flag.notification_message_id) {
+    if (bot && config.adminGroupChatId && flag.notification_message_id) {
       try {
-        await bot.telegram.editMessageText(
+        await bot.api.editMessageText(
           config.adminGroupChatId,
-          flag.notification_message_id,
-          undefined,
+          Number(flag.notification_message_id),
           dismissedMessage,
           { parse_mode: "HTML" }
         );
@@ -715,18 +725,18 @@ router.post("/flags/:id/dismiss", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, dismissedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
           logger.error("[API] Failed to send fallback flag dismissal message", { sendError });
         }
       }
-    } else if (bot) {
+    } else if (bot && config.adminGroupChatId) {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.telegram.sendMessage(config.adminGroupChatId, dismissedMessage, {
+        await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -810,14 +820,19 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
 
     const warnReason = reason || "Content flagged as inappropriate";
 
-    // Issue the warning
+    // Issue the warning (pass messageId for auto-ban evidence)
     const { warning, autoBanned } = await issueWarning(
       targetUser.id,
       req.user!.id,
-      warnReason
+      warnReason,
+      flag.message_id
     );
 
     const warningCount = await getActiveWarningsCount(targetUser.id);
+
+    // Capture evidence before message deletion
+    const { captureEvidence: captureWarnEvidence } = await import("../../bot/services/evidenceService");
+    await captureWarnEvidence({ warningId: warning.id, flagId, messageId: flag.message_id });
 
     // Update flag status
     await query(
@@ -840,7 +855,7 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
     if (bot) {
       // Notify target user
       await sendWarningNotification(
-        bot.telegram,
+        bot.api,
         targetUser,
         req.user!,
         warnReason,
@@ -872,12 +887,11 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
         `<b>Date:</b> ${new Date().toLocaleString()}` +
         (autoBanned ? `\n\n🚫 <b>User was permanently banned for accumulating 3 warnings</b>` : ``);
 
-      if (flag.notification_message_id) {
+      if (flag.notification_message_id && config.adminGroupChatId) {
         try {
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
-            flag.notification_message_id,
-            undefined,
+            Number(flag.notification_message_id),
             resolvedMessage,
             { parse_mode: "HTML" }
           );
@@ -897,7 +911,7 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
 
           // Fallback: Send a new message if edit fails (message too old or deleted)
           try {
-            await bot.telegram.sendMessage(
+            await bot.api.sendMessage(
               config.adminGroupChatId,
               resolvedMessage,
               {
@@ -912,11 +926,11 @@ router.post("/flags/:id/warn", async (req: Request, res: Response) => {
             });
           }
         }
-      } else {
+      } else if (config.adminGroupChatId) {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
-          await bot.telegram.sendMessage(
+          await bot.api.sendMessage(
             config.adminGroupChatId,
             resolvedMessage,
             {
@@ -1035,8 +1049,12 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
     const banReason = reason || "Content flagged as inappropriate - banned";
 
     // Issue the ban
-    await issueBan(targetUser.id, req.user!.id, banReason);
+    const ban = await issueBan(targetUser.id, req.user!.id, banReason);
     await banUser(targetUser.id, banReason);
+
+    // Capture evidence before message deletion
+    const { captureEvidence: captureBanEvidence } = await import("../../bot/services/evidenceService");
+    await captureBanEvidence({ banId: ban.id, flagId, messageId: flag.message_id });
 
     // Update flag status
     await query(
@@ -1059,7 +1077,7 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
     if (bot) {
       // Notify target user
       await sendBanNotification(
-        bot.telegram,
+        bot.api,
         targetUser,
         req.user!,
         banReason
@@ -1085,12 +1103,11 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
         `<b>Moderator:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
         `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-      if (flag.notification_message_id) {
+      if (flag.notification_message_id && config.adminGroupChatId) {
         try {
-          await bot.telegram.editMessageText(
+          await bot.api.editMessageText(
             config.adminGroupChatId,
-            flag.notification_message_id,
-            undefined,
+            Number(flag.notification_message_id),
             bannedMessage,
             { parse_mode: "HTML" }
           );
@@ -1106,18 +1123,18 @@ router.post("/flags/:id/ban", async (req: Request, res: Response) => {
           });
           // Fallback: Send a new message if edit fails
           try {
-            await bot.telegram.sendMessage(config.adminGroupChatId, bannedMessage, {
+            await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
               parse_mode: "HTML",
             });
           } catch (sendError) {
             logger.error("[API] Failed to send fallback flag ban message", { sendError });
           }
         }
-      } else {
+      } else if (config.adminGroupChatId) {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
-          await bot.telegram.sendMessage(config.adminGroupChatId, bannedMessage, {
+          await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
@@ -1721,7 +1738,7 @@ async function getFilePathFromTelegram(
 
   // Get file info from Telegram
   logger.debug("[API] Fetching file from Telegram", { fileId, skipCache });
-  const file = await bot!.telegram.getFile(fileId);
+  const file = await bot!.api.getFile(fileId);
   const filePath = file.file_path;
 
   if (filePath) {
@@ -1915,7 +1932,7 @@ router.get("/media/:fileId/debug", async (req: Request, res: Response) => {
     }
 
     try {
-      const file = await bot.telegram.getFile(fileId);
+      const file = await bot.api.getFile(fileId);
       const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
       const isOfficialApi = telegramApiRoot === "https://api.telegram.org";
       const filePath = file.file_path || "";
@@ -2056,178 +2073,6 @@ router.delete(
     } catch (error) {
       logger.error("[API] Error unblocking media", { error });
       res.status(500).json({ error: "Failed to unblock media" });
-    }
-  }
-);
-
-/**
- * POST /api/moderation/ban-by-identifier
- * Ban an existing user by alias, @username, or Telegram ID
- */
-router.post(
-  "/ban-by-identifier",
-  requireAuthOrApiKey,
-  requireMod,
-  async (req: Request, res: Response) => {
-    try {
-      const { identifier, reason, durationHours } = req.body;
-
-      if (!identifier || typeof identifier !== "string") {
-        res.status(400).json({ error: "Identifier is required" });
-        return;
-      }
-
-      const trimmed = identifier.trim();
-      let user: any = null;
-
-      // Resolve identifier to a user
-      if (/^\d+$/.test(trimmed)) {
-        // Numeric → Telegram ID
-        user = await getUserByTelegramId(parseInt(trimmed));
-      } else if (trimmed.startsWith("@")) {
-        // @ prefix → username
-        user = await getUserByUsername(trimmed.slice(1));
-      } else {
-        // Otherwise → alias
-        user = await getUserByAlias(trimmed);
-      }
-
-      if (!user) {
-        res.status(404).json({ error: "User not found" });
-        return;
-      }
-
-      if (user.is_banned) {
-        res.status(400).json({ error: "User is already banned" });
-        return;
-      }
-
-      if (!canModerateUser(req.user!.role_id, user.role_id)) {
-        res.status(403).json({ error: "Cannot ban users with equal or higher role" });
-        return;
-      }
-
-      const banReason = reason || "Banned via dashboard";
-
-      // Issue ban record + set flag
-      await issueBan(user.id, req.user!.id, banReason);
-      if (durationHours && durationHours > 0) {
-        await tempBanUser(user.id, durationHours, banReason);
-      } else {
-        await banUser(user.id, banReason);
-      }
-
-      // Send notifications
-      try {
-        const bot = getDashboardBot();
-        if (bot) {
-          await sendBanNotification(bot.telegram, user, req.user!, banReason);
-          await sendBanLobbyNotification(user.alias || trimmed, req.user!, banReason);
-        }
-      } catch (notifErr) {
-        logger.warn("[API] Failed to send ban notifications", { error: notifErr });
-      }
-
-      // Invalidate recipient cache
-      await invalidateRecipientCache();
-
-      // Emit dashboard event
-      await emitUserBanned(
-        user.id,
-        user.alias || trimmed,
-        req.user!.alias || "Admin",
-        banReason,
-        dashboardSource(req.user!.id, req.user!.alias || "Admin")
-      );
-
-      logger.info("[API] User banned by identifier", {
-        identifier: trimmed,
-        userId: user.id,
-        reason: banReason,
-        durationHours,
-        bannedBy: req.user!.telegram_id,
-      });
-
-      res.json({
-        success: true,
-        user: {
-          id: user.id,
-          alias: user.alias,
-          telegramId: user.telegram_id,
-          username: user.username,
-        },
-      });
-    } catch (error) {
-      logger.error("[API] Error banning by identifier", { error });
-      res.status(500).json({ error: "Failed to ban user" });
-    }
-  }
-);
-
-/**
- * POST /api/moderation/preban
- * Preban a Telegram ID that hasn't joined yet (stored in archive)
- */
-router.post(
-  "/preban",
-  requireAuthOrApiKey,
-  requireMod,
-  async (req: Request, res: Response) => {
-    try {
-      const { telegramId, reason } = req.body;
-
-      if (!telegramId || typeof telegramId !== "number") {
-        res.status(400).json({ error: "telegramId (number) is required" });
-        return;
-      }
-
-      if (!reason || typeof reason !== "string") {
-        res.status(400).json({ error: "reason is required" });
-        return;
-      }
-
-      // Check if user already exists in active table
-      const existing = await getUserByTelegramId(telegramId);
-      if (existing) {
-        res.status(400).json({
-          error: "User already exists. Use the regular ban endpoint instead.",
-          userId: existing.id,
-        });
-        return;
-      }
-
-      // Check if there's already an active preban
-      const { findActivePreban, createPrebanArchive } = await import(
-        "../../bot/services/userArchiveService"
-      );
-      const existingPreban = await findActivePreban(telegramId);
-      if (existingPreban) {
-        res.status(400).json({ error: "This Telegram ID is already prebanned" });
-        return;
-      }
-
-      const archiveId = await createPrebanArchive(telegramId, reason, req.user!.id);
-
-      if (!archiveId) {
-        res.status(500).json({ error: "Failed to create preban record" });
-        return;
-      }
-
-      logger.info("[API] User prebanned", {
-        telegramId,
-        reason,
-        archiveId,
-        bannedBy: req.user!.telegram_id,
-      });
-
-      res.json({
-        success: true,
-        archiveId,
-        alias: `PreBanned_${telegramId}`,
-      });
-    } catch (error) {
-      logger.error("[API] Error prebanning user", { error });
-      res.status(500).json({ error: "Failed to preban user" });
     }
   }
 );

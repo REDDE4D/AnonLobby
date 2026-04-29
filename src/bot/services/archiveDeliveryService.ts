@@ -7,7 +7,7 @@ import {
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
-} from "telegraf/types";
+} from "grammy/types";
 
 /**
  * Archive Delivery Service - Shared logic for delivering archive files
@@ -128,7 +128,7 @@ export async function deliverArchiveFiles(
       }
 
       if (mediaGroup.length > 0) {
-        await ctx.telegram.sendMediaGroup(ctx.chat!.id, mediaGroup as any);
+        await ctx.api.sendMediaGroup(ctx.chat!.id, mediaGroup as any);
         successCount += mediaGroup.length;
         await delay(MEDIA_GROUP_BATCH_DELAY_MS);
       }
@@ -154,19 +154,19 @@ export async function deliverArchiveFiles(
 
       switch (message.type) {
         case "audio":
-          await ctx.telegram.sendAudio(ctx.chat!.id, fileId, mediaOptions);
+          await ctx.api.sendAudio(ctx.chat!.id, fileId, mediaOptions);
           break;
         case "voice":
-          await ctx.telegram.sendVoice(ctx.chat!.id, fileId, mediaOptions);
+          await ctx.api.sendVoice(ctx.chat!.id, fileId, mediaOptions);
           break;
         case "animation":
-          await ctx.telegram.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
+          await ctx.api.sendAnimation(ctx.chat!.id, fileId, mediaOptions);
           break;
         case "video_note":
-          await ctx.telegram.sendVideoNote(ctx.chat!.id, fileId, {});
+          await ctx.api.sendVideoNote(ctx.chat!.id, fileId, {});
           break;
         case "sticker":
-          await ctx.telegram.sendSticker(ctx.chat!.id, fileId, {});
+          await ctx.api.sendSticker(ctx.chat!.id, fileId, {});
           break;
       }
 

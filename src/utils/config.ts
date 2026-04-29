@@ -5,8 +5,7 @@ dotenv.config();
 interface Config {
   botToken: string;
   databaseUrl: string;
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  adminGroupChatId?: string;
   backupGroupChatId?: string;
   backupGroupReputationThreshold: number;
   lobbyName: string;
@@ -100,8 +99,6 @@ function parseConfig(): Config {
   const requiredVars = [
     "BOT_TOKEN",
     "DATABASE_URL",
-    "ADMIN_GROUP_CHAT_ID",
-    "MOD_GROUP_CHAT_ID",
     "LOBBY_NAME",
   ];
 
@@ -177,9 +174,8 @@ function parseConfig(): Config {
 
   // Warn if using high connection count without PgBouncer
   if (maxConnections > 30 && !isPgBouncer) {
-    // Lazy load logger to avoid circular dependency (logger imports config)
-    const { logger } = require("./logger");
-    logger.warn(
+    // Use console.warn to avoid circular dependency (logger imports config)
+    console.warn(
       `[CONFIG] WARNING: DB_POOL_MAX_CONNECTIONS is set to ${maxConnections} but PgBouncer not detected in DATABASE_URL. ` +
         `This may exceed PostgreSQL's max_connections limit. Consider using PgBouncer or reducing the pool size.`
     );
@@ -188,8 +184,7 @@ function parseConfig(): Config {
   const configObj: Config = {
     botToken: process.env.BOT_TOKEN!,
     databaseUrl,
-    adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID!,
-    modGroupChatId: process.env.MOD_GROUP_CHAT_ID!,
+    adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID || undefined,
     backupGroupChatId: process.env.BACKUP_GROUP_CHAT_ID,
     backupGroupReputationThreshold: parseIntWithValidation(
       process.env.BACKUP_GROUP_REPUTATION_THRESHOLD,

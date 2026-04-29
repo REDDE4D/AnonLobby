@@ -3,7 +3,7 @@
  * Handles banning users from flagged content
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger, logModAction } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -16,6 +16,7 @@ import {
   flagBanSessionsMap,
   deleteFlagPreviewMessage,
 } from "../shared/helpers";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const flagBanActions = new Composer<BotContext>();
 
@@ -23,7 +24,7 @@ export const flagBanActions = new Composer<BotContext>();
  * Handle flag ban menu - shows options for banning from flag
  * Format: flag_ban_menu:userId:flagId
  */
-flagBanActions.action(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -73,7 +74,7 @@ flagBanActions.action(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
     }
 
     // Show ban options menu
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     await safeAnswerCallback(ctx);
 
     interface SendOptions {
@@ -84,18 +85,19 @@ flagBanActions.action(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
 
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("🚫 Auto Ban", `flag_ban_auto:${userId}:${flagId}`)],
-        [Markup.button.callback("✏️ Custom Ban", `flag_ban_custom:${userId}:${flagId}`)],
-        [Markup.button.callback("❌ Cancel", `flag_ban_cancel:${flagId}`)]
-      ]).reply_markup
+      reply_markup: new InlineKeyboard()
+        .text("🚫 Auto Ban", `flag_ban_auto:${userId}:${flagId}`).style("danger")
+        .row()
+        .text("✏️ Custom Ban", `flag_ban_custom:${userId}:${flagId}`).style("danger")
+        .row()
+        .text("❌ Cancel", `flag_ban_cancel:${flagId}`)
     };
 
     if (callbackMessage && "message_thread_id" in callbackMessage) {
       sendOptions.message_thread_id = callbackMessage.message_thread_id;
     }
 
-    await ctx.telegram.sendMessage(
+    await ctx.api.sendMessage(
       ctx.chat!.id,
       `🚫 <b>Ban User: ${escapeHtml(alias)}</b>\n\n` +
         `<b>Choose ban type:</b>\n` +
@@ -113,7 +115,7 @@ flagBanActions.action(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
  * Handle auto ban from flag menu
  * Format: flag_ban_auto:userId:flagId
  */
-flagBanActions.action(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -142,7 +144,7 @@ flagBanActions.action(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_id" in callbackMessage && "chat" in callbackMessage) {
     try {
-      await ctx.telegram.deleteMessage(
+      await ctx.api.deleteMessage(
         callbackMessage.chat.id,
         callbackMessage.message_id
       );
@@ -155,29 +157,35 @@ flagBanActions.action(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
-    const { issueBan } = await import("../../../services/moderationService");
-    const { banUser } = await import("../../../services/user");
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    const { executeBan } = await import("../../../services/moderationService");
 
-    await issueBan(targetUser.id, user.id, reason);
-    await banUser(targetUser.id, reason);
+    // Load flag data first to get message_id for evidence capture
+    const { updateFlagStatus, enqueueFlaggedMessageDeletion, getFlagById } = await import("../../../services/flagService");
+    const flag = await getFlagById(flagId);
+
+    const ban = await executeBan(targetUser.id, reason, user.id);
+
+    // Capture evidence before message deletion
+    const { captureEvidence } = await import("../../../services/evidenceService");
+    await captureEvidence({ banId: ban.id, flagId, messageId: flag?.message_id });
 
     // Update flag status
-    const { updateFlagStatus } = await import("../../../services/flagService");
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
-    const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
     enqueueFlaggedMessageDeletion(flagId, user.id, user.alias || "Moderator", reason)
       .catch(err => logger.error("Flag message deletion failed", { err, flagId }));
 
     // Notify target user using unified notification system
     const { sendBanNotification, sendBanLobbyNotification } = await import("../../../services/moderationNotificationService");
     await sendBanNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason
@@ -189,6 +197,20 @@ flagBanActions.action(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
       user,
       reason
     );
+
+    // Update flag notification in all staff private topics
+    const resolvedText =
+      `🚫 <b>Flag Resolved - User Banned</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n\n` +
+      `<b>Action:</b> Banned\n` +
+      `<b>Ban Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}`;
+
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, `✅ User banned: ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "ban", reason);
@@ -203,7 +225,7 @@ flagBanActions.action(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
  * Handle custom ban from flag menu
  * Format: flag_ban_custom:userId:flagId
  */
-flagBanActions.action(/^flag_ban_custom:(\d+):(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^flag_ban_custom:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -240,16 +262,15 @@ flagBanActions.action(/^flag_ban_custom:(\d+):(\d+)$/, async (ctx) => {
   }
 
   // Update the ban menu message to show custom input prompt
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
   await safeEditMessageText(
     ctx,
     `✏️ <b>Custom Ban for ${escapeHtml(alias)}</b>\n\n` +
       `Please type your custom ban reason in this chat.`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)]
-      ]).reply_markup
+      reply_markup: new InlineKeyboard()
+        .text("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)
     }
   );
 
@@ -260,7 +281,7 @@ flagBanActions.action(/^flag_ban_custom:(\d+):(\d+)$/, async (ctx) => {
  * Handle cancel ban menu
  * Format: flag_ban_cancel:flagId
  */
-flagBanActions.action(/^flag_ban_cancel:(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^flag_ban_cancel:(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -275,7 +296,7 @@ flagBanActions.action(/^flag_ban_cancel:(\d+)$/, async (ctx) => {
     const callbackMessage = ctx.callbackQuery?.message;
     if (callbackMessage && "message_id" in callbackMessage && "chat" in callbackMessage) {
       try {
-        await ctx.telegram.deleteMessage(
+        await ctx.api.deleteMessage(
           callbackMessage.chat.id,
           callbackMessage.message_id
         );
@@ -296,7 +317,7 @@ flagBanActions.action(/^flag_ban_cancel:(\d+)$/, async (ctx) => {
  * Handle ban from flag callback (DEPRECATED - kept for backward compatibility)
  * Use flag_ban_menu flow instead
  */
-flagBanActions.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -347,19 +368,18 @@ flagBanActions.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
     reply_markup?: any;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
   const sendOptions: SendOptions = {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [Markup.button.callback("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)]
-    ]).reply_markup
+    reply_markup: new InlineKeyboard()
+      .text("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)
   };
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_thread_id" in callbackMessage) {
     sendOptions.message_thread_id = callbackMessage.message_thread_id;
   }
 
-  await ctx.telegram.sendMessage(
+  await ctx.api.sendMessage(
     ctx.chat!.id,
     `🚫 <b>Ban ${escapeHtml(alias)}</b>\n\n` +
       `Please send the ban reason as your next message.`,
@@ -370,7 +390,7 @@ flagBanActions.action(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
 /**
  * Handle cancel ban from flag callback
  */
-flagBanActions.action(/^ban_custom_cancel_flag:(\d+)$/, async (ctx) => {
+flagBanActions.callbackQuery(/^ban_custom_cancel_flag:(\d+)$/, async (ctx) => {
   const moderatorId = parseInt(ctx.match[1], 10);
   const currentUserId = ctx.from?.id;
 

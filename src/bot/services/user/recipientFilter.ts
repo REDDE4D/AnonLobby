@@ -2,6 +2,10 @@ import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
 import { LRUCache } from "../../../utils/lruCache";
 import { logger } from "../../../utils/logger";
+import {
+  publishInvalidateRecipientCache,
+  RecipientCacheInvalidateMessage,
+} from "./recipientCacheBus";
 
 /**
  * Cache for recipient lists with 60-second TTL
@@ -36,30 +40,32 @@ recipientCache.startAutoCleanup(30 * 1000);
  * @returns Promise resolving to array of User objects who should receive the message
  */
 export async function getRecipientsForRelay(
-  senderUserId: number
+  senderUserId: number,
+  topicId?: number
 ): Promise<User[]> {
+  // Cache key includes topicId to separate topic-scoped recipient lists
+  const cacheKey = topicId ? senderUserId * 100000 + topicId : senderUserId;
+
   // Check cache first
-  const cached = recipientCache.get(senderUserId);
+  const cached = recipientCache.get(cacheKey);
   if (cached) {
-    logger.debug(`[PERF] Recipient cache HIT for sender ${senderUserId}`);
+    logger.debug(`[PERF] Recipient cache HIT for sender ${senderUserId}${topicId ? ` topic ${topicId}` : ''}`);
     return cached;
   }
 
   // Fetch from database with performance monitoring
   const startTime = Date.now();
 
-  // Optimized query using is_approved flag and NOT EXISTS for blocks/warnings
-  // SELECT only needed columns instead of all fields
-  // role, role_id, is_whitelisted needed for per-recipient protect_content exemptions
-  // JOIN roles table for relay_priority ordering and protect_content_exempt flag
-  const recipients = await queryMany<User>(
-    `SELECT u.id, u.telegram_id, u.alias, u.role, u.role_id, u.is_whitelisted,
+  // Build query with optional topic filtering
+  let query = `SELECT u.id, u.telegram_id, u.alias, u.role, u.role_id, u.is_whitelisted,
             r.protect_content_exempt
      FROM users u
      JOIN roles r ON r.id = u.role_id
      WHERE u.is_banned = FALSE
        AND u.alias IS NOT NULL
        AND u.is_approved = TRUE
+       AND u.is_archived = FALSE
+       AND u.federation_transferred_to IS NULL
        AND u.id != $1
        AND NOT EXISTS (
          SELECT 1 FROM blocks b
@@ -75,24 +81,123 @@ export async function getRecipientsForRelay(
          SELECT 1 FROM pending_quota_warnings pqw
          WHERE pqw.user_id = u.id
            AND pqw.status = 'pending'
-       )
+       )`;
+
+  const params: any[] = [senderUserId];
+
+  if (topicId) {
+    // NOTE: We intentionally do NOT filter by user_topic_threads here.
+    // All eligible recipients receive the message regardless of whether they
+    // have a thread mapping. The relay logic routes to the correct thread
+    // (or General if no mapping exists). This prevents messages being silently
+    // dropped when topic sync hasn't completed for all users yet.
+
+    // Check if topic is admin-only — if so, only include mod+ users (and whitelisted if allow_whitelisted)
+    query += `
+       AND (
+         NOT EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.is_admin_only = TRUE)
+         OR r.hierarchy_level >= 50
+         OR (u.is_whitelisted = TRUE AND EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.allow_whitelisted = TRUE))
+       )`;
+
+    // Exclude users who have blocked (muted) this topic
+    query += `
+       AND NOT EXISTS (
+         SELECT 1 FROM user_topic_blocks utb
+         WHERE utb.user_id = u.id AND utb.lobby_topic_id = $2
+       )`;
+    params.push(topicId);
+  }
+
+  query += `
      ORDER BY
        r.relay_priority ASC,
        u.is_whitelisted DESC,
-       u.last_active_at DESC`,
-    [senderUserId]
-  );
+       u.last_active_at DESC`;
+
+  // Optimized query using is_approved flag and NOT EXISTS for blocks/warnings
+  // SELECT only needed columns instead of all fields
+  // role, role_id, is_whitelisted needed for per-recipient protect_content exemptions
+  // JOIN roles table for relay_priority ordering and protect_content_exempt flag
+  const recipients = await queryMany<User>(query, params);
 
   const queryTime = Date.now() - startTime;
   logger.info(
-    `[PERF] getRecipientsForRelay query took ${queryTime}ms for ${recipients.length} recipients (sender: ${senderUserId})`
+    `[PERF] getRecipientsForRelay query took ${queryTime}ms for ${recipients.length} recipients (sender: ${senderUserId}${topicId ? `, topic: ${topicId}` : ''})`
   );
 
   // Store in cache
-  recipientCache.set(senderUserId, recipients);
+  recipientCache.set(cacheKey, recipients);
 
   return recipients;
 }
+
+// ---------------------------------------------------------------------------
+// Local apply helpers (no broadcasting). These are used both by the public
+// invalidate*() functions and by the recipientCacheBus subscriber when it
+// receives an invalidation from another process.
+// ---------------------------------------------------------------------------
+
+function applyInvalidateSenderLocally(senderUserId: number): void {
+  if (recipientCache.has(senderUserId)) {
+    recipientCache.delete(senderUserId);
+    logger.debug(
+      `[CACHE] Invalidated recipient cache for sender ${senderUserId}`
+    );
+  }
+}
+
+function applyInvalidateSendersLocally(senderUserIds: number[]): void {
+  let invalidatedCount = 0;
+  for (const userId of senderUserIds) {
+    if (recipientCache.has(userId)) {
+      recipientCache.delete(userId);
+      invalidatedCount++;
+    }
+  }
+  if (invalidatedCount > 0) {
+    logger.debug(
+      `[CACHE] Invalidated recipient cache for ${invalidatedCount} senders`
+    );
+  }
+}
+
+function applyInvalidateAllLocally(): void {
+  const cacheSize = recipientCache.size();
+  recipientCache.clear();
+  if (cacheSize > 0) {
+    logger.debug(
+      `[CACHE] Cleared entire recipient cache (${cacheSize} entries)`
+    );
+  }
+}
+
+/**
+ * Apply an invalidation message received from the recipientCacheBus. Called
+ * by the bus subscriber — callers other than the bus should use the public
+ * invalidate*() functions below (which also broadcast).
+ */
+export function applyRecipientCacheInvalidationMessage(
+  msg: RecipientCacheInvalidateMessage
+): void {
+  switch (msg.type) {
+    case "all":
+      applyInvalidateAllLocally();
+      break;
+    case "sender":
+      applyInvalidateSenderLocally(msg.senderUserId);
+      break;
+    case "senders":
+      applyInvalidateSendersLocally(msg.senderUserIds);
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Public invalidation API — applies locally AND broadcasts to other processes
+// over Redis pub/sub so workers, the main bot, and the API server all stay
+// in sync. Broadcasting is a no-op if the bus is not initialized.
+// ---------------------------------------------------------------------------
 
 /**
  * Invalidate the recipient cache for a specific sender
@@ -101,12 +206,8 @@ export async function getRecipientsForRelay(
  * @param senderUserId - The user ID whose recipient cache should be invalidated
  */
 export function invalidateRecipientCacheForSender(senderUserId: number): void {
-  if (recipientCache.has(senderUserId)) {
-    recipientCache.delete(senderUserId);
-    logger.debug(
-      `[CACHE] Invalidated recipient cache for sender ${senderUserId}`
-    );
-  }
+  applyInvalidateSenderLocally(senderUserId);
+  publishInvalidateRecipientCache({ type: "sender", senderUserId });
 }
 
 /**
@@ -134,18 +235,8 @@ export function invalidateRecipientCacheForBlockedUser(
 export function invalidateRecipientCacheForSenders(
   senderUserIds: number[]
 ): void {
-  let invalidatedCount = 0;
-  for (const userId of senderUserIds) {
-    if (recipientCache.has(userId)) {
-      recipientCache.delete(userId);
-      invalidatedCount++;
-    }
-  }
-  if (invalidatedCount > 0) {
-    logger.debug(
-      `[CACHE] Invalidated recipient cache for ${invalidatedCount} senders`
-    );
-  }
+  applyInvalidateSendersLocally(senderUserIds);
+  publishInvalidateRecipientCache({ type: "senders", senderUserIds });
 }
 
 /**
@@ -156,11 +247,6 @@ export function invalidateRecipientCacheForSenders(
  * unnecessary cache misses and database queries.
  */
 export function invalidateRecipientCache(): void {
-  const cacheSize = recipientCache.size();
-  recipientCache.clear();
-  if (cacheSize > 0) {
-    logger.debug(
-      `[CACHE] Cleared entire recipient cache (${cacheSize} entries)`
-    );
-  }
+  applyInvalidateAllLocally();
+  publishInvalidateRecipientCache({ type: "all" });
 }

@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import {
@@ -13,7 +13,7 @@ export const quotaWarningCallbacks = new Composer<BotContext>();
 /**
  * Handle acknowledge quota warning callback
  */
-quotaWarningCallbacks.action(/^quota_warning_ack:(\d+)$/, async (ctx) => {
+quotaWarningCallbacks.callbackQuery(/^quota_warning_ack:(\d+)$/, async (ctx) => {
   const pendingQuotaWarningId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -21,12 +21,12 @@ quotaWarningCallbacks.action(/^quota_warning_ack:(\d+)$/, async (ctx) => {
     // Verify pending quota warning belongs to this user
     const pendingQuotaWarning = await getUserPendingQuotaWarning(user.id);
     if (!pendingQuotaWarning || pendingQuotaWarning.id !== pendingQuotaWarningId) {
-      await ctx.answerCbQuery("This warning has already been acknowledged.");
+      await ctx.answerCallbackQuery("This warning has already been acknowledged.");
       return;
     }
 
     if (pendingQuotaWarning.status !== "pending") {
-      await ctx.answerCbQuery("This warning has already been acknowledged.");
+      await ctx.answerCallbackQuery("This warning has already been acknowledged.");
       return;
     }
 
@@ -36,7 +36,7 @@ quotaWarningCallbacks.action(/^quota_warning_ack:(\d+)$/, async (ctx) => {
     // Invalidate recipient cache so user can receive messages again
     invalidateRecipientCache();
 
-    await ctx.answerCbQuery("Quota warning acknowledged");
+    await ctx.answerCallbackQuery("Quota warning acknowledged");
 
     // Show quota progress in the updated message
     const quotaInfo = getQuotaProgress(user);
@@ -60,6 +60,6 @@ quotaWarningCallbacks.action(/^quota_warning_ack:(\d+)$/, async (ctx) => {
       userId: user.id,
       pendingQuotaWarningId,
     });
-    await ctx.answerCbQuery("Error processing response. Please try again.");
+    await ctx.answerCallbackQuery("Error processing response. Please try again.");
   }
 });

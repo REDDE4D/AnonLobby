@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { setUserAlias, validateAlias, isAliasTaken } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
@@ -6,6 +6,7 @@ import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { escapeHtml } from "../../../utils/telegram";
+import { isInFederation, checkAliasAvailability } from "../../services/federationService";
 
 export const aliasHandler = new Composer<BotContext>();
 
@@ -30,7 +31,7 @@ export function getAliasInputMode(): LRUCache<number, boolean> {
 /**
  * Handle alias input from users
  */
-aliasHandler.on("text", async (ctx, next) => {
+aliasHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
 
   // Check if user is in alias input mode
@@ -52,13 +53,24 @@ aliasHandler.on("text", async (ctx, next) => {
     return;
   }
 
-  // Check if alias is taken
+  // Check if alias is taken locally
   const taken = await isAliasTaken(text, user.id);
   if (taken) {
     await ctx.reply(
       `❌ The alias "${text}" is already taken.\n\nPlease choose a different alias:`
     );
     return;
+  }
+
+  // Check alias across federation (if in a federation)
+  if (isInFederation()) {
+    const federationCheck = await checkAliasAvailability(text, user.telegram_id);
+    if (!federationCheck.available) {
+      await ctx.reply(
+        `❌ The alias "${text}" is already taken in the lobby network.\n\nPlease choose a different alias:`
+      );
+      return;
+    }
   }
 
   // Set alias
@@ -125,11 +137,15 @@ aliasHandler.on("text", async (ctx, next) => {
       // Check if instant mode is enabled
       if (config.enabled && config.mode === "instant") {
         // Instant mode - trigger approval immediately
+        const initialReq = settingsManager.getInitialMediaRequirement();
+        const mediaNote = initialReq > 0
+          ? `\n📸 Send ${initialReq} media items to complete your initial requirement.`
+          : "";
         await ctx.reply(
           `✅ <b>Alias Set!</b>\n\n` +
             `Your alias: ${rankEmoji} ${escapeHtml(text)}\n\n` +
             `⚡ <b>Instant Approval Mode</b>\n` +
-            `Your profile has been submitted for admin approval. You'll be notified once approved!\n\n` +
+            `Your profile has been submitted for admin approval. You'll be notified once approved!${mediaNote}\n\n` +
             `Type /help for more information while you wait.`,
           { parse_mode: "HTML" }
         );
@@ -140,6 +156,16 @@ aliasHandler.on("text", async (ctx, next) => {
 
         // Update user object with new alias
         user.alias = text;
+
+        // Set initial window for media submission (instant mode still tracks initial media)
+        if (initialReq > 0) {
+          const { query: dbQuery } = await import("../../../db");
+          const initialWindowMinutes = settingsManager.getInitialMediaWindowMinutes();
+          await dbQuery(
+            `UPDATE users SET initial_window_expires_at = NOW() + INTERVAL '${initialWindowMinutes} minutes' WHERE id = $1`,
+            [user.id]
+          );
+        }
 
         // Trigger approval request
         const { sendApprovalRequest } = await import(
@@ -160,6 +186,24 @@ aliasHandler.on("text", async (ctx, next) => {
           );
           invalidateRecipientCache();
           logger.info(`Auto-approved user ${user.telegram_id} (approval disabled)`);
+
+          // Sync lobby topics for the newly approved user (if topics enabled)
+          try {
+            const { settingsManager: sm } = await import("../../../utils/settingsManager");
+            if (sm.getTopicsEnabled()) {
+              const topicService = await import("../../services/topicService");
+              const { roleCache } = await import("../../services/roleService");
+              const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+              const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+              await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff, user.is_whitelisted);
+              logger.info(`Synced lobby topics for auto-approved user ${user.id}`);
+            }
+          } catch (topicError) {
+            logger.error("Failed to sync topics for auto-approved user", {
+              userId: user.id,
+              error: topicError instanceof Error ? topicError.message : topicError,
+            });
+          }
 
           nextSteps =
             `🎉 You can now start chatting in the lobby!\n\n` +

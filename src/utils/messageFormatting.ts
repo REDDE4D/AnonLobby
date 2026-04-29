@@ -58,21 +58,26 @@ export function capitalize(text: string): string {
  */
 export function formatQuotedMessage(quoted: QuotedMessageInfo): string {
   // Prepare content preview
-  let contentLine = "";
+  let contentPreview = "";
   if (quoted.content && quoted.content.trim()) {
-    // Truncate long content and wrap in quotes
-    const truncated = truncate(quoted.content.trim(), 100);
-    contentLine = `\n> "${truncated}"`;
+    // Truncate long content
+    contentPreview = truncate(quoted.content.trim(), 100);
   } else {
     // No content - show media type label
     const mediaLabel =
       quoted.messageType !== "text"
         ? `[${capitalize(quoted.messageType)}] `
         : "";
-    contentLine = `\n> ${mediaLabel}(content)`;
+    contentPreview = `${mediaLabel}(content)`;
   }
 
-  return `📝 <b>Replying to ${quoted.senderRankEmoji} ${quoted.senderAlias}:</b>${contentLine}\n\n`;
+  // Use expandable blockquote (Bot API 7.4+) for a cleaner collapsed quote
+  return (
+    `<blockquote expandable>` +
+    `📝 <b>Replying to ${quoted.senderRankEmoji} ${quoted.senderAlias}:</b>\n` +
+    `${contentPreview}` +
+    `</blockquote>\n`
+  );
 }
 
 /**
@@ -121,4 +126,15 @@ export function parseRelayedMessageHeader(
   }
 
   return result;
+}
+
+/**
+ * Strip role suffix from a parsed alias.
+ * Relayed messages display: "emoji Alias | [RoleTag]" or "emoji Alias | RoleTag"
+ * After Telegram strips HTML, the alias portion may include " | [VIP]", " | Admin", etc.
+ *
+ * Examples: "Alice | [VIP]" -> "Alice", "Alice | Admin" -> "Alice", "Alice" -> "Alice"
+ */
+export function stripRoleSuffix(alias: string): string {
+  return alias.replace(/\s+\|\s+.*$/, "").trim();
 }

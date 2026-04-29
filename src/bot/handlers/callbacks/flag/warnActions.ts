@@ -3,7 +3,7 @@
  * Handles warning users from flagged content
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger, logModAction } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -21,6 +21,7 @@ import {
   sendWarningNotification,
   sendWarningLobbyNotification,
 } from "../../../services/moderationNotificationService";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const flagWarnActions = new Composer<BotContext>();
 
@@ -28,7 +29,7 @@ export const flagWarnActions = new Composer<BotContext>();
  * Handle flag warn menu - shows options for warning from flag
  * Format: flag_warn_menu:userId:flagId
  */
-flagWarnActions.action(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -78,7 +79,7 @@ flagWarnActions.action(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
     }
 
     // Show warning options menu
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     await safeAnswerCallback(ctx);
 
     interface SendOptions {
@@ -89,18 +90,19 @@ flagWarnActions.action(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
 
     const sendOptions: SendOptions = {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("⚠️ Auto Warn", `flag_warn_auto:${userId}:${flagId}`)],
-        [Markup.button.callback("✏️ Custom Warn", `flag_warn_custom:${userId}:${flagId}`)],
-        [Markup.button.callback("❌ Cancel", `flag_warn_cancel:${flagId}`)]
-      ]).reply_markup
+      reply_markup: new InlineKeyboard()
+        .text("⚠️ Auto Warn", `flag_warn_auto:${userId}:${flagId}`).style("danger")
+        .row()
+        .text("✏️ Custom Warn", `flag_warn_custom:${userId}:${flagId}`).style("danger")
+        .row()
+        .text("❌ Cancel", `flag_warn_cancel:${flagId}`)
     };
 
     if (callbackMessage && "message_thread_id" in callbackMessage) {
       sendOptions.message_thread_id = callbackMessage.message_thread_id;
     }
 
-    await ctx.telegram.sendMessage(
+    await ctx.api.sendMessage(
       ctx.chat!.id,
       `⚠️ <b>Warn User: ${escapeHtml(alias)}</b>\n\n` +
         `<b>Choose warning type:</b>\n` +
@@ -118,7 +120,7 @@ flagWarnActions.action(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
  * Handle auto warn from flag menu
  * Format: flag_warn_auto:userId:flagId
  */
-flagWarnActions.action(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -147,7 +149,7 @@ flagWarnActions.action(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_id" in callbackMessage && "chat" in callbackMessage) {
     try {
-      await ctx.telegram.deleteMessage(
+      await ctx.api.deleteMessage(
         callbackMessage.chat.id,
         callbackMessage.message_id
       );
@@ -160,30 +162,44 @@ flagWarnActions.action(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
-    const result = await issueWarning(targetUser.id, user.id, reason);
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+
+    // Load flag data first to get message_id for evidence capture
+    const { updateFlagStatus, enqueueFlaggedMessageDeletion, getFlagById } = await import("../../../services/flagService");
+    const flag = await getFlagById(flagId);
+
+    const result = await issueWarning(targetUser.id, user.id, reason, flag?.message_id);
     const warningCount = await getUserWarnings(targetUser.id);
 
+    // Capture evidence before message deletion
+    const { captureEvidence } = await import("../../../services/evidenceService");
+    await captureEvidence({ warningId: result.warning.id, flagId, messageId: flag?.message_id });
+
     // Update flag status
-    const { updateFlagStatus } = await import("../../../services/flagService");
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
-    const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
     enqueueFlaggedMessageDeletion(flagId, user.id, user.alias || "Moderator", reason)
       .catch(err => logger.error("Flag message deletion failed", { err, flagId }));
 
+    // Load original message from flag for preview in warning notification
+    const { getMessageById } = await import("../../../services/mediaService");
+    const originalMessage = flag?.message_id ? await getMessageById(flag.message_id) : null;
+
     // Notify target user using unified notification system
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
       result.warning.id,
-      result.autoBanned
+      result.autoBanned,
+      originalMessage
     );
 
     // Send notification to lobby using unified notification system
@@ -194,6 +210,22 @@ flagWarnActions.action(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
       warningCount.length,
       result.autoBanned
     );
+
+    // Update flag notification in all staff private topics
+    const resolvedText =
+      `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n\n` +
+      `<b>Action:</b> Warning issued\n` +
+      `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Warnings:</b> ${warningCount.length}/3\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}` +
+      (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
+
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     // Log success
     logger.info(`Flag ${flagId} resolved - auto warning issued to ${alias}`);
@@ -210,7 +242,7 @@ flagWarnActions.action(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
  * Handle custom warn from flag menu
  * Format: flag_warn_custom:userId:flagId
  */
-flagWarnActions.action(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -240,22 +272,22 @@ flagWarnActions.action(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
   if (moderatorId) {
     flagWarningSessionsMap.set(moderatorId, {
       alias,
+      userId: targetUser.id,
       flagId,
       notificationMessageId
     });
   }
 
   // Update the warn menu message to show custom input prompt
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
   await safeEditMessageText(
     ctx,
     `✏️ <b>Custom Warning for ${escapeHtml(alias)}</b>\n\n` +
       `Please type your custom warning reason in this chat.`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)]
-      ]).reply_markup
+      reply_markup: new InlineKeyboard()
+        .text("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)
     }
   );
 
@@ -266,7 +298,7 @@ flagWarnActions.action(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
  * Handle cancel warn menu
  * Format: flag_warn_cancel:flagId
  */
-flagWarnActions.action(/^flag_warn_cancel:(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^flag_warn_cancel:(\d+)$/, async (ctx) => {
   const flagId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -281,7 +313,7 @@ flagWarnActions.action(/^flag_warn_cancel:(\d+)$/, async (ctx) => {
     const callbackMessage = ctx.callbackQuery?.message;
     if (callbackMessage && "message_id" in callbackMessage && "chat" in callbackMessage) {
       try {
-        await ctx.telegram.deleteMessage(
+        await ctx.api.deleteMessage(
           callbackMessage.chat.id,
           callbackMessage.message_id
         );
@@ -301,7 +333,7 @@ flagWarnActions.action(/^flag_warn_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle warn from flag callback (DEPRECATED - kept for backward compatibility)
  */
-flagWarnActions.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -354,30 +386,44 @@ flagWarnActions.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = parseInt(config.adminGroupChatId);
-    const result = await issueWarning(targetUser.id, user.id, reason);
+    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+
+    // Load flag data first to get message_id for evidence capture
+    const { updateFlagStatus, enqueueFlaggedMessageDeletion, getFlagById } = await import("../../../services/flagService");
+    const flag = await getFlagById(flagId);
+
+    const result = await issueWarning(targetUser.id, user.id, reason, flag?.message_id);
     const warningCount = await getUserWarnings(targetUser.id);
 
+    // Capture evidence before message deletion
+    const { captureEvidence } = await import("../../../services/evidenceService");
+    await captureEvidence({ warningId: result.warning.id, flagId, messageId: flag?.message_id });
+
     // Update flag status
-    const { updateFlagStatus } = await import("../../../services/flagService");
     await updateFlagStatus(flagId, "resolved");
 
     // Delete preview message if it exists
-    await deleteFlagPreviewMessage(ctx.telegram, chatId, flagId);
+    if (chatId) {
+      await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
+    }
 
     // Delete flagged message from all recipients (fire-and-forget)
-    const { enqueueFlaggedMessageDeletion } = await import("../../../services/flagService");
     enqueueFlaggedMessageDeletion(flagId, user.id, user.alias || "Moderator", reason)
       .catch(err => logger.error("Flag message deletion failed", { err, flagId }));
 
+    // Load original message from flag for preview in warning notification
+    const { getMessageById } = await import("../../../services/mediaService");
+    const originalMessage = flag?.message_id ? await getMessageById(flag.message_id) : null;
+
     // Notify target user using unified notification system
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
       result.warning.id,
-      result.autoBanned
+      result.autoBanned,
+      originalMessage
     );
 
     // Send notification to lobby using unified notification system
@@ -389,37 +435,44 @@ flagWarnActions.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
       result.autoBanned
     );
 
-    // Update the notification message instead of deleting it
-    const cbMessage = ctx.callbackQuery?.message;
-    if (cbMessage && "message_id" in cbMessage) {
-      try {
-        const { getFlagById } = await import("../../../services/flagService");
+    // Build resolved text for reuse
+    const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
 
-        const flag = await getFlagById(flagId);
-        const flagger = flag ? await getUserById(flag.flagged_by_user_id) : null;
+    const resolvedText =
+      `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
+      `<b>Flag ID:</b> #${flagId}\n` +
+      `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
+      `<b>Sender:</b> ${escapeHtml(alias)}\n` +
+      `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
+      `<b>Action:</b> Warning issued\n` +
+      `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
+      `<b>Warnings:</b> ${warningCount.length}/3\n` +
+      `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
+      `<b>Date:</b> ${new Date().toLocaleString()}` +
+      (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
 
-        await ctx.telegram.editMessageText(
-          chatId,
-          cbMessage.message_id,
-          undefined,
-          `⚠️ <b>Flag Resolved - Warning Issued</b>\n\n` +
-            `<b>Flag ID:</b> #${flagId}\n` +
-            `<b>Flagged by:</b> ${escapeHtml(flagger?.alias || "Unknown")}\n` +
-            `<b>Sender:</b> ${escapeHtml(alias)}\n` +
-            `<b>Flag Reason:</b> ${escapeHtml(flag?.reason || "No reason provided")}\n\n` +
-            `<b>Action:</b> Warning issued\n` +
-            `<b>Warning Reason:</b> ${escapeHtml(reason)}\n` +
-            `<b>Warnings:</b> ${warningCount.length}/3\n` +
-            `<b>Moderator:</b> @${ctx.from?.username || ctx.from?.id}\n` +
-            `<b>Date:</b> ${new Date().toLocaleString()}` +
-            (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``),
-          { parse_mode: "HTML" }
-        );
-        logger.info(`Updated flag notification message ${cbMessage.message_id} for flag ${flagId}`);
-      } catch (error) {
-        logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+    // Update the notification message in admin group
+    if (chatId) {
+      const cbMessage = ctx.callbackQuery?.message;
+      if (cbMessage && "message_id" in cbMessage) {
+        try {
+          await ctx.api.editMessageText(
+            chatId,
+            cbMessage.message_id,
+            resolvedText,
+            { parse_mode: "HTML" }
+          );
+          logger.info(`Updated flag notification message ${cbMessage.message_id} for flag ${flagId}`);
+        } catch (error) {
+          logger.warn(`Could not update flag notification message: ${error instanceof Error ? error.message : error}`);
+        }
       }
     }
+
+    // Update flag notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "flag", flagId, resolvedText).catch((err) => {
+      logger.error("Failed to edit staff flag notifications", { error: err });
+    });
 
     await safeAnswerCallback(ctx, `✅ Warning issued to ${alias}`);
     logModAction(user.telegram_id, targetUser.telegram_id, "warn", reason);
@@ -434,7 +487,7 @@ flagWarnActions.action(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
  * Handle custom warning from flag callback (DEPRECATED - kept for backward compatibility)
  * Use flag_warn_menu flow instead
  */
-flagWarnActions.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const flagId = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -470,6 +523,7 @@ flagWarnActions.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   if (moderatorId) {
     flagWarningSessionsMap.set(moderatorId, {
       alias,
+      userId: targetUser.id,
       flagId,
       notificationMessageId
     });
@@ -484,19 +538,18 @@ flagWarnActions.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
     reply_markup?: any;
   }
 
-  const { Markup } = await import("telegraf");
+  const { InlineKeyboard } = await import("grammy");
   const sendOptions: SendOptions = {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [Markup.button.callback("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)]
-    ]).reply_markup
+    reply_markup: new InlineKeyboard()
+      .text("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)
   };
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_thread_id" in callbackMessage) {
     sendOptions.message_thread_id = callbackMessage.message_thread_id;
   }
 
-  await ctx.telegram.sendMessage(
+  await ctx.api.sendMessage(
     ctx.chat!.id,
     `⚠️ <b>Custom Warning for ${escapeHtml(alias)}</b>\n\n` +
       `Please send the warning reason as your next message.`,
@@ -507,7 +560,7 @@ flagWarnActions.action(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
 /**
  * Handle cancel custom warning from flag callback
  */
-flagWarnActions.action(/^warn_custom_cancel_flag:(\d+)$/, async (ctx) => {
+flagWarnActions.callbackQuery(/^warn_custom_cancel_flag:(\d+)$/, async (ctx) => {
   const moderatorId = parseInt(ctx.match[1], 10);
   const currentUserId = ctx.from?.id;
 

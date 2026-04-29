@@ -3,7 +3,7 @@
  * Interactive help menu with button navigation
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import {
   safeAnswerCallback,
@@ -27,74 +27,55 @@ function createMainHelpKeyboard(role: string) {
   const isMod = role === "mod" || role === "admin";
   const isAdmin = role === "admin";
 
-  const rows = [
-    [
-      Markup.button.callback("⚡ Basic", "help:basic"),
-      Markup.button.callback("👥 Social", "help:social"),
-    ],
-    [
-      Markup.button.callback("🏆 Ranks", "help:ranks"),
-      Markup.button.callback("📋 Info", "help:info"),
-    ],
-    [
-      Markup.button.callback("📦 Archive", "help:archive"),
-    ],
-  ];
+  const keyboard = new InlineKeyboard()
+    .text("⚡ Basic", "help:basic").text("👥 Social", "help:social")
+    .row()
+    .text("🏆 Ranks", "help:ranks").text("📋 Info", "help:info")
+    .row()
+    .text("📂 Topics", "help:topics").text("📦 Archive", "help:archive");
 
   // Add mod/admin buttons if applicable
   if (isMod || isAdmin) {
-    const modAdminRow = [];
+    keyboard.row();
     if (isMod) {
-      modAdminRow.push(Markup.button.callback("🔧 Mod", "help:mod"));
+      keyboard.text("🔧 Mod", "help:mod");
     }
     if (isAdmin) {
-      modAdminRow.push(Markup.button.callback("⚙️ Admin", "help:admin"));
-    }
-    if (modAdminRow.length > 0) {
-      rows.push(modAdminRow);
+      keyboard.text("⚙️ Admin", "help:admin");
     }
   }
 
-  return Markup.inlineKeyboard(rows);
+  return keyboard;
 }
 
 /**
  * Create back to main menu button
  */
 function createBackButton() {
-  return Markup.inlineKeyboard([
-    [Markup.button.callback("⬅️ Back to Menu", "help:main")],
-  ]);
+  return new InlineKeyboard().text("⬅️ Back to Menu", "help:main");
 }
 
 /**
  * Create admin submenu keyboard
  */
 function createAdminSubmenusKeyboard() {
-  return Markup.inlineKeyboard([
-    [
-      Markup.button.callback("👥 Users", "help:admin:users"),
-      Markup.button.callback("📋 Content", "help:admin:content"),
-    ],
-    [
-      Markup.button.callback("📢 Lobby", "help:admin:lobby"),
-      Markup.button.callback("🔧 System", "help:admin:system"),
-    ],
-    [
-      Markup.button.callback("📊 Polls", "help:admin:polls"),
-      Markup.button.callback("🎫 Vouchers", "help:admin:vouchers"),
-    ],
-    [Markup.button.callback("⬅️ Back to Menu", "help:main")],
-  ]);
+  return new InlineKeyboard()
+    .text("👥 Users", "help:admin:users").text("📋 Content", "help:admin:content")
+    .row()
+    .text("📢 Lobby", "help:admin:lobby").text("🔧 System", "help:admin:system")
+    .row()
+    .text("📊 Polls", "help:admin:polls").text("🎫 Vouchers", "help:admin:vouchers")
+    .row()
+    .text("📂 Topics", "help:admin:topics")
+    .row()
+    .text("⬅️ Back to Menu", "help:main");
 }
 
 /**
  * Create admin back button (goes to admin menu)
  */
 function createAdminBackButton() {
-  return Markup.inlineKeyboard([
-    [Markup.button.callback("⬅️ Back to Admin", "help:admin")],
-  ]);
+  return new InlineKeyboard().text("⬅️ Back to Admin", "help:admin");
 }
 
 // ============================================================================
@@ -104,7 +85,7 @@ function createAdminBackButton() {
 /**
  * Main help menu - shows intro and category buttons
  */
-helpCallbacks.action("help:main", async (ctx) => {
+helpCallbacks.callbackQuery("help:main", async (ctx) => {
   const user = ctx.dbUser!;
 
   const mainText =
@@ -120,7 +101,7 @@ helpCallbacks.action("help:main", async (ctx) => {
 
   await safeEditMessageText(ctx, mainText, {
     parse_mode: "HTML",
-    reply_markup: keyboard.reply_markup,
+    reply_markup: keyboard,
   });
   await safeAnswerCallback(ctx);
 });
@@ -132,7 +113,7 @@ helpCallbacks.action("help:main", async (ctx) => {
 /**
  * Basic commands
  */
-helpCallbacks.action("help:basic", async (ctx) => {
+helpCallbacks.callbackQuery("help:basic", async (ctx) => {
   const text =
     `⚡ <b>Basic Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -147,7 +128,7 @@ helpCallbacks.action("help:basic", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -155,7 +136,7 @@ helpCallbacks.action("help:basic", async (ctx) => {
 /**
  * Social commands
  */
-helpCallbacks.action("help:social", async (ctx) => {
+helpCallbacks.callbackQuery("help:social", async (ctx) => {
   const text =
     `👥 <b>Social Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -170,7 +151,7 @@ helpCallbacks.action("help:social", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -178,7 +159,7 @@ helpCallbacks.action("help:social", async (ctx) => {
 /**
  * Ranks and stats info
  */
-helpCallbacks.action("help:ranks", async (ctx) => {
+helpCallbacks.callbackQuery("help:ranks", async (ctx) => {
   const text =
     `🏆 <b>Rank System</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -199,7 +180,7 @@ helpCallbacks.action("help:ranks", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -207,7 +188,7 @@ helpCallbacks.action("help:ranks", async (ctx) => {
 /**
  * Info commands
  */
-helpCallbacks.action("help:info", async (ctx) => {
+helpCallbacks.callbackQuery("help:info", async (ctx) => {
   const text =
     `📋 <b>Info Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -221,7 +202,34 @@ helpCallbacks.action("help:info", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
+  });
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Topics info
+ */
+helpCallbacks.callbackQuery("help:topics", async (ctx) => {
+  const text =
+    `📂 <b>Topics</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `Topics organize lobby messages into categories.\n` +
+    `Each topic appears as a separate thread in your chat.\n\n` +
+    `<b>COMMANDS:</b>\n` +
+    `/blocktopic - Mute/unmute a topic\n` +
+    `  <i>Use inside a topic thread to toggle</i>\n` +
+    `/resynctopics - Recreate all topic threads\n` +
+    `  <i>Use if topics disappeared from your chat</i>\n\n` +
+    `<b>HOW IT WORKS:</b>\n` +
+    `• Messages are sent to the topic you're in\n` +
+    `• Muted topics won't relay messages to you\n` +
+    `• Admins may close topics (no relay)\n` +
+    `• Some topics may be admin-only`;
+
+  await safeEditMessageText(ctx, text, {
+    parse_mode: "HTML",
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -229,7 +237,7 @@ helpCallbacks.action("help:info", async (ctx) => {
 /**
  * Archive commands
  */
-helpCallbacks.action("help:archive", async (ctx) => {
+helpCallbacks.callbackQuery("help:archive", async (ctx) => {
   const text =
     `📦 <b>Archive Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
@@ -247,7 +255,7 @@ helpCallbacks.action("help:archive", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -259,7 +267,7 @@ helpCallbacks.action("help:archive", async (ctx) => {
 /**
  * Mod commands (role-gated)
  */
-helpCallbacks.action("help:mod", async (ctx) => {
+helpCallbacks.callbackQuery("help:mod", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -291,7 +299,7 @@ helpCallbacks.action("help:mod", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createBackButton().reply_markup,
+    reply_markup: createBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -303,7 +311,7 @@ helpCallbacks.action("help:mod", async (ctx) => {
 /**
  * Admin commands menu (role-gated)
  */
-helpCallbacks.action("help:admin", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -320,11 +328,12 @@ helpCallbacks.action("help:admin", async (ctx) => {
     `<b>📢 Lobby</b> - Rules, welcome, announce\n` +
     `<b>🔧 System</b> - Settings, queues, dashboard\n` +
     `<b>📊 Polls</b> - Create and manage polls\n` +
-    `<b>🎫 Vouchers</b> - Generate and manage`;
+    `<b>🎫 Vouchers</b> - Generate and manage\n` +
+    `<b>📂 Topics</b> - Manage forum topics`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminSubmenusKeyboard().reply_markup,
+    reply_markup: createAdminSubmenusKeyboard(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -332,7 +341,7 @@ helpCallbacks.action("help:admin", async (ctx) => {
 /**
  * Admin user management commands
  */
-helpCallbacks.action("help:admin:users", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:users", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -365,7 +374,7 @@ helpCallbacks.action("help:admin:users", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -373,7 +382,7 @@ helpCallbacks.action("help:admin:users", async (ctx) => {
 /**
  * Admin content management commands
  */
-helpCallbacks.action("help:admin:content", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:content", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -396,7 +405,7 @@ helpCallbacks.action("help:admin:content", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -404,7 +413,7 @@ helpCallbacks.action("help:admin:content", async (ctx) => {
 /**
  * Admin lobby configuration commands
  */
-helpCallbacks.action("help:admin:lobby", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:lobby", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -429,7 +438,7 @@ helpCallbacks.action("help:admin:lobby", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -437,7 +446,7 @@ helpCallbacks.action("help:admin:lobby", async (ctx) => {
 /**
  * Admin system commands
  */
-helpCallbacks.action("help:admin:system", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:system", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -465,7 +474,7 @@ helpCallbacks.action("help:admin:system", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -473,7 +482,7 @@ helpCallbacks.action("help:admin:system", async (ctx) => {
 /**
  * Admin poll commands
  */
-helpCallbacks.action("help:admin:polls", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:polls", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -495,7 +504,45 @@ helpCallbacks.action("help:admin:polls", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
+  });
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Admin topic management help
+ */
+helpCallbacks.callbackQuery("help:admin:topics", async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin access required", true);
+    return;
+  }
+
+  const text =
+    `📂 <b>Topic Management</b>\n` +
+    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
+    `<b>MENU:</b>\n` +
+    `/managetopics - Topic management\n\n` +
+    `<b>ACTIONS:</b>\n` +
+    `• Create / rename / delete topics\n` +
+    `• Close / reopen topics\n` +
+    `  <i>Closed topics block relay + close in user chats</i>\n` +
+    `• Pin / unpin topics\n` +
+    `  <i>Pinned topics appear at the top</i>\n` +
+    `• Reorder topics (up/down arrows)\n` +
+    `• Sync topics to user chats\n\n` +
+    `<b>VISIBILITY:</b>\n` +
+    `• Admin-only topics visible to mod+ only\n` +
+    `• Users can mute topics with /blocktopic\n\n` +
+    `<b>DASHBOARD:</b>\n` +
+    `Manage all topics from the Dashboard Topics page\n` +
+    `with drag-and-drop reordering.`;
+
+  await safeEditMessageText(ctx, text, {
+    parse_mode: "HTML",
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });
@@ -503,7 +550,7 @@ helpCallbacks.action("help:admin:polls", async (ctx) => {
 /**
  * Admin voucher commands
  */
-helpCallbacks.action("help:admin:vouchers", async (ctx) => {
+helpCallbacks.callbackQuery("help:admin:vouchers", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -527,7 +574,7 @@ helpCallbacks.action("help:admin:vouchers", async (ctx) => {
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
-    reply_markup: createAdminBackButton().reply_markup,
+    reply_markup: createAdminBackButton(),
   });
   await safeAnswerCallback(ctx);
 });

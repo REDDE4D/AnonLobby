@@ -1,6 +1,6 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
-import { userModerationHandler } from "./userModeration";
+import { userModerationHandler } from "./userModeration/index";
 import { moderationHistoryHandler } from "./moderationHistory";
 import { memberManagementHandler } from "./memberManagement";
 import { adminCommandsHandler } from "./admin";

@@ -29,6 +29,14 @@ export async function processClearTopicOperation(
   const topicType = data.data.topicType;
 
   try {
+    if (!config.adminGroupChatId) {
+      await telegram.sendMessage(
+        data.adminChatId,
+        "❌ Cannot clear topic - admin group chat ID is not configured.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
     const chatId = parseInt(config.adminGroupChatId, 10);
 
     // Get chat to verify it's a forum

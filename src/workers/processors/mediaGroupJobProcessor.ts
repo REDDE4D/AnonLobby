@@ -5,7 +5,7 @@
  * Handles relay of multiple media items sent together as an album.
  */
 
-import { Job } from "bullmq";
+import { Job, DelayedError } from "bullmq";
 import { MediaGroupRelayJobData } from "../../queue/jobSchemas";
 import { query } from "../../db";
 import { getWorkerBotClient } from "../shared/botClient";
@@ -37,6 +37,8 @@ import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
+import { roleCache } from "../../bot/services/roleService";
+import * as topicService from "../../bot/services/topicService";
 
 /**
  * Process a media group relay job
@@ -44,7 +46,8 @@ import { settingsManager } from "../../utils/settingsManager";
  * @param job - BullMQ job containing MediaGroupRelayJobData
  */
 export async function processMediaGroupJob(
-  job: Job<MediaGroupRelayJobData>
+  job: Job<MediaGroupRelayJobData>,
+  token?: string
 ): Promise<void> {
   const data = job.data;
 
@@ -60,8 +63,10 @@ export async function processMediaGroupJob(
       `[WORKER] Maintenance mode active, delaying media group job ${job.id} for 2 minutes`
     );
     // Re-queue job with 2-minute delay so it will be retried after maintenance
-    await job.moveToDelayed(Date.now() + 120000);
-    return;
+    // IMPORTANT: Must pass token and throw DelayedError so BullMQ knows the job
+    // was intentionally delayed (otherwise it conflicts with internal lifecycle)
+    await job.moveToDelayed(Date.now() + 120000, token);
+    throw new DelayedError();
   }
 
   // Get dedup key and lock key from job data
@@ -110,13 +115,16 @@ export async function processMediaGroupJob(
 
     // FALLBACK CHECK: Database-level deduplication (safety net)
     // Redis is primary, but check DB in case of Redis failure or manual intervention
+    // IMPORTANT: Exclude sender's own mappings (recipient_user_id = sender's user_id)
+    // because sender mappings are stored BEFORE recipient relay. If the job fails
+    // mid-relay and retries, we must not count sender mappings as "already relayed".
     const existingMappings = await query(
-      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1)`,
-      [data.messageIds]
+      `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = ANY($1) AND recipient_user_id != $2`,
+      [data.messageIds, data.userId]
     );
     if (existingMappings.rows[0].count > 0) {
       logger.info(
-        `[WORKER] Media group already relayed: ${data.mediaGroupId} (${existingMappings.rows[0].count} mappings) - skipping`
+        `[WORKER] Media group already relayed: ${data.mediaGroupId} (${existingMappings.rows[0].count} recipient mappings) - skipping`
       );
       return; // Job succeeds but does nothing
     }
@@ -131,8 +139,17 @@ export async function processMediaGroupJob(
     // Get Telegram API client
     const telegram = getWorkerBotClient();
 
-    // Get recipients (applies current block list)
-    let recipients = await getRecipientsForRelay(data.userId);
+    // Get recipients (applies current block list; topic filtering if applicable)
+    let recipients = await getRecipientsForRelay(data.userId, data.topicId ?? undefined);
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (data.topicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        data.topicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent jobs try to send to blocked users
@@ -212,9 +229,14 @@ export async function processMediaGroupJob(
       const senderUser = await getUserById(data.userId);
       if (senderUser) {
         if (reconstructedMessages.length > 0) {
+          // Look up (or lazily create) sender's thread ID for topic-scoped relay
+          const senderThreadId = data.topicId
+            ? await topicService.ensureThreadIdForRecipient(telegram, data.chatId, data.userId, data.topicId)
+            : undefined;
+
           const senderProtectContent = settingsManager.shouldProtectContent(undefined, data.senderIsWhitelisted, data.senderRoleId);
-          const senderRelayResult = await relayMediaGroupToRecipient(
-            { telegram, chat: { id: data.chatId } } as any,
+          let senderRelayResult = await relayMediaGroupToRecipient(
+            { api: telegram, chat: { id: data.chatId } } as any,
             senderUser.telegram_id,
             reconstructedMessages as any,
             messageType,
@@ -227,8 +249,28 @@ export async function processMediaGroupJob(
             data.senderRoleId,
             data.senderReputation,
             data.messageIds,
-            senderProtectContent
+            senderProtectContent,
+            senderThreadId ?? undefined
           );
+
+          // Self-healing: if sender's topic thread was deleted, recreate and retry once
+          if (senderRelayResult.isThreadNotFound && data.topicId && senderThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(data.userId, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, senderUser.telegram_id, data.userId, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${data.userId} (worker media group), new thread_id=${newThreadId}`);
+                senderRelayResult = await relayMediaGroupToRecipient(
+                  { api: telegram, chat: { id: data.chatId } } as any,
+                  senderUser.telegram_id, reconstructedMessages as any, messageType,
+                  getRankEmoji(data.senderReputation), data.senderAlias, 1, repliedToAlias,
+                  undefined, undefined, data.senderRoleId, data.senderReputation,
+                  data.messageIds, senderProtectContent, newThreadId
+                );
+              }
+            }
+          }
 
           const senderMessages = senderRelayResult.message;
           if (
@@ -279,13 +321,20 @@ export async function processMediaGroupJob(
 
           // Create minimal context for relay function
           const minimalCtx = {
-            telegram,
+            api: telegram,
             chat: { id: data.chatId },
             dbUser: user, // Required by relay functions
           };
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relayMediaGroupToRecipient(
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? data.chatId : undefined;
+          let relayResult = await relayMediaGroupToRecipient(
             minimalCtx as any,
             recipient.telegram_id,
             reconstructedMessages,
@@ -299,7 +348,9 @@ export async function processMediaGroupJob(
             data.senderRoleId,
             data.senderReputation,
             data.messageIds, // Pass message IDs for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId,
+            recipientSenderTelegramId
           );
 
           // Check if user is deactivated/blocked
@@ -308,6 +359,25 @@ export async function processMediaGroupJob(
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mappings: [] };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && data.topicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(data.topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, data.topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (worker media group), new thread_id=${newThreadId}`);
+                relayResult = await relayMediaGroupToRecipient(
+                  minimalCtx as any, recipient.telegram_id, reconstructedMessages, messageType,
+                  rankEmoji, data.senderAlias || "Unknown", 1, repliedToAlias,
+                  recipientReplyToMessageId, undefined, data.senderRoleId,
+                  data.senderReputation, data.messageIds, recipientProtectContent, newThreadId,
+                  recipientSenderTelegramId
+                );
+              }
+            }
           }
 
           // relayMediaGroupToRecipient returns an ARRAY of messages
@@ -331,6 +401,9 @@ export async function processMediaGroupJob(
             }
 
             if (mappings.length > 0) {
+              // Cache mappings IMMEDIATELY so mod commands work right away
+              await addMappingsToCacheBatch(mappings);
+
               return {
                 success: true,
                 isDeactivated: false,
@@ -367,7 +440,18 @@ export async function processMediaGroupJob(
           );
         }
       },
-      PARALLEL_BATCHES
+      PARALLEL_BATCHES,
+      // Check if any message in the group was deleted mid-relay (admin used /delete)
+      async () => {
+        const firstMsg = await getMessageById(data.messageIds[0]);
+        if (firstMsg?.is_deleted) {
+          logger.info(
+            `[WORKER] Media group ${data.mediaGroupId} was deleted mid-relay, stopping remaining batches`
+          );
+          return true;
+        }
+        return false;
+      }
     );
 
     // Collect all message mappings from successful relays
@@ -379,14 +463,10 @@ export async function processMediaGroupJob(
     }
 
     if (allMappingsToStore.length > 0) {
-      // OPTIMISTIC CACHE: Populate Redis cache immediately for fast mod actions
-      // This allows /warn and other mod commands to work instantly after relay
-      await addMappingsToCacheBatch(allMappingsToStore);
-
-      // Then persist to database (slower but authoritative)
+      // Persist to database (cache already populated per-recipient during relay)
       await storeMessageMappingBatch(allMappingsToStore);
       logger.info(
-        `[WORKER] Optimistically cached + persisted ${allMappingsToStore.length} message mappings for media group`
+        `[WORKER] Persisted ${allMappingsToStore.length} message mappings for media group (cached per-recipient during relay)`
       );
     }
 

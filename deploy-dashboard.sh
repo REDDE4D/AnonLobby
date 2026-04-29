@@ -102,6 +102,11 @@ deploy_dashboard() {
         dashboard/tsconfig.json dashboard/tsconfig.server.json \
         ${SERVER_USER}@${SERVER_HOST}:${DASHBOARD_DIR}/
 
+    # Sync scripts (postinstall patches, etc.)
+    echo "  → Syncing scripts/..."
+    rsync -avz --delete \
+        dashboard/scripts/ ${SERVER_USER}@${SERVER_HOST}:${DASHBOARD_DIR}/scripts/
+
     # Install dependencies on server (including tsx)
     echo "  → Installing dependencies on server..."
     ssh ${SERVER_USER}@${SERVER_HOST} "cd ${DASHBOARD_DIR} && npm install"

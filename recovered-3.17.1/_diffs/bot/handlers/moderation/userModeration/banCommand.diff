@@ -1,0 +1,35 @@
+================================================================================
+  Diff: bot/handlers/moderation/userModeration/banCommand.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/handlers/moderation/userModeration/banCommand.js
++++ 3.17.1/bot/handlers/moderation/userModeration/banCommand.js
+@@ -255,7 +255,7 @@
+                 await (0, auditLog_1.auditModAction)(user.alias || "Moderator", displayAlias, "Unbanned", undefined, targetUser.id);
+                 // Sync lobby topics for the unbanned user
+                 const { syncTopicsIfEnabled } = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-                await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id);
++                await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id, targetUser.is_whitelisted);
+             }
+             catch (error) {
+                 logger_1.logger.error("Error unbanning user", { error });
+@@ -299,7 +299,7 @@
+             await (0, auditLog_1.auditModAction)(user.alias || "Moderator", displayAlias, "Unbanned", undefined, targetUser.id);
+             // Sync lobby topics for the unbanned user
+             const { syncTopicsIfEnabled } = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-            await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id);
++            await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id, targetUser.is_whitelisted);
+         }
+         catch (error) {
+             logger_1.logger.error("Error unbanning user", { error });
+@@ -330,7 +330,7 @@
+         await (0, auditLog_1.auditModAction)(user.alias || "Moderator", targetAlias, "Unbanned", undefined, targetUser.id);
+         // Sync lobby topics for the unbanned user
+         const { syncTopicsIfEnabled } = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-        await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id);
++        await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id, targetUser.is_whitelisted);
+     }
+     catch (error) {
+         logger_1.logger.error("Error unbanning user", { error });

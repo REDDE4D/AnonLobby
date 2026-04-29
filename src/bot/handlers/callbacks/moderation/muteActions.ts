@@ -3,7 +3,7 @@
  * Handles mute/unmute-related callbacks
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logCriticalError } from "../../../../utils/auditLog";
 import { getUserById } from "../../../services/user";
@@ -21,7 +21,7 @@ export const moderationMuteActions = new Composer<BotContext>();
 /**
  * Handle mute callback - prompts for duration and reason
  */
-moderationMuteActions.action(/^mute:(\d+)$/, async (ctx) => {
+moderationMuteActions.callbackQuery(/^mute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -49,7 +49,7 @@ moderationMuteActions.action(/^mute:(\d+)$/, async (ctx) => {
 
   const alias = targetUser.alias || "Unknown";
 
-  await ctx.answerCbQuery();
+  await ctx.answerCallbackQuery();
 
   await ctx.reply(
     `🔇 <b>Mute User: ${alias}</b>\n\n` +
@@ -67,7 +67,7 @@ moderationMuteActions.action(/^mute:(\d+)$/, async (ctx) => {
 /**
  * Handle unmute callback
  */
-moderationMuteActions.action(/^unmute:(\d+)$/, async (ctx) => {
+moderationMuteActions.callbackQuery(/^unmute:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -119,7 +119,7 @@ moderationMuteActions.action(/^unmute:(\d+)$/, async (ctx) => {
       // Notify target user
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           targetUser.telegram_id,
           `🔊 <b>You Have Been Unmuted</b>\n\n` +
             `You can now send messages to the lobby again.`,

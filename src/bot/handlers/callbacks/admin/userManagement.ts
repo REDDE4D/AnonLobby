@@ -3,7 +3,7 @@
  * Interactive flows for promoting, whitelisting, and managing users
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -17,7 +17,11 @@ import { auditAdminAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
 import { query, queryOne, queryMany } from "../../../../db";
 import { getRankEmoji } from "../../../services/rankService";
-import { getTotalBannedCount } from "../../../services/user";
+import {
+  getTotalBannedCount,
+  getActiveMembersPage,
+  getActiveMembersCount,
+} from "../../../services/user";
 import { roleCache } from "../../../services/roleService";
 
 export const userManagementCallbacks = new Composer<BotContext>();
@@ -62,7 +66,7 @@ export function setUserManagementSession(
 /**
  * User Management Main Menu
  */
-userManagementCallbacks.action("admin_action:users", async (ctx) => {
+userManagementCallbacks.callbackQuery("admin_action:users", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -81,24 +85,14 @@ userManagementCallbacks.action("admin_action:users", async (ctx) => {
       "• <b>Check Blocked</b> - Find blocked/deleted/deactivated users",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("👑 Promote User", "usermgmt:promote:pick"),
-          Markup.button.callback("✅ Whitelist", "usermgmt:whitelist:pick"),
-        ],
-        [Markup.button.callback("❌ Unwhitelist", "usermgmt:unwhitelist:pick")],
-        [
-          Markup.button.callback("👥 View Members", "admin_action:members"),
-          Markup.button.callback(
-            "🔍 Check Blocked",
-            "admin_action:checkblocked"
-          ),
-        ],
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:back"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("👑 Promote User", "usermgmt:promote:pick").text("✅ Whitelist", "usermgmt:whitelist:pick")
+        .row()
+        .text("❌ Unwhitelist", "usermgmt:unwhitelist:pick")
+        .row()
+        .text("👥 View Members", "admin_action:members").text("🔍 Check Blocked", "admin_action:checkblocked")
+        .row()
+        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -108,7 +102,7 @@ userManagementCallbacks.action("admin_action:users", async (ctx) => {
 /**
  * User Picker for Promote Action
  */
-userManagementCallbacks.action(/^usermgmt:promote:pick(?::(\d+))?$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:promote:pick(?::(\d+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -133,7 +127,7 @@ userManagementCallbacks.action(/^usermgmt:promote:pick(?::(\d+))?$/, async (ctx)
 /**
  * User Picker for Whitelist Action
  */
-userManagementCallbacks.action(/^usermgmt:whitelist:pick(?::(\d+))?$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:whitelist:pick(?::(\d+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -157,7 +151,7 @@ userManagementCallbacks.action(/^usermgmt:whitelist:pick(?::(\d+))?$/, async (ct
 /**
  * User Picker for Unwhitelist Action
  */
-userManagementCallbacks.action(/^usermgmt:unwhitelist:pick(?::(\d+))?$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:unwhitelist:pick(?::(\d+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -182,7 +176,7 @@ userManagementCallbacks.action(/^usermgmt:unwhitelist:pick(?::(\d+))?$/, async (
 /**
  * User Selection Handler
  */
-userManagementCallbacks.action(/^usermgmt:select:(\d+)$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:select:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const match = ctx.match;
   const targetUserId = parseInt(match[1], 10);
@@ -241,17 +235,14 @@ async function showRoleSelector(
       `Select new role:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("👤 User", `usermgmt:promote:role:user:${targetUser.id}`),
-          Markup.button.callback("🛡️ Mod", `usermgmt:promote:role:mod:${targetUser.id}`),
-        ],
-        [Markup.button.callback("👑 Admin", `usermgmt:promote:role:admin:${targetUser.id}`)],
-        [
-          Markup.button.callback("« Back", "usermgmt:promote:pick"),
-          Markup.button.callback("🔒 Cancel", "admin_action:users"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("👤 User", `usermgmt:promote:role:user:${targetUser.id}`)
+        .text("🛡️ Mod", `usermgmt:promote:role:mod:${targetUser.id}`)
+        .row()
+        .text("👑 Admin", `usermgmt:promote:role:admin:${targetUser.id}`)
+        .row()
+        .text("« Back", "usermgmt:promote:pick")
+        .text("🔒 Cancel", "admin_action:users"),
     }
   );
 }
@@ -259,7 +250,7 @@ async function showRoleSelector(
 /**
  * Execute Promote Action
  */
-userManagementCallbacks.action(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -279,7 +270,7 @@ userManagementCallbacks.action(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/,
 
   try {
     const targetUser = await queryOne<any>(
-      "SELECT alias, role, role_id FROM users WHERE id = $1",
+      "SELECT alias, role, role_id, telegram_id FROM users WHERE id = $1",
       [targetUserId]
     );
 
@@ -315,16 +306,38 @@ userManagementCallbacks.action(/^usermgmt:promote:role:(user|mod|admin):(\d+)$/,
         `${escapeHtml(targetUser.alias)} has been promoted to <b>${newRole}</b>.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       }
     );
 
     await safeAnswerCallback(ctx, `Promoted to ${newRole}`);
+
+    // Sync lobby topics if promoted to mod+ (admin-only topics now visible)
+    if (newRoleObj && newRoleObj.hierarchy_level >= 50) {
+      try {
+        const { settingsManager } = await import("../../../../utils/settingsManager");
+        if (settingsManager.getTopicsEnabled()) {
+          const topicService = await import("../../../services/topicService");
+          await topicService.syncAllTopicsForUser(
+            ctx.api,
+            targetUser.telegram_id,
+            targetUserId,
+            true,
+            targetUser.is_whitelisted
+          );
+          logger.info(
+            `Synced lobby topics for promoted user ${targetUserId} (role: ${newRole})`
+          );
+        }
+      } catch (topicError) {
+        logger.error("Failed to sync topics after callback role change", {
+          userId: targetUserId,
+          error: topicError instanceof Error ? topicError.message : topicError,
+        });
+      }
+    }
   } catch (error) {
     logger.error("Error promoting user", { error });
     await safeAnswerCallback(ctx, "❌ Error promoting user");
@@ -349,13 +362,11 @@ async function showWhitelistConfirm(
       `Confirm whitelist?`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("✅ Confirm", `usermgmt:whitelist:confirm:${targetUser.id}`)],
-        [
-          Markup.button.callback("« Back", "usermgmt:whitelist:pick"),
-          Markup.button.callback("🔒 Cancel", "admin_action:users"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Confirm", `usermgmt:whitelist:confirm:${targetUser.id}`)
+        .row()
+        .text("« Back", "usermgmt:whitelist:pick")
+        .text("🔒 Cancel", "admin_action:users"),
     }
   );
 }
@@ -363,7 +374,7 @@ async function showWhitelistConfirm(
 /**
  * Execute Whitelist Action
  */
-userManagementCallbacks.action(/^usermgmt:whitelist:confirm:(\d+)$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:whitelist:confirm:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -408,12 +419,9 @@ userManagementCallbacks.action(/^usermgmt:whitelist:confirm:(\d+)$/, async (ctx)
         `${escapeHtml(targetUser.alias)} has been whitelisted.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       }
     );
 
@@ -441,13 +449,11 @@ async function showUnwhitelistConfirm(
       `Confirm unwhitelist?`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("✅ Confirm", `usermgmt:unwhitelist:confirm:${targetUser.id}`)],
-        [
-          Markup.button.callback("« Back", "usermgmt:unwhitelist:pick"),
-          Markup.button.callback("🔒 Cancel", "admin_action:users"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("✅ Confirm", `usermgmt:unwhitelist:confirm:${targetUser.id}`)
+        .row()
+        .text("« Back", "usermgmt:unwhitelist:pick")
+        .text("🔒 Cancel", "admin_action:users"),
     }
   );
 }
@@ -455,7 +461,7 @@ async function showUnwhitelistConfirm(
 /**
  * Execute Unwhitelist Action
  */
-userManagementCallbacks.action(/^usermgmt:unwhitelist:confirm:(\d+)$/, async (ctx) => {
+userManagementCallbacks.callbackQuery(/^usermgmt:unwhitelist:confirm:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -500,12 +506,9 @@ userManagementCallbacks.action(/^usermgmt:unwhitelist:confirm:(\d+)$/, async (ct
         `${escapeHtml(targetUser.alias)} has been removed from whitelist.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       }
     );
 
@@ -527,73 +530,52 @@ async function showUserPicker(
   const pageSize = 10;
   const offset = session.page * pageSize;
 
-  // Get users (exclude bots and banned)
-  const users = await queryMany<any>(
-    `SELECT id, alias, role, reputation
-     FROM users
-     WHERE alias IS NOT NULL
-       AND is_banned = false
-       AND joined_at IS NOT NULL
-     ORDER BY alias ASC
-     LIMIT $1 OFFSET $2`,
-    [pageSize, offset]
-  );
-
-  const totalCount = await queryOne<any>(
-    `SELECT COUNT(*) as count FROM users WHERE alias IS NOT NULL AND is_banned = false AND joined_at IS NOT NULL`
-  );
-
-  const total = totalCount?.count || 0;
-  const totalPages = Math.ceil(total / pageSize);
+  // Use the canonical "active members" definition so this picker stays in sync
+  // with the /members active tab. Excludes banned, archived, pending/rejected
+  // approval, and unapproved users.
+  const users = await getActiveMembersPage(pageSize, offset);
+  const total = await getActiveMembersCount();
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = session.page + 1;
 
   let message = `${title}\n\n`;
   message += `<b>Page ${currentPage} of ${totalPages}</b> (${total} users)\n\n`;
 
-  const buttons: any[] = [];
+  const keyboard = new InlineKeyboard();
 
   for (const u of users) {
     const rankEmoji = getRankEmoji(u.reputation || 0);
     const roleEmoji =
       u.role === "admin" ? "👑" : u.role === "mod" ? "🛡️" : "👤";
-    buttons.push([
-      Markup.button.callback(
-        `${rankEmoji} ${u.alias} ${roleEmoji}`,
-        `usermgmt:select:${u.id}`
-      ),
-    ]);
+    keyboard.text(
+      `${rankEmoji} ${u.alias} ${roleEmoji}`,
+      `usermgmt:select:${u.id}`
+    ).row();
   }
 
   // Pagination buttons
-  const navButtons: any[] = [];
   if (session.page > 0) {
-    navButtons.push(
-      Markup.button.callback(
-        "⬅️ Prev",
-        `usermgmt:${session.action}:pick:${session.page - 1}`
-      )
+    keyboard.text(
+      "⬅️ Prev",
+      `usermgmt:${session.action}:pick:${session.page - 1}`
     );
   }
   if (currentPage < totalPages) {
-    navButtons.push(
-      Markup.button.callback(
-        "Next ➡️",
-        `usermgmt:${session.action}:pick:${session.page + 1}`
-      )
+    keyboard.text(
+      "Next ➡️",
+      `usermgmt:${session.action}:pick:${session.page + 1}`
     );
   }
-  if (navButtons.length > 0) {
-    buttons.push(navButtons);
+  if (session.page > 0 || currentPage < totalPages) {
+    keyboard.row();
   }
 
-  buttons.push([
-    Markup.button.callback("« Back", "admin_action:users"),
-    Markup.button.callback("🔒 Cancel", "admin_action:close"),
-  ]);
+  keyboard.text("« Back", "admin_action:users")
+    .text("🔒 Cancel", "admin_action:close");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: keyboard,
   });
 }
 
@@ -619,7 +601,7 @@ async function showWhitelistedUsers(
   );
 
   const totalCount = await queryOne<any>(
-    `SELECT COUNT(*) as count FROM users WHERE is_whitelisted = true AND alias IS NOT NULL`
+    `SELECT COUNT(*) as count FROM users WHERE is_whitelisted = true AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const total = totalCount?.count || 0;
@@ -633,57 +615,48 @@ async function showWhitelistedUsers(
     message += `<i>No whitelisted users found.</i>`;
   }
 
-  const buttons: any[] = [];
+  const keyboard = new InlineKeyboard();
 
   for (const u of users) {
     const rankEmoji = getRankEmoji(u.reputation || 0);
     const roleEmoji =
       u.role === "admin" ? "👑" : u.role === "mod" ? "🛡️" : "👤";
-    buttons.push([
-      Markup.button.callback(
-        `${rankEmoji} ${u.alias} ${roleEmoji}`,
-        `usermgmt:select:${u.id}`
-      ),
-    ]);
+    keyboard.text(
+      `${rankEmoji} ${u.alias} ${roleEmoji}`,
+      `usermgmt:select:${u.id}`
+    ).row();
   }
 
   // Pagination buttons
-  const navButtons: any[] = [];
   if (session.page > 0) {
-    navButtons.push(
-      Markup.button.callback(
-        "⬅️ Prev",
-        `usermgmt:unwhitelist:pick:${session.page - 1}`
-      )
+    keyboard.text(
+      "⬅️ Prev",
+      `usermgmt:unwhitelist:pick:${session.page - 1}`
     );
   }
   if (currentPage < totalPages) {
-    navButtons.push(
-      Markup.button.callback(
-        "Next ➡️",
-        `usermgmt:unwhitelist:pick:${session.page + 1}`
-      )
+    keyboard.text(
+      "Next ➡️",
+      `usermgmt:unwhitelist:pick:${session.page + 1}`
     );
   }
-  if (navButtons.length > 0) {
-    buttons.push(navButtons);
+  if (session.page > 0 || currentPage < totalPages) {
+    keyboard.row();
   }
 
-  buttons.push([
-    Markup.button.callback("« Back", "admin_action:users"),
-    Markup.button.callback("🔒 Cancel", "admin_action:close"),
-  ]);
+  keyboard.text("« Back", "admin_action:users")
+    .text("🔒 Cancel", "admin_action:close");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: keyboard,
   });
 }
 
 /**
  * View Members - shows statistics and /members command info
  */
-userManagementCallbacks.action("admin_action:members", async (ctx) => {
+userManagementCallbacks.callbackQuery("admin_action:members", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -695,10 +668,10 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
 
   // Get member counts for display
   const activeCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND is_banned = false"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NOT NULL AND is_banned = false AND is_archived = FALSE"
   );
   const inactiveCount = await queryOne<any>(
-    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL"
+    "SELECT COUNT(*) as count FROM users WHERE joined_at IS NULL AND is_archived = FALSE"
   );
   const bannedCount = await getTotalBannedCount();
 
@@ -713,12 +686,9 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
       `<code>/members</code>`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:users"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:users")
+        .text("❌ Close", "admin_action:close"),
     }
   );
 });
@@ -726,7 +696,7 @@ userManagementCallbacks.action("admin_action:members", async (ctx) => {
 /**
  * Check Blocked Users - enqueue background scan for blocked/deleted/deactivated users
  */
-userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
+userManagementCallbacks.callbackQuery("admin_action:checkblocked", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -754,12 +724,9 @@ userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
           `Job ID: <code>${result.jobId}</code>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:users"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:users")
+            .text("❌ Close", "admin_action:close"),
         }
       );
 
@@ -780,12 +747,9 @@ userManagementCallbacks.action("admin_action:checkblocked", async (ctx) => {
         `An error occurred. Check the logs for details.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       }
     );
 

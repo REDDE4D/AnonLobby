@@ -3,7 +3,7 @@
  * Handles warning-related callbacks
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logCriticalError } from "../../../../utils/auditLog";
 import { getUserById } from "../../../services/user";
@@ -25,7 +25,7 @@ export const moderationWarnActions = new Composer<BotContext>();
 /**
  * Handle warn callback - prompts for reason
  */
-moderationWarnActions.action(/^warn:(\d+)$/, async (ctx) => {
+moderationWarnActions.callbackQuery(/^warn:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -54,19 +54,16 @@ moderationWarnActions.action(/^warn:(\d+)$/, async (ctx) => {
   const alias = targetUser.alias || "Unknown";
 
   // Prompt for reason with inline keyboard
-  const { Markup } = await import("telegraf");
-  await ctx.answerCbQuery();
+  const { InlineKeyboard } = await import("grammy");
+  await ctx.answerCallbackQuery();
   await ctx.reply(
     `⚠️ <b>Warn User: ${escapeHtml(alias)}</b>\n\n` +
       `Please provide a reason for this warning, or choose an option:`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("No Reason", `warn_confirm:${userId}:none`),
-          Markup.button.callback("❌ Cancel", `warn_cancel:${userId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("No Reason", `warn_confirm:${userId}:none`).style("danger")
+        .text("❌ Cancel", `warn_cancel:${userId}`),
     }
   );
 
@@ -82,7 +79,7 @@ moderationWarnActions.action(/^warn:(\d+)$/, async (ctx) => {
 /**
  * Handle warn confirmation with no reason
  */
-moderationWarnActions.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
+moderationWarnActions.callbackQuery(/^warn_confirm:(\d+):none$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
@@ -102,6 +99,11 @@ moderationWarnActions.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
 
   try {
     const result = await issueWarning(targetUser.id, user.id, reason);
+
+    // Capture evidence (no message context in callback flow)
+    const { captureEvidence } = await import("../../../services/evidenceService");
+    await captureEvidence({ warningId: result.warning.id });
+
     const { getUserWarnings } = await import(
       "../../../services/moderationService"
     );
@@ -112,7 +114,7 @@ moderationWarnActions.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
       await import("../../../services/moderationNotificationService");
 
     await sendWarningNotification(
-      ctx.telegram,
+      ctx.api,
       targetUser,
       user,
       reason,
@@ -175,7 +177,7 @@ moderationWarnActions.action(/^warn_confirm:(\d+):none$/, async (ctx) => {
 /**
  * Handle warn cancellation
  */
-moderationWarnActions.action(/^warn_cancel:(\d+)$/, async (ctx) => {
+moderationWarnActions.callbackQuery(/^warn_cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   await safeAnswerCallback(ctx, "❌ Warning cancelled");
@@ -195,7 +197,7 @@ moderationWarnActions.action(/^warn_cancel:(\d+)$/, async (ctx) => {
 /**
  * Handle delete warning callback
  */
-moderationWarnActions.action(/^delwarn:(.+)$/, async (ctx) => {
+moderationWarnActions.callbackQuery(/^delwarn:(.+)$/, async (ctx) => {
   const alias = ctx.match[1];
   const { getUserByAlias } = await import("../../../services/user");
 

@@ -1,0 +1,258 @@
+<h2>Phase 1: Shell & Navigation Design (v2)</h2>
+<p class="subtitle">Updated with table filtering, column controls, and pagination</p>
+
+<div class="mockup">
+  <div class="mockup-header">Full Dashboard Shell — Table Controls</div>
+  <div class="mockup-body" style="background: linear-gradient(135deg, #08071a 0%, #0e0d24 50%, #08071a 100%); padding: 0; min-height: 560px; display:flex; overflow:hidden;">
+
+    <!-- Icon Rail -->
+    <div style="width:60px;min-height:560px;background:rgba(255,255,255,0.02);border-right:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:4px;flex-shrink:0;">
+      <div style="width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;color:white;font-size:16px;font-weight:700;margin-bottom:12px;">A</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#127968;</div>
+      <div style="width:40px;height:40px;border-radius:10px;background:rgba(139,92,246,0.12);border:1px solid rgba(139,92,246,0.25);display:flex;align-items:center;justify-content:center;font-size:16px;">&#128101;</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#128737;</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#128200;</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#128196;</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#9881;</div>
+      <div style="flex:1;"></div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px;">&#128269;</div>
+      <div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:14px;position:relative;">&#128276;<div style="position:absolute;top:6px;right:6px;width:8px;height:8px;background:#ef4444;border-radius:50%;border:2px solid #0e0d24;"></div></div>
+      <div style="width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:center;font-size:12px;margin-top:4px;">&#128100;</div>
+    </div>
+
+    <!-- Main Content Area (flyout closed for more table space) -->
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0;">
+
+      <!-- Top Bar -->
+      <div style="height:48px;border-bottom:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:space-between;padding:0 20px;flex-shrink:0;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span style="color:white;font-size:14px;font-weight:600;">Users</span>
+          <span style="color:#475569;">/</span>
+          <span style="color:#94a3b8;font-size:14px;">All Users</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:4px 10px;">
+            <div style="width:6px;height:6px;border-radius:50%;background:#4ade80;"></div>
+            <span style="color:#e2e8f0;font-size:12px;">NutHouse</span>
+            <span style="color:#475569;font-size:10px;">&#9660;</span>
+          </div>
+          <kbd style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:1px 5px;font-size:10px;color:#64748b;">&#8984;K</kbd>
+          <div style="width:8px;height:8px;border-radius:50%;background:#4ade80;"></div>
+        </div>
+      </div>
+
+      <!-- Page Content -->
+      <div style="flex:1;padding:16px 20px;overflow:auto;">
+
+        <!-- Page Header -->
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <div>
+            <div style="color:white;font-size:18px;font-weight:700;">All Users</div>
+            <div style="color:#64748b;font-size:12px;">2,847 users across all statuses</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <div style="background:linear-gradient(135deg,#6366f1,#7c3aed);border-radius:8px;padding:6px 14px;color:white;font-size:12px;font-weight:500;">Export</div>
+          </div>
+        </div>
+
+        <!-- FILTER BAR -->
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+          <!-- Search -->
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:6px 12px;min-width:200px;">
+            <span style="color:#475569;font-size:13px;">&#128269;</span>
+            <span style="color:#64748b;font-size:12px;">Search by name, ID, alias...</span>
+          </div>
+
+          <!-- Filter chips -->
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:5px 10px;cursor:pointer;">
+            <span style="color:#94a3b8;font-size:11px;">Status</span>
+            <span style="color:#475569;font-size:10px;">&#9660;</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:5px 10px;cursor:pointer;">
+            <span style="color:#94a3b8;font-size:11px;">Role</span>
+            <span style="color:#475569;font-size:10px;">&#9660;</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:5px 10px;cursor:pointer;">
+            <span style="color:#94a3b8;font-size:11px;">Rank</span>
+            <span style="color:#475569;font-size:10px;">&#9660;</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:5px 10px;cursor:pointer;">
+            <span style="color:#94a3b8;font-size:11px;">Date Range</span>
+            <span style="color:#475569;font-size:10px;">&#9660;</span>
+          </div>
+
+          <!-- Active filter example -->
+          <div style="display:flex;align-items:center;gap:4px;background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.25);border-radius:8px;padding:5px 10px;">
+            <span style="color:#a5b4fc;font-size:11px;">Status: Active</span>
+            <span style="color:#6366f1;font-size:12px;cursor:pointer;margin-left:2px;">&#10005;</span>
+          </div>
+
+          <!-- Spacer -->
+          <div style="flex:1;"></div>
+
+          <!-- Column toggle -->
+          <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:5px 10px;cursor:pointer;" title="Toggle columns">
+            <span style="color:#94a3b8;font-size:12px;">&#9776;</span>
+            <span style="color:#94a3b8;font-size:11px;">Columns</span>
+          </div>
+        </div>
+
+        <!-- TABLE -->
+        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:10px;overflow:hidden;backdrop-filter:blur(12px);">
+          <!-- Table header -->
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:8px 14px;background:rgba(255,255,255,0.03);border-bottom:1px solid rgba(255,255,255,0.06);align-items:center;">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" />
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;display:flex;align-items:center;gap:4px;cursor:pointer;">User <span style="font-size:8px;">&#9650;</span></span>
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;cursor:pointer;">Role</span>
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;cursor:pointer;">Status</span>
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;cursor:pointer;">Rank</span>
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;cursor:pointer;">Last Active</span>
+            <span style="color:#64748b;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;text-align:right;">Actions</span>
+          </div>
+
+          <!-- Rows -->
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:6px 14px;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center;">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" />
+            <div style="display:flex;align-items:center;gap:8px;"><div style="width:24px;height:24px;border-radius:6px;background:rgba(139,92,246,0.2);display:flex;align-items:center;justify-content:center;font-size:10px;color:#c4b5fd;">A</div><span style="color:#e2e8f0;font-size:12px;">Alice</span><span style="color:#475569;font-size:10px;">@alice_tg</span></div>
+            <span style="color:#a78bfa;font-size:11px;">Mod</span>
+            <span style="background:rgba(34,197,94,0.12);color:#4ade80;font-size:10px;padding:2px 8px;border-radius:99px;width:fit-content;">Active</span>
+            <span style="font-size:11px;">&#128142; Diamond</span>
+            <span style="color:#94a3b8;font-size:11px;">2h ago</span>
+            <div style="text-align:right;display:flex;justify-content:flex-end;gap:6px;">
+              <span style="color:#64748b;font-size:12px;cursor:pointer;" title="View">&#128065;</span>
+              <span style="color:#64748b;font-size:14px;cursor:pointer;" title="More">&#8943;</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:6px 14px;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center;background:rgba(255,255,255,0.01);">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" />
+            <div style="display:flex;align-items:center;gap:8px;"><div style="width:24px;height:24px;border-radius:6px;background:rgba(249,115,22,0.2);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fdba74;">B</div><span style="color:#e2e8f0;font-size:12px;">Bob</span><span style="color:#475569;font-size:10px;">@bobster</span></div>
+            <span style="color:#94a3b8;font-size:11px;">User</span>
+            <span style="background:rgba(249,115,22,0.12);color:#fb923c;font-size:10px;padding:2px 8px;border-radius:99px;width:fit-content;">Pending</span>
+            <span style="font-size:11px;">&#129353; Bronze</span>
+            <span style="color:#94a3b8;font-size:11px;">5m ago</span>
+            <div style="text-align:right;display:flex;justify-content:flex-end;gap:6px;">
+              <span style="color:#64748b;font-size:12px;cursor:pointer;">&#128065;</span>
+              <span style="color:#64748b;font-size:14px;cursor:pointer;">&#8943;</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:6px 14px;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center;">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" checked />
+            <div style="display:flex;align-items:center;gap:8px;"><div style="width:24px;height:24px;border-radius:6px;background:rgba(239,68,68,0.2);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fca5a5;">C</div><span style="color:#e2e8f0;font-size:12px;">Charlie</span><span style="color:#475569;font-size:10px;">@ch4rlie</span></div>
+            <span style="color:#94a3b8;font-size:11px;">User</span>
+            <span style="background:rgba(239,68,68,0.12);color:#f87171;font-size:10px;padding:2px 8px;border-radius:99px;width:fit-content;">Banned</span>
+            <span style="font-size:11px;">&#129352; Silver</span>
+            <span style="color:#94a3b8;font-size:11px;">1d ago</span>
+            <div style="text-align:right;display:flex;justify-content:flex-end;gap:6px;">
+              <span style="color:#64748b;font-size:12px;cursor:pointer;">&#128065;</span>
+              <span style="color:#64748b;font-size:14px;cursor:pointer;">&#8943;</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:6px 14px;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center;background:rgba(255,255,255,0.01);">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" />
+            <div style="display:flex;align-items:center;gap:8px;"><div style="width:24px;height:24px;border-radius:6px;background:rgba(251,191,36,0.2);display:flex;align-items:center;justify-content:center;font-size:10px;color:#fde68a;">D</div><span style="color:#e2e8f0;font-size:12px;">Dana</span><span style="color:#475569;font-size:10px;">@dana99</span></div>
+            <span style="color:#fbbf24;font-size:11px;">Admin</span>
+            <span style="background:rgba(34,197,94,0.12);color:#4ade80;font-size:10px;padding:2px 8px;border-radius:99px;width:fit-content;">Active</span>
+            <span style="font-size:11px;">&#127942; Platinum</span>
+            <span style="color:#94a3b8;font-size:11px;">now</span>
+            <div style="text-align:right;display:flex;justify-content:flex-end;gap:6px;">
+              <span style="color:#64748b;font-size:12px;cursor:pointer;">&#128065;</span>
+              <span style="color:#64748b;font-size:14px;cursor:pointer;">&#8943;</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:24px 2fr 1fr 1fr 1fr 1fr 80px;padding:6px 14px;align-items:center;">
+            <input type="checkbox" style="width:14px;height:14px;accent-color:#6366f1;" />
+            <div style="display:flex;align-items:center;gap:8px;"><div style="width:24px;height:24px;border-radius:6px;background:rgba(34,197,94,0.2);display:flex;align-items:center;justify-content:center;font-size:10px;color:#86efac;">E</div><span style="color:#e2e8f0;font-size:12px;">Eve</span><span style="color:#475569;font-size:10px;">@evelyn</span></div>
+            <span style="color:#94a3b8;font-size:11px;">User</span>
+            <span style="background:rgba(34,197,94,0.12);color:#4ade80;font-size:10px;padding:2px 8px;border-radius:99px;width:fit-content;">Active</span>
+            <span style="font-size:11px;">&#129351; Gold</span>
+            <span style="color:#94a3b8;font-size:11px;">3h ago</span>
+            <div style="text-align:right;display:flex;justify-content:flex-end;gap:6px;">
+              <span style="color:#64748b;font-size:12px;cursor:pointer;">&#128065;</span>
+              <span style="color:#64748b;font-size:14px;cursor:pointer;">&#8943;</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PAGINATION & BULK ACTIONS BAR -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding:0 2px;">
+          <!-- Bulk actions (appear when rows selected) -->
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="color:#a5b4fc;font-size:11px;font-weight:500;">1 selected</span>
+            <div style="width:1px;height:16px;background:rgba(255,255,255,0.1);"></div>
+            <span style="color:#94a3b8;font-size:11px;cursor:pointer;">Ban</span>
+            <span style="color:#94a3b8;font-size:11px;cursor:pointer;">Warn</span>
+            <span style="color:#94a3b8;font-size:11px;cursor:pointer;">Export</span>
+          </div>
+
+          <!-- Pagination controls -->
+          <div style="display:flex;align-items:center;gap:12px;">
+            <!-- Rows per page -->
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="color:#64748b;font-size:11px;">Rows</span>
+              <div style="display:flex;align-items:center;gap:4px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:3px 8px;cursor:pointer;">
+                <span style="color:#e2e8f0;font-size:11px;">50</span>
+                <span style="color:#475569;font-size:8px;">&#9660;</span>
+              </div>
+            </div>
+            <!-- Page info -->
+            <span style="color:#64748b;font-size:11px;">1-50 of 2,847</span>
+            <!-- Page buttons -->
+            <div style="display:flex;gap:4px;">
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#475569;font-size:12px;cursor:not-allowed;">&#10094;</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.3);display:flex;align-items:center;justify-content:center;color:#a5b4fc;font-size:11px;font-weight:600;">1</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">2</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">3</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">...</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:11px;">57</div>
+              <div style="width:28px;height:28px;border-radius:6px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px;cursor:pointer;">&#10095;</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:20px;">
+  <h3>Table Features</h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+    <div>
+      <div class="label">Filter Bar</div>
+      <ul style="color:#94a3b8;font-size:13px;padding-left:18px;margin:4px 0;">
+        <li>Full-text search (name, alias, Telegram ID)</li>
+        <li>Dropdown filters: Status, Role, Rank, Date Range</li>
+        <li>Active filters shown as dismissible chips</li>
+        <li>Column visibility toggle button</li>
+        <li>Filters persist in URL params (shareable/bookmarkable)</li>
+      </ul>
+    </div>
+    <div>
+      <div class="label">Pagination & Bulk</div>
+      <ul style="color:#94a3b8;font-size:13px;padding-left:18px;margin:4px 0;">
+        <li>Rows per page: 25 / 50 / 100 / 200</li>
+        <li>Page numbers with ellipsis for large sets</li>
+        <li>Checkbox selection with "select all on page"</li>
+        <li>Bulk actions bar appears on selection (ban, warn, export)</li>
+        <li>Sortable columns (click header, arrow indicator)</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:16px;">
+  <div class="options">
+    <div class="option" data-choice="approve" onclick="toggleSelect(this)">
+      <div class="letter" style="background:#22c55e;">&#10003;</div>
+      <div class="content">
+        <h3>Looks good, continue to next section</h3>
+      </div>
+    </div>
+    <div class="option" data-choice="revise" onclick="toggleSelect(this)">
+      <div class="letter" style="background:#f97316;">&#9998;</div>
+      <div class="content">
+        <h3>I have more feedback (tell me in terminal)</h3>
+      </div>
+    </div>
+  </div>
+</div>

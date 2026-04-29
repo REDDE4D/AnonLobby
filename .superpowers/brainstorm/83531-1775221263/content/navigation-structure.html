@@ -1,0 +1,100 @@
+<h2>How should navigation be organized?</h2>
+<p class="subtitle">Your current dashboard has 35+ pages across 7 sidebar sections. How do we tame that?</p>
+
+<div class="cards">
+  <div class="card" data-choice="a" onclick="toggleSelect(this)">
+    <div class="card-image" style="background: linear-gradient(135deg, #0c0a1a 0%, #1a1035 100%); padding: 20px; min-height: 220px;">
+      <div style="display:flex;height:100%;">
+        <!-- Slim sidebar -->
+        <div style="width:56px;background:rgba(255,255,255,0.03);border-right:1px solid rgba(255,255,255,0.06);border-radius:12px 0 0 12px;padding:12px 0;display:flex;flex-direction:column;align-items:center;gap:16px;">
+          <div style="width:32px;height:32px;border-radius:8px;background:linear-gradient(135deg,#6366f1,#8b5cf6);display:flex;align-items:center;justify-content:center;font-size:14px;">&#9776;</div>
+          <div style="width:32px;height:32px;border-radius:8px;background:rgba(139,92,246,0.15);display:flex;align-items:center;justify-content:center;font-size:14px;">&#128200;</div>
+          <div style="width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,0.05);display:flex;align-items:center;justify-content:center;font-size:14px;">&#128101;</div>
+          <div style="width:32px;height:32px;border-radius:8px;background:rgba(255,255,255,0.05);display:flex;align-items:center;justify-content:center;font-size:14px;">&#9881;</div>
+        </div>
+        <!-- Expanded sub-nav -->
+        <div style="width:140px;background:rgba(255,255,255,0.02);padding:12px;border-radius:0 12px 12px 0;">
+          <div style="color:#a5b4fc;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px;">Analytics</div>
+          <div style="color:white;font-size:12px;padding:6px 8px;background:rgba(139,92,246,0.15);border-radius:6px;margin-bottom:4px;">Overview</div>
+          <div style="color:#94a3b8;font-size:12px;padding:6px 8px;">Statistics</div>
+          <div style="color:#94a3b8;font-size:12px;padding:6px 8px;">Network</div>
+        </div>
+        <!-- Content area -->
+        <div style="flex:1;padding:12px;display:flex;flex-direction:column;gap:8px;">
+          <div style="background:rgba(255,255,255,0.03);border-radius:8px;padding:12px;flex:1;">
+            <div style="color:#64748b;font-size:10px;">Content area</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Icon Rail + Flyout Panel</h3>
+      <p>Slim icon rail on the left (always visible). Hovering/clicking an icon expands a sub-navigation panel. Maximizes content space. Think VS Code or Discord.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="b" onclick="toggleSelect(this)">
+    <div class="card-image" style="background: linear-gradient(135deg, #0c0a1a 0%, #1a1035 100%); padding: 20px; min-height: 220px;">
+      <div style="display:flex;height:100%;">
+        <!-- Full sidebar -->
+        <div style="width:180px;background:rgba(255,255,255,0.03);border-right:1px solid rgba(255,255,255,0.06);border-radius:12px 0 0 12px;padding:16px 12px;">
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;">
+            <div style="width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
+            <span style="color:white;font-size:13px;font-weight:600;">AnonLobby</span>
+          </div>
+          <div style="color:#a5b4fc;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">Main</div>
+          <div style="color:white;font-size:12px;padding:5px 8px;background:rgba(139,92,246,0.15);border-radius:6px;margin-bottom:2px;">Dashboard</div>
+          <div style="color:#94a3b8;font-size:12px;padding:5px 8px;">Users</div>
+          <div style="color:#94a3b8;font-size:12px;padding:5px 8px;">Moderation</div>
+          <div style="color:#64748b;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;margin:10px 0 6px;">Content</div>
+          <div style="color:#94a3b8;font-size:12px;padding:5px 8px;">Rules</div>
+          <div style="color:#94a3b8;font-size:12px;padding:5px 8px;">Announce</div>
+        </div>
+        <!-- Content -->
+        <div style="flex:1;padding:12px;">
+          <div style="background:rgba(255,255,255,0.03);border-radius:8px;padding:12px;height:100%;">
+            <div style="color:#64748b;font-size:10px;">Content area</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Classic Sidebar (Refined)</h3>
+      <p>Traditional sidebar with collapsible sections, but redesigned: fewer top-level groups, smarter grouping, command palette (Cmd+K) for quick access. Familiar pattern, proven UX.</p>
+    </div>
+  </div>
+
+  <div class="card" data-choice="c" onclick="toggleSelect(this)">
+    <div class="card-image" style="background: linear-gradient(135deg, #0c0a1a 0%, #1a1035 100%); padding: 20px; min-height: 220px;">
+      <div style="display:flex;flex-direction:column;height:100%;">
+        <!-- Top nav bar -->
+        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:12px 12px 0 0;padding:10px 16px;display:flex;align-items:center;gap:16px;">
+          <div style="width:24px;height:24px;border-radius:6px;background:linear-gradient(135deg,#6366f1,#8b5cf6);"></div>
+          <span style="color:white;font-size:12px;font-weight:500;">Dashboard</span>
+          <span style="color:#a5b4fc;font-size:12px;font-weight:500;padding-bottom:2px;border-bottom:2px solid #6366f1;">Users</span>
+          <span style="color:#94a3b8;font-size:12px;">Moderation</span>
+          <span style="color:#94a3b8;font-size:12px;">Analytics</span>
+          <span style="color:#94a3b8;font-size:12px;">Content</span>
+          <span style="color:#94a3b8;font-size:12px;">Admin</span>
+        </div>
+        <!-- Sub-tabs -->
+        <div style="padding:8px 16px;display:flex;gap:12px;border-bottom:1px solid rgba(255,255,255,0.04);">
+          <span style="color:#a5b4fc;font-size:11px;background:rgba(99,102,241,0.1);padding:3px 10px;border-radius:99px;">All Users</span>
+          <span style="color:#64748b;font-size:11px;">Inactive</span>
+          <span style="color:#64748b;font-size:11px;">Archived</span>
+          <span style="color:#64748b;font-size:11px;">Check Blocked</span>
+        </div>
+        <!-- Content -->
+        <div style="flex:1;padding:12px;border-radius:0 0 12px 12px;">
+          <div style="background:rgba(255,255,255,0.03);border-radius:8px;padding:12px;height:100%;">
+            <div style="color:#64748b;font-size:10px;">Full-width content area</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <h3>Top Nav + Sub-tabs</h3>
+      <p>Horizontal top navigation for main sections, sub-tabs below for pages within a section. Full-width content area. Think Stripe Dashboard or Cloudflare. Best for wide screens.</p>
+    </div>
+  </div>
+</div>

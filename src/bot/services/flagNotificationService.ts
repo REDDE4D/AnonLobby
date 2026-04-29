@@ -4,7 +4,7 @@
  * Sends flag notifications to admin group with action buttons
  */
 
-import { Telegram, Markup } from "telegraf";
+import { Api, InlineKeyboard } from "grammy";
 import { logger } from "../../utils/logger";
 import { config } from "../../utils/config";
 import { escapeHtml } from "../../utils/telegram";
@@ -20,6 +20,8 @@ import {
   FieldEmojis,
 } from "../../utils/notificationFormatting";
 import { emitFlagCreated, systemSource } from "../../events";
+import { settingsManager } from "../../utils/settingsManager";
+import { sendNotificationToStaffPrivateChats } from "../../utils/notificationRouting";
 
 interface FlagRecord {
   id: number;
@@ -34,7 +36,7 @@ interface FlagRecord {
  * Send flag notification to admin group with action buttons
  */
 export async function sendFlagNotification(
-  telegram: Telegram,
+  telegram: Api,
   flag: FlagRecord,
   messageId: number,
   flaggerAlias: string,
@@ -68,64 +70,73 @@ export async function sendFlagNotification(
       `<b>Flag ID:</b> <code>#${flag.id}</code>\n\n` +
       `${formatFooter(FieldEmojis.review, 'Review content and take appropriate action.')}`;
 
-    const keyboard = Markup.inlineKeyboard([
-      [
-        Markup.button.callback("👁️ View Content", `view_flag:${flag.id}`),
-        Markup.button.callback("✅ Dismiss", `dismiss_flag:${flag.id}`),
-      ],
-      [
-        Markup.button.callback(
-          "⚠️ Warn",
-          `flag_warn_menu:${sender.id}:${flag.id}`
-        ),
-        Markup.button.callback(
-          "🚫 Ban",
-          `flag_ban_menu:${sender.id}:${flag.id}`
-        ),
-      ],
-    ]);
+    const keyboard = new InlineKeyboard()
+      .text("👁️ View Content", `view_flag:${flag.id}`)
+      .text("✅ Dismiss", `dismiss_flag:${flag.id}`)
+      .row()
+      .text("⚠️ Warn", `flag_warn_menu:${sender.id}:${flag.id}`)
+      .text("🚫 Ban", `flag_ban_menu:${sender.id}:${flag.id}`);
 
-    interface SendOptions {
-      parse_mode: "HTML";
-      reply_markup: typeof keyboard.reply_markup;
-      message_thread_id?: number;
+    // Determine routing: admin_group (default), private_topics, or both
+    const flagRouting = settingsManager.getTopicsEnabled()
+      ? settingsManager.getTopicsFlagRouting()
+      : "admin_group";
+
+    // Send to admin group unless routing is private_topics only
+    if ((flagRouting === "admin_group" || flagRouting === "both") && config.adminGroupChatId) {
+      interface SendOptions {
+        parse_mode: "HTML";
+        reply_markup: InlineKeyboard;
+        message_thread_id?: number;
+      }
+
+      const sendOptions: SendOptions = {
+        parse_mode: "HTML",
+        reply_markup: keyboard,
+      };
+
+      // Use flag topic ID if configured
+      if (config.flagTopicId) {
+        sendOptions.message_thread_id = config.flagTopicId;
+      }
+
+      const sentMessage = await telegram.sendMessage(
+        config.adminGroupChatId,
+        notificationText,
+        sendOptions
+      );
+
+      // Store the notification message ID for later editing (when flag is resolved)
+      await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
+
+      // Track the flag notification message for cleanup
+      if (config.flagTopicId) {
+        await saveTopicMessage(
+          sentMessage.message_id,
+          parseInt(config.adminGroupChatId, 10),
+          config.flagTopicId,
+          "flag"
+        );
+      }
+
+      logger.info(`Flag notification sent to admin group`, {
+        flagId: flag.id,
+        messageId,
+        flaggerAlias,
+        notificationMessageId: sentMessage.message_id,
+      });
     }
 
-    const sendOptions: SendOptions = {
-      parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
-    };
-
-    // Use flag topic ID if configured
-    if (config.flagTopicId) {
-      sendOptions.message_thread_id = config.flagTopicId;
-    }
-
-    const sentMessage = await telegram.sendMessage(
-      config.adminGroupChatId,
-      notificationText,
-      sendOptions
-    );
-
-    // Store the notification message ID for later editing (when flag is resolved)
-    await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
-
-    // Track the flag notification message for cleanup
-    if (config.flagTopicId) {
-      await saveTopicMessage(
-        sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.flagTopicId,
-        "flag"
+    // Send to admin private chats if routing includes private_topics
+    if (flagRouting === "private_topics" || flagRouting === "both") {
+      sendNotificationToStaffPrivateChats(telegram, notificationText, { notificationType: "flag", reply_markup: keyboard, trackingEntityId: flag.id }).catch(
+        (err) => {
+          logger.error("Failed to send flag notification to private chats", {
+            error: err,
+          });
+        }
       );
     }
-
-    logger.info(`Flag notification sent to admin group`, {
-      flagId: flag.id,
-      messageId,
-      flaggerAlias,
-      notificationMessageId: sentMessage.message_id,
-    });
 
     // Emit dashboard event for real-time updates
     emitFlagCreated(

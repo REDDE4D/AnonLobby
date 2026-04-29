@@ -1,0 +1,13 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.userCommands = void 0;
+const grammy_1 = require("grammy");
+const startCommand_1 = require("./startCommand");
+const infoCommands_1 = require("./infoCommands");
+const aliasCommand_1 = require("./aliasCommand");
+const archiveCommands_1 = require("./archiveCommands");
+exports.userCommands = new grammy_1.Composer();
+exports.userCommands.use(startCommand_1.startCommand);
+exports.userCommands.use(infoCommands_1.infoCommands);
+exports.userCommands.use(aliasCommand_1.aliasCommand);
+exports.userCommands.use(archiveCommands_1.archiveCommands);

@@ -22,9 +22,6 @@ if (!process.env.BOT_TOKEN) {
 if (!process.env.ADMIN_GROUP_CHAT_ID) {
   process.env.ADMIN_GROUP_CHAT_ID = '-100123456789';
 }
-if (!process.env.MOD_GROUP_CHAT_ID) {
-  process.env.MOD_GROUP_CHAT_ID = '-100123456789';
-}
 if (!process.env.LOBBY_NAME) {
   process.env.LOBBY_NAME = 'Test Lobby';
 }

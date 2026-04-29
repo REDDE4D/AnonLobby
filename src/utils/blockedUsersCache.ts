@@ -18,8 +18,12 @@
 import Redis from 'ioredis';
 import { redisConnection } from '../queue/queueConfig';
 import { logger } from './logger';
+import { config } from './config';
 
-const BLOCKED_USERS_KEY = 'relay:blocked_users';
+// Namespace per bot so multiple bots sharing the same Redis DB don't interfere
+const BLOCKED_USERS_KEY = config.queuePrefix
+  ? `${config.queuePrefix}:relay:blocked_users`
+  : 'relay:blocked_users';
 const CACHE_TTL_SECONDS = 3600; // 1 hour
 
 /**

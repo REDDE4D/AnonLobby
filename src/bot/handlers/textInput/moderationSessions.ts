@@ -8,10 +8,10 @@ import {
 import {
   issueWarning,
   issueKick,
-  issueBan,
+  executeBan,
   getUserWarnings,
 } from "../../services/moderationService";
-import { getUserById, banUser } from "../../services/user";
+import { getUserById } from "../../services/user";
 
 /**
  * Handle pending moderation action (warn/kick/ban reason input)
@@ -27,7 +27,7 @@ export async function handlePendingModerationAction(
   }
 
   // User provided a reason for the moderation action
-  const reason = ctx.message && 'text' in ctx.message ? ctx.message.text.trim() : '';
+  const reason = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '').trim() : '';
 
   if (reason.length === 0) {
     await ctx.reply("❌ Reason cannot be empty. Please provide a valid reason or click 'No Reason'.");
@@ -91,6 +91,10 @@ async function processWarning(
   const result = await issueWarning(targetUser.id, moderator.id, reason);
   const warningCount = await getUserWarnings(targetUser.id);
 
+  // Capture evidence (no message context in this flow)
+  const { captureEvidence } = await import("../../services/evidenceService");
+  await captureEvidence({ warningId: result.warning.id });
+
   // Send unified warning notification to target user
   const {
     sendWarningNotification,
@@ -98,7 +102,7 @@ async function processWarning(
   } = await import("../../services/moderationNotificationService");
 
   await sendWarningNotification(
-    ctx.telegram,
+    ctx.api,
     targetUser,
     moderator,
     reason,
@@ -156,7 +160,7 @@ async function processKick(
     sendKickLobbyNotification,
   } = await import("../../services/moderationNotificationService");
 
-  await sendKickNotification(ctx.telegram, targetUser, moderator, reason, kickCount);
+  await sendKickNotification(ctx.api, targetUser, moderator, reason, kickCount);
 
   // Send unified lobby notification
   await sendKickLobbyNotification(alias, moderator, reason);
@@ -181,8 +185,11 @@ async function processBan(
   alias: string,
   reason: string
 ): Promise<void> {
-  await issueBan(targetUser.id, moderator.id, reason);
-  await banUser(targetUser.id, reason);
+  const ban = await executeBan(targetUser.id, reason, moderator.id);
+
+  // Capture evidence (no message context in this flow)
+  const { captureEvidence } = await import("../../services/evidenceService");
+  await captureEvidence({ banId: ban.id });
 
   // Send unified ban notification to target user
   const {
@@ -190,7 +197,7 @@ async function processBan(
     sendBanLobbyNotification,
   } = await import("../../services/moderationNotificationService");
 
-  await sendBanNotification(ctx.telegram, targetUser, moderator, reason);
+  await sendBanNotification(ctx.api, targetUser, moderator, reason);
 
   // Send unified lobby notification
   await sendBanLobbyNotification(alias, moderator, reason);

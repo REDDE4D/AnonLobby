@@ -3,7 +3,7 @@
  * Graceful shutdown logic for SIGINT and SIGTERM signals
  */
 
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { BotContext } from "./middleware/auth";
 import { logger } from "../utils/logger";
 import { logBotShutdown } from "../utils/auditLog";
@@ -20,7 +20,7 @@ import { closeMappingCacheClient } from "../utils/messageMappingCache";
  *
  * @param bot - The Telegraf bot instance
  */
-export function registerShutdownHandlers(bot: Telegraf<BotContext>): void {
+export function registerShutdownHandlers(bot: Bot<BotContext>): void {
   // Graceful shutdown on SIGINT (Ctrl+C)
   process.once("SIGINT", async () => {
     logger.info("SIGINT received, shutting down gracefully...");
@@ -30,11 +30,15 @@ export function registerShutdownHandlers(bot: Telegraf<BotContext>): void {
       await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("Manual restart or Ctrl+C");
-      bot.stop("SIGINT");
+      bot.stop();
       // Close Redis clients before database pool
       await closeLockClient();
       await closeBlockedCacheClient();
       await closeMappingCacheClient();
+      const { shutdownRecipientCacheBus } = await import(
+        "./services/user/recipientCacheBus"
+      );
+      await shutdownRecipientCacheBus();
       await closePool();
       process.exit(0);
     } catch (error) {
@@ -52,11 +56,15 @@ export function registerShutdownHandlers(bot: Telegraf<BotContext>): void {
       await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("System shutdown or deployment");
-      bot.stop("SIGTERM");
+      bot.stop();
       // Close Redis clients before database pool
       await closeLockClient();
       await closeBlockedCacheClient();
       await closeMappingCacheClient();
+      const { shutdownRecipientCacheBus } = await import(
+        "./services/user/recipientCacheBus"
+      );
+      await shutdownRecipientCacheBus();
       await closePool();
       process.exit(0);
     } catch (error) {

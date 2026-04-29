@@ -112,13 +112,22 @@ export async function processBatched<T, U = T>(
   batchSize: number,
   processor: (item: U) => Promise<T>,
   onBatchComplete?: (batchNumber: number, totalBatches: number) => void,
-  parallelBatches: number = 1
+  parallelBatches: number = 1,
+  shouldCancel?: () => Promise<boolean>
 ): Promise<PromiseSettledResult<T>[]> {
   const results: PromiseSettledResult<T>[] = [];
   const totalBatches = Math.ceil(items.length / batchSize);
 
   // Process batches in parallel groups
   for (let i = 0; i < items.length; i += batchSize * parallelBatches) {
+    // Check cancellation between batch groups (e.g. message deleted mid-relay)
+    if (shouldCancel && i > 0) {
+      const cancel = await shouldCancel();
+      if (cancel) {
+        return results;
+      }
+    }
+
     const parallelPromises: Promise<PromiseSettledResult<T>[]>[] = [];
 
     // Create parallel batch promises

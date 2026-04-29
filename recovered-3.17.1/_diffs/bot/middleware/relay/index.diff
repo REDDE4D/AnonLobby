@@ -1,0 +1,63 @@
+================================================================================
+  Diff: bot/middleware/relay/index.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/middleware/relay/index.js
++++ 3.17.1/bot/middleware/relay/index.js
+@@ -28,6 +28,17 @@
+ const duplicateDetector_2 = require("./duplicateDetector");
+ const quotaService_1 = require("../../services/quotaService");
+ const senderThrottle_1 = require("./senderThrottle");
++/** Human-readable labels for restriction error messages */
++const MEDIA_TYPE_LABELS = {
++    photo: "Photos",
++    video: "Videos",
++    audio: "Audio/Music",
++    voice: "Voice messages",
++    video_note: "Video notes",
++    document: "Documents/Files",
++    sticker: "Stickers",
++    animation: "GIFs",
++};
+ /**
+  * Main relay middleware - handles all incoming messages and relays them to the lobby
+  *
+@@ -215,30 +226,17 @@
+     const canBypass = ((0, roleService_1.getUserRole)(ctx.dbUser)?.bypass_content_restrictions ?? false) ||
+         ctx.dbUser.is_whitelisted;
+     if (!canBypass) {
+-        const messagesRestricted = settingsManager_1.settingsManager.getMessagesRestricted();
+-        const mediaRestricted = settingsManager_1.settingsManager.getMediaRestricted();
+-        if (messagesRestricted && messageType === "text") {
++        if (settingsManager_1.settingsManager.getMessagesRestricted() && messageType === "text") {
+             await (0, rateLimit_1.sendMessageRateLimited)(ctx.api, chatId, "🔒 <b>Messages Restricted</b>\n\n" +
+                 "Text messages are currently restricted by administrators. " +
+                 "Only whitelisted users can send messages at this time.", { parse_mode: "HTML" });
+             return;
+         }
+-        if (mediaRestricted && messageType !== "text") {
+-            await (0, rateLimit_1.sendMessageRateLimited)(ctx.api, chatId, "🔒 <b>Media Restricted</b>\n\n" +
+-                "Media sharing is currently restricted by administrators. " +
+-                "Only whitelisted users can send media at this time.", { parse_mode: "HTML" });
+-            return;
+-        }
+-        if (settingsManager_1.settingsManager.getStickersRestricted() && messageType === "sticker") {
+-            await (0, rateLimit_1.sendMessageRateLimited)(ctx.api, chatId, "🔒 <b>Stickers Restricted</b>\n\n" +
+-                "Stickers are currently restricted by administrators. " +
+-                "Only whitelisted users can send stickers at this time.", { parse_mode: "HTML" });
+-            return;
+-        }
+-        if (settingsManager_1.settingsManager.getGifsRestricted() && messageType === "animation") {
+-            await (0, rateLimit_1.sendMessageRateLimited)(ctx.api, chatId, "🔒 <b>GIFs Restricted</b>\n\n" +
+-                "GIFs are currently restricted by administrators. " +
+-                "Only whitelisted users can send GIFs at this time.", { parse_mode: "HTML" });
++        if (messageType !== "text" && settingsManager_1.settingsManager.isMediaTypeRestricted(messageType)) {
++            const label = MEDIA_TYPE_LABELS[messageType] || "This media type";
++            await (0, rateLimit_1.sendMessageRateLimited)(ctx.api, chatId, `🔒 <b>${label} Restricted</b>\n\n` +
++                `${label} ${label === "This media type" ? "is" : "are"} currently restricted by administrators. ` +
++                "Only whitelisted users can send this type of content at this time.", { parse_mode: "HTML" });
+             return;
+         }
+     }

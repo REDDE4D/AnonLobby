@@ -62,6 +62,7 @@ export interface Notification {
   message: string;
   source: string;
   eventData: unknown | null;
+  link: string | null;
   isRead: boolean;
   createdAt: number;
   readAt: number | null;
@@ -95,6 +96,7 @@ export async function storeNotification(notification: {
   message: string;
   source: string;
   eventData?: unknown;
+  link?: string | null;
 }): Promise<Notification> {
   const { data } = await api.post('/', notification);
   return data;

@@ -1,0 +1,17 @@
+================================================================================
+  Diff: bot/handlers/callbacks/didYouMeanCallbacks.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/handlers/callbacks/didYouMeanCallbacks.js
++++ 3.17.1/bot/handlers/callbacks/didYouMeanCallbacks.js
+@@ -153,7 +153,7 @@
+                     await (0, auditLog_1.auditAdminAction)(user.alias, `User Unbanned: ${alias}`, "Ban removed");
+                     // Sync lobby topics for the unbanned user
+                     const { syncTopicsIfEnabled } = await Promise.resolve().then(() => __importStar(require("../../services/topicService")));
+-                    await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id);
++                    await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id, targetUser.is_whitelisted);
+                 }
+                 break;
+             case "mute":

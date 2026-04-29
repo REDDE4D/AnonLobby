@@ -1,0 +1,28 @@
+================================================================================
+  Diff: bot/handlers/moderation/admin/userManagement.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/handlers/moderation/admin/userManagement.js
++++ 3.17.1/bot/handlers/moderation/admin/userManagement.js
+@@ -222,8 +222,8 @@
+                 const { settingsManager } = await Promise.resolve().then(() => __importStar(require("../../../../utils/settingsManager")));
+                 if (settingsManager.getTopicsEnabled()) {
+                     const topicService = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-                    await topicService.syncAllTopicsForUser(ctx.api, targetUser.telegram_id, targetUser.id, true // promoted to mod+, so they get admin-only topics
+-                    );
++                    await topicService.syncAllTopicsForUser(ctx.api, targetUser.telegram_id, targetUser.id, true, // promoted to mod+, so they get admin-only topics
++                    targetUser.is_whitelisted);
+                     logger_1.logger.info(`Synced lobby topics for promoted user ${targetUser.id} (role: ${targetRole.name})`);
+                 }
+             }
+@@ -537,7 +537,7 @@
+         await (0, auditLog_1.auditAdminAction)(user.alias, `User Reactivated: ${targetAlias}`, `Restored from archive (reason: ${reasonLabel}), reputation: ${archivedUser.reputation}`);
+         // Sync lobby topics for the restored user
+         const { syncTopicsIfEnabled } = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-        await syncTopicsIfEnabled(ctx.api, archivedUser.telegramId, restoredUser.id, restoredUser.role_id);
++        await syncTopicsIfEnabled(ctx.api, archivedUser.telegramId, restoredUser.id, restoredUser.role_id, restoredUser.is_whitelisted);
+         logger_1.logger.info(`User ${targetAlias} reactivated by ${user.alias}`, {
+             archivedUserId: archivedUser.originalId,
+             newUserId: restoredUser.id,

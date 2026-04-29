@@ -14,6 +14,11 @@
  * - deleteMessage: Delete/replace a message from all recipients
  * - sendPoll: Send a poll to all active users
  * - repostPoll: Repost an existing poll with current votes
+ * - syncTopics: Create lobby topics in all users' private chats
+ * - syncTopicForUser: Create lobby topics for a specific user
+ * - closeTopicInChats: Close a topic in all users' private chats
+ * - reopenTopicInChats: Reopen a topic in all users' private chats
+ * - renewTopicLinkages: Periodic renewal of topic thread mappings for all users
  */
 
 import { Job } from "bullmq";
@@ -32,6 +37,13 @@ import {
   processSendPollOperation,
   processRepostPollOperation,
 } from "./pollProcessor";
+import {
+  processSyncTopicsOperation,
+  processSyncTopicForUserOperation,
+  processCloseTopicInChatsOperation,
+  processReopenTopicInChatsOperation,
+} from "./lobbyTopicSyncProcessor";
+import { processRenewTopicLinkagesOperation } from "./topicRenewalProcessor";
 
 /**
  * Process an admin operation job
@@ -72,6 +84,21 @@ export async function processAdminOpsJob(
         break;
       case "repostPoll":
         await processRepostPollOperation(job);
+        break;
+      case "syncTopics":
+        await processSyncTopicsOperation(job);
+        break;
+      case "syncTopicForUser":
+        await processSyncTopicForUserOperation(job);
+        break;
+      case "closeTopicInChats":
+        await processCloseTopicInChatsOperation(job);
+        break;
+      case "reopenTopicInChats":
+        await processReopenTopicInChatsOperation(job);
+        break;
+      case "renewTopicLinkages":
+        await processRenewTopicLinkagesOperation(job);
         break;
       default:
         throw new Error(`Unknown admin operation: ${data.operation}`);

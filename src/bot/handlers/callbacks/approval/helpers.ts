@@ -1,5 +1,6 @@
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
+import { shouldIgnoreMessageDeleteError } from "../../../../utils/telegram";
 import { approvalMediaMessages } from "../shared/helpers";
 
 export async function cleanupApprovalMedia(
@@ -8,7 +9,11 @@ export async function cleanupApprovalMedia(
 ): Promise<void> {
   // Get admin group chat ID from config
   const { config } = await import("../../../../utils/config");
-  const chatId = parseInt(config.adminGroupChatId);
+  if (!config.adminGroupChatId) {
+    logger.warn(`[CLEANUP] Admin group not configured, skipping cleanup for approval ${approvalId}`);
+    return;
+  }
+  const chatId = parseInt(config.adminGroupChatId, 10);
 
   // Track successfully deleted messages for database cleanup
   const successfullyDeleted: number[] = [];
@@ -56,16 +61,13 @@ export async function cleanupApprovalMedia(
     for (const messageId of previewMessageIds) {
       try {
         logger.debug(`[CLEANUP] Deleting message ${messageId} from chat ${chatId}...`);
-        await ctx.telegram.deleteMessage(chatId, messageId);
+        await ctx.api.deleteMessage(chatId, messageId);
         successfullyDeleted.push(messageId);
         totalDeleted++;
         logger.info(`[CLEANUP] ✅ Successfully deleted preview media message ${messageId} from approval ${approvalId}`);
       } catch (error) {
-        const errorCode = (error as any)?.response?.error_code;
-        const errorDescription = (error as any)?.response?.description || '';
-
         // Message already deleted is not a failure - it's acceptable
-        if (errorCode === 400 && errorDescription.toLowerCase().includes('message to delete not found')) {
+        if (shouldIgnoreMessageDeleteError(error)) {
           logger.debug(
             `[CLEANUP] Message ${messageId} already deleted (acceptable)`,
             { messageId, chatId, approvalId }
@@ -74,6 +76,8 @@ export async function cleanupApprovalMedia(
         }
 
         // Other errors are critical failures
+        const errorCode = (error as any)?.response?.error_code;
+        const errorDescription = (error as any)?.response?.description || '';
         totalFailed++;
         logger.warn(
           `[CLEANUP] ❌ Failed to delete preview message ${messageId} from chat ${chatId}`,

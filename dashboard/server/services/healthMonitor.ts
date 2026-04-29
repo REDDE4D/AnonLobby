@@ -174,17 +174,19 @@ export function clearBotStats(botId: string): void {
  * Run health checks for all registered bots
  */
 export async function runHealthChecks(): Promise<void> {
-  const bots = getAllBots();
+  const bots = await getAllBots();
 
   await Promise.all(
-    bots.map(async (bot) => {
-      const result = await checkBotHealth(bot);
-      updateBotHealth(bot.id, result.status, {
-        version: result.info?.version,
-        telegramBotUsername: result.info?.botUsername,
-        lobbyName: result.info?.lobbyName,
-      });
-    })
+    bots
+      .filter((bot) => !bot.deactivated)
+      .map(async (bot) => {
+        const result = await checkBotHealth(bot);
+        updateBotHealth(bot.id, result.status, {
+          version: result.info?.version,
+          telegramBotUsername: result.info?.botUsername,
+          lobbyName: result.info?.lobbyName,
+        });
+      })
   );
 }
 

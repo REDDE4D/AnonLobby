@@ -3,13 +3,13 @@
  * Extracted from approvalCallbacks.ts to reduce massive code duplication
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import {
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
   Message,
-} from "telegraf/types";
+} from "grammy/types";
 import { logger } from "../../../../utils/logger";
 import { User } from "../../../../types/database";
 import { getFileDataForMessage } from "../../../services/mediaService";
@@ -36,11 +36,12 @@ interface MediaMessage {
  * - Creating message mappings for deletion/reaction support
  */
 export async function relayInitialMediaToLobby(
-  telegram: Telegram,
+  telegram: Api,
   messages: MediaMessage[],
   sender: User,
   recipients: User[],
-  rankEmoji: string
+  rankEmoji: string,
+  defaultTopicId?: number | null
 ): Promise<void> {
   if (messages.length === 0) {
     logger.debug("No messages to relay");
@@ -52,8 +53,20 @@ export async function relayInitialMediaToLobby(
   const alias = sender.alias!;
 
   logger.info(
-    `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${alias}`
+    `Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${alias}` +
+    (defaultTopicId ? ` (topic: ${defaultTopicId})` : "")
   );
+
+  // Pre-fetch thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+  let recipientThreadMap: Map<number, number> | undefined;
+  if (defaultTopicId) {
+    const topicService = await import("../../../services/topicService");
+    const allRecipientIds = [...recipients, sender].map((r) => r.id);
+    recipientThreadMap = await topicService.getThreadIdsForRecipients(
+      allRecipientIds,
+      defaultTopicId
+    );
+  }
 
   // Group messages by type - Telegram only allows:
   // - Photos + Videos together
@@ -78,6 +91,17 @@ export async function relayInitialMediaToLobby(
   }> = [];
 
   for (const recipient of allRecipients) {
+    // Resolve recipient's thread ID for topic-scoped relay
+    const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
+    // Skip recipients whose topic thread creation failed
+    if (defaultTopicId && recipientThreadMap && recipientThreadId === undefined) {
+      logger.warn(
+        `[APPROVAL_RELAY] Skipping recipient ${recipient.id} for topic ${defaultTopicId}: no thread mapping available`
+      );
+      continue;
+    }
+
     // Send photo/video media groups in batches of 10
     for (let i = 0; i < photoVideoMessages.length; i += 10) {
       const batch = photoVideoMessages.slice(i, i + 10);
@@ -130,7 +154,8 @@ export async function relayInitialMediaToLobby(
         if (mediaGroup.length > 0) {
           const sentMessages = await telegram.sendMediaGroup(
             recipient.telegram_id,
-            mediaGroup as any
+            mediaGroup as any,
+            { message_thread_id: recipientThreadId }
           );
 
           // Create mappings for each sent message
@@ -195,7 +220,8 @@ export async function relayInitialMediaToLobby(
         if (mediaGroup.length > 0) {
           const sentMessages = await telegram.sendMediaGroup(
             recipient.telegram_id,
-            mediaGroup as any
+            mediaGroup as any,
+            { message_thread_id: recipientThreadId }
           );
 
           // Create mappings for each sent message
@@ -242,22 +268,27 @@ export async function relayInitialMediaToLobby(
             sentMessage = await telegram.sendAudio(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
+              message_thread_id: recipientThreadId,
             });
             break;
           case "voice":
             sentMessage = await telegram.sendVoice(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
+              message_thread_id: recipientThreadId,
             });
             break;
           case "animation":
             sentMessage = await telegram.sendAnimation(recipient.telegram_id, fileId, {
               caption,
               parse_mode: "HTML",
+              message_thread_id: recipientThreadId,
             });
             break;
           case "video_note":
-            sentMessage = await telegram.sendVideoNote(recipient.telegram_id, fileId);
+            sentMessage = await telegram.sendVideoNote(recipient.telegram_id, fileId, {
+              message_thread_id: recipientThreadId,
+            });
             break;
         }
 
@@ -326,7 +357,7 @@ export async function relayInitialMediaToLobby(
  * Send welcome message with rules to newly approved user
  */
 export async function sendApprovalWelcomeMessage(
-  telegram: Telegram,
+  telegram: Api,
   userId: number
 ): Promise<void> {
   try {

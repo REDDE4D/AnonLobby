@@ -1,6 +1,8 @@
 /**
  * Telegram API Client
- * Handles communication with the dashboard server for Telegram bot validation and topic management
+ * Handles communication with the dashboard server for Telegram bot validation and topic management.
+ * Bot tokens are NEVER sent from the client — only bot IDs are used.
+ * The server resolves the token from encrypted storage.
  */
 
 import axios from 'axios';
@@ -58,31 +60,31 @@ api.interceptors.response.use(
 
 /**
  * Validate admin group access - checks if bot is admin with required permissions
- * and detects existing forum topics
+ * and detects existing forum topics.
+ * Always uses botId — token is resolved server-side.
  */
 export async function validateAdminGroupAccess(
-  botTokenOrId: string,
+  botId: string,
   chatId: string,
-  options?: { isBotId?: boolean }
 ): Promise<AdminGroupValidationResult> {
   const response = await api.post('/validate-admin-group', {
-    ...(options?.isBotId ? { botId: botTokenOrId } : { botToken: botTokenOrId }),
+    botId,
     chatId,
   });
   return response.data;
 }
 
 /**
- * Create missing forum topics
+ * Create missing forum topics.
+ * Always uses botId — token is resolved server-side.
  */
 export async function createForumTopics(
-  botTokenOrId: string,
+  botId: string,
   chatId: string,
   topicsToCreate: string[],
-  options?: { isBotId?: boolean }
 ): Promise<CreateTopicsResponse> {
   const response = await api.post('/create-topics', {
-    ...(options?.isBotId ? { botId: botTokenOrId } : { botToken: botTokenOrId }),
+    botId,
     chatId,
     topicsToCreate,
   });

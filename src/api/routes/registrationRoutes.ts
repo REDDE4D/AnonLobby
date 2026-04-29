@@ -8,6 +8,7 @@ import { verifyDashboardApiKey } from "../middleware/authMiddleware";
 import { config } from "../../utils/config";
 import { getDashboardBot } from "../index";
 import { version } from "../../../package.json";
+import { isArchivePaymentsEnabled } from "../../bot/services/paymentService";
 
 const router = Router();
 
@@ -23,7 +24,7 @@ router.get("/info", verifyDashboardApiKey, async (_req: Request, res: Response) 
 
     if (bot) {
       try {
-        const me = await bot.telegram.getMe();
+        const me = await bot.api.getMe();
         botInfo = {
           username: me.username,
           firstName: me.first_name,
@@ -41,7 +42,7 @@ router.get("/info", verifyDashboardApiKey, async (_req: Request, res: Response) 
       features: {
         queueEnabled: config.queueEnabled,
         dashboardEnabled: config.dashboardEnabled,
-        archivePaymentsEnabled: config.archivePaymentsEnabled,
+        archivePaymentsEnabled: isArchivePaymentsEnabled(),
       },
       environment: config.nodeEnv,
     });

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ChangeListManager">
+    <list default="true" id="93bef001-597c-4cec-95ac-2fea23139100" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/deploy-interactive.sh" beforeDir="false" afterPath="$PROJECT_DIR$/deploy-interactive.sh" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ecosystem.config.cjs" beforeDir="false" afterPath="$PROJECT_DIR$/ecosystem.config.cjs" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package-lock.json" beforeDir="false" afterPath="$PROJECT_DIR$/package-lock.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/package.json" beforeDir="false" afterPath="$PROJECT_DIR$/package.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/handlers/callbacks/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/handlers/callbacks/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/handlers/callbacks/memberListCallbacks.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/handlers/callbacks/memberListCallbacks.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/handlers/commands/userCommands.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/handlers/commands/userCommands.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/handlers/moderation/memberManagement.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/handlers/moderation/memberManagement.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/mediaGroup/processor.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/mediaGroup/processor.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/mediaGroupProcessor_old.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/mediaGroupProcessor_old.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/mediaTypeHandlers.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/mediaTypeHandlers.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/senderRelay.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/senderRelay.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/singleMessageRelay.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/mediaHandler/singleMessageRelay.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/relayOrchestrator.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/relayOrchestrator.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/middleware/relay/singleMessageProcessor.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/middleware/relay/singleMessageProcessor.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/services/rateLimit/telegramRateLimit.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/services/rateLimit/telegramRateLimit.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/bot/services/ticketService.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/bot/services/ticketService.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/queue/jobSchemas.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/queue/jobSchemas.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/utils/config.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/utils/config.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/utils/telegram.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/utils/telegram.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/workers/processors/relayJobProcessor.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/workers/processors/relayJobProcessor.ts" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="ProjectColorInfo"><![CDATA[{
+  "associatedIndex": 8
+}]]></component>
+  <component name="ProjectId" id="37qwNWhI5rDL0o4LOqISfKpxgjJ" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "git-widget-placeholder": "main",
+    "last_opened_file_path": "/Users/sebastiankuprat"
+  }
+}]]></component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="93bef001-597c-4cec-95ac-2fea23139100" name="Changes" comment="" />
+      <created>1767643871951</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1767643871951</updated>
+    </task>
+    <servers />
+  </component>
+</project>

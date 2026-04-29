@@ -6,7 +6,7 @@ ALTER TABLE archived_users ADD CONSTRAINT archived_users_deletion_reason_check
   CHECK (deletion_reason IN (
     'quota_weekly', 'quota_initial', 'incomplete', 'admin_manual',
     'account_blocked_bot', 'account_deactivated', 'bot_migration',
-    'preban', 'other'
+    'federation_transfer', 'preban', 'other'
   ));
 
 -- Index for efficient preban lookups by telegram_id

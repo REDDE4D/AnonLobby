@@ -45,6 +45,8 @@ export interface AdminGroupValidationResult {
   chatType?: string;
   isForum?: boolean;
   botPermissions?: BotPermissions;
+  /** Raw list of topic IDs that were detected in the forum group */
+  detectedTopicIds?: number[];
   existingTopics?: {
     approval?: TopicDetectionResult;
     auditLog?: TopicDetectionResult;
@@ -56,7 +58,7 @@ export interface AdminGroupValidationResult {
 }
 
 export interface CreateTopicsRequest {
-  botToken: string;
+  botId: string;
   chatId: string;
   topicsToCreate: string[];
 }

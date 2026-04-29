@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 
 // Import all callback modules
@@ -33,6 +33,7 @@ import { warningCallbacks } from "./warningCallbacks";
 import { quotaWarningCallbacks } from "./quotaWarningCallbacks";
 import { helpCallbacks } from "./help";
 import { inviteCallbacks } from "./admin/inviteCallbacks";
+import { topicManagementCallbacks } from "./admin/topicManagement";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -93,3 +94,4 @@ callbacksHandler.use(warningCallbacks);
 callbacksHandler.use(quotaWarningCallbacks);
 callbacksHandler.use(helpCallbacks);
 callbacksHandler.use(inviteCallbacks);
+callbacksHandler.use(topicManagementCallbacks);

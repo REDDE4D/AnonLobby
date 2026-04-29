@@ -9,7 +9,7 @@
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { sendMessageRateLimited } from "../../services/rateLimit";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { LRUCache } from "lru-cache";
 
 // Session types
@@ -131,13 +131,13 @@ export async function handleMaintenanceReasonInput(
   if (!session) return;
 
   const messageText =
-    ctx.message && "text" in ctx.message ? ctx.message.text : "";
+    ctx.message && "text" in ctx.message ? (ctx.message.text ?? "") : "";
   const reason = messageText.trim();
 
   // Validate reason
   if (reason.length === 0) {
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       "❌ Reason cannot be empty. Please provide a valid reason.",
       { parse_mode: "HTML" }
@@ -147,7 +147,7 @@ export async function handleMaintenanceReasonInput(
 
   if (reason.length > 500) {
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       "❌ Reason is too long. Please keep it under 500 characters.",
       { parse_mode: "HTML" }
@@ -164,28 +164,23 @@ export async function handleMaintenanceReasonInput(
       pendingCustomReasons.set(user.telegram_id, reason);
 
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `✅ <b>Reason Set</b>\n\n` +
           `Reason: <i>${reason}</i>\n\n` +
           `Now select a duration to start maintenance:`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("15 minutes", `maintenance:start_with_reason:15`),
-              Markup.button.callback("30 minutes", `maintenance:start_with_reason:30`),
-              Markup.button.callback("1 hour", `maintenance:start_with_reason:60`),
-            ],
-            [
-              Markup.button.callback("2 hours", `maintenance:start_with_reason:120`),
-              Markup.button.callback("4 hours", `maintenance:start_with_reason:240`),
-              Markup.button.callback("Custom...", `maintenance:custom_duration_with_reason`),
-            ],
-            [
-              Markup.button.callback("❌ Cancel", "control:maintenance"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("15 minutes", `maintenance:start_with_reason:15`)
+            .text("30 minutes", `maintenance:start_with_reason:30`)
+            .text("1 hour", `maintenance:start_with_reason:60`)
+            .row()
+            .text("2 hours", `maintenance:start_with_reason:120`)
+            .text("4 hours", `maintenance:start_with_reason:240`)
+            .text("Custom...", `maintenance:custom_duration_with_reason`)
+            .row()
+            .text("❌ Cancel", "control:maintenance"),
         }
       );
     } else if (session.type === "edit_during_maintenance") {
@@ -197,24 +192,24 @@ export async function handleMaintenanceReasonInput(
       await updateMaintenanceReason(reason, user.telegram_id, user.alias!);
 
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `✅ <b>Reason Updated</b>\n\n` +
           `New reason: <i>${reason}</i>\n\n` +
           `All user notification messages will be updated.`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [Markup.button.callback("🛠️ Back to Maintenance", "control:maintenance")],
-            [Markup.button.callback("❌ Close", "settings_menu:close")],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("🛠️ Back to Maintenance", "control:maintenance")
+            .row()
+            .text("❌ Close", "settings_menu:close"),
         }
       );
     }
   } catch (error) {
     logger.error("Failed to handle maintenance reason input", { error });
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       `❌ Failed to set reason: ${
         error instanceof Error ? error.message : "Unknown error"
@@ -235,7 +230,7 @@ export async function handleMaintenanceDurationInput(
   if (!session) return;
 
   const messageText =
-    ctx.message && "text" in ctx.message ? ctx.message.text : "";
+    ctx.message && "text" in ctx.message ? (ctx.message.text ?? "") : "";
   const durationStr = messageText.trim();
 
   // Validate duration
@@ -243,7 +238,7 @@ export async function handleMaintenanceDurationInput(
 
   if (isNaN(duration) || duration < 0) {
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       "❌ Please enter a valid number of minutes (0 or more).",
       { parse_mode: "HTML" }
@@ -254,7 +249,7 @@ export async function handleMaintenanceDurationInput(
   if (duration > 10080) {
     // Max 1 week
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       "❌ Duration cannot exceed 10080 minutes (1 week).",
       { parse_mode: "HTML" }
@@ -281,7 +276,7 @@ export async function handleMaintenanceDurationInput(
           : `${duration} minutes`;
 
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       `🛠️ <b>Starting Maintenance Mode...</b>\n\n` +
         `Duration: ${durationDisplay}\n` +
@@ -293,7 +288,7 @@ export async function handleMaintenanceDurationInput(
     const stats = await startMaintenance(reason, duration, user.telegram_id, user.alias!);
 
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       `✅ <b>Maintenance Mode Started</b>\n\n` +
         `Duration: ${durationDisplay}\n` +
@@ -302,16 +297,16 @@ export async function handleMaintenanceDurationInput(
         `<b>Failed:</b> ${stats.failed}`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("🛠️ Manage Maintenance", "control:maintenance")],
-          [Markup.button.callback("❌ Close", "settings_menu:close")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("🛠️ Manage Maintenance", "control:maintenance")
+          .row()
+          .text("❌ Close", "settings_menu:close"),
       }
     );
   } catch (error) {
     logger.error("Failed to start maintenance with custom duration", { error });
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       `❌ Failed to start maintenance: ${
         error instanceof Error ? error.message : "Unknown error"

@@ -60,7 +60,7 @@ export async function isAliasTaken(
 ): Promise<boolean> {
   const result = await queryOne<{ count: string }>(
     `SELECT COUNT(*) as count FROM users
-     WHERE alias = $1 AND ($2::INTEGER IS NULL OR id != $2)`,
+     WHERE LOWER(alias) = LOWER($1) AND ($2::INTEGER IS NULL OR id != $2) AND is_archived = FALSE`,
     [alias, excludeUserId || null]
   );
 
@@ -224,7 +224,13 @@ export function validateAlias(alias: string): {
     };
   }
 
-  // Note: Emoji and spaces are now allowed!
+  // Require at least one alphanumeric character (no emoji-only aliases)
+  if (!/[a-zA-Z0-9]/.test(alias)) {
+    return {
+      valid: false,
+      error: "Alias must contain at least one letter or number",
+    };
+  }
 
   // Check against configurable banned words with regex patterns
   const bannedPatterns = getBannedWordPatterns();
@@ -358,7 +364,7 @@ export async function findSimilarAliases(
 ): Promise<string[]> {
   // Get all users with aliases
   const users = await queryMany<User>(
-    `SELECT alias FROM users WHERE alias IS NOT NULL`
+    `SELECT alias FROM users WHERE alias IS NOT NULL AND is_archived = FALSE`
   );
 
   if (users.length === 0) {

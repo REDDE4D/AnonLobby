@@ -10,7 +10,6 @@ jest.mock("../src/utils/config", () => ({
     botToken: "test_token",
     databaseUrl: "postgresql://test:test@localhost:5432/test",
     adminGroupChatId: -100123456789,
-    modGroupChatId: -100123456789,
     lobbyName: "Test Lobby",
     weeklyMediaRequirement: 25,
     initialMediaRequirement: 5,

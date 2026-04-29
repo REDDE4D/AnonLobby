@@ -1,0 +1,42 @@
+"use strict";
+/**
+ * Shared types and interfaces for the relay module
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CACHE_CONFIG = exports.RELAY_CONFIG = void 0;
+const config_1 = require("../../../utils/config");
+/**
+ * Configuration constants for relay system
+ */
+exports.RELAY_CONFIG = {
+    /** Reset album count after 5 minutes of inactivity */
+    ALBUM_COUNTER_RESET_MS: 5 * 60 * 1000,
+    /** Duplicate detection window in minutes */
+    DUPLICATE_CHECK_WINDOW_MINUTES: 30,
+    /** Max retries for database and relay operations (increased for rate limit handling) */
+    MAX_RETRIES: 5,
+    /** Base backoff for DB operations in ms */
+    DB_BACKOFF_BASE_MS: 100,
+    /** Base backoff for relay operations in ms (standard errors only, 429 uses retry_after) */
+    RELAY_BACKOFF_BASE_MS: 300,
+    /** Media confirmation delay in ms */
+    MEDIA_CONFIRMATION_DELAY_MS: 3000,
+    /** Media confirmation auto-delete delay in ms */
+    MEDIA_CONFIRMATION_DELETE_MS: 5000,
+    /** Media group collection timeout in ms - wait for all messages to arrive */
+    MEDIA_GROUP_COLLECTION_TIMEOUT_MS: 1500,
+};
+/**
+ * Cache configuration
+ * Configurable for different deployment sizes via environment variables
+ */
+exports.CACHE_CONFIG = {
+    /** Default max size for LRU caches - configurable via CACHE_DEFAULT_MAX_SIZE */
+    DEFAULT_MAX_SIZE: config_1.config.cacheDefaultMaxSize,
+    /** Small cache max size - configurable via CACHE_SMALL_MAX_SIZE */
+    SMALL_MAX_SIZE: config_1.config.cacheSmallMaxSize,
+    /** Default TTL for caches (24 hours) */
+    DEFAULT_TTL_MS: 24 * 60 * 60 * 1000,
+    /** Short TTL for upload batchers (10 minutes) */
+    SHORT_TTL_MS: 10 * 60 * 1000,
+};

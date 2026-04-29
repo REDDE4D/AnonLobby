@@ -1,190 +1,580 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { Button, Input } from '../components/ui';
 import TotpVerifyModal from '../components/TotpVerifyModal';
+import { checkAdmin, sendOtp, verifyOtpCode, registerAccount } from '../api/authApi';
+import type { AdminBot } from '../api/authApi';
+
+type LoginStep = 'telegram' | 'selectBot' | 'otp' | 'register' | 'login';
+
+/**
+ * Fake nginx default page - pixel-perfect replica.
+ * Shown to unauthenticated visitors to disguise the dashboard.
+ */
+function NginxDecoy({ onReveal }: { onReveal: () => void }) {
+ useEffect(() => {
+  document.title = 'Welcome to nginx!';
+ }, []);
+
+ return (
+  <div
+   style={{
+    fontFamily: 'Tahoma, Verdana, Arial, sans-serif',
+    background: '#fff',
+    color: '#000',
+    margin: 0,
+    padding: 0,
+    minHeight: '100vh',
+   }}
+  >
+   <div style={{ width: '35em', margin: '0 auto', padding: '0.5em 0' }}>
+    <h1 style={{ fontSize: '1.5em', fontWeight: 'normal', margin: '0.67em 0' }}>Welcome to nginx!</h1>
+    <p style={{ margin: '1em 0' }}>
+     If you see this page, the nginx web server is successfully installed and
+     working. Further configuration is required.
+    </p>
+    <p style={{ margin: '1em 0' }}>
+     For online documentation and support please refer to{' '}
+     <a href="http://nginx.org/" style={{ color: '#0000EE' }}>nginx.org</a>.<br />
+     Commercial support is available at{' '}
+     <a href="http://nginx.com/" style={{ color: '#0000EE' }}>nginx.com</a>.
+    </p>
+    <p style={{ margin: '1em 0' }}>
+     <em>
+      Thank you for using nginx
+      <span
+       onClick={onReveal}
+       style={{ cursor: 'default' }}
+       role="button"
+       tabIndex={-1}
+      >.</span>
+     </em>
+    </p>
+   </div>
+  </div>
+ );
+}
 
 export default function LoginPage() {
-  const { isAuthenticated, isLoading, loginLocal, mfaRequired, mfaVerified, verifyMfa } = useAuth();
-  const { isDark, toggleTheme } = useTheme();
-  const [error, setError] = useState<string | null>(null);
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [telegramId, setTelegramId] = useState('');
-  const [showMfaModal, setShowMfaModal] = useState(false);
-  const [mfaError, setMfaError] = useState('');
+ const { isAuthenticated, isLoading, loginWithCredentials, mfaRequired, mfaVerified, mfaMethods, verifyMfa } = useAuth();
+ const { isDark } = useTheme();
 
-  const handleLocalLogin = async (e: React.FormEvent) => {
+ // Stealth mode: show fake nginx page unless hash is #login
+ const [stealthMode, setStealthMode] = useState(() => {
+  return !window.location.hash.includes('login');
+ });
+
+ // Listen for hash changes
+ useEffect(() => {
+  const handleHashChange = () => {
+   setStealthMode(!window.location.hash.includes('login'));
+  };
+  window.addEventListener('hashchange', handleHashChange);
+  return () => window.removeEventListener('hashchange', handleHashChange);
+ }, []);
+
+ // Keyboard shortcut: Ctrl+Shift+L to toggle
+ useEffect(() => {
+  const handleKeyDown = (e: KeyboardEvent) => {
+   if (e.ctrlKey && e.shiftKey && e.key === 'L') {
     e.preventDefault();
-    if (!telegramId.trim()) {
-      setError('Please enter your Telegram ID');
-      return;
-    }
-
-    setIsLoggingIn(true);
-    setError(null);
-    try {
-      const result = await loginLocal(telegramId.trim());
-      if (result.mfaRequired) {
-        setShowMfaModal(true);
-      }
-    } catch (err: any) {
-      setError(err.message || 'Login failed');
-    } finally {
-      setIsLoggingIn(false);
-    }
+    setStealthMode((prev) => {
+     const next = !prev;
+     window.location.hash = next ? '' : 'login';
+     return next;
+    });
+   }
   };
+  window.addEventListener('keydown', handleKeyDown);
+  return () => window.removeEventListener('keydown', handleKeyDown);
+ }, []);
 
-  const handleMfaVerify = async (code: string, isRecoveryCode?: boolean) => {
-    setMfaError('');
-    try {
-      if (isRecoveryCode) {
-        await verifyMfa('', code);
-      } else {
-        await verifyMfa(code);
-      }
-      setShowMfaModal(false);
-    } catch (err: any) {
-      setMfaError(err.message || 'Verification failed');
-      throw err;
-    }
-  };
+ const revealLogin = useCallback(() => {
+  window.location.hash = 'login';
+  setStealthMode(false);
+ }, []);
 
-  const handleMfaCancel = () => {
-    setShowMfaModal(false);
-    // Reset auth state since MFA was cancelled
-    window.location.reload();
-  };
+ // Step state
+ const [step, setStep] = useState<LoginStep>('telegram');
+ const [error, setError] = useState<string | null>(null);
+ const [loading, setLoading] = useState(false);
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7] dark:bg-black">
-        <div className="text-center animate-fade-in">
-          <div className="w-16 h-16 mx-auto mb-4">
-            <div className="w-full h-full rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/25 animate-pulse">
-              <svg className="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-              </svg>
-            </div>
-          </div>
-          <p className="text-gray-500 dark:text-gray-400 text-[15px] font-medium">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+ // Step 1: Telegram ID
+ const [telegramId, setTelegramId] = useState('');
 
-  // If MFA is required but not verified, show the modal
-  const needsMfaVerification = mfaRequired && !mfaVerified;
+ // Step 2: Bot selection
+ const [bots, setBots] = useState<AdminBot[]>([]);
+ const [isRegistered, setIsRegistered] = useState(false);
 
-  if (isAuthenticated && !needsMfaVerification) {
-    return <Navigate to="/" replace />;
-  }
+ // Step 3: OTP
+ const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
+ const [otpCountdown, setOtpCountdown] = useState(0);
+ const [selectedBotId, setSelectedBotId] = useState('');
+ const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-[#f5f5f7] dark:bg-black relative overflow-hidden">
-      {/* Background decoration */}
-      <div className="absolute inset-0 overflow-hidden">
-        <div className="absolute -top-1/2 -right-1/2 w-full h-full bg-gradient-to-br from-blue-500/20 to-purple-500/20 blur-3xl rounded-full" />
-        <div className="absolute -bottom-1/2 -left-1/2 w-full h-full bg-gradient-to-br from-purple-500/20 to-pink-500/20 blur-3xl rounded-full" />
-      </div>
+ // Step 4: Register / Login
+ const [username, setUsername] = useState('');
+ const [password, setPassword] = useState('');
+ const [confirmPassword, setConfirmPassword] = useState('');
 
-      {/* Theme toggle */}
-      <button
-        onClick={toggleTheme}
-        className="absolute top-6 right-6 p-3 rounded-xl bg-white/80 dark:bg-white/10 backdrop-blur-sm border border-black/[0.04] dark:border-white/[0.08] shadow-sm hover:shadow-md transition-all duration-200 z-10"
-        aria-label="Toggle theme"
-      >
-        {isDark ? (
-          <svg className="w-5 h-5 text-gray-700 dark:text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v2.25m6.364.386l-1.591 1.591M21 12h-2.25m-.386 6.364l-1.591-1.591M12 18.75V21m-4.773-4.227l-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0z" />
-          </svg>
-        ) : (
-          <svg className="w-5 h-5 text-gray-700 dark:text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21.752 15.002A9.718 9.718 0 0118 15.75c-5.385 0-9.75-4.365-9.75-9.75 0-1.33.266-2.597.748-3.752A9.753 9.753 0 003 11.25C3 16.635 7.365 21 12.75 21a9.753 9.753 0 009.002-5.998z" />
-          </svg>
-        )}
-      </button>
+ // MFA
+ const [showMfaModal, setShowMfaModal] = useState(false);
+ const [mfaError, setMfaError] = useState('');
 
-      <div className="relative z-10 w-full max-w-md mx-4 animate-fade-in">
-        <div className="bg-white/80 dark:bg-[#1c1c1e]/80 backdrop-blur-xl rounded-3xl border border-black/[0.04] dark:border-white/[0.08] shadow-2xl p-8">
-          {/* Logo */}
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center shadow-lg shadow-blue-500/25">
-              <svg className="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-              </svg>
-            </div>
-            <h1 className="text-2xl md:text-[28px] font-semibold text-gray-900 dark:text-white tracking-tight">AnonLobby</h1>
-            <p className="text-[15px] text-gray-500 dark:text-gray-400 mt-1">Admin Dashboard</p>
-          </div>
+ // OTP countdown timer
+ useEffect(() => {
+ if (otpCountdown <= 0) return;
+ const timer = setInterval(() => setOtpCountdown((c) => c - 1), 1000);
+ return () => clearInterval(timer);
+ }, [otpCountdown]);
 
-          <div className="space-y-6">
-            <div className="text-center">
-              <p className="text-[15px] text-gray-600 dark:text-gray-400">
-                Sign in with your Telegram ID to access the dashboard.
-              </p>
-              <p className="text-[13px] text-gray-500 dark:text-gray-500 mt-2">
-                Only moderators and administrators can access this dashboard.
-              </p>
-            </div>
+ // Step 1: Check admin status
+ const handleCheckAdmin = async (e: React.FormEvent) => {
+ e.preventDefault();
+ const id = parseInt(telegramId.trim());
+ if (isNaN(id)) {
+ setError('Please enter a valid ID');
+ return;
+ }
 
-            {error && (
-              <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 text-center">
-                <p className="text-red-600 dark:text-red-400 text-[14px] font-medium">{error}</p>
-              </div>
-            )}
+ setLoading(true);
+ setError(null);
+ try {
+ const result = await checkAdmin(id);
+ if (!result.found || result.bots.length === 0) {
+ setError('Access denied.');
+ return;
+ }
+ setBots(result.bots);
+ setIsRegistered(result.isRegistered);
 
-            <form onSubmit={handleLocalLogin} className="space-y-4">
-              <div>
-                <label htmlFor="telegramId" className="block text-[13px] font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Telegram ID
-                </label>
-                <input
-                  type="text"
-                  id="telegramId"
-                  value={telegramId}
-                  onChange={(e) => setTelegramId(e.target.value)}
-                  placeholder="Enter your Telegram ID"
-                  className="w-full px-4 py-3 text-[15px] bg-gray-100 dark:bg-white/5 border-0 rounded-xl text-gray-900 dark:text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all"
-                  disabled={isLoggingIn}
-                />
-                <p className="mt-2 text-[12px] text-gray-500 dark:text-gray-500">
-                  You can get your Telegram ID from @userinfobot
-                </p>
-              </div>
+ if (result.isRegistered) {
+ setStep('login');
+ } else {
+ setStep('selectBot');
+ }
+ } catch (err: any) {
+ setError(err.response?.data?.error || err.message || 'Request failed');
+ } finally {
+ setLoading(false);
+ }
+ };
 
-              <button
-                type="submit"
-                disabled={isLoggingIn}
-                className="w-full bg-blue-500 text-white py-3 px-4 rounded-xl text-[15px] font-semibold hover:bg-blue-600 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-[#1c1c1e] disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 shadow-lg shadow-blue-500/25"
-              >
-                {isLoggingIn ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <div className="w-4 h-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                    Signing in...
-                  </span>
-                ) : (
-                  'Sign In'
-                )}
-              </button>
-            </form>
+ // Step 2: Select bot and send OTP
+ const handleSelectBot = async (botId: string) => {
+ setLoading(true);
+ setError(null);
+ setSelectedBotId(botId);
+ try {
+ const result = await sendOtp(parseInt(telegramId), botId);
+ if (!result.sent) {
+ setError(result.error || 'Failed to send code');
+ return;
+ }
+ setOtpCountdown(300);
+ setOtpDigits(['', '', '', '', '', '']);
+ setStep('otp');
+ } catch (err: any) {
+ setError(err.response?.data?.error || err.message || 'Failed to send code');
+ } finally {
+ setLoading(false);
+ }
+ };
 
-            <div className="pt-4 border-t border-gray-200 dark:border-white/[0.08]">
-              <p className="text-center text-[12px] text-gray-500 dark:text-gray-500 leading-relaxed">
-                By logging in, you agree to use this dashboard responsibly and in
-                accordance with the moderation guidelines.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
+ // Step 3: Verify OTP
+ const handleOtpChange = (index: number, value: string) => {
+ if (!/^\d?$/.test(value)) return;
+ const newDigits = [...otpDigits];
+ newDigits[index] = value;
+ setOtpDigits(newDigits);
 
-      {/* MFA Verification Modal */}
-      <TotpVerifyModal
-        isOpen={showMfaModal || needsMfaVerification}
-        onVerify={handleMfaVerify}
-        onCancel={handleMfaCancel}
-        error={mfaError}
-      />
-    </div>
-  );
+ if (value && index < 5) {
+ otpRefs.current[index + 1]?.focus();
+ }
+
+ if (newDigits.every((d) => d) && value) {
+ handleVerifyOtp(newDigits.join(''));
+ }
+ };
+
+ const handleOtpKeyDown = (index: number, e: React.KeyboardEvent) => {
+ if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
+ otpRefs.current[index - 1]?.focus();
+ }
+ };
+
+ const handleVerifyOtp = async (code?: string) => {
+ const otpCode = code || otpDigits.join('');
+ if (otpCode.length !== 6) {
+ setError('Please enter all 6 digits');
+ return;
+ }
+
+ setLoading(true);
+ setError(null);
+ try {
+ const result = await verifyOtpCode(parseInt(telegramId), otpCode);
+ if (!result.verified) {
+ setError(result.error || 'Invalid code');
+ setOtpDigits(['', '', '', '', '', '']);
+ otpRefs.current[0]?.focus();
+ return;
+ }
+ setIsRegistered(result.isRegistered);
+ setStep(result.isRegistered ? 'login' : 'register');
+ } catch (err: any) {
+ setError(err.response?.data?.error || err.message || 'Verification failed');
+ setOtpDigits(['', '', '', '', '', '']);
+ otpRefs.current[0]?.focus();
+ } finally {
+ setLoading(false);
+ }
+ };
+
+ const handleResendOtp = async () => {
+ if (otpCountdown > 240) return;
+ await handleSelectBot(selectedBotId);
+ };
+
+ // Step 4a: Register
+ const handleRegister = async (e: React.FormEvent) => {
+ e.preventDefault();
+ if (username.length < 3) {
+ setError('Username must be at least 3 characters');
+ return;
+ }
+ if (password.length < 8) {
+ setError('Password must be at least 8 characters');
+ return;
+ }
+ if (password !== confirmPassword) {
+ setError('Passwords do not match');
+ return;
+ }
+
+ setLoading(true);
+ setError(null);
+ try {
+ const result = await registerAccount(username, password);
+ if (result.success) {
+ window.location.href = '/dashboard';
+ } else {
+ setError(result.error || 'Registration failed');
+ }
+ } catch (err: any) {
+ setError(err.response?.data?.error || err.message || 'Registration failed');
+ } finally {
+ setLoading(false);
+ }
+ };
+
+ // Step 4b: Login with credentials
+ const handleLogin = async (e: React.FormEvent) => {
+ e.preventDefault();
+ setLoading(true);
+ setError(null);
+ try {
+ const result = await loginWithCredentials(username, password);
+ if (result.mfaRequired) {
+ setShowMfaModal(true);
+ }
+ } catch (err: any) {
+ setError(err.message || 'Login failed');
+ } finally {
+ setLoading(false);
+ }
+ };
+
+ // MFA handlers
+ const handleMfaVerify = async (code?: string, isRecoveryCode?: boolean, webauthnResponse?: any) => {
+ setMfaError('');
+ try {
+ if (webauthnResponse) {
+ await verifyMfa(undefined, undefined, webauthnResponse);
+ } else {
+ await verifyMfa(isRecoveryCode ? '' : code, isRecoveryCode ? code : undefined);
+ }
+ setShowMfaModal(false);
+ } catch (err: any) {
+ setMfaError(err.message || 'Verification failed');
+ throw err;
+ }
+ };
+
+ // Loading state — minimal, no branding
+ if (isLoading) {
+ return (
+ <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: isDark ? '#111' : '#fff' }}>
+ <div className="spinner" />
+ </div>
+ );
+ }
+
+ const needsMfaVerification = mfaRequired && !mfaVerified;
+ if (isAuthenticated && !needsMfaVerification) {
+ return <Navigate to="/dashboard" replace />;
+ }
+
+ // Show fake nginx page in stealth mode
+ if (stealthMode && !isAuthenticated) {
+ return <NginxDecoy onReveal={revealLogin} />;
+ }
+
+ // --- Glass login UI ---
+ const formContainerStyle: React.CSSProperties = {
+  minHeight: '100vh',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  background: 'linear-gradient(135deg, #08071a 0%, #0e0d24 50%, #08071a 100%)',
+  padding: '1rem',
+ };
+
+ const cardStyle: React.CSSProperties = {
+  width: '100%',
+  maxWidth: '400px',
+  padding: '2rem',
+  borderRadius: '16px',
+  background: 'rgba(255, 255, 255, 0.03)',
+  border: '1px solid rgba(255, 255, 255, 0.06)',
+  backdropFilter: 'blur(12px)',
+  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(255, 255, 255, 0.02) inset',
+ };
+
+ const headingStyle: React.CSSProperties = {
+  fontSize: '1.25rem',
+  fontWeight: 600,
+  marginBottom: '0.5rem',
+  color: '#f1f5f9',
+ };
+
+ const subStyle: React.CSSProperties = {
+  fontSize: '0.875rem',
+  color: '#64748b',
+  marginBottom: '1.5rem',
+ };
+
+ const passwordStrength = password.length === 0 ? 0 : password.length < 8 ? 1 : password.length < 12 ? 2 : 3;
+ const strengthColors = ['bg-[var(--color-surface-tertiary)]', 'bg-red-500', 'bg-yellow-500', 'bg-green-500'];
+ const strengthLabels = ['', 'Weak', 'Good', 'Strong'];
+
+ return (
+ <div style={formContainerStyle}>
+ <div style={cardStyle}>
+
+ {/* Error display */}
+ {error && (
+ <div style={{ padding: '0.75rem', marginBottom: '1rem', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#fca5a5', fontSize: '0.875rem' }}>
+ {error}
+ </div>
+ )}
+
+ {/* Step 1: ID */}
+ {step === 'telegram' && (
+ <div>
+ <h2 style={headingStyle}>Sign In</h2>
+ <p style={subStyle}>Enter your ID to continue</p>
+
+ <form onSubmit={handleCheckAdmin} className="space-y-4">
+ <Input
+ label="ID"
+ value={telegramId}
+ onChange={(e) => setTelegramId(e.target.value)}
+ placeholder="Enter your ID"
+ disabled={loading}
+ className="!py-2.5"
+ />
+ <Button type="submit" variant="primary" size="lg" isLoading={loading} className="w-full">
+ Continue
+ </Button>
+ </form>
+ </div>
+ )}
+
+ {/* Step 2: Select Bot */}
+ {step === 'selectBot' && (
+ <div>
+ <h2 style={headingStyle}>Select Instance</h2>
+ <p style={subStyle}>Choose verification channel</p>
+
+ <div className="space-y-2">
+ {bots.map((bot) => (
+ <button
+ key={bot.botId}
+ onClick={() => handleSelectBot(bot.botId)}
+ disabled={loading}
+ className="w-full text-left p-3 rounded-xl transition-colors hover:bg-white/[0.05]"
+ style={{
+  background: 'rgba(255,255,255,0.03)',
+  border: '1px solid rgba(255,255,255,0.08)',
+  color: '#e2e8f0',
+ }}
+ >
+ <span className="font-medium text-sm">{bot.botName}</span>
+ </button>
+ ))}
+ </div>
+
+ <button onClick={() => { setStep('telegram'); setError(null); }} className="mt-3 text-sm" style={{ color: '#64748b' }}>
+ Back
+ </button>
+ </div>
+ )}
+
+ {/* Step 3: OTP Verification */}
+ {step === 'otp' && (
+ <div>
+ <h2 style={headingStyle}>Verification</h2>
+ <p style={subStyle}>Enter the 6-digit code</p>
+
+ <div className="flex gap-2 justify-center mb-4">
+ {otpDigits.map((digit, i) => (
+ <input
+ key={i}
+ ref={(el) => { otpRefs.current[i] = el; }}
+ type="text"
+ inputMode="numeric"
+ maxLength={1}
+ value={digit}
+ onChange={(e) => handleOtpChange(i, e.target.value)}
+ onKeyDown={(e) => handleOtpKeyDown(i, e)}
+ className="w-10 h-12 text-center text-lg font-mono rounded border focus:outline-none focus:border-blue-500"
+ style={{
+  backgroundColor: isDark ? '#222' : '#fff',
+  borderColor: digit ? (isDark ? '#555' : '#999') : (isDark ? '#333' : '#ddd'),
+  color: isDark ? '#eee' : '#222',
+ }}
+ disabled={loading}
+ />
+ ))}
+ </div>
+
+ {otpCountdown > 0 && (
+ <p className="text-center text-xs mb-3" style={{ color: '#4b5563' }}>
+ Expires in {Math.floor(otpCountdown / 60)}:{String(otpCountdown % 60).padStart(2, '0')}
+ </p>
+ )}
+
+ <div className="flex justify-center gap-4 text-sm">
+ <button onClick={handleResendOtp} disabled={otpCountdown > 240} className="hover:underline disabled:opacity-50" style={{ color: '#64748b' }}>
+ Resend
+ </button>
+ <button onClick={() => { setStep('selectBot'); setError(null); }} style={{ color: '#4b5563' }}>
+ Back
+ </button>
+ </div>
+ </div>
+ )}
+
+ {/* Step 4a: Register */}
+ {step === 'register' && (
+ <div>
+ <h2 style={headingStyle}>Create Account</h2>
+ <p style={subStyle}>Set up your credentials</p>
+
+ <form onSubmit={handleRegister} className="space-y-4">
+ <Input
+ label="Username"
+ value={username}
+ onChange={(e) => setUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, ''))}
+ placeholder="Username"
+ helperText="3-30 characters"
+ disabled={loading}
+ className="!py-2.5"
+ />
+
+ <div>
+ <Input
+ label="Password"
+ type="password"
+ value={password}
+ onChange={(e) => setPassword(e.target.value)}
+ placeholder="Password"
+ disabled={loading}
+ className="!py-2.5"
+ />
+ {password && (
+ <div className="mt-2 flex items-center gap-2">
+ <div className="flex-1 flex gap-1">
+ {[1, 2, 3].map((level) => (
+ <div key={level} className={`h-1 flex-1 rounded-full transition-all ${passwordStrength >= level ? strengthColors[level] : strengthColors[0]}`} />
+ ))}
+ </div>
+ <span className={`text-[12px] font-medium ${passwordStrength === 1 ? 'text-red-500' : passwordStrength === 2 ? 'text-yellow-500' : passwordStrength === 3 ? 'text-green-500' : ''}`}>
+ {strengthLabels[passwordStrength]}
+ </span>
+ </div>
+ )}
+ </div>
+
+ <Input
+ label="Confirm Password"
+ type="password"
+ value={confirmPassword}
+ onChange={(e) => setConfirmPassword(e.target.value)}
+ placeholder="Confirm password"
+ error={confirmPassword && password !== confirmPassword ? 'Passwords do not match' : undefined}
+ disabled={loading}
+ className="!py-2.5"
+ />
+
+ <Button type="submit" variant="primary" size="lg" isLoading={loading} className="w-full">
+ Create Account
+ </Button>
+ </form>
+ </div>
+ )}
+
+ {/* Step 4b: Login */}
+ {step === 'login' && (
+ <div>
+ <h2 style={headingStyle}>Sign In</h2>
+ <p style={subStyle}>Enter your credentials</p>
+
+ <form onSubmit={handleLogin} className="space-y-4">
+ <Input
+ label="Username"
+ value={username}
+ onChange={(e) => setUsername(e.target.value)}
+ placeholder="Username"
+ disabled={loading}
+ className="!py-2.5"
+ />
+
+ <Input
+ label="Password"
+ type="password"
+ value={password}
+ onChange={(e) => setPassword(e.target.value)}
+ placeholder="Password"
+ disabled={loading}
+ className="!py-2.5"
+ />
+
+ <Button type="submit" variant="primary" size="lg" isLoading={loading} className="w-full">
+ Sign In
+ </Button>
+ </form>
+
+ {!isRegistered && (
+ <button onClick={() => { setStep('telegram'); setError(null); }} className="mt-3 block mx-auto text-sm" style={{ color: '#64748b' }}>
+ Back
+ </button>
+ )}
+ </div>
+ )}
+ </div>
+
+ {/* MFA Verification Modal */}
+ <TotpVerifyModal
+ isOpen={showMfaModal || (mfaRequired && !mfaVerified)}
+ onVerify={handleMfaVerify}
+ onCancel={() => { setShowMfaModal(false); window.location.reload(); }}
+ error={mfaError}
+ mfaMethods={mfaMethods || undefined}
+ />
+ </div>
+ );
 }

@@ -1,0 +1,79 @@
+<h2>Should we add a Command Palette (Cmd+K)?</h2>
+<p class="subtitle">With 35+ pages, quick navigation becomes critical. A command palette lets power users jump anywhere instantly.</p>
+
+<div class="split">
+  <div class="mockup">
+    <div class="mockup-header">Without Command Palette</div>
+    <div class="mockup-body" style="background: linear-gradient(135deg, #0c0a1a 0%, #1a1035 100%); padding: 20px; min-height: 200px;">
+      <div style="color:#94a3b8;font-size:12px;margin-bottom:12px;">To find a user, you need to:</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="background:rgba(99,102,241,0.2);color:#a5b4fc;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600;">1</span>
+          <span style="color:#e2e8f0;font-size:12px;">Click Users icon in rail</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="background:rgba(99,102,241,0.2);color:#a5b4fc;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600;">2</span>
+          <span style="color:#e2e8f0;font-size:12px;">Click "All Users" in flyout</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="background:rgba(99,102,241,0.2);color:#a5b4fc;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600;">3</span>
+          <span style="color:#e2e8f0;font-size:12px;">Type in search bar</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="background:rgba(99,102,241,0.2);color:#a5b4fc;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600;">4</span>
+          <span style="color:#e2e8f0;font-size:12px;">Click the user row</span>
+        </div>
+      </div>
+      <div style="color:#64748b;font-size:11px;margin-top:12px;">4 steps, multiple clicks</div>
+    </div>
+  </div>
+  <div class="mockup">
+    <div class="mockup-header">With Command Palette</div>
+    <div class="mockup-body" style="background: linear-gradient(135deg, #0c0a1a 0%, #1a1035 100%); padding: 20px; min-height: 200px;">
+      <!-- Cmd+K mockup -->
+      <div style="background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:4px;backdrop-filter:blur(20px);box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+        <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span style="color:#64748b;font-size:14px;">&#128269;</span>
+          <span style="color:#e2e8f0;font-size:13px;">alice</span>
+          <span style="color:#475569;font-size:13px;">|</span>
+        </div>
+        <div style="padding:6px;">
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(99,102,241,0.1);border-radius:8px;margin-bottom:2px;">
+            <span style="color:#a5b4fc;font-size:13px;">&#128100;</span>
+            <div>
+              <div style="color:white;font-size:12px;font-weight:500;">Alice (@alice_tg)</div>
+              <div style="color:#64748b;font-size:10px;">User &middot; Active &middot; ID: 12345</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;">
+            <span style="color:#94a3b8;font-size:13px;">&#128196;</span>
+            <div>
+              <div style="color:#94a3b8;font-size:12px;">Go to Users page</div>
+              <div style="color:#64748b;font-size:10px;">Navigation</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="color:#4ade80;font-size:11px;margin-top:12px;">&#8984;K + type + Enter. One step.</div>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:24px;">
+  <div class="options">
+    <div class="option" data-choice="yes" onclick="toggleSelect(this)">
+      <div class="letter">A</div>
+      <div class="content">
+        <h3>Yes, add Command Palette</h3>
+        <p>Navigate pages, search users, trigger actions, switch bots - all from keyboard. Essential for power users managing 35+ pages.</p>
+      </div>
+    </div>
+    <div class="option" data-choice="no" onclick="toggleSelect(this)">
+      <div class="letter">B</div>
+      <div class="content">
+        <h3>No, keep it simple</h3>
+        <p>Stick with sidebar navigation and per-page search. Less to build and maintain. The icon rail + flyout is already fast enough.</p>
+      </div>
+    </div>
+  </div>
+</div>

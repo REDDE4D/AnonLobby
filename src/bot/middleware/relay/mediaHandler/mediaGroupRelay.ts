@@ -4,9 +4,9 @@
  * Handles relaying media groups (albums) to recipients
  */
 
-import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "telegraf/types";
+import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, InputMediaAnimation } from "grammy/types";
 import { BotContext } from "../../auth";
-import { formatMediaCaption, isUserDeactivatedError, escapeHtml } from "../../../../utils/telegram";
+import { formatMediaCaption, isUserDeactivatedError, isThreadNotFoundError, escapeHtml } from "../../../../utils/telegram";
 import { sendMediaGroupRateLimited, sendMessageRateLimited } from "../../../services/rateLimit";
 import { logger } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
@@ -38,7 +38,9 @@ export async function relayMediaGroupToRecipient(
   roleId?: number,
   reputation?: number,
   messageIds?: number[], // Database message IDs for rating buttons
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<RelayResult> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -108,7 +110,8 @@ export async function relayMediaGroupToRecipient(
               replyToAlias,
               roleId,
               undefined,
-              reputation
+              reputation,
+              senderTelegramId
             );
 
             // Defensive: Ensure caption is never empty for first item
@@ -178,7 +181,7 @@ export async function relayMediaGroupToRecipient(
 
       if (media.length === 0) {
         logger.error("[MEDIA_GROUP] No valid media items in group");
-        return { message: null, isDeactivated: false };
+        return { message: null, isDeactivated: false, isThreadNotFound: false };
       }
 
       logger.info(
@@ -191,11 +194,12 @@ export async function relayMediaGroupToRecipient(
 
       // Send media group
       const result = await sendMediaGroupRateLimited(
-        ctx.telegram as any,
+        ctx.api as any,
         recipientTelegramId,
         media as any,
         {
           protect_content: protectContent || undefined,
+          message_thread_id: messageThreadId || undefined,
           reply_parameters: replyToMessageId
             ? {
                 message_id: replyToMessageId,
@@ -240,12 +244,13 @@ export async function relayMediaGroupToRecipient(
               const buttonText = `📊 Rate this ${albumSize}-${itemText} album #${albumIdentifier}`;
 
               const buttonMessage = await sendMessageRateLimited(
-                ctx.telegram,
+                ctx.api,
                 recipientTelegramId,
                 buttonText,
                 {
                   protect_content: protectContent || undefined,
-                  reply_markup: keyboard.reply_markup,
+                  message_thread_id: messageThreadId || undefined,
+                  reply_markup: keyboard,
                 }
               );
 
@@ -271,7 +276,7 @@ export async function relayMediaGroupToRecipient(
           ? [...result, { message_id: buttonMessageId } as any]
           : result;
 
-        return { message: resultWithButton as any, isDeactivated: false };
+        return { message: resultWithButton as any, isDeactivated: false, isThreadNotFound: false };
       }
     } catch (error) {
       lastError = error;
@@ -288,6 +293,24 @@ export async function relayMediaGroupToRecipient(
         return {
           message: null,
           isDeactivated: true,
+          isThreadNotFound: false,
+          recipientTelegramId,
+        };
+      }
+
+      // Check if error indicates a deleted/invalid topic thread (permanent for this thread_id)
+      if (messageThreadId && isThreadNotFoundError(error)) {
+        logger.warn("Topic thread not found in media group relay - user may have deleted the topic", {
+          recipientTelegramId,
+          messageType,
+          albumNumber,
+          messageThreadId,
+          error,
+        });
+        return {
+          message: null,
+          isDeactivated: false,
+          isThreadNotFound: true,
           recipientTelegramId,
         };
       }
@@ -321,5 +344,5 @@ export async function relayMediaGroupToRecipient(
     error: lastError,
   });
 
-  return { message: null, isDeactivated: false };
+  return { message: null, isDeactivated: false, isThreadNotFound: false };
 }

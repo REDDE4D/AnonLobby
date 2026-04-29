@@ -60,7 +60,7 @@ export async function sendBatchedMediaConfirmation(
       try {
         const count = mediaCountTracker.get(user.id) || mediaCount;
         const confirmMsg = await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           user.telegram_id,
           count === 1 ? ` 1 media received` : ` ${count} media received`
         );
@@ -68,7 +68,7 @@ export async function sendBatchedMediaConfirmation(
         // Delete after 5 seconds
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(
+            await ctx.api.deleteMessage(
               user.telegram_id,
               confirmMsg.message_id
             );

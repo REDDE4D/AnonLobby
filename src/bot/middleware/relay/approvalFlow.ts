@@ -22,7 +22,13 @@ import { User } from "../../../types/database";
 import { settingsManager } from "../../../utils/settingsManager";
 import { enqueueApprovalOpsJob } from "../../../queue/index";
 import { getActiveUserCount } from "../../services/user";
-import { query as dbQuery } from "../../../db";
+import {
+  verifyUserBelongsHere,
+  isInFederation,
+  findAvailableFederationBot,
+} from "../../services/federationService";
+import { escapeHtml } from "../../../utils/telegram";
+
 
 /**
  * Send approval request to admin group
@@ -41,6 +47,18 @@ export async function sendApprovalRequest(
   );
 
   try {
+    // Defense-in-depth: block approval if user is assigned to a different
+    // federation bot. Individual callers (relay middleware, /start, /intro,
+    // alias handler) SHOULD check first, but this prevents any bypass.
+    const belongsHere = await verifyUserBelongsHere(user.telegram_id);
+    if (!belongsHere) {
+      logger.warn(
+        `[Federation] Blocked approval request for user ${user.id} (${user.alias}) — ` +
+          `not assigned to this bot`
+      );
+      return;
+    }
+
     // Check if registration is open (or if user is on allowlist)
     if (!settingsManager.isRegistrationAllowed(user.telegram_id)) {
       logger.info(
@@ -49,7 +67,7 @@ export async function sendApprovalRequest(
 
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `🚫 <b>Registration Closed</b>\n\n` +
             `New registrations are currently not being accepted.\n\n` +
@@ -75,6 +93,38 @@ export async function sendApprovalRequest(
       ]);
 
       if (activeCount + pendingCount >= maxLobbySize) {
+        // If in a federation, try to redirect to a peer bot with capacity
+        if (isInFederation()) {
+          try {
+            const alternative = await findAvailableFederationBot(user.telegram_id);
+            if (alternative?.botUsername) {
+              try {
+                await sendMessageRateLimited(
+                  ctx.api,
+                  ctx.chat!.id,
+                  `🔀 <b>Redirect</b>\n\n` +
+                    `This lobby instance is at capacity.\n\n` +
+                    `Please join @${escapeHtml(alternative.botUsername)} instead.\n\n` +
+                    `<i>Your media has been counted toward your initial requirement.</i>`,
+                  { parse_mode: "HTML" }
+                );
+              } catch (error) {
+                logger.error("Failed to send federation redirect message", {
+                  userId: user.id,
+                  error: error instanceof Error ? error.message : error,
+                });
+              }
+              logger.info(
+                `Redirected user ${user.id} (${user.alias}) to federation peer during approval - lobby at capacity`,
+                { activeCount, pendingCount, maxLobbySize, targetBot: alternative.botUsername }
+              );
+              return;
+            }
+          } catch (error) {
+            logger.warn("[Federation] Failed to find alternative bot for capacity redirect", { error });
+          }
+        }
+
         logger.info(
           `Blocked approval request for user ${user.id} (${user.alias}) - lobby at capacity ` +
             `(${activeCount} active + ${pendingCount} pending >= ${maxLobbySize} max)`
@@ -82,7 +132,7 @@ export async function sendApprovalRequest(
 
         try {
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             ctx.chat!.id,
             `🚫 <b>Lobby at Capacity</b>\n\n` +
               `The lobby is currently full (${activeCount} active members + ${pendingCount} pending applications).\n\n` +
@@ -143,7 +193,7 @@ export async function sendApprovalRequest(
       userMessage += `<i>⏳ Please wait for admin review</i>`;
 
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         userMessage,
         { parse_mode: "HTML" }
@@ -183,23 +233,13 @@ export async function sendApprovalRequest(
           `✅ Approval notification job enqueued successfully (job ID: ${result.jobId}) for user ${user.alias} (${user.id})`
         );
 
-        // Clear needs_reapproval flag now that the user has completed their submission.
-        // This prevents a loop where the user submits media, triggers approval, but
-        // checkUserMessagePermission() still sees needs_reapproval=TRUE and blocks them.
-        try {
-          await dbQuery(
-            `UPDATE users SET needs_reapproval = FALSE WHERE id = $1`,
-            [user.id]
-          );
-          logger.info(
-            `Cleared needs_reapproval for user ${user.id} after successful approval submission`
-          );
-        } catch (clearError) {
-          logger.error(
-            `Failed to clear needs_reapproval for user ${user.id}`,
-            { error: clearError }
-          );
-        }
+        // NOTE: needs_reapproval is NOT cleared here. It stays TRUE while the approval is pending.
+        // This is safe because checkUserMessagePermission() now checks isAwaitingApproval() BEFORE
+        // needs_reapproval, so the user sees "Awaiting Approval" instead of "Re-Approval Required".
+        // The flag is only cleared when the user is actually approved via approveUserWithCapacityCheck().
+        // Previously clearing it here caused a stuck state: if approval was rejected, the user had
+        // needs_reapproval=FALSE + is_approved=FALSE, and /start would just say "Welcome back!"
+        // without letting them re-enter the approval flow.
       } else {
         throw new Error(
           result.error || "Failed to enqueue approval notification job"
@@ -225,7 +265,7 @@ export async function sendApprovalRequest(
       // Notify user that there was an error
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `⚠️ <b>Error</b>\n\n` +
             `We couldn't submit your approval request to the admins.\n` +

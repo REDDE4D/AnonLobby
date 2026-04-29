@@ -1,4 +1,4 @@
-import { Context, Middleware } from "telegraf";
+import { Context, MiddlewareFn } from "grammy";
 import {
   getUserByTelegramId,
   createUser,
@@ -29,16 +29,29 @@ export interface BotContext extends Context {
  * Middleware to load or create user from database
  * Attaches user to context as ctx.dbUser
  */
-export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
+export const authMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
   if (!ctx.from) {
     return next();
   }
 
   try {
+    // Skip user creation and removal checks for admin group interactions
+    // (e.g., callback queries from approval buttons). These are admins managing
+    // users, not users who need to acknowledge removals or complete onboarding.
+    const { config } = await import("../../utils/config");
+    const chatId = ctx.chat?.id.toString();
+    const isAdminGroup = config.adminGroupChatId && chatId === config.adminGroupChatId;
+
     let user = await getUserByTelegramId(ctx.from.id);
 
     // Create new user if not exists
     if (!user) {
+      // If this is from the admin group, skip all user-facing checks and proceed
+      if (isAdminGroup) {
+        ctx.dbUser = undefined;
+        return next();
+      }
+
       // Check if this user has been preemptively banned (ban stored in archive)
       const { findActivePreban } = await import("../services/userArchiveService");
       const preban = await findActivePreban(ctx.from.id);
@@ -177,7 +190,7 @@ export const authMiddleware: Middleware<BotContext> = async (ctx, next) => {
  * Middleware to check if user is banned
  * Also auto-unbans users whose temporary bans have expired
  */
-export const checkBannedMiddleware: Middleware<BotContext> = async (
+export const checkBannedMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -210,6 +223,18 @@ export const checkBannedMiddleware: Middleware<BotContext> = async (
     logger.error("Error checking expired bans", { error });
   }
 
+  // Check if user was transferred to another federation bot
+  if (ctx.dbUser?.federation_transferred_to) {
+    await safeSendMessage(
+      ctx,
+      `🔀 <b>Transferred</b>\n\n` +
+        `You've been transferred to @${ctx.dbUser.federation_transferred_to}.\n\n` +
+        `Please use that bot instead.`,
+      { parse_mode: "HTML" }
+    );
+    return;
+  }
+
   // Check if user is still banned
   if (ctx.dbUser?.is_banned) {
     const banMessage = ctx.dbUser.banned_until
@@ -230,7 +255,7 @@ export const checkBannedMiddleware: Middleware<BotContext> = async (
  * Middleware to check if user has set an alias
  * Redirects to alias setup if not set
  */
-export const requireAliasMiddleware: Middleware<BotContext> = async (
+export const requireAliasMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -288,7 +313,7 @@ function isServiceMessage(message: any): boolean {
 /**
  * Middleware to check if user has moderation permissions
  */
-export const requireModMiddleware: Middleware<BotContext> = async (
+export const requireModMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -319,7 +344,7 @@ export const requireModMiddleware: Middleware<BotContext> = async (
 /**
  * Middleware to check if user has admin permissions
  */
-export const requireAdminMiddleware: Middleware<BotContext> = async (
+export const requireAdminMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -339,9 +364,9 @@ export const requireAdminMiddleware: Middleware<BotContext> = async (
 
 /**
  * Middleware to ensure conversation is in private chat
- * Exception: Allow callback queries from admin/mod groups for buttons
+ * Exception: Allow callback queries from admin group for buttons
  */
-export const privateOnlyMiddleware: Middleware<BotContext> = async (
+export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
@@ -349,18 +374,17 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
   const chatId = ctx.chat?.id.toString();
 
   // Allow payment-related updates (pre_checkout_query, successful_payment)
-  if (ctx.updateType === "pre_checkout_query") {
+  if ("pre_checkout_query" in ctx.update) {
     logger.info("✅ Allowing pre_checkout_query update through privateOnlyMiddleware");
     return next();
   }
 
-  // Allow callback queries from admin/mod groups (for approval buttons, etc.)
+  // Allow callback queries from admin group (for approval buttons, etc.)
   if (ctx.callbackQuery) {
     if (
-      chatId === config.adminGroupChatId ||
-      chatId === config.modGroupChatId
+      config.adminGroupChatId && chatId === config.adminGroupChatId
     ) {
-      logger.debug(`Allowing callback query from admin/mod group: ${chatId}`);
+      logger.debug(`Allowing callback query from admin group: ${chatId}`);
       return next();
     }
   }
@@ -368,6 +392,7 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
   // Allow messages from admin group forum topics
   if (
     ctx.message &&
+    config.adminGroupChatId &&
     chatId === config.adminGroupChatId &&
     "message_thread_id" in ctx.message &&
     ctx.message.message_thread_id
@@ -376,11 +401,11 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
     return next();
   }
 
-  // Allow text messages from admin/mod groups ONLY when there's a pending action
+  // Allow text messages from admin group ONLY when there's a pending action
   if (
     ctx.message &&
     "text" in ctx.message &&
-    (chatId === config.adminGroupChatId || chatId === config.modGroupChatId)
+    config.adminGroupChatId && chatId === config.adminGroupChatId
   ) {
     const userId = ctx.from?.id;
     if (userId) {
@@ -400,12 +425,12 @@ export const privateOnlyMiddleware: Middleware<BotContext> = async (
 
       if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession || hasFlagBanSession) {
         logger.info(
-          `[ALLOWED] Allowing text message from admin/mod group for user ${userId}`
+          `[ALLOWED] Allowing text message from admin group for user ${userId}`
         );
         return next();
       } else {
         logger.info(
-          `[BLOCKED] Blocking text message from admin/mod group for user ${userId} - no pending action`
+          `[BLOCKED] Blocking text message from admin group for user ${userId} - no pending action`
         );
       }
     }

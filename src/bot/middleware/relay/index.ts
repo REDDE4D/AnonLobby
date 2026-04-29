@@ -5,7 +5,7 @@
  * all specialized modules (message mapping, quota management, approval flow, etc.)
  */
 
-import { Middleware } from "telegraf";
+import { MiddlewareFn } from "grammy";
 import { BotContext } from "../auth";
 import { getMessageType } from "../../services/mediaService";
 import {
@@ -18,6 +18,13 @@ import { config } from "../../../utils/config";
 import { withTimeout, TimeoutError } from "../../../utils/time";
 import { settingsManager } from "../../../utils/settingsManager";
 import { getUserRole } from "../../services/roleService";
+import {
+  isInFederation,
+  isKnownUser,
+  addKnownUser,
+  checkUserAssignment,
+} from "../../services/federationService";
+import { escapeHtml } from "../../../utils/telegram";
 
 // Import modular components
 import {
@@ -32,13 +39,26 @@ import {
 } from "./mediaGroup";
 import { handleSingleMessage } from "./singleMessageProcessor";
 import { isForwardedFromBot } from "./duplicateDetector";
-import { checkForDuplicateMedia, checkForBlockedMedia } from "./duplicateDetector";
+import { checkForDuplicateMedia, checkForBlockedMedia, checkForPreviouslyRejectedMedia } from "./duplicateDetector";
+import { hasMetInitialQuota } from "../../services/quotaService";
 import {
   queueSenderMessage,
   shouldThrottleSender,
   processSenderQueue,
   getSenderQueueStats,
 } from "./senderThrottle";
+
+/** Human-readable labels for restriction error messages */
+const MEDIA_TYPE_LABELS: Partial<Record<string, string>> = {
+  photo: "Photos",
+  video: "Videos",
+  audio: "Audio/Music",
+  voice: "Voice messages",
+  video_note: "Video notes",
+  document: "Documents/Files",
+  sticker: "Stickers",
+  animation: "GIFs",
+};
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -62,7 +82,7 @@ import {
  * CRITICAL: Wrapped with configurable timeout to prevent exceeding Telegraf's handler timeout.
  * This prevents "Promise timed out" errors when relaying to many users.
  */
-export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
+export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
   // Skip if not authenticated or no alias set
   if (!ctx.dbUser || !ctx.dbUser.alias) {
     return next();
@@ -80,6 +100,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     return next();
   }
 
+  // Safe to capture here: the guard above ensures ctx.chat is a private chat
+  const chatId = ctx.chat.id;
   const msg = ctx.message;
 
   // PRIORITY #3: Skip commands (redundant safety check - commands are already handled upstream)
@@ -87,11 +109,55 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
     return next();
   }
 
+  // PRIORITY #4: Federation assignment check — ensure user belongs to this bot.
+  // Without this, users who exist on multiple federated bots (e.g., from before
+  // federation was set up) can submit media and trigger approval requests on the
+  // wrong bot. Uses knownUserIds cache so the dashboard HTTP call only happens
+  // once per user per bot instance lifetime.
+  if (isInFederation() && !isKnownUser(ctx.dbUser.telegram_id)) {
+    try {
+      const assignment = await checkUserAssignment(ctx.dbUser.telegram_id);
+      const myBotId = settingsManager.getDashboardBotId();
+
+      if (
+        assignment.status === "assigned" &&
+        assignment.assignedBotId &&
+        assignment.assignedBotId !== myBotId &&
+        assignment.botUsername
+      ) {
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          `🔀 <b>Wrong Bot</b>\n\n` +
+            `You are assigned to a different lobby instance.\n\n` +
+            `Please use @${escapeHtml(assignment.botUsername)} instead.`,
+          { parse_mode: "HTML" },
+        );
+        return;
+      }
+
+      if (assignment.status === "banned") {
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          `🚫 <b>Access Denied</b>\n\nYou have been banned from this lobby network.`,
+          { parse_mode: "HTML" },
+        );
+        return;
+      }
+
+      // User is assigned to this bot — cache it
+      addKnownUser(ctx.dbUser.telegram_id);
+    } catch (error) {
+      // Fail open but do NOT cache — recheck next message
+      logger.warn("[Federation] Relay federation check failed, allowing message", { error });
+    }
+  }
+
   // Create unique message identifier
   const messageKey = `${ctx.dbUser.telegram_id}:${msg.message_id}`;
 
-  // CHANGED: Make check-and-set atomic with verification
-  // Check if we're already processing this exact message (race condition protection)
+  // Check if we're already processing this exact message (duplicate protection)
   if (processingMessages.has(messageKey)) {
     logger.warn(
       `[RELAY] Already processing message ${messageKey}, skipping duplicate`
@@ -103,23 +169,7 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
   enforceProcessingMessagesLimit();
 
   // Mark message as being processed with timestamp
-  const timestamp = Date.now();
-  const existingTimestamp = processingMessages.get(messageKey);
-  if (existingTimestamp) {
-    // Another process set it between our check and now
-    logger.warn(`[RELAY] Race detected for ${messageKey}, skipping duplicate`);
-    return;
-  }
-
-  // Mark as processing atomically
-  processingMessages.set(messageKey, timestamp);
-
-  // Double-check after set (paranoid verification)
-  const verifyTimestamp = processingMessages.get(messageKey);
-  if (verifyTimestamp !== timestamp) {
-    logger.warn(`[RELAY] Race detected after set for ${messageKey}, skipping`);
-    return;
-  }
+  processingMessages.set(messageKey, Date.now());
 
   try {
     // Wrap the entire relay process with timeout protection
@@ -148,8 +198,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
 
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
-          ctx.chat!.id,
+          ctx.api,
+          chatId,
           "⚠️ <b>Processing Timeout</b>\n\n" +
             "Your message took too long to process due to high server load. " +
             "It may have been partially delivered. Please contact support if you continue experiencing issues.",
@@ -165,8 +215,8 @@ export const relayMiddleware: Middleware<BotContext> = async (ctx, next) => {
       logError(error as Error, { userId: ctx.dbUser.id });
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
-          ctx.chat!.id,
+          ctx.api,
+          chatId,
           "⚠ An error occurred while processing your message."
         );
       } catch (replyError) {
@@ -197,6 +247,8 @@ async function relayMessageWithHandling(
   }
 
   const userId = ctx.dbUser!.id;
+  // Safe: this function is only called from relayMiddleware which guards for private chat
+  const chatId = ctx.chat!.id;
 
   // Check maintenance mode - block all messages for regular users
   // Roles with bypass_maintenance can bypass maintenance mode
@@ -233,7 +285,7 @@ async function relayMessageWithHandling(
 
       message += '\n\n<i>Please try again later.</i>';
 
-      await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, { parse_mode: 'HTML' });
+      await sendMessageRateLimited(ctx.api, chatId, message, { parse_mode: 'HTML' });
       return;
     }
 
@@ -248,13 +300,10 @@ async function relayMessageWithHandling(
     ctx.dbUser!.is_whitelisted;
 
   if (!canBypass) {
-    const messagesRestricted = settingsManager.getMessagesRestricted();
-    const mediaRestricted = settingsManager.getMediaRestricted();
-
-    if (messagesRestricted && messageType === "text") {
+    if (settingsManager.getMessagesRestricted() && messageType === "text") {
       await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
+        ctx.api,
+        chatId,
         "🔒 <b>Messages Restricted</b>\n\n" +
           "Text messages are currently restricted by administrators. " +
           "Only whitelisted users can send messages at this time.",
@@ -263,13 +312,14 @@ async function relayMessageWithHandling(
       return;
     }
 
-    if (mediaRestricted && messageType !== "text") {
+    if (messageType !== "text" && settingsManager.isMediaTypeRestricted(messageType)) {
+      const label = MEDIA_TYPE_LABELS[messageType] || "This media type";
       await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
-        "🔒 <b>Media Restricted</b>\n\n" +
-          "Media sharing is currently restricted by administrators. " +
-          "Only whitelisted users can send media at this time.",
+        ctx.api,
+        chatId,
+        `🔒 <b>${label} Restricted</b>\n\n` +
+          `${label} ${label === "This media type" ? "is" : "are"} currently restricted by administrators. ` +
+          "Only whitelisted users can send this type of content at this time.",
         { parse_mode: "HTML" }
       );
       return;
@@ -298,8 +348,8 @@ async function relayMessageWithHandling(
     if (!queued) {
       // Queue is full - notify user
       await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
+        ctx.api,
+        chatId,
         "⚠️ <b>Too Many Messages</b>\n\n" +
           "You're sending messages too quickly. Please slow down and try again.",
         { parse_mode: "HTML" }
@@ -311,8 +361,8 @@ async function relayMessageWithHandling(
     const stats = getSenderQueueStats(userId);
     if (stats && stats.queueLength > 0) {
       try {
-        const feedbackMsg = await ctx.telegram.sendMessage(
-          ctx.chat!.id,
+        const feedbackMsg = await ctx.api.sendMessage(
+          chatId,
           `📬 <b>Message Queued</b>\n\n` +
           `Position in queue: ${stats.queueLength}\n` +
           `Estimated relay time: ${Math.round(stats.queueLength * 0.5)} seconds`,
@@ -322,8 +372,8 @@ async function relayMessageWithHandling(
         // Delete feedback after 10 seconds (increased from 3s for better visibility)
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(
-              ctx.chat!.id,
+            await ctx.api.deleteMessage(
+              chatId,
               feedbackMsg.message_id
             );
           } catch (e) {
@@ -352,8 +402,8 @@ async function relayMessageWithHandling(
     ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
   if (containsLinks(messageText) && !canPostLinks(ctx.dbUser!)) {
     await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
+      ctx.api,
+      chatId,
       "⚠️ <b>Links Not Allowed</b>\n\n" +
         "Only moderators and administrators can post links in the lobby.\n" +
         "Please remove any URLs from your message.",
@@ -376,8 +426,8 @@ async function relayMessageWithHandling(
       !canPostUsernames(ctx.dbUser!)
     ) {
       await sendMessageRateLimited(
-        ctx.telegram,
-        ctx.chat!.id,
+        ctx.api,
+        chatId,
         "⚠️ <b>Usernames Not Allowed</b>\n\n" +
           "Only moderators and administrators can post Telegram usernames (@username) in the lobby.\n" +
           "Please remove any usernames from your message.",
@@ -390,8 +440,8 @@ async function relayMessageWithHandling(
   // Reject messages forwarded from the bot itself
   if (isForwardedFromBot(ctx, msg)) {
     await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
+      ctx.api,
+      chatId,
       "⚠️ <b>Forwarded Message Rejected</b>\n\n" +
         "You cannot forward messages from this bot back to the lobby.",
       { parse_mode: "HTML" }
@@ -403,8 +453,8 @@ async function relayMessageWithHandling(
   const isBlocked = await checkForBlockedMedia(msg, messageType);
   if (isBlocked) {
     await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
+      ctx.api,
+      chatId,
       "❌ This media has been blocked by moderators.",
       { parse_mode: "HTML" }
     );
@@ -427,14 +477,34 @@ async function relayMessageWithHandling(
   if (isDuplicate) {
     const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
     await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
+      ctx.api,
+      chatId,
       "⚠️ <b>Duplicate Media Detected</b>\n\n" +
         `You already sent this exact media within the last ${windowMinutes} minute${windowMinutes !== 1 ? 's' : ''}.\n` +
         "Please wait before sending it again.",
       { parse_mode: "HTML" }
     );
     return;
+  }
+
+  // Check if re-applying user is trying to re-submit previously rejected media
+  if (!hasMetInitialQuota(ctx.dbUser!)) {
+    const wasPreviouslyRejected = await checkForPreviouslyRejectedMedia(
+      ctx.dbUser!.id,
+      msg,
+      messageType
+    );
+    if (wasPreviouslyRejected) {
+      await sendMessageRateLimited(
+        ctx.api,
+        chatId,
+        "⚠️ <b>Previously Submitted Media</b>\n\n" +
+          "This media was part of a previous rejected application.\n" +
+          "Please submit different photos or videos.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
   }
 
   // Validate message content (spam detection, length limits, file validation)
@@ -448,8 +518,8 @@ async function relayMessageWithHandling(
     });
 
     await sendMessageRateLimited(
-      ctx.telegram,
-      ctx.chat!.id,
+      ctx.api,
+      chatId,
       `⚠️ <b>Message Rejected</b>\n\n${validationResult.reason}\n\n` +
         "Please modify your message and try again.",
       { parse_mode: "HTML" }
@@ -490,7 +560,7 @@ async function relayMessageWithHandling(
       }.</i>`;
     }
 
-    await sendMessageRateLimited(ctx.telegram, ctx.chat!.id, message, {
+    await sendMessageRateLimited(ctx.api, chatId, message, {
       parse_mode: "HTML",
     });
     return;

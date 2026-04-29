@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import {
   getUserByAlias,
@@ -9,7 +9,7 @@ import {
   UserRole,
   getInactiveUsersWithMissedQuota,
 } from "../../../services/user";
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { escapeHtml } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
@@ -38,7 +38,7 @@ userManagementHandler.command("promote", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 3) {
     await ctx.reply(
@@ -106,7 +106,7 @@ userManagementHandler.command("promote", async (ctx) => {
 
       await ctx.reply(message, {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard ?? undefined,
       });
     } else {
       await ctx.reply(message, { parse_mode: "HTML" });
@@ -125,7 +125,7 @@ userManagementHandler.command("promote", async (ctx) => {
 
     // Notify user
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       targetUser.telegram_id,
       `🎖️ Your role has been changed to: <b>${newRole}</b>`,
       { parse_mode: "HTML" }
@@ -166,7 +166,7 @@ userManagementHandler.command("setrole", async (ctx) => {
     return;
   }
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 3) {
     await ctx.reply(
@@ -259,7 +259,7 @@ userManagementHandler.command("setrole", async (ctx) => {
 
       await ctx.reply(message, {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard ?? undefined,
       });
     } else {
       await ctx.reply(message, { parse_mode: "HTML" });
@@ -292,17 +292,48 @@ userManagementHandler.command("setrole", async (ctx) => {
 
     // Notify the target user
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       targetUser.telegram_id,
       `🎖️ Your role has been changed to: <b>${escapeHtml(targetRole.name)}</b>`,
       { parse_mode: "HTML" }
     );
+
+    // Sync lobby topics if promoted to mod+ (admin-only topics now visible)
+    if (targetRole.hierarchy_level >= 50) {
+      try {
+        const { settingsManager } = await import("../../../../utils/settingsManager");
+        if (settingsManager.getTopicsEnabled()) {
+          const topicService = await import("../../../services/topicService");
+          await topicService.syncAllTopicsForUser(
+            ctx.api,
+            targetUser.telegram_id,
+            targetUser.id,
+            true, // promoted to mod+, so they get admin-only topics
+            targetUser.is_whitelisted
+          );
+          logger.info(
+            `Synced lobby topics for promoted user ${targetUser.id} (role: ${targetRole.name})`
+          );
+        }
+      } catch (topicError) {
+        logger.error("Failed to sync topics after role change", {
+          userId: targetUser.id,
+          error: topicError instanceof Error ? topicError.message : topicError,
+        });
+      }
+    }
 
     await auditAdminAction(
       user.alias!,
       `Role Changed: ${targetAlias}`,
       `New role: ${targetRole.name} (id: ${targetRole.id})`
     );
+
+    // Federation: sync role to peer bots (fire-and-forget)
+    const { notifyRoleSync } = await import(
+      "../../../services/federationService"
+    );
+    notifyRoleSync(targetUser.telegram_id, targetRole.name, user.alias || undefined);
 
     logger.info(
       `User ${targetAlias} role set to ${targetRole.name} by ${user.alias}`,
@@ -341,7 +372,7 @@ userManagementHandler.command("whitelist", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 2) {
     await ctx.reply(
@@ -426,7 +457,7 @@ userManagementHandler.command("unwhitelist", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 2) {
     await ctx.reply(
@@ -486,7 +517,7 @@ userManagementHandler.command("lowquota", async (ctx) => {
 
   try {
     // Parse optional threshold argument (default 50%)
-    const parts = ctx.message.text.split(" ");
+    const parts = ctx.message!.text.split(" ");
     let threshold = 50;
 
     if (parts.length > 1) {
@@ -544,7 +575,7 @@ userManagementHandler.command("inactiveusers", async (ctx) => {
 
   try {
     // Parse optional days argument (default 7)
-    const parts = ctx.message.text.split(" ");
+    const parts = ctx.message!.text.split(" ");
     let inactiveDays = 7;
 
     if (parts.length > 1) {
@@ -591,32 +622,27 @@ userManagementHandler.command("inactiveusers", async (ctx) => {
     message += `\n<b>Total: ${inactiveUsers.length} user${inactiveUsers.length !== 1 ? "s" : ""}</b>`;
 
     // Create inline buttons for actions
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Individual remove buttons for first 5 users
     const buttonLimit = 5;
     for (let i = 0; i < Math.min(usersToShow.length, buttonLimit); i++) {
       const u = usersToShow[i];
-      buttons.push([
-        Markup.button.callback(
-          `🗑️ Remove ${escapeHtml(u.alias || "Unknown").substring(0, 20)}`,
-          `inactive:remove:${u.id}`
-        ),
-      ]);
+      keyboard.text(
+        `🗑️ Remove ${escapeHtml(u.alias || "Unknown").substring(0, 20)}`,
+        `inactive:remove:${u.id}`
+      ).row();
     }
 
     // Bulk action buttons
-    buttons.push([
-      Markup.button.callback(
-        `🗑️ Remove All (${inactiveUsers.length})`,
-        `inactive:removeall:${inactiveDays}`
-      ),
-      Markup.button.callback("🔄 Refresh", `inactive:refresh:${inactiveDays}`),
-    ]);
+    keyboard.text(
+      `🗑️ Remove All (${inactiveUsers.length})`,
+      `inactive:removeall:${inactiveDays}`
+    ).text("🔄 Refresh", `inactive:refresh:${inactiveDays}`);
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`Inactive users report generated by ${ctx.dbUser!.alias}`, {
@@ -639,7 +665,7 @@ userManagementHandler.command("reactivate", async (ctx) => {
   }
 
   const user = ctx.dbUser!;
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
 
   if (parts.length < 2) {
     await ctx.reply(
@@ -722,7 +748,7 @@ userManagementHandler.command("reactivate", async (ctx) => {
 
     // Notify the user
     await sendMessageRateLimited(
-      ctx.telegram,
+      ctx.api,
       archivedUser.telegramId,
       `🎉 <b>Welcome back!</b>\n\n` +
         `An admin has reactivated your account. You can now chat in the lobby again!\n\n` +
@@ -735,6 +761,10 @@ userManagementHandler.command("reactivate", async (ctx) => {
       `User Reactivated: ${targetAlias}`,
       `Restored from archive (reason: ${reasonLabel}), reputation: ${archivedUser.reputation}`
     );
+
+    // Sync lobby topics for the restored user
+    const { syncTopicsIfEnabled } = await import("../../../services/topicService");
+    await syncTopicsIfEnabled(ctx.api, archivedUser.telegramId, restoredUser.id, restoredUser.role_id, restoredUser.is_whitelisted);
 
     logger.info(`User ${targetAlias} reactivated by ${user.alias}`, {
       archivedUserId: archivedUser.originalId,
@@ -763,7 +793,7 @@ userManagementHandler.command("resetstrikes", async (ctx) => {
     return;
   }
 
-  const args = ctx.message.text.split(" ").slice(1);
+  const args = ctx.message!.text.split(" ").slice(1);
   if (args.length === 0) {
     await ctx.reply(
       `📋 <b>Reset Invitation Strikes</b>\n\n` +

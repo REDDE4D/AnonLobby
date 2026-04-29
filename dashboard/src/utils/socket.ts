@@ -52,43 +52,86 @@ export const SOCKET_EVENTS = {
 let socket: Socket | null = null;
 
 /**
- * Get the session token from cookies
+ * Fetch a short-lived WebSocket ticket from the dashboard backend
  */
-function getSessionToken(): string | null {
-  const cookies = document.cookie.split(";");
-  for (const cookie of cookies) {
-    const [name, value] = cookie.trim().split("=");
-    if (name === "dashboard_session") {
-      return value;
-    }
+async function fetchDashboardWsTicket(): Promise<string | null> {
+  try {
+    // Get CSRF token from cookie for the POST request
+    const csrfToken = document.cookie.split(';').map(c => c.trim()).find(c => c.startsWith('csrf_token='))?.split('=')[1] || '';
+    const res = await fetch("/api/auth/ws-ticket", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.ticket || null;
+  } catch {
+    return null;
   }
-  return null;
+}
+
+/**
+ * Fetch the bot's API key from the dashboard server for Socket.IO auth
+ */
+async function fetchBotApiKey(): Promise<string | null> {
+  try {
+    // Use dynamic import to avoid circular dependency
+    const { getBotId } = await import("../api/apiBase");
+    const botId = getBotId();
+    if (!botId) return null;
+
+    const res = await fetch("/api/bots/current/ws-key", {
+      method: "GET",
+      credentials: "include",
+      headers: { "X-Bot-Id": botId },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.apiKey || null;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Create and connect to the Socket.IO server
  * @param botApiUrl - Optional bot API URL to connect to directly (for multi-bot dashboard)
  */
-export function connectSocket(botApiUrl?: string): Socket | null {
+export async function connectSocket(botApiUrl?: string): Promise<Socket | null> {
   if (socket?.connected) {
     console.log("[Socket] Already connected");
     return socket;
   }
 
-  const token = getSessionToken();
-  if (!token) {
-    console.warn("[Socket] No session token found, cannot connect. Make sure you're logged in.");
-    return null;
+  const isDashboardWs = !botApiUrl;
+  const socketUrl = botApiUrl || window.location.origin;
+
+  // Get auth credentials based on target
+  let auth: Record<string, string> = {};
+  if (isDashboardWs) {
+    // Dashboard's own Socket.IO — use ws-ticket
+    const ticket = await fetchDashboardWsTicket();
+    if (!ticket) {
+      console.warn("[Socket] Could not obtain dashboard ws-ticket.");
+      return null;
+    }
+    auth = { ticket };
+  } else {
+    // Bot's Socket.IO — authenticate with the bot's API key
+    const apiKey = await fetchBotApiKey();
+    if (!apiKey) {
+      console.warn("[Socket] Could not obtain bot API key for WebSocket auth.");
+      return null;
+    }
+    auth = { apiKey };
   }
 
-  // If a bot API URL is provided, connect directly to the bot's WebSocket
-  // Otherwise, connect to the same origin (for single-bot dashboard or Vite proxy)
-  const socketUrl = botApiUrl || window.location.origin;
-  console.log("[Socket] Attempting to connect to:", socketUrl);
-  console.log("[Socket] Token found:", token.substring(0, 20) + "...");
+  console.log("[Socket] Connecting to:", socketUrl, isDashboardWs ? "(dashboard)" : "(bot)");
 
   socket = io(socketUrl, {
-    auth: { token },
+    auth,
+    path: isDashboardWs ? "/dashboard-ws" : "/socket.io",
     transports: ["websocket", "polling"],
     reconnection: true,
     reconnectionAttempts: 10,
@@ -96,6 +139,16 @@ export function connectSocket(botApiUrl?: string): Socket | null {
     reconnectionDelayMax: 5000,
     timeout: 20000,
   });
+
+  // Fetch a fresh ticket before each reconnect attempt (tickets are single-use)
+  if (isDashboardWs) {
+    socket.on("reconnect_attempt", async () => {
+      const freshTicket = await fetchDashboardWsTicket();
+      if (freshTicket && socket) {
+        socket.auth = { ticket: freshTicket };
+      }
+    });
+  }
 
   socket.on("connect", () => {
     console.log("[Socket] Connected to server, socket id:", socket?.id);
@@ -107,7 +160,6 @@ export function connectSocket(botApiUrl?: string): Socket | null {
 
   socket.on("connect_error", (error) => {
     console.error("[Socket] Connection error:", error.message);
-    console.error("[Socket] Full error:", error);
   });
 
   socket.on(SOCKET_EVENTS.CONNECTED, (data) => {

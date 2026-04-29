@@ -3,7 +3,7 @@
  * Handles text input when user is in poll creation mode
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
@@ -17,7 +17,7 @@ export const pollCreationTextHandler = new Composer<BotContext>();
 /**
  * Handle text input for poll creation
  */
-pollCreationTextHandler.on("text", async (ctx, next) => {
+pollCreationTextHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
 
   // Only handle if user is admin

@@ -109,7 +109,7 @@ export async function processSendPollOperation(
           pollMessage,
           {
             parse_mode: "HTML",
-            reply_markup: pollKeyboard.reply_markup,
+            reply_markup: pollKeyboard,
           }
         );
 
@@ -130,7 +130,6 @@ export async function processSendPollOperation(
             await telegram.editMessageText(
               data.adminChatId,
               statusMsg.message_id,
-              undefined,
               `📊 <b>Sending Poll...</b>\n\n` +
                 `${progressBar}\n\n` +
                 `📊 <b>Statistics:</b>\n` +
@@ -155,7 +154,6 @@ export async function processSendPollOperation(
     await telegram.editMessageText(
       data.adminChatId,
       statusMsg.message_id,
-      undefined,
       `✅ <b>Poll Delivered!</b>\n\n` +
         `📊 <b>Statistics:</b>\n` +
         `  • Total active users: ${activeUsers.length}\n` +
@@ -276,7 +274,7 @@ export async function processRepostPollOperation(
       try {
         await sendMessageRateLimited(telegram, u.telegram_id, pollMessage, {
           parse_mode: "HTML",
-          reply_markup: pollKeyboard.reply_markup,
+          reply_markup: pollKeyboard,
         });
 
         sentCount++;
@@ -300,7 +298,6 @@ export async function processRepostPollOperation(
             await telegram.editMessageText(
               data.adminChatId,
               statusMsg.message_id,
-              undefined,
               `🔄 <b>Reposting Poll #${pollId}...</b>\n\n` +
                 `${progressBar}\n\n` +
                 `📊 <b>Statistics:</b>\n` +
@@ -326,7 +323,6 @@ export async function processRepostPollOperation(
       await telegram.editMessageText(
         data.adminChatId,
         statusMsg.message_id,
-        undefined,
         `✅ <b>Poll #${pollId} Reposted!</b>\n\n` +
           `📊 <b>Statistics:</b>\n` +
           `  • Total active users: ${activeUsers.length}\n` +

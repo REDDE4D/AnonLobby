@@ -1,0 +1,46 @@
+================================================================================
+  Diff: bot/services/mediaService.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/services/mediaService.js
++++ 3.17.1/bot/services/mediaService.js
+@@ -83,6 +83,17 @@
+             fileId = file.id;
+         }
+     }
++    // Resolve chain_root_id when this message is a reply.
++    // - If parent has chain_root_id, copy it (we are mid-chain).
++    // - Else use parent.id (parent IS the chain root).
++    // - If parent doesn't exist (deleted, etc.), leave NULL.
++    let chainRootId = null;
++    if (replyToMessageId) {
++        const parent = await (0, db_1.queryOne)(`SELECT id, chain_root_id FROM messages WHERE id = $1`, [replyToMessageId]);
++        if (parent) {
++            chainRootId = parent.chain_root_id ?? parent.id;
++        }
++    }
+     const message = await (0, db_1.queryOne)(`INSERT INTO messages (
+       sender_user_id,
+       original_message_id,
+@@ -93,8 +104,9 @@
+       replied_to_alias,
+       file_data,
+       file_id,
+-      topic_id
+-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
++      topic_id,
++      chain_root_id
++    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING *`, [
+         senderUserId,
+         originalMessageId,
+@@ -106,6 +118,7 @@
+         fileData ? JSON.stringify(fileData) : null, // Keep for backward compat
+         fileId, // New column
+         topicId || null,
++        chainRootId,
+     ]);
+     if (!message) {
+         throw new Error(`Failed to store message for user_id=${senderUserId}, ` +

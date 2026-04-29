@@ -4,6 +4,11 @@ import {
   getUserById,
 } from "../../services/user";
 import { logger } from "../../../utils/logger";
+import { escapeHtml } from "../../../utils/telegram";
+import {
+  parseRelayedMessageHeader,
+  stripRoleSuffix,
+} from "../../../utils/messageFormatting";
 import {
   hasPermission,
   hasAnyPermission,
@@ -106,11 +111,22 @@ export async function extractAliasAndArgs(parts: string[]): Promise<{
  */
 export async function getAliasFromReply(
   ctx: BotContext
-): Promise<{ alias: string | null; errorMessage?: string }> {
+): Promise<{ alias: string | null; errorMessage?: string; originalMessage?: any }> {
   const user = ctx.dbUser!;
   const replyMsg = ctx.message && "reply_to_message" in ctx.message ? ctx.message.reply_to_message : undefined;
 
   if (!replyMsg) {
+    return { alias: null };
+  }
+
+  // Ignore implicit forum topic service messages (not real user replies)
+  // In Telegram forum groups, messages in a topic can have reply_to_message
+  // pointing to the topic creation service message
+  if ('forum_topic_created' in replyMsg ||
+      'forum_topic_edited' in replyMsg ||
+      'forum_topic_closed' in replyMsg ||
+      'forum_topic_reopened' in replyMsg) {
+    logger.debug('[MODERATION] Ignoring reply to forum topic service message');
     return { alias: null };
   }
 
@@ -165,6 +181,55 @@ export async function getAliasFromReply(
       recipientTelegramId: user.telegram_id,
       replyToMessageId: replyMsg.message_id,
     });
+
+    // FALLBACK: Try to extract alias from the relayed message header
+    const replyText = ("text" in replyMsg ? replyMsg.text : undefined)
+      || ("caption" in replyMsg ? replyMsg.caption : undefined)
+      || "";
+
+    if (replyText) {
+      const parsed = parseRelayedMessageHeader(replyText);
+
+      if (parsed.alias && parsed.alias !== "Unknown") {
+        // Strip role suffix (e.g., "Alice | [VIP]" -> "Alice")
+        const cleanAlias = stripRoleSuffix(parsed.alias);
+
+        const headerUser = await getUserByAlias(cleanAlias);
+        if (headerUser?.alias) {
+          logger.info(`[MODERATION] Resolved user from message header fallback`, {
+            parsedAlias: parsed.alias,
+            cleanAlias,
+            resolvedAlias: headerUser.alias,
+          });
+          return { alias: headerUser.alias };
+        }
+
+        // If stripped version didn't work, try the unstripped version
+        if (cleanAlias !== parsed.alias) {
+          const unstrippedUser = await getUserByAlias(parsed.alias);
+          if (unstrippedUser?.alias) {
+            logger.info(`[MODERATION] Resolved user from unstripped header alias`, {
+              parsedAlias: parsed.alias,
+              resolvedAlias: unstrippedUser.alias,
+            });
+            return { alias: unstrippedUser.alias };
+          }
+        }
+
+        logger.warn(`[MODERATION] Header parsed alias "${cleanAlias}" but user not found in DB`);
+        return {
+          alias: null,
+          errorMessage:
+            `❌ Cannot identify the user from this message.\n\n` +
+            `Parsed alias "<b>${escapeHtml(cleanAlias)}</b>" from the message header, ` +
+            `but no matching user was found.\n\n` +
+            `The user may have changed their alias or been removed.\n\n` +
+            `Please use the command with the user's current alias instead:\n` +
+            `<code>/command &lt;alias&gt; [reason]</code>`,
+        };
+      }
+    }
+
     return {
       alias: null,
       errorMessage:
@@ -216,5 +281,5 @@ export async function getAliasFromReply(
     senderUserId: sender.id,
   });
 
-  return { alias: sender.alias };
+  return { alias: sender.alias, originalMessage };
 }

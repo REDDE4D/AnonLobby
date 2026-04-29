@@ -180,57 +180,6 @@ export interface EnqueueResult {
 }
 
 /**
- * OLD DATABASE-BASED DEDUPLICATION (REPLACED BY REDIS LOCKS)
- *
- * This function is no longer used. Duplicate detection now uses:
- * 1. Redis distributed locks (sub-millisecond latency)
- * 2. BullMQ job ID deduplication (idempotent job IDs)
- * 3. Worker-level Redis lock acquisition
- *
- * The database-based approach was too slow (~10-50ms latency) and caused
- * race conditions with multiple workers. Kept for reference only.
- */
-// async function isDuplicateRelayJob(dbMessageId: number): Promise<boolean> {
-//   try {
-//     // Check if message is currently being processed
-//     const processingResult = await query(
-//       `SELECT status FROM relay_processing WHERE message_id = $1`,
-//       [dbMessageId]
-//     );
-//
-//     if (processingResult.rows.length > 0) {
-//       const status = processingResult.rows[0].status;
-//       if (status === 'processing') {
-//         logger.warn(
-//           `[QUEUE] Message ${dbMessageId} already being processed, skipping duplicate enqueue`
-//         );
-//         return true;
-//       }
-//     }
-//
-//     // Check if message already relayed
-//     const mappingResult = await query(
-//       `SELECT COUNT(*) as count FROM relayed_messages WHERE message_id = $1`,
-//       [dbMessageId]
-//     );
-//
-//     if (mappingResult.rows[0].count > 0) {
-//       logger.warn(
-//         `[QUEUE] Message ${dbMessageId} already relayed (${mappingResult.rows[0].count} mappings), skipping duplicate enqueue`
-//       );
-//       return true;
-//     }
-//
-//     return false;
-//   } catch (error) {
-//     logger.error(`[QUEUE] Error checking for duplicate job: ${error}`, {
-//       error,
-//     });
-//     return false; // On error, allow enqueue (fail-safe)
-//   }
-// }
-
-/**
  * Enqueue a single message relay job
  *
  * Uses Redis distributed locking and deduplication keys to prevent duplicate processing:
@@ -895,6 +844,49 @@ export async function cancelAllJobsForUser(userId: number): Promise<number> {
   } catch (error) {
     logger.error(`[QUEUE] Error canceling jobs for user ${userId}:`, error);
     throw error;
+  }
+}
+
+/**
+ * Cancel pending relay jobs for a specific message.
+ * Used when an admin deletes a message that may still be queued for relay.
+ * Only removes waiting/delayed jobs - active jobs are handled by the
+ * inter-batch deletion check in the relay worker.
+ *
+ * @param dbMessageId - Database message ID
+ * @returns Number of jobs canceled
+ */
+export async function cancelRelayJobsForMessage(dbMessageId: number): Promise<number> {
+  let totalCanceled = 0;
+
+  try {
+    // Check relay queue for waiting/delayed jobs with this message ID
+    const relayJobs = await relayQueue.getJobs(['waiting', 'delayed']);
+    for (const job of relayJobs) {
+      if (job.data.dbMessageId === dbMessageId) {
+        await job.remove();
+        totalCanceled++;
+        logger.info(`[QUEUE] Canceled relay job ${job.id} for deleted message ${dbMessageId}`);
+      }
+    }
+
+    // Check media group relay queue too
+    const mediaGroupJobs = await mediaGroupRelayQueue.getJobs(['waiting', 'delayed']);
+    for (const job of mediaGroupJobs) {
+      if (job.data.messageIds && job.data.messageIds.includes(dbMessageId)) {
+        await job.remove();
+        totalCanceled++;
+        logger.info(`[QUEUE] Canceled media group job ${job.id} for deleted message ${dbMessageId}`);
+      }
+    }
+
+    if (totalCanceled > 0) {
+      logger.info(`[QUEUE] Canceled ${totalCanceled} pending relay job(s) for message ${dbMessageId}`);
+    }
+    return totalCanceled;
+  } catch (error) {
+    logger.error(`[QUEUE] Error canceling relay jobs for message ${dbMessageId}:`, error);
+    return 0; // Non-fatal, deletion still proceeds
   }
 }
 

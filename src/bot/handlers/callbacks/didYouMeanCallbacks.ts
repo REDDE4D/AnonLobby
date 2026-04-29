@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { getUserByAlias, setUserRole, setWhitelist } from "../../services/user";
@@ -16,7 +16,7 @@ export const didYouMeanCallbacks = new Composer<BotContext>();
 /**
  * Cancel "did you mean" action
  */
-didYouMeanCallbacks.action("didyoumean:cancel", async (ctx) => {
+didYouMeanCallbacks.callbackQuery("didyoumean:cancel", async (ctx) => {
   try {
     await ctx.deleteMessage();
   } catch (error) {
@@ -31,7 +31,7 @@ didYouMeanCallbacks.action("didyoumean:cancel", async (ctx) => {
  * Handle "did you mean" callback for all commands
  * Format: didyoumean:<command>:<alias>[:<additionalArgs>]
  */
-didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx) => {
+didYouMeanCallbacks.callbackQuery(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
   const command = ctx.match[1];
   const alias = ctx.match[2];
@@ -78,7 +78,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`✅ ${escapeHtml(alias)} is now a ${role}.`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `🎖️ Your role has been changed to: <b>${role}</b>`,
             { parse_mode: "HTML" }
@@ -121,7 +121,10 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
       case "warn":
         {
           const reason = additionalArgs || "No reason provided";
-          await issueWarning(targetUser.id, user.id, reason);
+          const warnResult = await issueWarning(targetUser.id, user.id, reason);
+
+          const { captureEvidence: captureWarnEv } = await import("../../services/evidenceService");
+          await captureWarnEv({ warningId: warnResult.warning.id });
 
           const warningCount = await getActiveWarningsCount(targetUser.id);
 
@@ -130,7 +133,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           );
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `⚠️ You have received a warning.\n<b>Reason:</b> ${escapeHtml(reason)}\n\nTotal warnings: ${warningCount}`,
             { parse_mode: "HTML" }
@@ -152,7 +155,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`👢 ${escapeHtml(alias)} has been kicked.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `👢 You have been kicked from the lobby.\n<b>Reason:</b> ${escapeHtml(reason)}\n\nYou can rejoin anytime.`,
             { parse_mode: "HTML" }
@@ -174,7 +177,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`🚫 ${escapeHtml(alias)} has been permanently banned.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `🚫 You have been permanently banned from the lobby.\n<b>Reason:</b> ${escapeHtml(reason)}`,
             { parse_mode: "HTML" }
@@ -195,7 +198,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`✅ ${escapeHtml(alias)} has been unbanned.`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `✅ You have been unbanned from the lobby. Welcome back!`,
             { parse_mode: "HTML" }
@@ -206,6 +209,10 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
             `User Unbanned: ${alias}`,
             "Ban removed"
           );
+
+          // Sync lobby topics for the unbanned user
+          const { syncTopicsIfEnabled } = await import("../../services/topicService");
+          await syncTopicsIfEnabled(ctx.api, targetUser.telegram_id, targetUser.id, targetUser.role_id, targetUser.is_whitelisted);
         }
         break;
 
@@ -231,7 +238,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`🔇 ${escapeHtml(alias)} has been muted for ${escapeHtml(durationStr)}.\nReason: ${escapeHtml(reason)}`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `🔇 You have been muted for ${durationStr}.\n<b>Reason:</b> ${escapeHtml(reason)}`,
             { parse_mode: "HTML" }
@@ -258,7 +265,7 @@ didYouMeanCallbacks.action(/^didyoumean:([^:]+):([^:]+)(?::(.+))?$/, async (ctx)
           await ctx.reply(`🔊 ${escapeHtml(alias)} has been unmuted.`);
 
           await sendMessageRateLimited(
-            ctx.telegram,
+            ctx.api,
             targetUser.telegram_id,
             `🔊 You have been unmuted. You can send messages again.`,
             { parse_mode: "HTML" }

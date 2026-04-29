@@ -19,11 +19,28 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
+      // Proxy dashboard WebSocket connections
+      '/dashboard-ws': {
+        target: 'http://localhost:5001',
+        changeOrigin: true,
+        ws: true,
+      },
     },
   },
   build: {
     // Build to dist folder within dashboard directory for standalone deployment
     outDir: './dist',
     emptyOutDir: true,
+    sourcemap: false,
+    cssCodeSplit: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'react-router-dom'],
+          charts: ['recharts'],
+          query: ['@tanstack/react-query'],
+        },
+      },
+    },
   },
 })

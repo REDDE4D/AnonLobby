@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
@@ -104,7 +104,7 @@ function parseBannedAliasInput(input: string, currentList: string[] = []): strin
  */
 export const settingsTextHandler = new Composer<BotContext>();
 
-settingsTextHandler.on("text", async (ctx, next) => {
+settingsTextHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
 
   // Check if user has an active setting edit session

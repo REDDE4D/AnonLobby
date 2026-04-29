@@ -65,6 +65,24 @@ export async function unbanUser(userId: number): Promise<User> {
     throw new Error("User not found");
   }
 
+  // Notify the user they've been unbanned
+  try {
+    const { getDashboardBot } = await import("../../../api/index");
+    const bot = getDashboardBot();
+    if (bot) {
+      const { config } = await import("../../../utils/config");
+      await bot.api.sendMessage(
+        user.telegram_id,
+        `✅ <b>Unbanned</b>\n\n` +
+          `You have been unbanned from <b>${config.lobbyName}</b>.\n\n` +
+          `Send /start to rejoin the lobby.`,
+        { parse_mode: "HTML" },
+      );
+    }
+  } catch {
+    // User may have blocked the bot — not critical
+  }
+
   return user;
 }
 

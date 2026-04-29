@@ -10,7 +10,7 @@ import { requireMod, requireAdmin, canModerateUser } from "../middleware/roleMid
 import { getUserRole } from "../../bot/services/roleService";
 import {
   getUserById,
-  setUserRoleById,
+  setUserRole,
   setWhitelist,
   banUser,
   tempBanUser,
@@ -25,11 +25,10 @@ import {
   unmuteUser,
   getUserActiveMute,
   getModerationHistory,
-  deleteWarningById,
-  deleteAllWarnings,
 } from "../../bot/services/moderationService";
 import { query, queryOne, queryMany } from "../../db";
 import { getDashboardBot } from "../index";
+import { config } from "../../utils/config";
 
 const router = Router();
 
@@ -51,6 +50,7 @@ async function getExtendedUserStats(userId: number) {
     dislikesReceived,
     reactionsGiven,
     pinnedMessagesCount,
+    ticketsCreated,
     archivePurchases,
     kicksCount,
     bansCount,
@@ -74,6 +74,7 @@ async function getExtendedUserStats(userId: number) {
     ),
     countQuery("SELECT COUNT(*) as count FROM message_reactions WHERE user_id = $1"),
     countQuery("SELECT COUNT(*) as count FROM pinned_messages WHERE pinned_by_user_id = $1"),
+    countQuery("SELECT COUNT(*) as count FROM support_tickets WHERE user_id = $1"),
     countQuery("SELECT COUNT(*) as count FROM archive_purchases WHERE user_id = $1"),
     countQuery("SELECT COUNT(*) as count FROM kicks WHERE user_id = $1 AND is_deleted = FALSE"),
     countQuery("SELECT COUNT(*) as count FROM bans WHERE user_id = $1 AND is_deleted = FALSE"),
@@ -91,6 +92,7 @@ async function getExtendedUserStats(userId: number) {
     dislikesReceived,
     reactionsGiven,
     pinnedMessagesCount,
+    ticketsCreated,
     archivePurchases,
     kicksCount,
     bansCount,
@@ -125,6 +127,7 @@ router.get("/", async (req: Request, res: Response) => {
     const reputationMin = req.query.reputationMin as string;
     const reputationMax = req.query.reputationMax as string;
     const lastActiveAfter = req.query.lastActiveAfter as string;
+    const federationTransferred = req.query.federationTransferred === "true";
 
     // Build query conditions
     let whereConditions = ["alias IS NOT NULL"];
@@ -164,6 +167,10 @@ router.get("/", async (req: Request, res: Response) => {
       whereConditions.push("is_banned = TRUE");
     } else if (status === "whitelisted") {
       whereConditions.push("is_whitelisted = TRUE");
+    }
+
+    if (federationTransferred) {
+      whereConditions.push("(archived_reason = 'federation_transfer' OR federation_transferred_to IS NOT NULL)");
     }
 
     // Date range filters
@@ -230,7 +237,8 @@ router.get("/", async (req: Request, res: Response) => {
       `SELECT
         id, telegram_id, username, first_name, last_name, alias,
         role, reputation, is_banned, is_whitelisted,
-        weekly_media_count, last_active_at, joined_at
+        weekly_media_count, last_active_at, joined_at,
+        federation_transferred_to, archived_at, archived_reason
       FROM users
       WHERE ${whereClause}
       ORDER BY ${orderByClause}
@@ -253,6 +261,9 @@ router.get("/", async (req: Request, res: Response) => {
         weeklyMediaCount: u.weekly_media_count,
         lastActiveAt: u.last_active_at,
         joinedAt: u.joined_at,
+        federationTransferredTo: u.federation_transferred_to,
+        archivedAt: u.archived_at,
+        archivedReason: u.archived_reason,
       })),
       pagination: {
         page,
@@ -521,16 +532,17 @@ router.get("/archived", requireAdmin, async (req: Request, res: Response) => {
     const reason = req.query.reason as string;
     const sortField = req.query.sortField as string;
     const sortDirection = req.query.sortDirection as string;
+    const federationTransferred = req.query.federationTransferred === "true";
 
     // Build query conditions
-    let whereConditions = ["restored_at IS NULL"]; // Only show non-restored archives
+    let whereConditions = ["a.restored_at IS NULL"]; // Only show non-restored archives
     const params: any[] = [];
     let paramIndex = 1;
 
     // Search by alias, username, or telegram_id
     if (search) {
       whereConditions.push(
-        `(LOWER(alias) LIKE $${paramIndex} OR LOWER(username) LIKE $${paramIndex} OR CAST(telegram_id AS TEXT) LIKE $${paramIndex})`
+        `(LOWER(a.alias) LIKE $${paramIndex} OR LOWER(a.username) LIKE $${paramIndex} OR CAST(a.telegram_id AS TEXT) LIKE $${paramIndex})`
       );
       params.push(`%${search.toLowerCase()}%`);
       paramIndex++;
@@ -538,23 +550,27 @@ router.get("/archived", requireAdmin, async (req: Request, res: Response) => {
 
     // Filter by deletion reason
     if (reason) {
-      whereConditions.push(`deletion_reason = $${paramIndex}`);
+      whereConditions.push(`a.deletion_reason = $${paramIndex}`);
       params.push(reason);
       paramIndex++;
+    }
+
+    if (federationTransferred) {
+      whereConditions.push("a.deletion_reason = 'federation_transfer'");
     }
 
     const whereClause = whereConditions.join(" AND ");
 
     // Validate and build ORDER BY clause
     const allowedSortFields: Record<string, string> = {
-      alias: "alias",
-      archivedAt: "archived_at",
-      reputation: "reputation",
-      deletionReason: "deletion_reason",
-      telegramId: "telegram_id",
+      alias: "a.alias",
+      archivedAt: "a.archived_at",
+      reputation: "a.reputation",
+      deletionReason: "a.deletion_reason",
+      telegramId: "a.telegram_id",
     };
 
-    let orderByClause = "archived_at DESC NULLS LAST";
+    let orderByClause = "a.archived_at DESC NULLS LAST";
     if (sortField && allowedSortFields[sortField]) {
       const direction = sortDirection === "asc" ? "ASC" : "DESC";
       const nullsLast = direction === "DESC" ? "NULLS LAST" : "NULLS FIRST";
@@ -563,7 +579,7 @@ router.get("/archived", requireAdmin, async (req: Request, res: Response) => {
 
     // Get total count
     const countResult = await queryOne<{ count: string }>(
-      `SELECT COUNT(*) as count FROM archived_users WHERE ${whereClause}`,
+      `SELECT COUNT(*) as count FROM archived_users a LEFT JOIN users u ON u.telegram_id = a.telegram_id WHERE ${whereClause}`,
       params
     );
     const total = parseInt(countResult?.count || "0");
@@ -571,10 +587,12 @@ router.get("/archived", requireAdmin, async (req: Request, res: Response) => {
     // Get archived users
     const users = await queryMany<any>(
       `SELECT
-        archive_id, id as original_id, telegram_id, username, first_name, last_name, alias,
-        role, reputation, is_whitelisted, deletion_reason, deleted_by_admin_id,
-        archived_at, joined_at, last_active_at
-      FROM archived_users
+        a.archive_id, a.id as original_id, a.telegram_id, a.username, a.first_name, a.last_name, a.alias,
+        a.role, a.reputation, a.is_whitelisted, a.deletion_reason, a.deleted_by_admin_id,
+        a.archived_at, a.joined_at, a.last_active_at,
+        u.federation_transferred_to
+      FROM archived_users a
+      LEFT JOIN users u ON u.telegram_id = a.telegram_id
       WHERE ${whereClause}
       ORDER BY ${orderByClause}
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`,
@@ -604,6 +622,7 @@ router.get("/archived", requireAdmin, async (req: Request, res: Response) => {
         archivedAt: u.archived_at,
         joinedAt: u.joined_at,
         lastActiveAt: u.last_active_at,
+        federationTransferredTo: u.federation_transferred_to,
       })),
       pagination: {
         page,
@@ -880,19 +899,23 @@ router.post("/archived/:archiveId/restore", requireAdmin, async (req: Request, r
       return;
     }
 
-    // Try to notify the restored user via Telegram
+    // Try to notify the restored user via Telegram and sync topics
     try {
       const { getDashboardBot } = await import("../index");
       const bot = getDashboardBot();
       if (bot) {
         const { config } = await import("../../utils/config");
-        await bot.telegram.sendMessage(
+        await bot.api.sendMessage(
           archived.telegram_id,
           `✅ <b>Account Restored</b>\n\n` +
             `Your account has been restored by an administrator.\n\n` +
             `Welcome back to <b>${config.lobbyName}</b>! You can start chatting again right away.`,
           { parse_mode: "HTML" }
         );
+
+        // Sync lobby topics for the restored user
+        const { syncTopicsIfEnabled } = await import("../../bot/services/topicService");
+        await syncTopicsIfEnabled(bot.api, archived.telegram_id, restoredUser.id, restoredUser.role_id, restoredUser.is_whitelisted);
       }
     } catch (notifyError) {
       // Non-fatal: user might have blocked the bot
@@ -1205,15 +1228,15 @@ router.get("/:id", async (req: Request, res: Response) => {
 router.patch("/:id/role", requireAdmin, async (req: Request, res: Response) => {
   try {
     const userId = parseInt(req.params.id);
-    const { roleId } = req.body;
+    const { role } = req.body;
 
     if (isNaN(userId)) {
       res.status(400).json({ error: "Invalid user ID" });
       return;
     }
 
-    if (!roleId || typeof roleId !== "number") {
-      res.status(400).json({ error: "Invalid roleId" });
+    if (!role || !["user", "mod", "admin"].includes(role)) {
+      res.status(400).json({ error: "Invalid role" });
       return;
     }
 
@@ -1223,16 +1246,16 @@ router.patch("/:id/role", requireAdmin, async (req: Request, res: Response) => {
       return;
     }
 
-    const updatedUser = await setUserRoleById(userId, roleId);
+    await setUserRole(userId, role);
 
     logger.info("[API] User role changed", {
       userId,
       oldRole: getUserRole(user)?.name || user.role,
-      newRole: getUserRole(updatedUser)?.name,
+      newRole: role,
       changedBy: req.user!.telegram_id,
     });
 
-    res.json({ success: true, roleId });
+    res.json({ success: true, role });
   } catch (error) {
     logger.error("[API] Error changing user role", { error });
     res.status(500).json({ error: "Failed to change role" });
@@ -1351,6 +1374,21 @@ router.post("/:id/unban", async (req: Request, res: Response) => {
 
     await unbanUser(userId);
 
+    // Sync lobby topics for the unbanned user
+    try {
+      const { getDashboardBot } = await import("../index");
+      const bot = getDashboardBot();
+      if (bot) {
+        const { syncTopicsIfEnabled } = await import("../../bot/services/topicService");
+        await syncTopicsIfEnabled(bot.api, user.telegram_id, userId, user.role_id, user.is_whitelisted);
+      }
+    } catch (topicError) {
+      logger.error("[API] Failed to sync topics after unban", {
+        userId,
+        error: topicError instanceof Error ? topicError.message : topicError,
+      });
+    }
+
     logger.info("[API] User unbanned", {
       userId,
       unbannedBy: req.user!.telegram_id,
@@ -1405,89 +1443,6 @@ router.post("/:id/warn", async (req: Request, res: Response) => {
   } catch (error) {
     logger.error("[API] Error warning user", { error });
     res.status(500).json({ error: "Failed to warn user" });
-  }
-});
-
-/**
- * DELETE /api/users/:id/warnings/:warningId
- * Remove a specific warning from a user (soft-delete)
- */
-router.delete("/:id/warnings/:warningId", async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id);
-    const warningId = parseInt(req.params.warningId);
-
-    if (isNaN(userId) || isNaN(warningId)) {
-      res.status(400).json({ error: "Invalid user ID or warning ID" });
-      return;
-    }
-
-    const user = await getUserById(userId);
-    if (!user) {
-      res.status(404).json({ error: "User not found" });
-      return;
-    }
-
-    if (!canModerateUser(req.user!.role_id, user.role_id)) {
-      res.status(403).json({ error: "Cannot modify warnings for users with equal or higher role" });
-      return;
-    }
-
-    const deleted = await deleteWarningById(warningId, userId);
-    if (!deleted) {
-      res.status(404).json({ error: "Warning not found or already deleted" });
-      return;
-    }
-
-    logger.info("[API] Warning removed", {
-      userId,
-      warningId,
-      removedBy: req.user!.telegram_id,
-    });
-
-    res.json({ success: true });
-  } catch (error) {
-    logger.error("[API] Error removing warning", { error });
-    res.status(500).json({ error: "Failed to remove warning" });
-  }
-});
-
-/**
- * DELETE /api/users/:id/warnings
- * Clear all warnings for a user (soft-delete)
- */
-router.delete("/:id/warnings", async (req: Request, res: Response) => {
-  try {
-    const userId = parseInt(req.params.id);
-
-    if (isNaN(userId)) {
-      res.status(400).json({ error: "Invalid user ID" });
-      return;
-    }
-
-    const user = await getUserById(userId);
-    if (!user) {
-      res.status(404).json({ error: "User not found" });
-      return;
-    }
-
-    if (!canModerateUser(req.user!.role_id, user.role_id)) {
-      res.status(403).json({ error: "Cannot modify warnings for users with equal or higher role" });
-      return;
-    }
-
-    const count = await deleteAllWarnings(userId);
-
-    logger.info("[API] All warnings cleared", {
-      userId,
-      count,
-      clearedBy: req.user!.telegram_id,
-    });
-
-    res.json({ success: true, count });
-  } catch (error) {
-    logger.error("[API] Error clearing warnings", { error });
-    res.status(500).json({ error: "Failed to clear warnings" });
   }
 });
 
@@ -1722,22 +1677,20 @@ router.get("/:id/flags", async (req: Request, res: Response) => {
       `SELECT f.id, f.status, f.reason, f.resolution, f.created_at, f.resolved_at,
               u.alias as flagged_alias
        FROM flags f
-       LEFT JOIN messages m ON m.id = f.message_id
-       LEFT JOIN users u ON u.id = m.sender_user_id
-       WHERE f.flagged_by_user_id = $1
+       LEFT JOIN users u ON u.id = f.flagged_user_id
+       WHERE f.reporter_user_id = $1
        ORDER BY f.created_at DESC
        LIMIT 50`,
       [userId]
     );
 
-    // Flags against this user (user is the sender of the flagged message)
+    // Flags against this user
     const flagsAgainst = await queryMany(
       `SELECT f.id, f.status, f.reason, f.resolution, f.created_at, f.resolved_at,
               u.alias as reporter_alias
        FROM flags f
-       LEFT JOIN messages m ON m.id = f.message_id
-       LEFT JOIN users u ON u.id = f.flagged_by_user_id
-       WHERE m.sender_user_id = $1
+       LEFT JOIN users u ON u.id = f.reporter_user_id
+       WHERE f.flagged_user_id = $1
        ORDER BY f.created_at DESC
        LIMIT 50`,
       [userId]
@@ -1788,8 +1741,10 @@ router.get("/:id/approval-history", async (req: Request, res: Response) => {
     }
 
     const approvals = await queryMany(
-      `SELECT pa.id, pa.status, pa.introduction_text, pa.created_at, pa.updated_at
+      `SELECT pa.id, pa.status, pa.introduction_text, pa.created_at, pa.updated_at,
+              pa.reviewed_by_admin_id, u.alias AS moderator_alias
        FROM pending_approvals pa
+       LEFT JOIN users u ON u.id = pa.reviewed_by_admin_id
        WHERE pa.user_id = $1
        ORDER BY pa.created_at DESC
        LIMIT 20`,
@@ -1801,6 +1756,7 @@ router.get("/:id/approval-history", async (req: Request, res: Response) => {
         id: a.id,
         status: a.status,
         introductionText: a.introduction_text,
+        moderatorAlias: a.moderator_alias,
         createdAt: a.created_at,
         updatedAt: a.updated_at,
       })),
@@ -1848,7 +1804,7 @@ router.get("/:id/telegram-info", async (req: Request, res: Response) => {
     };
 
     try {
-      const chat = await bot.telegram.getChat(user.telegram_id);
+      const chat = await bot.api.getChat(user.telegram_id);
       if ("bio" in chat) result.bio = (chat as any).bio || null;
       if ("has_private_forwards" in chat) result.hasPrivateForwards = !!(chat as any).has_private_forwards;
       if ("is_premium" in chat) result.isPremium = !!(chat as any).is_premium;
@@ -1857,11 +1813,13 @@ router.get("/:id/telegram-info", async (req: Request, res: Response) => {
     }
 
     try {
-      const photos = await bot.telegram.getUserProfilePhotos(user.telegram_id, 0, 1);
+      const photos = await bot.api.getUserProfilePhotos(user.telegram_id, { offset: 0, limit: 1 });
       if (photos.total_count > 0 && photos.photos[0]?.[0]) {
         const fileId = photos.photos[0][photos.photos[0].length - 1].file_id;
-        const fileLink = await bot.telegram.getFileLink(fileId);
-        result.profilePhotoUrl = fileLink.href || fileLink.toString();
+        const file = await bot.api.getFile(fileId);
+        if (file.file_path) {
+          result.profilePhotoUrl = `https://api.telegram.org/file/bot${config.botToken}/${file.file_path}`;
+        }
       }
     } catch {
       // Profile photo not accessible
@@ -2036,7 +1994,7 @@ router.post("/:id/send-message", requireAdmin, async (req: Request, res: Respons
       return;
     }
 
-    await bot.telegram.sendMessage(user.telegram_id, message, { parse_mode: "HTML" });
+    await bot.api.sendMessage(user.telegram_id, message, { parse_mode: "HTML" });
 
     logger.info("[API] Message sent to user via dashboard", {
       userId,
@@ -2081,7 +2039,7 @@ router.post("/:id/check-status", async (req: Request, res: Response) => {
     }
 
     try {
-      await bot.telegram.sendChatAction(user.telegram_id, "typing");
+      await bot.api.sendChatAction(user.telegram_id, "typing");
       res.json({ status: "active", message: "User account is active and bot is not blocked" });
     } catch (error: any) {
       const errorCode = error?.response?.error_code;

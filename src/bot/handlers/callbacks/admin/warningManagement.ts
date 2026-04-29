@@ -3,7 +3,7 @@
  * View and manage user warnings
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -20,7 +20,7 @@ export const warningManagementCallbacks = new Composer<BotContext>();
  * Warning Management List (with pagination)
  * 🔧 Settings / 📋 Warning Management
  */
-warningManagementCallbacks.action(
+warningManagementCallbacks.callbackQuery(
   /^warnings:list(?::(\d+))?$/,
   async (ctx) => {
     const user = ctx.dbUser!;
@@ -72,12 +72,9 @@ warningManagementCallbacks.action(
           `<i>All clear!</i>`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back to Settings", "settings_menu:back"),
-              Markup.button.callback("🔒 Close", "settings_menu:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back to Settings", "settings_menu:back")
+            .text("🔒 Close", "settings_menu:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -87,7 +84,7 @@ warningManagementCallbacks.action(
     let message = `${breadcrumb}\n\n`;
     message += `<b>Page ${page + 1} of ${totalPages}</b> (${totalUsers} users with warnings)\n\n`;
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     for (const warning of warnings) {
       const lastWarningDate = new Date(warning.last_warning_date);
@@ -96,39 +93,33 @@ warningManagementCallbacks.action(
         warning.last_warning_reason
       }\n\n`;
 
-      buttons.push([
-        Markup.button.callback(
+      keyboard
+        .text(
           `👤 ${warning.alias} (${warning.warning_count})`,
           `warnings:view:${warning.user_id}`
-        ),
-      ]);
+        )
+        .row();
     }
 
     // Pagination buttons
-    const paginationButtons: any[] = [];
     if (page > 0) {
-      paginationButtons.push(
-        Markup.button.callback("⬅️ Prev", `warnings:list:${page - 1}`)
-      );
+      keyboard.text("⬅️ Prev", `warnings:list:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      paginationButtons.push(
-        Markup.button.callback("Next ➡️", `warnings:list:${page + 1}`)
-      );
+      keyboard.text("Next ➡️", `warnings:list:${page + 1}`);
     }
-    if (paginationButtons.length > 0) {
-      buttons.push(paginationButtons);
+    if (page > 0 || page < totalPages - 1) {
+      keyboard.row();
     }
 
     // Back and close buttons
-    buttons.push([
-      Markup.button.callback("⬅️ Back to Settings", "settings_menu:back"),
-      Markup.button.callback("🔒 Close", "settings_menu:close"),
-    ]);
+    keyboard
+      .text("⬅️ Back to Settings", "settings_menu:back")
+      .text("🔒 Close", "settings_menu:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -139,7 +130,7 @@ warningManagementCallbacks.action(
  * View individual user's warnings
  * 🔧 Settings / 📋 Warning Management / 👤 User
  */
-warningManagementCallbacks.action(/^warnings:view:(\d+)$/, async (ctx) => {
+warningManagementCallbacks.callbackQuery(/^warnings:view:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -186,18 +177,11 @@ warningManagementCallbacks.action(/^warnings:view:(\d+)$/, async (ctx) => {
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback(
-          "🗑️ Clear All Warnings",
-          `warnings:clear:${userId}`
-        ),
-      ],
-      [
-        Markup.button.callback("« Back to List", "warnings:list"),
-        Markup.button.callback("🔒 Close", "settings_menu:close"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text("🗑️ Clear All Warnings", `warnings:clear:${userId}`)
+      .row()
+      .text("« Back to List", "warnings:list")
+      .text("🔒 Close", "settings_menu:close"),
   });
 
   await safeAnswerCallback(ctx);
@@ -206,7 +190,7 @@ warningManagementCallbacks.action(/^warnings:view:(\d+)$/, async (ctx) => {
 /**
  * Clear all warnings for a user
  */
-warningManagementCallbacks.action(/^warnings:clear:(\d+)$/, async (ctx) => {
+warningManagementCallbacks.callbackQuery(/^warnings:clear:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -245,12 +229,9 @@ warningManagementCallbacks.action(/^warnings:clear:(\d+)$/, async (ctx) => {
         `All warnings for <b>${targetUser.alias}</b> have been removed.`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("« Back to List", "warnings:list"),
-            Markup.button.callback("🔒 Close", "settings_menu:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("« Back to List", "warnings:list")
+          .text("🔒 Close", "settings_menu:close"),
       }
     );
   } catch (error) {

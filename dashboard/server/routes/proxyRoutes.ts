@@ -7,6 +7,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { Readable } from 'stream';
 import { requireAuth, optionalAuth } from '../middleware/auth.js';
 import { getBotById } from '../services/botRegistry.js';
+import { getProxyPermission } from '../middleware/permissions.js';
+import { DashboardAdminModel } from '../db/models.js';
 
 const router = Router();
 
@@ -39,11 +41,20 @@ function conditionalAuth(req: Request, res: Response, next: NextFunction): void 
 router.use(conditionalAuth);
 
 /**
- * Get bot ID from request
- * Checks X-Bot-Id header first, then query parameter
+ * Get bot ID from request.
+ * Header is preferred; query param is only allowed for media requests
+ * (img/video tags can't set custom headers).
  */
 function getBotIdFromRequest(req: Request): string | undefined {
-  return (req.headers['x-bot-id'] as string) || (req.query.botId as string);
+  const headerBotId = req.headers['x-bot-id'] as string;
+  if (headerBotId) return headerBotId;
+
+  // Allow query param ONLY for media requests (browser can't set headers on <img src>)
+  if (isMediaRequest(req) && req.query.botId) {
+    return req.query.botId as string;
+  }
+
+  return undefined;
 }
 
 /**
@@ -75,11 +86,29 @@ router.all('/*', async (req: Request, res: Response) => {
   const botId = getBotIdFromRequest(req);
 
   if (!botId) {
-    res.status(400).json({ error: 'Bot ID required (X-Bot-Id header or botId query parameter)' });
+    res.status(400).json({ error: 'Bot ID required' });
     return;
   }
 
-  const bot = getBotById(botId);
+  // Check bot access AND specific permission based on the proxy path
+  const user = req.dashboardUser;
+  if (user && !user.isSuperAdmin) {
+    const admin = await DashboardAdminModel.findById(user.telegramId, { botPermissions: 1 }).lean();
+    const botPerms = admin?.botPermissions?.find(bp => bp.botId === botId);
+    if (!botPerms) {
+      res.status(403).json({ error: 'You do not have access to this bot' });
+      return;
+    }
+
+    // Check specific permission based on the proxy path and HTTP method
+    const requiredPerm = getProxyPermission(req.path, req.method);
+    if (requiredPerm && !botPerms.permissions.includes(requiredPerm)) {
+      res.status(403).json({ error: 'Insufficient permissions for this action' });
+      return;
+    }
+  }
+
+  const bot = await getBotById(botId);
 
   if (!bot) {
     res.status(404).json({ error: 'Bot not found' });
@@ -163,8 +192,8 @@ router.all('/*', async (req: Request, res: Response) => {
       return;
     }
 
-    // Handle binary content (images, videos, audio) by streaming
-    if (isBinaryContentType(contentType) || (isMediaPath(req.path) && response.ok)) {
+    // Handle binary content (images, videos, audio) by streaming — only for successful responses
+    if (response.ok && (isBinaryContentType(contentType) || isMediaPath(req.path))) {
       // Stream the response body directly
       if (response.body) {
         const reader = response.body.getReader();

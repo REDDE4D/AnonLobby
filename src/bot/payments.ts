@@ -3,7 +3,7 @@
  * Handles Telegram Stars payment pre-checkout validation
  */
 
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { BotContext } from "./middleware/auth";
 import { logger } from "../utils/logger";
 
@@ -13,7 +13,7 @@ import { logger } from "../utils/logger";
  *
  * @param bot - The Telegraf bot instance
  */
-export function registerPaymentHandlers(bot: Telegraf<BotContext>): void {
+export function registerPaymentHandlers(bot: Bot<BotContext>): void {
   // CRITICAL FIX: Register pre_checkout_query handler DIRECTLY on bot
   // There appears to be an issue with Telegraf Composer not receiving these updates
   bot.on("pre_checkout_query", async (ctx) => {

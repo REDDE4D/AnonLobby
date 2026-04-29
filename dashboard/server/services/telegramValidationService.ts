@@ -45,6 +45,8 @@ export interface AdminGroupValidationResult {
   chatType?: string;
   isForum?: boolean;
   botPermissions?: BotPermissions;
+  /** Raw list of topic IDs that were detected in the forum group */
+  detectedTopicIds?: number[];
   existingTopics?: {
     approval?: TopicDetectionResult;
     auditLog?: TopicDetectionResult;
@@ -224,8 +226,11 @@ export async function validateAdminGroupAccess(
 
     // If forum, detect existing topics
     let existingTopics = {};
+    let detectedTopicIds: number[] = [];
     if (isForum) {
-      existingTopics = await detectExistingTopics(token, chatId);
+      const detection = await detectExistingTopics(token, chatId);
+      existingTopics = detection.topicMappings;
+      detectedTopicIds = detection.detectedTopicIds;
     }
 
     return {
@@ -234,6 +239,7 @@ export async function validateAdminGroupAccess(
       chatType: chat.type,
       isForum,
       botPermissions,
+      detectedTopicIds,
       existingTopics,
     };
   } catch (error) {
@@ -243,25 +249,23 @@ export async function validateAdminGroupAccess(
 }
 
 /**
- * Detect existing forum topics by scanning topic IDs 1-50
- * Note: Telegram doesn't provide a list topics API, so we use heuristic scanning
+ * Detect existing forum topics by scanning topic IDs 1-50.
+ * Telegram Bot API has no "list topics" endpoint, so we probe by
+ * sending (and immediately deleting) a test message to each ID.
+ *
+ * Returns the raw list of detected topic IDs plus suggested mappings
+ * based on any currently-configured topic env vars.
  */
 export async function detectExistingTopics(
   token: string,
   chatId: string
-): Promise<Record<string, TopicDetectionResult>> {
-  const topicNames = {
-    approval: 'Approvals',
-    auditLog: 'Audit Log',
-    botLog: 'Bot Log',
-    flag: 'Flags',
-    purchase: 'Purchase Log',
-  };
+): Promise<{
+  detectedTopicIds: number[];
+  topicMappings: Record<string, TopicDetectionResult>;
+}> {
+  const detectedTopicIds: number[] = [];
 
-  const results: Record<string, TopicDetectionResult> = {};
-
-  // Try to send a test message to each topic ID from 1 to 50
-  // If successful, we found a topic
+  // Probe topic IDs 1-50 by sending a test message
   for (let topicId = 1; topicId <= 50; topicId++) {
     try {
       const response = await fetch(
@@ -272,7 +276,7 @@ export async function detectExistingTopics(
           body: JSON.stringify({
             chat_id: chatId,
             message_thread_id: topicId,
-            text: 'Topic detection test',
+            text: '🔍 Topic detection',
             disable_notification: true,
           }),
           signal: AbortSignal.timeout(5000),
@@ -282,43 +286,33 @@ export async function detectExistingTopics(
       const data = (await response.json()) as TelegramApiResponse;
 
       if (data.ok) {
-        // Message sent successfully, topic exists
-        // Try to get topic name from message result (if available)
-        const messageId = data.result?.message_id;
+        detectedTopicIds.push(topicId);
 
         // Immediately delete the test message
+        const messageId = data.result?.message_id;
         if (messageId) {
           await fetch(
             `https://api.telegram.org/bot${token}/deleteMessage?chat_id=${encodeURIComponent(chatId)}&message_id=${messageId}`,
             { signal: AbortSignal.timeout(5000) }
-          ).catch(() => {
-            /* Ignore delete failures */
-          });
+          ).catch(() => { /* Ignore delete failures */ });
         }
-
-        // Note: We can't reliably get topic names from the API
-        // So we'll just mark as found with unknown name
-        // The UI can let users manually match topics
-        // For now, we'll try to match by common patterns
-        const topicName = `Topic ${topicId}`;
-
-        // Store this topic (we'll match by name later if needed)
-        // For now, just indicate that topics exist at these IDs
       }
 
-      // Add delay to avoid rate limiting
+      // Delay to avoid rate limiting
       await new Promise((resolve) => setTimeout(resolve, 100));
     } catch (error) {
-      // Topic doesn't exist or error occurred, continue
+      // Topic doesn't exist or network error, continue
     }
   }
 
-  // Initialize all topics as not found
-  Object.keys(topicNames).forEach((key) => {
-    results[key] = { found: false };
-  });
+  // Build suggested mappings — all start as not found
+  const topicKeys = ['approval', 'auditLog', 'botLog', 'flag', 'purchase'];
+  const topicMappings: Record<string, TopicDetectionResult> = {};
+  for (const key of topicKeys) {
+    topicMappings[key] = { found: false };
+  }
 
-  return results;
+  return { detectedTopicIds, topicMappings };
 }
 
 /**

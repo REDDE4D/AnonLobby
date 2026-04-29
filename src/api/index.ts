@@ -11,7 +11,7 @@ import { createServer, Server as HttpServer } from "http";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import path from "path";
-import { Telegraf } from "telegraf";
+import { Bot } from "grammy";
 import { pool } from "../db";
 import { logger } from "../utils/logger";
 import { config } from "../utils/config";
@@ -24,10 +24,10 @@ import {
 
 // Import API routes
 import authRoutes from "./routes/authRoutes";
-import userRoutes from "./routes/userRoutes";
+import userRoutes from "./routes/users";
 import statsRoutes from "./routes/statsRoutes";
 import settingsRoutes from "./routes/settingsRoutes";
-import moderationRoutes from "./routes/moderationRoutes";
+import moderationRoutes from "./routes/moderation";
 import systemRoutes from "./routes/systemRoutes";
 import registrationRoutes from "./routes/registrationRoutes";
 import dashboardStatsRoutes from "./routes/dashboardStatsRoutes";
@@ -35,6 +35,9 @@ import analyticsRoutes from "./routes/analyticsRoutes";
 import rulesRoutes from "./routes/rulesRoutes";
 import roleRoutes from "./routes/roleRoutes";
 import voucherRoutes from "./routes/voucherRoutes";
+import purchaseRoutes from "./routes/purchaseRoutes";
+import topicRoutes from "./routes/topicRoutes";
+import federationRoutes from "./routes/federationRoutes";
 
 interface HealthStatus {
   status: "healthy" | "unhealthy";
@@ -47,19 +50,19 @@ interface HealthStatus {
 
 let app: Express | null = null;
 let httpServer: HttpServer | null = null;
-let telegramBot: Telegraf | null = null;
+let telegramBot: Bot | null = null;
 
 /**
  * Set the bot instance for health checks and API operations
  */
-export function setDashboardBot(bot: Telegraf): void {
+export function setDashboardBot(bot: Bot): void {
   telegramBot = bot;
 }
 
 /**
  * Get the bot instance for API operations
  */
-export function getDashboardBot(): Telegraf | null {
+export function getDashboardBot(): Bot | null {
   return telegramBot;
 }
 
@@ -85,7 +88,7 @@ async function checkTelegram(): Promise<boolean> {
   }
 
   try {
-    await telegramBot.telegram.getMe();
+    await telegramBot.api.getMe();
     return true;
   } catch (error) {
     logger.error("Health check Telegram error:", error);
@@ -165,6 +168,9 @@ function createApp(): Express {
   expressApp.use("/api/rules", rulesRoutes);
   expressApp.use("/api/roles", roleRoutes);
   expressApp.use("/api/vouchers", voucherRoutes);
+  expressApp.use("/api/purchases", purchaseRoutes);
+  expressApp.use("/api/topics", topicRoutes);
+  expressApp.use("/api/federation", federationRoutes);
 
   // Serve static dashboard files in production
   if (config.nodeEnv === "production" && config.dashboardEnabled) {
@@ -210,6 +216,25 @@ export async function startDashboardServer(port: number = 3000): Promise<void> {
 
   // Create HTTP server wrapping Express app (needed for Socket.IO)
   httpServer = createServer(app);
+
+  // Initialize recipient cache invalidation bus (cross-process invalidation via Redis pub/sub).
+  // The API server shares the in-process recipientCache module with the bot, and many API
+  // routes call invalidateRecipientCache() when moderation actions happen — we want those
+  // calls to reach the bot + relay worker processes too.
+  try {
+    const { initializeRecipientCacheBus } = await import(
+      "../bot/services/user/recipientCacheBus"
+    );
+    const { applyRecipientCacheInvalidationMessage } = await import(
+      "../bot/services/user/recipientFilter"
+    );
+    await initializeRecipientCacheBus(applyRecipientCacheInvalidationMessage);
+    logger.info("Recipient cache bus initialized");
+  } catch (error) {
+    logger.error("Failed to initialize recipient cache bus:", {
+      error: error instanceof Error ? error.message : error,
+    });
+  }
 
   // Initialize WebSocket support if enabled
   if (config.dashboardEnabled && config.websocketEnabled) {
@@ -259,6 +284,18 @@ export async function stopDashboardServer(): Promise<void> {
     await shutdownEventBus();
   } catch (error) {
     logger.error("Error shutting down WebSocket components:", {
+      error: error instanceof Error ? error.message : error,
+    });
+  }
+
+  // Shutdown recipient cache invalidation bus
+  try {
+    const { shutdownRecipientCacheBus } = await import(
+      "../bot/services/user/recipientCacheBus"
+    );
+    await shutdownRecipientCacheBus();
+  } catch (error) {
+    logger.error("Error shutting down recipient cache bus:", {
       error: error instanceof Error ? error.message : error,
     });
   }

@@ -4,6 +4,7 @@
  */
 
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -18,12 +19,14 @@ dotenv.config({ path: path.join(__dirname, '../../.env') });
 export interface DashboardConfig {
   port: number;
   jwtSecret: string;
+  cookieSecret: string;
+  superAdminId: number | null;
+  /** @deprecated Use DashboardAdminModel in MongoDB instead. Kept for backward compat migration. */
   adminIds: number[];
   secureCookies: boolean;
   nodeEnv: string;
-  dbPath: string;
+  mongoUri: string;
   healthCheckIntervalMs: number;
-  allowLocalAuth: boolean;
   encryptionKey: string;
   rateLimitAuth: number;
   rateLimitApi: number;
@@ -38,6 +41,12 @@ export interface DashboardConfig {
   redisDb: number;
   // Host/IP used for bot API URLs (what the browser connects to)
   botApiHost: string;
+  // CORS allowed origins for production
+  corsOrigins: string[];
+  // WebAuthn / Passkey configuration
+  webauthnRpId: string;
+  webauthnRpName: string;
+  webauthnOrigin: string;
 }
 
 function parseAdminIds(value: string | undefined): number[] {
@@ -74,27 +83,37 @@ export function loadConfig(): DashboardConfig {
   }
 
   const adminIds = parseAdminIds(process.env.DASHBOARD_ADMIN_IDS);
-  if (adminIds.length === 0) {
-    console.warn('[Dashboard] WARNING: DASHBOARD_ADMIN_IDS not set. No users will be able to manage bots.');
+  if (adminIds.length > 0) {
+    console.warn('[Dashboard] DEPRECATED: DASHBOARD_ADMIN_IDS is deprecated. Admins are now managed via DashboardAdminModel in MongoDB. These IDs will be ignored.');
   }
 
-  // Local auth defaults to development only, but can be explicitly enabled
-  const allowLocalAuth = process.env.DASHBOARD_ALLOW_LOCAL_AUTH === 'true' || nodeEnv === 'development';
+  const superAdminId = process.env.DASHBOARD_SUPER_ADMIN_ID
+    ? parseInt(process.env.DASHBOARD_SUPER_ADMIN_ID, 10)
+    : null;
+  if (superAdminId && isNaN(superAdminId)) {
+    throw new Error('[Dashboard] FATAL: DASHBOARD_SUPER_ADMIN_ID must be a valid number');
+  }
 
   // Secure cookies default to true in production, but can be overridden
   const secureCookies = process.env.DASHBOARD_SECURE_COOKIES !== undefined
     ? process.env.DASHBOARD_SECURE_COOKIES === 'true'
     : isProduction;
 
+  // Derive cookie signing secret separately from JWT secret
+  const resolvedJwtSecret = jwtSecret || 'dashboard-default-secret-change-me';
+  const cookieSecret = process.env.DASHBOARD_COOKIE_SECRET
+    || crypto.createHmac('sha256', resolvedJwtSecret).update('cookie-signing').digest('hex');
+
   return {
     port: parseInt(process.env.DASHBOARD_PORT || '5001', 10),
-    jwtSecret: jwtSecret || 'dashboard-default-secret-change-me',
+    jwtSecret: resolvedJwtSecret,
+    cookieSecret,
+    superAdminId,
     adminIds,
     secureCookies,
     nodeEnv,
-    dbPath: process.env.DASHBOARD_DB_PATH || path.join(__dirname, '../data/dashboard.db'),
+    mongoUri: process.env.DASHBOARD_MONGO_URI || 'mongodb://localhost:27017/anonlobby-dashboard',
     healthCheckIntervalMs: parseInt(process.env.DASHBOARD_HEALTH_CHECK_INTERVAL || '30000', 10),
-    allowLocalAuth,
     encryptionKey: encryptionKey || 'dev-encryption-key-not-for-production',
     rateLimitAuth: parseInt(process.env.DASHBOARD_RATE_LIMIT_AUTH || '5', 10),
     rateLimitApi: parseInt(process.env.DASHBOARD_RATE_LIMIT_API || '100', 10),
@@ -108,6 +127,13 @@ export function loadConfig(): DashboardConfig {
     redisPassword: process.env.REDIS_PASSWORD || '',
     redisDb: parseInt(process.env.REDIS_DB || '0', 10),
     botApiHost: process.env.BOT_API_HOST || 'localhost',
+    corsOrigins: process.env.DASHBOARD_CORS_ORIGINS
+      ? process.env.DASHBOARD_CORS_ORIGINS.split(',').map(o => o.trim()).filter(Boolean)
+      : [],
+    // WebAuthn / Passkey configuration
+    webauthnRpId: process.env.WEBAUTHN_RP_ID || (isProduction ? '' : 'localhost'),
+    webauthnRpName: process.env.WEBAUTHN_RP_NAME || 'Panel',
+    webauthnOrigin: process.env.WEBAUTHN_ORIGIN || (isProduction ? '' : 'http://localhost:5173'),
   };
 }
 

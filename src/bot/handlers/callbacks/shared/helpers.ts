@@ -6,10 +6,12 @@ import {
   RuleEditSession,
   FlagWarningSession,
   FlagBanSession,
+  FlagReasonSession,
+  BlockReasonSession,
   WelcomeEditSession,
 } from "./types";
 import { User } from "../../../../types/database";
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import {
   hasPermission as roleHasPermission,
   hasAnyPermission as roleHasAnyPermission,
@@ -59,7 +61,7 @@ export async function safeAnswerCallback(
   showAlert = false
 ): Promise<void> {
   try {
-    await ctx.answerCbQuery(text, { show_alert: showAlert });
+    await ctx.answerCallbackQuery({ text, show_alert: showAlert });
   } catch (error) {
     // Check if this is a "query is too old" error
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -102,10 +104,9 @@ export async function safeEditMessageText(
 
   try {
     await editMessageTextRateLimited(
-      ctx.telegram,
+      ctx.api,
       chatId,
       messageId,
-      undefined,
       text,
       extra
     );
@@ -137,6 +138,20 @@ export const flagWarningSessionsMap = new LRUCache<number, FlagWarningSession>({
 // Session storage for custom ban reasons from flags
 // Using LRU cache with 15-minute TTL to prevent memory leaks
 export const flagBanSessionsMap = new LRUCache<number, FlagBanSession>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
+// Session storage for flag reason input (user entering reason for flagging)
+// Using LRU cache with 15-minute TTL to prevent memory leaks
+export const flagReasonSessionsMap = new LRUCache<number, FlagReasonSession>({
+  maxSize: 1000,
+  ttlMs: 15 * 60 * 1000, // 15 minutes
+});
+
+// Session storage for block reason input (moderator entering reason for blocking during approval)
+// Using LRU cache with 15-minute TTL to prevent memory leaks
+export const blockReasonSessionsMap = new LRUCache<number, BlockReasonSession>({
   maxSize: 1000,
   ttlMs: 15 * 60 * 1000, // 15 minutes
 });
@@ -183,6 +198,8 @@ export const flagPreviewMessages = new LRUCache<number, number[]>({
 ruleEditSessions.startAutoCleanup();
 flagWarningSessionsMap.startAutoCleanup();
 flagBanSessionsMap.startAutoCleanup();
+flagReasonSessionsMap.startAutoCleanup();
+blockReasonSessionsMap.startAutoCleanup();
 approvalMediaMessages.startAutoCleanup();
 approvalNotificationMessages.startAutoCleanup();
 memberSearchSessions.startAutoCleanup();
@@ -193,7 +210,7 @@ flagPreviewMessages.startAutoCleanup();
  * Delete flag preview messages after moderation action
  */
 export async function deleteFlagPreviewMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   flagId: number
 ): Promise<void> {

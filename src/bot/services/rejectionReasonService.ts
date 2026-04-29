@@ -500,6 +500,19 @@ export async function mapCustomReasonToPreset(
   customText: string,
   presetReasonId: number
 ): Promise<number> {
+  return mapMultipleCustomReasonsToPreset([customText], presetReasonId);
+}
+
+/**
+ * Map multiple custom reason texts to a single preset reason in one transaction.
+ * Returns the total number of records updated.
+ */
+export async function mapMultipleCustomReasonsToPreset(
+  customTexts: string[],
+  presetReasonId: number
+): Promise<number> {
+  if (customTexts.length === 0) return 0;
+
   return transaction(async (client) => {
     // Verify the preset reason exists
     const presetResult = await client.query(
@@ -513,16 +526,16 @@ export async function mapCustomReasonToPreset(
 
     const presetText = presetResult.rows[0].reason_text;
 
-    // Update all matching usage records
+    // Update all matching usage records for any of the custom texts
     const result = await client.query(
       `UPDATE rejection_reason_usage
-       SET reason_id = $1, is_custom = false, reason_text = $3
-       WHERE reason_text = $2 AND is_custom = true AND reason_id IS NULL`,
-      [presetReasonId, customText, presetText]
+       SET reason_id = $1, is_custom = false, reason_text = $2
+       WHERE reason_text = ANY($3) AND is_custom = true AND reason_id IS NULL`,
+      [presetReasonId, presetText, customTexts]
     );
 
     logger.info("Mapped custom rejection reasons to preset", {
-      customText,
+      customTexts,
       presetReasonId,
       presetText,
       recordsUpdated: result.rowCount,

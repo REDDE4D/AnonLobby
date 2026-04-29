@@ -1,182 +1,172 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  getSession,
-  logout as apiLogout,
-  loginWithTelegram,
-  loginWithTelegramId,
-  verifyMfa as apiVerifyMfa,
-} from '../api/client';
-import type { SessionUser } from '../types';
+ getSession,
+ logout as apiLogout,
+ loginWithCredentials as apiLogin,
+ verifyMfa as apiVerifyMfa,
+ type AuthUser,
+ type MfaMethods,
+} from '../api/authApi';
 
 interface AuthContextValue {
-  user: SessionUser | null;
-  isLoading: boolean;
-  isAuthenticated: boolean;
-  isAdmin: boolean;
-  mfaRequired: boolean;
-  mfaVerified: boolean;
-  login: (authData: {
-    id: number;
-    first_name: string;
-    last_name?: string;
-    username?: string;
-    photo_url?: string;
-    auth_date: number;
-    hash: string;
-  }) => Promise<{ mfaRequired: boolean }>;
-  loginLocal: (telegramId: string) => Promise<{ mfaRequired: boolean }>;
-  verifyMfa: (token: string, recoveryCode?: string) => Promise<void>;
-  logout: () => Promise<void>;
-  checkAuth: () => Promise<void>;
-}
-
-// Helper to normalize user from different auth sources
-function normalizeUser(userData: any): SessionUser {
-  return {
-    id: userData.id,
-    telegramId: userData.telegramId || String(userData.id),
-    firstName: userData.firstName || userData.first_name,
-    lastName: userData.lastName || userData.last_name,
-    username: userData.username,
-    alias: userData.alias,
-    role: userData.role,
-    reputation: userData.reputation,
-    isWhitelisted: userData.isWhitelisted,
-    photoUrl: userData.photoUrl,
-    isAdmin: userData.isAdmin || userData.role === 'admin',
-  };
+ user: AuthUser | null;
+ isLoading: boolean;
+ isAuthenticated: boolean;
+ isAdmin: boolean;
+ isSuperAdmin: boolean;
+ mfaRequired: boolean;
+ mfaVerified: boolean;
+ mfaMethods: MfaMethods | null;
+ /** Check if user has a specific permission for a given bot */
+ hasPermission: (botId: string, permission: string) => boolean;
+ /** Check if user has access to a specific bot (any permission) */
+ hasBotAccess: (botId: string) => boolean;
+ /** Get all bot IDs the user has access to */
+ accessibleBotIds: string[];
+ loginWithCredentials: (username: string, password: string) => Promise<{ mfaRequired: boolean; mfaMethods?: MfaMethods }>;
+ verifyMfa: (token?: string, recoveryCode?: string, webauthnResponse?: any) => Promise<void>;
+ logout: () => Promise<void>;
+ checkAuth: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [mfaRequired, setMfaRequired] = useState(false);
-  const [mfaVerified, setMfaVerified] = useState(true);
-  const navigate = useNavigate();
+ const [user, setUser] = useState<AuthUser | null>(null);
+ const [isLoading, setIsLoading] = useState(true);
+ const [mfaRequired, setMfaRequired] = useState(false);
+ const [mfaVerified, setMfaVerified] = useState(true);
+ const [mfaMethods, setMfaMethods] = useState<MfaMethods | null>(null);
+ const navigate = useNavigate();
 
-  const checkAuth = useCallback(async () => {
-    try {
-      const session = await getSession();
-      if (session.authenticated && session.user) {
-        setUser(normalizeUser(session.user));
-        setMfaRequired(session.mfaRequired || false);
-        setMfaVerified(session.mfaVerified !== false);
-      } else {
-        setUser(null);
-        setMfaRequired(false);
-        setMfaVerified(true);
-      }
-    } catch {
-      setUser(null);
-      setMfaRequired(false);
-      setMfaVerified(true);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+ const checkAuth = useCallback(async () => {
+ try {
+ const session = await getSession();
+ if (session.authenticated && session.user) {
+ setUser(session.user);
+ setMfaRequired(session.mfaRequired || false);
+ setMfaVerified(session.mfaVerified !== false);
+ setMfaMethods(session.mfaMethods || null);
+ } else {
+ setUser(null);
+ setMfaRequired(false);
+ setMfaVerified(true);
+ setMfaMethods(null);
+ }
+ } catch {
+ setUser(null);
+ setMfaRequired(false);
+ setMfaVerified(true);
+ setMfaMethods(null);
+ } finally {
+ setIsLoading(false);
+ }
+ }, []);
 
-  useEffect(() => {
-    checkAuth();
-  }, [checkAuth]);
+ useEffect(() => {
+ checkAuth();
+ }, [checkAuth]);
 
-  const login = async (authData: {
-    id: number;
-    first_name: string;
-    last_name?: string;
-    username?: string;
-    photo_url?: string;
-    auth_date: number;
-    hash: string;
-  }): Promise<{ mfaRequired: boolean }> => {
-    try {
-      const result = await loginWithTelegram(authData);
-      if (result.success && result.user) {
-        setUser(normalizeUser(result.user));
-        const needsMfa = result.mfaRequired || false;
-        setMfaRequired(needsMfa);
-        setMfaVerified(!needsMfa);
+ const hasPermission = useCallback(
+ (botId: string, permission: string): boolean => {
+ if (!user) return false;
+ if (user.isSuperAdmin) return true;
+ const botPerms = user.botPermissions?.find((bp) => bp.botId === botId);
+ return botPerms?.permissions.includes(permission) ?? false;
+ },
+ [user]
+ );
 
-        if (!needsMfa) {
-          navigate('/');
-        }
+ const hasBotAccess = useCallback(
+ (botId: string): boolean => {
+ if (!user) return false;
+ if (user.isSuperAdmin) return true;
+ return user.botPermissions?.some((bp) => bp.botId === botId) ?? false;
+ },
+ [user]
+ );
 
-        return { mfaRequired: needsMfa };
-      }
-      throw new Error('Login failed');
-    } catch (error: any) {
-      const message = error.response?.data?.error || 'Login failed';
-      throw new Error(message);
-    }
-  };
+ const accessibleBotIds = user?.isSuperAdmin
+ ? [] // empty means "all" for super-admin — handled by consumers
+ : (user?.botPermissions?.map((bp) => bp.botId) ?? []);
 
-  const loginLocal = async (telegramId: string): Promise<{ mfaRequired: boolean }> => {
-    try {
-      const result = await loginWithTelegramId(telegramId);
-      if (result.success && result.user) {
-        setUser(normalizeUser(result.user));
-        const needsMfa = result.mfaRequired || false;
-        setMfaRequired(needsMfa);
-        setMfaVerified(!needsMfa);
+ const loginWithCredentials = async (
+ username: string,
+ password: string
+ ): Promise<{ mfaRequired: boolean; mfaMethods?: MfaMethods }> => {
+ try {
+ const result = await apiLogin(username, password);
+ if (result.success && result.user) {
+ setUser(result.user);
+ const needsMfa = result.mfaRequired || false;
+ setMfaRequired(needsMfa);
+ setMfaVerified(!needsMfa);
+ setMfaMethods(result.mfaMethods || null);
 
-        if (!needsMfa) {
-          navigate('/');
-        }
+ if (!needsMfa) {
+ navigate('/');
+ }
 
-        return { mfaRequired: needsMfa };
-      }
-      throw new Error('Login failed');
-    } catch (error: any) {
-      const message = error.response?.data?.error || 'Login failed';
-      throw new Error(message);
-    }
-  };
+ return { mfaRequired: needsMfa, mfaMethods: result.mfaMethods };
+ }
+ throw new Error(result.error || 'Login failed');
+ } catch (error: any) {
+ const message = error.response?.data?.error || error.message || 'Login failed';
+ throw new Error(message);
+ }
+ };
 
-  const verifyMfa = async (token: string, recoveryCode?: string) => {
-    try {
-      await apiVerifyMfa(token, recoveryCode);
-      setMfaVerified(true);
-      navigate('/');
-    } catch (error: any) {
-      const message = error.response?.data?.error || 'MFA verification failed';
-      throw new Error(message);
-    }
-  };
+ const verifyMfa = async (token?: string, recoveryCode?: string, webauthnResponse?: any) => {
+ try {
+ await apiVerifyMfa(token, recoveryCode, webauthnResponse);
+ setMfaVerified(true);
+ setMfaMethods(null);
+ // Refresh session to get full user data
+ await checkAuth();
+ navigate('/');
+ } catch (error: any) {
+ const message = error.response?.data?.error || 'MFA verification failed';
+ throw new Error(message);
+ }
+ };
 
-  const logout = async () => {
-    try {
-      await apiLogout();
-    } finally {
-      setUser(null);
-      setMfaRequired(false);
-      setMfaVerified(true);
-      navigate('/login');
-    }
-  };
+ const logout = async () => {
+ try {
+ await apiLogout();
+ } finally {
+ setUser(null);
+ setMfaRequired(false);
+ setMfaVerified(true);
+ navigate('/login');
+ }
+ };
 
-  const value: AuthContextValue = {
-    user,
-    isLoading,
-    isAuthenticated: !!user && mfaVerified,
-    isAdmin: user?.isAdmin || user?.role === 'admin',
-    mfaRequired,
-    mfaVerified,
-    login,
-    loginLocal,
-    verifyMfa,
-    logout,
-    checkAuth,
-  };
+ const value: AuthContextValue = {
+ user,
+ isLoading,
+ isAuthenticated: !!user && mfaVerified,
+ isAdmin: !!user, // All dashboard users are verified admins (checked during login)
+ isSuperAdmin: user?.isSuperAdmin ?? false,
+ mfaRequired,
+ mfaVerified,
+ mfaMethods,
+ hasPermission,
+ hasBotAccess,
+ accessibleBotIds,
+ loginWithCredentials,
+ verifyMfa,
+ logout,
+ checkAuth,
+ };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+ return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+ const context = useContext(AuthContext);
+ if (!context) {
+ throw new Error('useAuth must be used within an AuthProvider');
+ }
+ return context;
 }

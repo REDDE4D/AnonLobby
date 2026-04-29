@@ -5,7 +5,7 @@
 
 import { Server as SocketIOServer } from 'socket.io';
 import type { Server as HTTPServer } from 'http';
-import { verifyToken, isDashboardAdmin } from './middleware/auth.js';
+import { isDashboardAdmin, consumeWsTicket } from './middleware/auth.js';
 
 let io: SocketIOServer | null = null;
 
@@ -18,26 +18,48 @@ export function initSocketServer(httpServer: HTTPServer, corsOrigins: string[] |
     cors: {
       origin: corsOrigins,
       credentials: true,
-    },
+    } as any,
+    maxHttpBufferSize: 1e6, // 1MB max message size
+    pingTimeout: 20000,
+    pingInterval: 25000,
   });
 
-  // Auth middleware
-  io.use((socket, next) => {
-    const token = socket.handshake.auth.token;
-    if (!token) {
-      return next(new Error('Authentication required'));
+  // Auth middleware - uses short-lived ticket instead of JWT cookie
+  io.use(async (socket, next) => {
+    const ticket = socket.handshake.auth.ticket;
+    if (!ticket) {
+      return next(new Error('Authentication required - provide a ws-ticket'));
     }
 
-    const payload = verifyToken(token);
-    if (!payload || !isDashboardAdmin(payload.telegramId)) {
-      return next(new Error('Unauthorized'));
+    const telegramId = consumeWsTicket(ticket);
+    if (!telegramId) {
+      return next(new Error('Unauthorized or expired ticket'));
+    }
+
+    const isActive = await isDashboardAdmin(telegramId);
+    if (!isActive) {
+      return next(new Error('Unauthorized or expired ticket'));
     }
 
     next();
   });
 
-  // Connection handling
+  // Connection handling with per-socket rate limiting
   io.on('connection', (socket) => {
+    let messageCount = 0;
+    const resetInterval = setInterval(() => { messageCount = 0; }, 60000);
+
+    // Per-socket message rate limiter: 60 messages per minute
+    socket.use(([_event], next) => {
+      messageCount++;
+      if (messageCount > 60) {
+        return next(new Error('Rate limit exceeded'));
+      }
+      next();
+    });
+
+    socket.on('disconnect', () => clearInterval(resetInterval));
+
     // Join provisioning room for progress updates
     socket.on('provisioning:subscribe', (data: { jobId: string }) => {
       if (data.jobId) {
@@ -48,6 +70,19 @@ export function initSocketServer(httpServer: HTTPServer, corsOrigins: string[] |
     socket.on('provisioning:unsubscribe', (data: { jobId: string }) => {
       if (data.jobId) {
         socket.leave(`provisioning:${data.jobId}`);
+      }
+    });
+
+    // Join database migration room for progress updates
+    socket.on('db-migration:subscribe', (data: { jobId: string }) => {
+      if (data.jobId) {
+        socket.join(`db-migration:${data.jobId}`);
+      }
+    });
+
+    socket.on('db-migration:unsubscribe', (data: { jobId: string }) => {
+      if (data.jobId) {
+        socket.leave(`db-migration:${data.jobId}`);
       }
     });
   });

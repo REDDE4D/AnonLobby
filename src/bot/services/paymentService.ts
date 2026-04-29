@@ -1,4 +1,4 @@
-import { query, queryOne, queryMany } from "../../db";
+import { query, queryOne, queryMany, queryCount } from "../../db";
 import { MessageType } from "../../types/database";
 import { logger } from "../../utils/logger";
 import { settingsManager } from "../../utils/settingsManager";
@@ -40,14 +40,14 @@ export function getArchivePricingRates(): Record<string, { stars: number; perFil
  * Check if voucher redemption is enabled
  */
 export function isVouchersEnabled(): boolean {
-  return settingsManager.get("archive_vouchers_enabled") !== false;
+  return settingsManager.get("archive_vouchers_enabled") === true;
 }
 
 /**
  * Check if archive payments are enabled (via settings, falling back to config)
  */
 export function isArchivePaymentsEnabled(): boolean {
-  return settingsManager.get("archive_payments_enabled") !== false;
+  return settingsManager.get("archive_payments_enabled") === true;
 }
 
 /**
@@ -310,7 +310,7 @@ export async function getPurchaseByInvoicePayload(
  */
 export async function updatePurchaseStatus(
   purchaseId: number,
-  status: "pending" | "delivering" | "completed" | "failed",
+  status: "pending" | "delivering" | "completed" | "failed" | "refunded" | "cancelled",
   error?: string
 ): Promise<any> {
   try {
@@ -383,4 +383,173 @@ export async function createVoucherPurchase(params: {
     logger.error("Error creating voucher purchase", { error, params });
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard purchase management
+// ---------------------------------------------------------------------------
+
+export interface PurchaseFilters {
+  status?: string;
+  type?: string;
+  limit: number;
+  offset: number;
+}
+
+/**
+ * List purchases with optional filters, joined with user data
+ */
+export async function listPurchases(filters: PurchaseFilters): Promise<any[]> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  let paramIdx = 1;
+
+  if (filters.status) {
+    conditions.push(`ap.delivery_status = $${paramIdx++}`);
+    params.push(filters.status);
+  }
+
+  if (filters.type) {
+    conditions.push(`ap.purchase_type = $${paramIdx++}`);
+    params.push(filters.type);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  params.push(filters.limit);
+  params.push(filters.offset);
+
+  return queryMany(
+    `SELECT ap.*,
+            u.alias AS buyer_alias,
+            u.telegram_id AS buyer_telegram_id
+     FROM archive_purchases ap
+     LEFT JOIN users u ON ap.user_id = u.id
+     ${where}
+     ORDER BY ap.created_at DESC
+     LIMIT $${paramIdx++} OFFSET $${paramIdx++}`,
+    params
+  );
+}
+
+/**
+ * Count purchases matching filters (for pagination)
+ */
+export async function countPurchases(filters: PurchaseFilters): Promise<number> {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  let paramIdx = 1;
+
+  if (filters.status) {
+    conditions.push(`delivery_status = $${paramIdx++}`);
+    params.push(filters.status);
+  }
+
+  if (filters.type) {
+    conditions.push(`purchase_type = $${paramIdx++}`);
+    params.push(filters.type);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  return queryCount(
+    `SELECT COUNT(*) AS count FROM archive_purchases ${where}`,
+    params
+  );
+}
+
+/**
+ * Get aggregate purchase statistics
+ */
+export async function getPurchaseStats(): Promise<{
+  completed: number;
+  refunded: number;
+  pending: number;
+  failed: number;
+  delivering: number;
+  cancelled: number;
+  totalStarsEarned: number;
+  totalStarsRefunded: number;
+}> {
+  const [statusCounts, starsEarned, starsRefunded] = await Promise.all([
+    queryMany<{ delivery_status: string; count: string }>(
+      `SELECT delivery_status, COUNT(*) AS count
+       FROM archive_purchases
+       GROUP BY delivery_status`
+    ),
+    queryOne<{ total: string }>(
+      `SELECT COALESCE(SUM(total_stars), 0) AS total
+       FROM archive_purchases
+       WHERE delivery_status IN ('completed', 'delivering') AND voucher_id IS NULL`
+    ),
+    queryOne<{ total: string }>(
+      `SELECT COALESCE(SUM(total_stars), 0) AS total
+       FROM archive_purchases
+       WHERE delivery_status = 'refunded'`
+    ),
+  ]);
+
+  const counts: Record<string, number> = {};
+  for (const row of statusCounts) {
+    counts[row.delivery_status] = parseInt(row.count, 10);
+  }
+
+  return {
+    completed: counts["completed"] || 0,
+    refunded: counts["refunded"] || 0,
+    pending: counts["pending"] || 0,
+    failed: counts["failed"] || 0,
+    delivering: counts["delivering"] || 0,
+    cancelled: counts["cancelled"] || 0,
+    totalStarsEarned: parseInt(starsEarned?.total || "0", 10),
+    totalStarsRefunded: parseInt(starsRefunded?.total || "0", 10),
+  };
+}
+
+/**
+ * Get a single purchase by ID with joined user data
+ */
+export async function getPurchaseById(purchaseId: number): Promise<any | null> {
+  return queryOne(
+    `SELECT ap.*,
+            u.alias AS buyer_alias,
+            u.telegram_id AS buyer_telegram_id
+     FROM archive_purchases ap
+     LEFT JOIN users u ON ap.user_id = u.id
+     WHERE ap.id = $1`,
+    [purchaseId]
+  );
+}
+
+/**
+ * Mark a purchase as refunded in the database
+ */
+export async function markPurchaseRefunded(
+  purchaseId: number,
+  adminId: number,
+  reason?: string
+): Promise<any> {
+  return queryOne(
+    `UPDATE archive_purchases
+     SET delivery_status = 'refunded',
+         refunded_at = NOW(),
+         refunded_by_admin_id = $2,
+         refund_reason = $3
+     WHERE id = $1
+     RETURNING *`,
+    [purchaseId, adminId, reason || null]
+  );
+}
+
+/**
+ * Cancel a pending purchase (no payment was made, just discard the record)
+ */
+export async function cancelPurchase(purchaseId: number): Promise<any> {
+  return queryOne(
+    `UPDATE archive_purchases
+     SET delivery_status = 'cancelled'
+     WHERE id = $1 AND delivery_status = 'pending'
+     RETURNING *`,
+    [purchaseId]
+  );
 }

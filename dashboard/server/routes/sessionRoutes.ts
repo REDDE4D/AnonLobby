@@ -22,12 +22,12 @@ router.use(requireAuth);
  * GET /api/sessions
  * Get all active sessions for the current user
  */
-router.get('/', (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const currentToken = req.cookies?.dashboard_session;
   const currentTokenHash = currentToken ? hash(currentToken) : undefined;
 
-  const sessions = getActiveSessions(telegramId, currentTokenHash);
+  const sessions = await getActiveSessions(telegramId, currentTokenHash);
 
   res.json({ sessions });
 });
@@ -36,14 +36,14 @@ router.get('/', (req: Request, res: Response) => {
  * DELETE /api/sessions/:sessionId
  * Revoke a specific session
  */
-router.delete('/:sessionId', csrfProtection, (req: Request, res: Response) => {
+router.delete('/:sessionId', csrfProtection, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const { sessionId } = req.params;
 
   // Don't allow revoking current session through this endpoint
   const currentToken = req.cookies?.dashboard_session;
   const currentTokenHash = currentToken ? hash(currentToken) : undefined;
-  const sessions = getActiveSessions(telegramId, currentTokenHash);
+  const sessions = await getActiveSessions(telegramId, currentTokenHash);
   const targetSession = sessions.find(s => s.id === sessionId);
 
   if (targetSession?.isCurrent) {
@@ -51,7 +51,7 @@ router.delete('/:sessionId', csrfProtection, (req: Request, res: Response) => {
     return;
   }
 
-  const revoked = revokeSession(telegramId, sessionId);
+  const revoked = await revokeSession(telegramId, sessionId);
 
   if (!revoked) {
     res.status(404).json({ error: 'Session not found' });
@@ -65,12 +65,12 @@ router.delete('/:sessionId', csrfProtection, (req: Request, res: Response) => {
  * POST /api/sessions/revoke-all
  * Revoke all sessions except the current one
  */
-router.post('/revoke-all', csrfProtection, (req: Request, res: Response) => {
+router.post('/revoke-all', csrfProtection, async (req: Request, res: Response) => {
   const telegramId = req.dashboardUser!.telegramId;
   const currentToken = req.cookies?.dashboard_session;
   const currentTokenHash = currentToken ? hash(currentToken) : undefined;
 
-  const revokedCount = revokeAllSessions(telegramId, currentTokenHash);
+  const revokedCount = await revokeAllSessions(telegramId, currentTokenHash);
 
   res.json({
     success: true,

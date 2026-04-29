@@ -8,9 +8,9 @@ import { getManagedBotInfo } from '../services/lifecycleService.js';
 
 /**
  * Middleware to ensure bot is managed
- * Checks if bot exists and has managed=1 flag
+ * Checks if bot exists and has managed flag
  */
-export function requireManagedBot(req: Request, res: Response, next: NextFunction) {
+export async function requireManagedBot(req: Request, res: Response, next: NextFunction) {
   try {
     const { id } = req.params;
 
@@ -18,7 +18,7 @@ export function requireManagedBot(req: Request, res: Response, next: NextFunctio
       return res.status(400).json({ error: 'Bot ID required' });
     }
 
-    const bot = getManagedBotInfo(id);
+    const bot = await getManagedBotInfo(id);
     if (!bot) {
       return res.status(403).json({
         error: 'Bot not managed',

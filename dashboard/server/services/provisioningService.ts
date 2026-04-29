@@ -4,10 +4,10 @@
  */
 
 import { randomUUID } from 'crypto';
-import { execSync } from 'child_process';
+import { execSync, execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { getDatabase } from '../db/index.js';
+import { ProvisioningJobModel, BotModel } from '../db/models.js';
 import { config } from '../config.js';
 import {
   encryptToString,
@@ -27,9 +27,8 @@ export interface ProvisioningConfig {
   lobbyName: string;
   botUsername: string;
 
-  // Step 2: Telegram groups
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  // Step 2: Telegram groups (optional in topics mode)
+  adminGroupChatId?: string;
   backupGroupChatId?: string;
   approvalTopicId?: string;
   auditLogTopicId?: string;
@@ -53,6 +52,15 @@ export interface ProvisioningConfig {
   initialMediaWindowMinutes?: number;
   maintenanceMode?: boolean;
   healthCheckPort: number;
+
+  // Topics mode settings (written to bot_settings after migration)
+  topicsEnabled?: boolean;
+  topicsApprovalRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+  topicsFlagRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+  topicsAuditRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+
+  // Federation: automatically add this bot to an existing federation after provisioning
+  federationId?: string;
 }
 
 export interface ProvisioningContext {
@@ -105,19 +113,22 @@ export function isProvisioningLocked(): boolean {
 // Job Persistence
 // ============================================================================
 
-function createJob(jobId: string, provisioningConfig: ProvisioningConfig): void {
-  const db = getDatabase();
-  const configJson = isEncryptionConfigured()
+async function createJob(jobId: string, provisioningConfig: ProvisioningConfig): Promise<void> {
+  const configData = isEncryptionConfigured()
     ? encryptToString(JSON.stringify(provisioningConfig))
     : JSON.stringify(provisioningConfig);
+  const now = Math.floor(Date.now() / 1000);
 
-  db.prepare(`
-    INSERT INTO provisioning_jobs (id, status, config)
-    VALUES (?, 'pending', ?)
-  `).run(jobId, configJson);
+  await ProvisioningJobModel.create({
+    _id: jobId,
+    status: 'pending',
+    config: configData,
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
-function updateJobStatus(
+async function updateJobStatus(
   jobId: string,
   updates: {
     status?: string;
@@ -128,40 +139,36 @@ function updateJobStatus(
     botId?: string;
     completedAt?: number;
   }
-): void {
-  const db = getDatabase();
-  const sets: string[] = ['updated_at = ?'];
-  const values: any[] = [Math.floor(Date.now() / 1000)];
+): Promise<void> {
+  const setFields: Record<string, any> = { updatedAt: Math.floor(Date.now() / 1000) };
 
-  if (updates.status) { sets.push('status = ?'); values.push(updates.status); }
-  if (updates.currentStep !== undefined) { sets.push('current_step = ?'); values.push(updates.currentStep); }
-  if (updates.currentStepName !== undefined) { sets.push('current_step_name = ?'); values.push(updates.currentStepName); }
-  if (updates.errorMessage !== undefined) { sets.push('error_message = ?'); values.push(updates.errorMessage); }
-  if (updates.completedSteps) { sets.push('completed_steps = ?'); values.push(JSON.stringify(updates.completedSteps)); }
-  if (updates.botId) { sets.push('bot_id = ?'); values.push(updates.botId); }
-  if (updates.completedAt) { sets.push('completed_at = ?'); values.push(updates.completedAt); }
+  if (updates.status) setFields.status = updates.status;
+  if (updates.currentStep !== undefined) setFields.currentStep = updates.currentStep;
+  if (updates.currentStepName !== undefined) setFields.currentStepName = updates.currentStepName;
+  if (updates.errorMessage !== undefined) setFields.errorMessage = updates.errorMessage;
+  if (updates.completedSteps) setFields.completedSteps = updates.completedSteps;
+  if (updates.botId) setFields.botId = updates.botId;
+  if (updates.completedAt) setFields.completedAt = updates.completedAt;
 
-  values.push(jobId);
-  db.prepare(`UPDATE provisioning_jobs SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  await ProvisioningJobModel.updateOne({ _id: jobId }, { $set: setFields });
 }
 
-export function getJob(jobId: string): ProvisioningJob | null {
-  const db = getDatabase();
-  const row = db.prepare('SELECT * FROM provisioning_jobs WHERE id = ?').get(jobId) as any;
-  if (!row) return null;
+export async function getJob(jobId: string): Promise<ProvisioningJob | null> {
+  const doc = await ProvisioningJobModel.findById(jobId).lean();
+  if (!doc) return null;
 
   return {
-    id: row.id,
-    botId: row.bot_id,
-    status: row.status,
-    currentStep: row.current_step,
-    totalSteps: row.total_steps,
-    currentStepName: row.current_step_name,
-    errorMessage: row.error_message,
-    completedSteps: row.completed_steps ? JSON.parse(row.completed_steps) : [],
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    completedAt: row.completed_at,
+    id: doc._id,
+    botId: doc.botId || null,
+    status: doc.status,
+    currentStep: doc.currentStep,
+    totalSteps: doc.totalSteps,
+    currentStepName: doc.currentStepName || null,
+    errorMessage: doc.errorMessage || null,
+    completedSteps: Array.isArray(doc.completedSteps) ? doc.completedSteps : [],
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+    completedAt: doc.completedAt || null,
   };
 }
 
@@ -169,14 +176,14 @@ export function getJob(jobId: string): ProvisioningJob | null {
 // Port Allocation
 // ============================================================================
 
-export function getNextAvailablePort(): number {
-  const db = getDatabase();
-  const rows = db.prepare(
-    'SELECT health_check_port FROM bots WHERE managed = 1 AND health_check_port IS NOT NULL ORDER BY health_check_port DESC'
-  ).all() as Array<{ health_check_port: number }>;
+export async function getNextAvailablePort(): Promise<number> {
+  const docs = await BotModel.find(
+    { managed: true, healthCheckPort: { $exists: true, $ne: null } },
+    { healthCheckPort: 1 }
+  ).sort({ healthCheckPort: -1 }).limit(1).lean();
 
-  if (rows.length === 0) return 3100;
-  return rows[0].health_check_port + 1;
+  if (docs.length === 0) return 3100;
+  return docs[0].healthCheckPort! + 1;
 }
 
 // ============================================================================
@@ -240,9 +247,12 @@ const steps: ProvisioningStep[] = [
       const client = new pg.Client({ connectionString: config.postgresSuperuserUrl });
       await client.connect();
       try {
-        await client.query(`CREATE USER "${cfg.dbUser}" WITH PASSWORD '${cfg.dbPassword.replace(/'/g, "''")}'`);
-        await client.query(`CREATE DATABASE "${cfg.dbName}" OWNER "${cfg.dbUser}"`);
-        await client.query(`GRANT ALL PRIVILEGES ON DATABASE "${cfg.dbName}" TO "${cfg.dbUser}"`);
+        const escapedUser = client.escapeIdentifier(cfg.dbUser);
+        const escapedDb = client.escapeIdentifier(cfg.dbName);
+        const escapedPassword = client.escapeLiteral(cfg.dbPassword);
+        await client.query(`CREATE USER ${escapedUser} WITH PASSWORD ${escapedPassword}`);
+        await client.query(`CREATE DATABASE ${escapedDb} OWNER ${escapedUser}`);
+        await client.query(`GRANT ALL PRIVILEGES ON DATABASE ${escapedDb} TO ${escapedUser}`);
       } finally {
         await client.end();
       }
@@ -253,14 +263,13 @@ const steps: ProvisioningStep[] = [
         const client = new pg.Client({ connectionString: config.postgresSuperuserUrl });
         await client.connect();
         try {
-          // Terminate connections first
           await client.query(`
             SELECT pg_terminate_backend(pid)
             FROM pg_stat_activity
             WHERE datname = $1 AND pid <> pg_backend_pid()
           `, [cfg.dbName]);
-          await client.query(`DROP DATABASE IF EXISTS "${cfg.dbName}"`);
-          await client.query(`DROP USER IF EXISTS "${cfg.dbUser}"`);
+          await client.query(`DROP DATABASE IF EXISTS ${client.escapeIdentifier(cfg.dbName)}`);
+          await client.query(`DROP USER IF EXISTS ${client.escapeIdentifier(cfg.dbUser)}`);
         } finally {
           await client.end();
         }
@@ -363,7 +372,60 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 2 (database drop) */ },
   },
 
-  // Step 8: Generate ecosystem.config.cjs
+  // Step 8: Configure bot settings (topics mode)
+  {
+    name: 'Configuring bot settings',
+    async execute(cfg, ctx) {
+      if (cfg.topicsEnabled) {
+        const { default: pg } = await import('pg');
+        const client = new pg.Client({ connectionString: ctx.databaseUrl });
+        await client.connect();
+        try {
+          await client.query(
+            `UPDATE bot_settings SET value = 'true' WHERE key = 'topics_enabled'`
+          );
+          if (cfg.topicsApprovalRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_approval_routing'`,
+              [JSON.stringify(cfg.topicsApprovalRouting)]
+            );
+          }
+          if (cfg.topicsFlagRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_flag_routing'`,
+              [JSON.stringify(cfg.topicsFlagRouting)]
+            );
+          }
+          if (cfg.topicsAuditRouting) {
+            await client.query(
+              `UPDATE bot_settings SET value = $1 WHERE key = 'topics_audit_routing'`,
+              [JSON.stringify(cfg.topicsAuditRouting)]
+            );
+          }
+
+          // Seed standard notification topics (Flags, Approvals, Audit Log)
+          const notificationTopics = [
+            { name: 'Flags', type: 'flag' },
+            { name: 'Approvals', type: 'approval' },
+            { name: 'Audit Log', type: 'audit' },
+          ];
+          for (const nt of notificationTopics) {
+            await client.query(
+              `INSERT INTO lobby_topics (name, is_admin_only, display_order, notification_type)
+               VALUES ($1, TRUE, (SELECT COALESCE(MAX(display_order), -1) + 1 FROM lobby_topics), $2)
+               ON CONFLICT (name) DO UPDATE SET notification_type = EXCLUDED.notification_type`,
+              [nt.name, nt.type]
+            );
+          }
+        } finally {
+          await client.end();
+        }
+      }
+    },
+    async rollback() { /* covered by step 2 (database drop) */ },
+  },
+
+  // Step 9: Generate ecosystem.config.cjs
   {
     name: 'Generating PM2 configuration',
     async execute(cfg, ctx) {
@@ -406,7 +468,7 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 3 */ },
   },
 
-  // Step 9: Start PM2 processes
+  // Step 10: Start PM2 processes
   {
     name: 'Starting bot processes',
     async execute(cfg, ctx) {
@@ -419,15 +481,15 @@ const steps: ProvisioningStep[] = [
     async rollback(cfg) {
       const pm2Name = sanitizePm2Name(cfg.lobbyName);
       try {
-        execSync(`pm2 delete ${pm2Name}`, { timeout: 15000, stdio: 'pipe' });
+        execFileSync('pm2', ['delete', pm2Name], { timeout: 15000, stdio: 'pipe' });
       } catch { /* ignore */ }
       try {
-        execSync(`pm2 delete ${pm2Name}-worker`, { timeout: 15000, stdio: 'pipe' });
+        execFileSync('pm2', ['delete', `${pm2Name}-worker`], { timeout: 15000, stdio: 'pipe' });
       } catch { /* ignore */ }
     },
   },
 
-  // Step 10: Health check
+  // Step 11: Health check
   {
     name: 'Waiting for health check',
     async execute(cfg) {
@@ -450,11 +512,10 @@ const steps: ProvisioningStep[] = [
     async rollback() { /* covered by step 9 */ },
   },
 
-  // Step 11: Register in dashboard
+  // Step 12: Register in dashboard
   {
     name: 'Registering in dashboard',
     async execute(cfg, ctx) {
-      const db = getDatabase();
       const now = Math.floor(Date.now() / 1000);
       const pm2BotName = sanitizePm2Name(cfg.lobbyName);
       const pm2WorkerName = `${pm2BotName}-worker`;
@@ -466,44 +527,50 @@ const steps: ProvisioningStep[] = [
         ? encryptToString(cfg.botToken)
         : cfg.botToken;
 
-      db.prepare(`
-        INSERT INTO bots (
-          id, name, api_url, api_key, api_key_encrypted,
-          telegram_bot_username, lobby_name, status,
-          managed, install_dir, pg_database, pg_user,
-          bot_token_encrypted, pm2_bot_name, pm2_worker_name,
-          health_check_port, provisioned_at,
-          created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        ctx.botId,
-        cfg.lobbyName,
-        `http://${config.botApiHost}:${cfg.healthCheckPort}`,
-        apiKeyToStore,
-        isEncryptionConfigured() ? 1 : 0,
-        cfg.botUsername,
-        cfg.lobbyName,
-        'connected',
-        ctx.installDir,
-        cfg.dbName,
-        cfg.dbUser,
-        tokenToStore,
+      await BotModel.create({
+        _id: ctx.botId,
+        name: cfg.lobbyName,
+        apiUrl: `http://${config.botApiHost}:${cfg.healthCheckPort}`,
+        apiKey: apiKeyToStore,
+        apiKeyEncrypted: isEncryptionConfigured(),
+        telegramBotUsername: cfg.botUsername,
+        lobbyName: cfg.lobbyName,
+        status: 'connected',
+        managed: true,
+        installDir: ctx.installDir,
+        pgDatabase: cfg.dbName,
+        pgUser: cfg.dbUser,
+        botTokenEncrypted: tokenToStore,
         pm2BotName,
         pm2WorkerName,
-        cfg.healthCheckPort,
-        now,
-        now,
-        now,
-      );
-
-      // Update context with botId for job tracking
-      // (already set in provisionBot)
+        healthCheckPort: cfg.healthCheckPort,
+        provisionedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
     },
     async rollback(_cfg, ctx) {
       if (ctx.botId) {
-        const db = getDatabase();
-        db.prepare('DELETE FROM bots WHERE id = ?').run(ctx.botId);
+        await BotModel.deleteOne({ _id: ctx.botId });
       }
+    },
+  },
+
+  // Step 13: Join federation (optional)
+  {
+    name: 'Joining federation',
+    async execute(cfg, ctx) {
+      if (!cfg.federationId || !ctx.botId) return;
+
+      const { addBotToFederation } = await import('./federationService.js');
+      await addBotToFederation(cfg.federationId, ctx.botId);
+    },
+    async rollback(cfg, ctx) {
+      if (!cfg.federationId || !ctx.botId) return;
+      try {
+        const { removeBotFromFederation } = await import('./federationService.js');
+        await removeBotFromFederation(cfg.federationId, ctx.botId);
+      } catch { /* best effort */ }
     },
   },
 ];
@@ -527,6 +594,10 @@ export async function provisionBot(
     throw new Error('BOT_CODE_SOURCE_DIR must be configured for bot provisioning');
   }
 
+  // Validate database identifiers against injection
+  validatePgIdentifier(provisioningConfig.dbName, 'database name');
+  validatePgIdentifier(provisioningConfig.dbUser, 'database user');
+
   // Acquire provisioning lock
   if (!acquireProvisioningLock(jobId)) {
     throw new Error('Another provisioning is already in progress');
@@ -547,11 +618,8 @@ export async function provisionBot(
     apiKey,
   };
 
-  // Use custom install dir if provided from suggestions or calculated from config
-  // The installDir is derived from lobbyName already by suggestNamesFromLobby
-
   // Create job record
-  createJob(jobId, provisioningConfig);
+  await createJob(jobId, provisioningConfig);
 
   // Run provisioning asynchronously
   runProvisioning(jobId, provisioningConfig, context, onProgress).catch(error => {
@@ -570,28 +638,28 @@ async function runProvisioning(
   const completedSteps: string[] = [];
 
   try {
-    updateJobStatus(jobId, { status: 'running' });
+    await updateJobStatus(jobId, { status: 'running' });
 
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i];
       const stepNum = i + 1;
 
       onProgress(jobId, stepNum, step.name, steps.length);
-      updateJobStatus(jobId, {
+      await updateJobStatus(jobId, {
         currentStep: stepNum,
         currentStepName: step.name,
       });
 
       await step.execute(provisioningConfig, context);
       completedSteps.push(step.name);
-      updateJobStatus(jobId, { completedSteps });
+      await updateJobStatus(jobId, { completedSteps });
 
-      // Set bot_id after step 11 (bot registration) completes
-      if (stepNum === 11) {
-        updateJobStatus(jobId, { botId: context.botId });
+      // Set bot_id after step 12 (bot registration) completes
+      if (stepNum === 12) {
+        await updateJobStatus(jobId, { botId: context.botId });
 
         // Log bot creation to audit log
-        logAuditEvent({
+        await logAuditEvent({
           event: 'bot_created',
           resourceType: 'bot',
           resourceId: context.botId,
@@ -606,7 +674,7 @@ async function runProvisioning(
       }
     }
 
-    updateJobStatus(jobId, {
+    await updateJobStatus(jobId, {
       status: 'completed',
       completedAt: Math.floor(Date.now() / 1000),
       botId: context.botId,
@@ -617,7 +685,7 @@ async function runProvisioning(
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Provisioning] Failed at step ${completedSteps.length + 1}:`, errorMessage);
 
-    updateJobStatus(jobId, {
+    await updateJobStatus(jobId, {
       status: 'rolling_back',
       errorMessage,
     });
@@ -636,7 +704,7 @@ async function runProvisioning(
       }
     }
 
-    updateJobStatus(jobId, {
+    await updateJobStatus(jobId, {
       status: 'failed',
       errorMessage,
       completedAt: Math.floor(Date.now() / 1000),
@@ -651,9 +719,21 @@ async function runProvisioning(
 // ============================================================================
 
 function sanitizePm2Name(lobbyName: string): string {
-  return lobbyName
+  const sanitized = lobbyName
     .replace(/[^a-zA-Z0-9-]/g, '')
-    .substring(0, 30) || 'Bot';
+    .substring(0, 30);
+  if (!sanitized) throw new Error('Lobby name must contain at least one alphanumeric character');
+  return sanitized;
+}
+
+/**
+ * Validate a PostgreSQL identifier (database name, user name).
+ * Only allows alphanumeric characters and underscores, starting with a letter or underscore.
+ */
+export function validatePgIdentifier(name: string, label: string): void {
+  if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(name)) {
+    throw new Error(`Invalid ${label}: must start with a letter or underscore and contain only alphanumeric characters and underscores (max 63 chars)`);
+  }
 }
 
 function extractHost(connectionString: string): string {
@@ -677,10 +757,11 @@ function generateEnvFile(cfg: ProvisioningConfig, ctx: ProvisioningContext): str
     `DATABASE_URL=${ctx.databaseUrl}`,
     '',
     '# Chat IDs',
-    `ADMIN_GROUP_CHAT_ID=${cfg.adminGroupChatId}`,
-    `MOD_GROUP_CHAT_ID=${cfg.modGroupChatId}`,
   ];
 
+  if (cfg.adminGroupChatId) {
+    lines.push(`ADMIN_GROUP_CHAT_ID=${cfg.adminGroupChatId}`);
+  }
   if (cfg.backupGroupChatId) {
     lines.push(`BACKUP_GROUP_CHAT_ID=${cfg.backupGroupChatId}`);
   }

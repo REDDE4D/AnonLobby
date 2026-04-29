@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import {
@@ -12,7 +12,7 @@ export const rulesCallbacks = new Composer<BotContext>();
 /**
  * Handle edit rule callback
  */
-rulesCallbacks.action(/^edit_rule:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^edit_rule:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -39,20 +39,17 @@ rulesCallbacks.action(/^edit_rule:(\d+)$/, async (ctx) => {
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback("🎨 Change Icon", `rule_icon:${ruleId}`),
-        Markup.button.callback("✏️ Edit Text", `rule_text:${ruleId}`),
-      ],
-      [
-        Markup.button.callback(
-          rule.is_active ? "❌ Disable" : "✅ Enable",
-          `rule_toggle:${ruleId}`
-        ),
-        Markup.button.callback("🗑️ Delete", `rule_delete:${ruleId}`),
-      ],
-      [Markup.button.callback("⬅️ Back", "back_to_rules")],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text("🎨 Change Icon", `rule_icon:${ruleId}`)
+      .text("✏️ Edit Text", `rule_text:${ruleId}`)
+      .row()
+      .text(
+        rule.is_active ? "❌ Disable" : "✅ Enable",
+        `rule_toggle:${ruleId}`
+      )
+      .text("🗑️ Delete", `rule_delete:${ruleId}`)
+      .row()
+      .text("⬅️ Back", "back_to_rules"),
   });
 
   await safeAnswerCallback(ctx);
@@ -61,7 +58,7 @@ rulesCallbacks.action(/^edit_rule:(\d+)$/, async (ctx) => {
 /**
  * Handle add new rule callback
  */
-rulesCallbacks.action("add_rule", async (ctx) => {
+rulesCallbacks.callbackQuery("add_rule", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -84,7 +81,7 @@ rulesCallbacks.action("add_rule", async (ctx) => {
 /**
  * Handle rule icon selection
  */
-rulesCallbacks.action(/^rule_icon:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^rule_icon:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
   await safeEditMessageText(
@@ -102,7 +99,7 @@ rulesCallbacks.action(/^rule_icon:(\d+)$/, async (ctx) => {
 /**
  * Handle rule text edit
  */
-rulesCallbacks.action(/^rule_text:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^rule_text:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -144,7 +141,7 @@ rulesCallbacks.action(/^rule_text:(\d+)$/, async (ctx) => {
 /**
  * Handle icon choice
  */
-rulesCallbacks.action(/^icon:(.+):(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^icon:(.+):(\d+)$/, async (ctx) => {
   const icon = ctx.match[1];
   const ruleId = parseInt(ctx.match[2]);
 
@@ -172,7 +169,7 @@ rulesCallbacks.action(/^icon:(.+):(\d+)$/, async (ctx) => {
 /**
  * Handle rule toggle (enable/disable)
  */
-rulesCallbacks.action(/^rule_toggle:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^rule_toggle:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
   const { toggleRuleStatus, getRuleById } = await import(
@@ -198,20 +195,17 @@ rulesCallbacks.action(/^rule_toggle:(\d+)$/, async (ctx) => {
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("🎨 Change Icon", `rule_icon:${ruleId}`),
-          Markup.button.callback("✏️ Edit Text", `rule_text:${ruleId}`),
-        ],
-        [
-          Markup.button.callback(
-            rule.is_active ? "❌ Disable" : "✅ Enable",
-            `rule_toggle:${ruleId}`
-          ),
-          Markup.button.callback("🗑️ Delete", `rule_delete:${ruleId}`),
-        ],
-        [Markup.button.callback("⬅️ Back", "back_to_rules")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("🎨 Change Icon", `rule_icon:${ruleId}`)
+        .text("✏️ Edit Text", `rule_text:${ruleId}`)
+        .row()
+        .text(
+          rule.is_active ? "❌ Disable" : "✅ Enable",
+          `rule_toggle:${ruleId}`
+        )
+        .text("🗑️ Delete", `rule_delete:${ruleId}`)
+        .row()
+        .text("⬅️ Back", "back_to_rules"),
     });
 
     await safeAnswerCallback(
@@ -227,7 +221,7 @@ rulesCallbacks.action(/^rule_toggle:(\d+)$/, async (ctx) => {
 /**
  * Handle rule delete
  */
-rulesCallbacks.action(/^rule_delete:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^rule_delete:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
   await safeEditMessageText(
@@ -237,15 +231,12 @@ rulesCallbacks.action(/^rule_delete:(\d+)$/, async (ctx) => {
       `This action cannot be undone.`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback(
-            "✅ Yes, Delete",
-            `confirm_delete_rule:${ruleId}`
-          ),
-          Markup.button.callback("❌ Cancel", `edit_rule:${ruleId}`),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text(
+          "✅ Yes, Delete",
+          `confirm_delete_rule:${ruleId}`
+        )
+        .text("❌ Cancel", `edit_rule:${ruleId}`),
     }
   );
 
@@ -255,7 +246,7 @@ rulesCallbacks.action(/^rule_delete:(\d+)$/, async (ctx) => {
 /**
  * Handle confirmed rule delete
  */
-rulesCallbacks.action(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
+rulesCallbacks.callbackQuery(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
   const ruleId = parseInt(ctx.match[1]);
 
   const { deleteRule } = await import("../../services/rulesService");
@@ -275,7 +266,7 @@ rulesCallbacks.action(/^confirm_delete_rule:(\d+)$/, async (ctx) => {
 /**
  * Handle back to rules list
  */
-rulesCallbacks.action("back_to_rules", async (ctx) => {
+rulesCallbacks.callbackQuery("back_to_rules", async (ctx) => {
   await handleBackToRules(ctx);
   await safeAnswerCallback(ctx);
 });
@@ -291,23 +282,23 @@ async function handleBackToRules(ctx: BotContext): Promise<void> {
   let message = "📜 <b>Edit Lobby Rules</b>\n\n";
   message += "Click on a rule to edit it, or add a new rule:\n\n";
 
-  const buttons = [];
+  const keyboard = new InlineKeyboard();
 
   for (const rule of rules) {
     const status = rule.is_active ? "✅" : "❌";
-    buttons.push([
-      Markup.button.callback(
+    keyboard
+      .text(
         `${status} ${rule.icon} ${rule.title}`,
         `edit_rule:${rule.id}`
-      ),
-    ]);
+      )
+      .row();
   }
 
-  buttons.push([Markup.button.callback("➕ Add New Rule", "add_rule")]);
+  keyboard.text("➕ Add New Rule", "add_rule");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+    reply_markup: keyboard,
   });
 }
 
@@ -316,7 +307,7 @@ async function handleBackToRules(ctx: BotContext): Promise<void> {
  */
 async function createIconSelector(
   ruleId?: number
-): Promise<ReturnType<typeof Markup.inlineKeyboard>["reply_markup"]> {
+): Promise<InlineKeyboard> {
   const icons = [
     "🤝",
     "🚫",
@@ -331,32 +322,29 @@ async function createIconSelector(
     "🔔",
     "📢",
   ];
-  const buttons = [];
+  const keyboard = new InlineKeyboard();
 
   // Create rows of 4 icons each
   for (let i = 0; i < icons.length; i += 4) {
-    const row = icons
-      .slice(i, i + 4)
-      .map((icon) =>
-        Markup.button.callback(icon, `icon:${icon}:${ruleId || 0}`)
-      );
-    buttons.push(row);
+    const rowIcons = icons.slice(i, i + 4);
+    for (const icon of rowIcons) {
+      keyboard.text(icon, `icon:${icon}:${ruleId || 0}`);
+    }
+    keyboard.row();
   }
 
-  buttons.push([
-    Markup.button.callback(
-      "⬅️ Back",
-      ruleId ? `edit_rule:${ruleId}` : "back_to_rules"
-    ),
-  ]);
+  keyboard.text(
+    "⬅️ Back",
+    ruleId ? `edit_rule:${ruleId}` : "back_to_rules"
+  );
 
-  return Markup.inlineKeyboard(buttons).reply_markup;
+  return keyboard;
 }
 
 /**
  * Handle text input for rule editing
  */
-rulesCallbacks.on("text", async (ctx, next) => {
+rulesCallbacks.on("message:text", async (ctx, next) => {
   const userId = ctx.from?.id;
   const user = ctx.dbUser!;
 

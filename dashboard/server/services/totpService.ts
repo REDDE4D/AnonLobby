@@ -3,10 +3,10 @@
  * Handles 2FA setup, verification, and recovery codes
  */
 
-import { authenticator } from 'otplib';
 import crypto from 'crypto';
+import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
-import { getDatabase } from '../db/index.js';
+import { AdminMfaModel } from '../db/models.js';
 import { encryptToString, decryptFromString, hash, generateSecureToken } from './encryptionService.js';
 
 // Configure TOTP settings
@@ -18,18 +18,6 @@ authenticator.options = {
 
 const RECOVERY_CODE_COUNT = 10;
 const RECOVERY_CODE_LENGTH = 8;
-
-/**
- * MFA record from database
- */
-interface MfaRecord {
-  telegram_id: number;
-  totp_secret_encrypted: string | null;
-  totp_enabled: number;
-  recovery_codes_hash: string | null;
-  created_at: number;
-  updated_at: number;
-}
 
 /**
  * Generate a new TOTP secret
@@ -105,7 +93,7 @@ export async function startMfaSetup(telegramId: number): Promise<{
   return {
     secret,
     qrCode,
-    manualEntry: secret, // For manual entry in authenticator
+    manualEntry: secret,
   };
 }
 
@@ -126,8 +114,6 @@ export async function completeMfaSetup(
     return { success: false, error: 'Invalid verification code' };
   }
 
-  const db = getDatabase();
-
   // Encrypt the secret
   const encryptedSecret = encryptToString(secret);
 
@@ -138,39 +124,44 @@ export async function completeMfaSetup(
   const now = Math.floor(Date.now() / 1000);
 
   // Upsert MFA record
-  db.prepare(`
-    INSERT INTO admin_mfa (telegram_id, totp_secret_encrypted, totp_enabled, recovery_codes_hash, created_at, updated_at)
-    VALUES (?, ?, 1, ?, ?, ?)
-    ON CONFLICT(telegram_id) DO UPDATE SET
-      totp_secret_encrypted = excluded.totp_secret_encrypted,
-      totp_enabled = 1,
-      recovery_codes_hash = excluded.recovery_codes_hash,
-      updated_at = excluded.updated_at
-  `).run(telegramId, encryptedSecret, hashedCodes, now, now);
+  await AdminMfaModel.findOneAndUpdate(
+    { _id: telegramId },
+    {
+      $set: {
+        totpSecretEncrypted: encryptedSecret,
+        totpEnabled: true,
+        recoveryCodesHash: hashedCodes,
+        updatedAt: now,
+      },
+      $setOnInsert: {
+        _id: telegramId,
+        createdAt: now,
+      },
+    },
+    { upsert: true }
+  );
 
   return {
     success: true,
-    recoveryCodes, // Show these to user ONCE
+    recoveryCodes,
   };
 }
 
 /**
  * Verify MFA for login
  */
-export function verifyMfaToken(telegramId: number, token: string): boolean {
-  const db = getDatabase();
+export async function verifyMfaToken(telegramId: number, token: string): Promise<boolean> {
+  const record = await AdminMfaModel.findOne(
+    { _id: telegramId, totpEnabled: true },
+    { totpSecretEncrypted: 1 }
+  ).lean();
 
-  const record = db.prepare(`
-    SELECT totp_secret_encrypted FROM admin_mfa
-    WHERE telegram_id = ? AND totp_enabled = 1
-  `).get(telegramId) as { totp_secret_encrypted: string } | undefined;
-
-  if (!record?.totp_secret_encrypted) {
+  if (!record?.totpSecretEncrypted) {
     return false;
   }
 
   try {
-    const secret = decryptFromString(record.totp_secret_encrypted);
+    const secret = decryptFromString(record.totpSecretEncrypted);
     return verifyTotp(secret, token);
   } catch {
     console.error('[TOTP] Failed to decrypt secret for user:', telegramId);
@@ -181,24 +172,30 @@ export function verifyMfaToken(telegramId: number, token: string): boolean {
 /**
  * Use a recovery code (one-time use)
  */
-export function useRecoveryCode(telegramId: number, code: string): boolean {
-  const db = getDatabase();
+export async function useRecoveryCode(telegramId: number, code: string): Promise<boolean> {
+  const record = await AdminMfaModel.findOne(
+    { _id: telegramId, totpEnabled: true },
+    { recoveryCodesHash: 1 }
+  ).lean();
 
-  const record = db.prepare(`
-    SELECT recovery_codes_hash FROM admin_mfa
-    WHERE telegram_id = ? AND totp_enabled = 1
-  `).get(telegramId) as { recovery_codes_hash: string } | undefined;
-
-  if (!record?.recovery_codes_hash) {
+  if (!record?.recoveryCodesHash) {
     return false;
   }
 
   try {
-    const hashedCodes: string[] = JSON.parse(record.recovery_codes_hash);
+    const hashedCodes: string[] = JSON.parse(record.recoveryCodesHash);
     const normalizedCode = code.replace(/-/g, '').toLowerCase();
     const codeHash = hash(normalizedCode);
 
-    const codeIndex = hashedCodes.indexOf(codeHash);
+    // Use constant-time comparison to prevent timing oracle attacks
+    let codeIndex = -1;
+    for (let i = 0; i < hashedCodes.length; i++) {
+      const storedBuf = Buffer.from(hashedCodes[i]);
+      const inputBuf = Buffer.from(codeHash);
+      if (storedBuf.length === inputBuf.length && crypto.timingSafeEqual(storedBuf, inputBuf)) {
+        codeIndex = i;
+      }
+    }
     if (codeIndex === -1) {
       return false;
     }
@@ -208,10 +205,10 @@ export function useRecoveryCode(telegramId: number, code: string): boolean {
     const newHashedCodes = JSON.stringify(hashedCodes);
     const now = Math.floor(Date.now() / 1000);
 
-    db.prepare(`
-      UPDATE admin_mfa SET recovery_codes_hash = ?, updated_at = ?
-      WHERE telegram_id = ?
-    `).run(newHashedCodes, now, telegramId);
+    await AdminMfaModel.updateOne(
+      { _id: telegramId },
+      { $set: { recoveryCodesHash: newHashedCodes, updatedAt: now } }
+    );
 
     return true;
   } catch {
@@ -223,47 +220,38 @@ export function useRecoveryCode(telegramId: number, code: string): boolean {
 /**
  * Check if MFA is enabled for a user
  */
-export function isMfaEnabled(telegramId: number): boolean {
-  const db = getDatabase();
+export async function isMfaEnabled(telegramId: number): Promise<boolean> {
+  const record = await AdminMfaModel.findOne(
+    { _id: telegramId, totpEnabled: true },
+    { _id: 1 }
+  ).lean();
 
-  const record = db.prepare(`
-    SELECT totp_enabled FROM admin_mfa
-    WHERE telegram_id = ? AND totp_enabled = 1
-  `).get(telegramId) as { totp_enabled: number } | undefined;
-
-  return record?.totp_enabled === 1;
+  return !!record;
 }
 
 /**
  * Disable MFA for a user
  */
-export function disableMfa(telegramId: number): boolean {
-  const db = getDatabase();
-
-  const result = db.prepare(`
-    DELETE FROM admin_mfa WHERE telegram_id = ?
-  `).run(telegramId);
-
-  return result.changes > 0;
+export async function disableMfa(telegramId: number): Promise<boolean> {
+  const result = await AdminMfaModel.deleteOne({ _id: telegramId });
+  return result.deletedCount > 0;
 }
 
 /**
  * Get remaining recovery code count
  */
-export function getRecoveryCodeCount(telegramId: number): number {
-  const db = getDatabase();
+export async function getRecoveryCodeCount(telegramId: number): Promise<number> {
+  const record = await AdminMfaModel.findOne(
+    { _id: telegramId, totpEnabled: true },
+    { recoveryCodesHash: 1 }
+  ).lean();
 
-  const record = db.prepare(`
-    SELECT recovery_codes_hash FROM admin_mfa
-    WHERE telegram_id = ? AND totp_enabled = 1
-  `).get(telegramId) as { recovery_codes_hash: string } | undefined;
-
-  if (!record?.recovery_codes_hash) {
+  if (!record?.recoveryCodesHash) {
     return 0;
   }
 
   try {
-    const hashedCodes: string[] = JSON.parse(record.recovery_codes_hash);
+    const hashedCodes: string[] = JSON.parse(record.recoveryCodesHash);
     return hashedCodes.length;
   } catch {
     return 0;
@@ -273,23 +261,19 @@ export function getRecoveryCodeCount(telegramId: number): number {
 /**
  * Regenerate recovery codes
  */
-export function regenerateRecoveryCodes(telegramId: number): string[] | null {
-  const db = getDatabase();
-
-  // Check MFA is enabled
-  if (!isMfaEnabled(telegramId)) {
+export async function regenerateRecoveryCodes(telegramId: number): Promise<string[] | null> {
+  if (!(await isMfaEnabled(telegramId))) {
     return null;
   }
 
-  // Generate new codes
   const recoveryCodes = generateRecoveryCodes();
   const hashedCodes = hashRecoveryCodes(recoveryCodes);
   const now = Math.floor(Date.now() / 1000);
 
-  db.prepare(`
-    UPDATE admin_mfa SET recovery_codes_hash = ?, updated_at = ?
-    WHERE telegram_id = ?
-  `).run(hashedCodes, now, telegramId);
+  await AdminMfaModel.updateOne(
+    { _id: telegramId },
+    { $set: { recoveryCodesHash: hashedCodes, updatedAt: now } }
+  );
 
   return recoveryCodes;
 }

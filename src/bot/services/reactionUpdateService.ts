@@ -5,7 +5,7 @@
  * Uses batching and rate limiting to handle 100-1000+ relayed copies efficiently.
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { queryMany } from "../../db/queries";
 import { logger } from "../../utils/logger";
 import { ReactionCounts, formatReactionDisplay } from "./reactionService";
@@ -15,7 +15,7 @@ import {
 } from "./rateLimit/rateLimitedSenders";
 import { getRankEmoji } from "./rankService";
 import { formatTextMessage, formatMediaCaption } from "../../utils/telegram";
-// UserRole import removed - now using role_id (number) with roleCache lookups
+import { roleCache } from "./roleService";
 
 /**
  * Batch configuration for updating relayed messages
@@ -35,7 +35,7 @@ const BATCH_DELAY_MS = 100; // 100ms delay between batches
  * 4. Handle both text and media messages differently
  */
 export async function updateAllRelayedMessagesWithReactions(
-  telegram: Telegram,
+  telegram: Api,
   originalMessageId: number,
   reactionCounts: ReactionCounts[]
 ): Promise<void> {
@@ -47,8 +47,9 @@ export async function updateAllRelayedMessagesWithReactions(
       recipient_user_id: number;
       telegram_message_id: number;
       recipient_telegram_id: number;
+      recipient_role_id: number;
     }>(
-      `SELECT rm.recipient_user_id, rm.telegram_message_id, u.telegram_id as recipient_telegram_id
+      `SELECT rm.recipient_user_id, rm.telegram_message_id, u.telegram_id as recipient_telegram_id, u.role_id as recipient_role_id
        FROM relayed_messages rm
        JOIN users u ON u.id = rm.recipient_user_id
        WHERE rm.message_id = $1`,
@@ -70,6 +71,8 @@ export async function updateAllRelayedMessagesWithReactions(
       sender_alias: string;
       sender_reputation: number;
       sender_role_id: number;
+      sender_telegram_id: number;
+      sender_is_whitelisted: boolean;
       replied_to_alias: string | null;
     }>(
       `SELECT
@@ -79,7 +82,9 @@ export async function updateAllRelayedMessagesWithReactions(
         m.replied_to_alias,
         u.alias as sender_alias,
         u.reputation as sender_reputation,
-        u.role_id as sender_role_id
+        u.role_id as sender_role_id,
+        u.telegram_id as sender_telegram_id,
+        u.is_whitelisted as sender_is_whitelisted
        FROM messages m
        JOIN users u ON u.id = m.sender_user_id
        WHERE m.id = $1`,
@@ -104,10 +109,19 @@ export async function updateAllRelayedMessagesWithReactions(
     // Format reaction display
     const reactionText = formatReactionDisplay(reactionCounts);
 
+    // Build per-recipient format data (link only if recipient has view_user_info permission)
+    const recipientFormatData = relayedMessages.map((rm) => {
+      const canViewIdentity = roleCache.hasPermission(rm.recipient_role_id, "view_user_info");
+      return {
+        ...rm,
+        senderTelegramId: canViewIdentity ? messageData.sender_telegram_id : undefined,
+      };
+    });
+
     // Process in batches to avoid rate limits
-    const batches: typeof relayedMessages[] = [];
-    for (let i = 0; i < relayedMessages.length; i += UPDATE_BATCH_SIZE) {
-      batches.push(relayedMessages.slice(i, i + UPDATE_BATCH_SIZE));
+    const batches: typeof recipientFormatData[] = [];
+    for (let i = 0; i < recipientFormatData.length; i += UPDATE_BATCH_SIZE) {
+      batches.push(recipientFormatData.slice(i, i + UPDATE_BATCH_SIZE));
     }
 
     let successCount = 0;
@@ -164,11 +178,13 @@ export async function updateAllRelayedMessagesWithReactions(
  * Process a batch of relayed message updates
  */
 async function processBatch(
-  telegram: Telegram,
+  telegram: Api,
   batch: Array<{
     recipient_user_id: number;
     telegram_message_id: number;
     recipient_telegram_id: number;
+    recipient_role_id: number;
+    senderTelegramId: number | undefined;
   }>,
   messageData: {
     message_id: number;
@@ -177,6 +193,8 @@ async function processBatch(
     sender_alias: string;
     sender_reputation: number;
     sender_role_id: number;
+    sender_telegram_id: number;
+    sender_is_whitelisted: boolean;
     replied_to_alias: string | null;
   },
   reactionText: string
@@ -191,7 +209,8 @@ async function processBatch(
         relayed.recipient_telegram_id,
         relayed.telegram_message_id,
         messageData,
-        reactionText
+        reactionText,
+        relayed.senderTelegramId
       );
 
       if (success) {
@@ -222,7 +241,7 @@ async function processBatch(
  * - Append reaction divider and counts
  */
 async function updateSingleRelayedMessage(
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
   messageId: number,
   messageData: {
@@ -232,9 +251,12 @@ async function updateSingleRelayedMessage(
     sender_alias: string;
     sender_reputation: number;
     sender_role_id: number;
+    sender_telegram_id: number;
+    sender_is_whitelisted: boolean;
     replied_to_alias: string | null;
   },
-  reactionText: string
+  reactionText: string,
+  senderTelegramId?: number
 ): Promise<boolean> {
   try {
     // Determine if this is a text or media message
@@ -253,7 +275,10 @@ async function updateSingleRelayedMessage(
         messageData.sender_alias,
         messageData.message_caption || "",
         messageData.replied_to_alias || undefined,
-        messageData.sender_role_id
+        messageData.sender_role_id,
+        messageData.sender_is_whitelisted,
+        messageData.sender_reputation,
+        senderTelegramId
       );
     } else {
       // For media messages, reconstruct the formatted caption with header
@@ -262,7 +287,10 @@ async function updateSingleRelayedMessage(
         messageData.sender_alias,
         messageData.message_caption || undefined,
         messageData.replied_to_alias || undefined,
-        messageData.sender_role_id
+        messageData.sender_role_id,
+        messageData.sender_is_whitelisted,
+        messageData.sender_reputation,
+        senderTelegramId
       );
     }
 
@@ -275,7 +303,6 @@ async function updateSingleRelayedMessage(
         telegram,
         chatId,
         messageId,
-        undefined,
         updatedContent,
         { parse_mode: "HTML" }
       );
@@ -284,7 +311,6 @@ async function updateSingleRelayedMessage(
         telegram,
         chatId,
         messageId,
-        undefined,
         updatedContent,
         { parse_mode: "HTML" }
       );

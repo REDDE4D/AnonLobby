@@ -1,11 +1,11 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import {
   getPendingModerationAction,
   getPendingRejectionAction,
 } from "../callbacks/shared/utilities";
-import { flagWarningSessionsMap, flagBanSessionsMap } from "../callbacks/shared/helpers";
-import { handleFlagWarningSession, handleFlagBanSession } from "./flagSessions";
+import { flagWarningSessionsMap, flagBanSessionsMap, flagReasonSessionsMap, blockReasonSessionsMap } from "../callbacks/shared/helpers";
+import { handleFlagWarningSession, handleFlagBanSession, handleFlagReasonSession, handleBlockReasonSession } from "./flagSessions";
 import { handlePendingModerationAction } from "./moderationSessions";
 import { handlePendingRejection, handleRejectionReasonEdit } from "./rejectionSessions";
 import { handleQuickModModerationAction, handleQuickModCustomDuration } from "./quickModSessions";
@@ -28,6 +28,7 @@ import {
   handleMaintenanceReasonInput,
   handleMaintenanceDurationInput,
 } from "./maintenanceTextHandler";
+import { handleTopicTextInput } from "./topicSessions";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -46,7 +47,7 @@ export const moderationTextHandler = new Composer<BotContext>();
  * 9. Pending moderation action (warn/kick/ban reason input)
  * 10. Pending rejection action (approval rejection reason input)
  */
-moderationTextHandler.on("text", async (ctx, next) => {
+moderationTextHandler.on("message:text", async (ctx, next) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
@@ -63,6 +64,24 @@ moderationTextHandler.on("text", async (ctx, next) => {
       await handleMaintenanceDurationInput(ctx, user);
       return;
     }
+  }
+
+  // Check for topic management session (admin text input for topic names)
+  if (userId) {
+    const handled = await handleTopicTextInput(ctx, user);
+    if (handled) return;
+  }
+
+  // Check for flag reason session (user entering flag reason)
+  if (userId && flagReasonSessionsMap.has(userId)) {
+    await handleFlagReasonSession(ctx, user, userId);
+    return;
+  }
+
+  // Check for block reason session (moderator entering block reason for approval)
+  if (userId && blockReasonSessionsMap.has(userId)) {
+    await handleBlockReasonSession(ctx, user, userId);
+    return;
   }
 
   // Check for flag warning session first (highest priority)

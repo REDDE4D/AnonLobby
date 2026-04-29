@@ -51,7 +51,8 @@ export type PermissionFlag =
   | "purge_users"
   | "check_blocked_users"
   | "manage_dashboard"
-  | "view_audit_log";
+  | "view_audit_log"
+  | "manage_topics";
 
 /**
  * Permission groups for dashboard UI organization
@@ -107,6 +108,7 @@ export const PERMISSION_GROUPS: Record<
       "manage_rejection_reasons",
       "manage_welcome_message",
       "manage_polls",
+      "manage_topics",
     ],
   },
   flags: {
@@ -204,6 +206,10 @@ export interface User {
   pinned_messages_reset_at?: Date | null; // Optional: only exists after migration 062 (rank perks)
   invited_by_user_id?: number | null; // Optional: only exists after migration 087 (invite system)
   invite_banned?: boolean; // Optional: only exists after migration 087 (invite system)
+  is_archived: boolean; // Soft-delete flag: exists after migration 102
+  archived_at?: Date | null; // When the user was archived: exists after migration 102
+  archived_reason?: string | null; // Reason for archival: exists after migration 102
+  federation_transferred_to?: string | null; // Bot username user was transferred to: exists after migration 119
 }
 
 export interface Message {
@@ -221,6 +227,8 @@ export interface Message {
   is_deleted?: boolean; // Optional: only exists after migration 008
   deleted_at?: Date | null; // Optional: only exists after migration 008
   deleted_by_user_id?: number | null; // Optional: only exists after migration 008
+  topic_id?: number | null; // Optional: lobby topic ID (migration 097)
+  chain_root_id?: number | null; // Optional: root message ID for reply chains (migration 124)
 }
 
 export interface FileData {
@@ -338,6 +346,19 @@ export interface Flag {
   reason: string | null;
   created_at: Date;
   status: FlagStatus;
+}
+
+export interface ModerationEvidence {
+  id: number;
+  warning_id: number | null;
+  ban_id: number | null;
+  flag_id: number | null;
+  message_id: number | null;
+  message_type: string | null;
+  caption: string | null;
+  file_id: number | null;
+  file_data: FileData | null;
+  created_at: Date;
 }
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -523,3 +544,49 @@ export interface ScheduledAnnouncement {
   job_id: string | null;
   error_message: string | null;
 }
+
+// === Lobby Topics (migration 097) ===
+
+/**
+ * Admin-managed logical topic in the lobby
+ * Each topic maps to native Telegram forum topics in users' private chats
+ */
+export interface LobbyTopic {
+  id: number;
+  name: string;
+  icon_color: number | null;
+  icon_custom_emoji_id: string | null;
+  is_admin_only: boolean;
+  allow_whitelisted: boolean;
+  is_closed: boolean;
+  is_pinned: boolean;
+  display_order: number;
+  notification_type: string | null;
+  created_by: number | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+/**
+ * Per-user mapping of lobby topic to Telegram message_thread_id
+ * Each user's chat has unique thread IDs for the same logical topic
+ */
+export interface UserTopicThread {
+  id: number;
+  user_id: number;
+  lobby_topic_id: number;
+  telegram_thread_id: number;
+  created_at: Date;
+}
+
+/**
+ * User topic block (mute/unsubscribe from a specific topic)
+ */
+export interface UserTopicBlock {
+  id: number;
+  user_id: number;
+  lobby_topic_id: number;
+  created_at: Date;
+}
+
+export type TopicNotificationRouting = "admin_group" | "private_topics" | "both" | "none";

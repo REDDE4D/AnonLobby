@@ -4,9 +4,9 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { csrfProtection } from '../middleware/csrf.js';
-import { validateBotToken, validateChatId } from '../services/telegramValidationService.js';
+import { validateBotToken, validateChatId, validateAdminGroupAccess, createMissingTopics } from '../services/telegramValidationService.js';
 import {
   provisionBot,
   getJob,
@@ -19,8 +19,9 @@ import { getDashboardIO } from '../socketServer.js';
 
 const router = Router();
 
-// All routes require auth + CSRF
+// All routes require auth + CSRF + super-admin
 router.use(requireAuth);
+router.use(requireAdmin);
 router.use(csrfProtection);
 
 /**
@@ -64,10 +65,52 @@ router.post('/validate-chat', async (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/provisioning/validate-admin-group
+ * Validate admin group access using a bot token (during provisioning only)
+ * Super-admin only — bot token stays server-side after this call
+ */
+router.post('/validate-admin-group', async (req: Request, res: Response) => {
+  try {
+    const { botToken, chatId } = req.body;
+    if (!botToken || !chatId) {
+      res.status(400).json({ valid: false, error: 'Bot token and chat ID are required' });
+      return;
+    }
+
+    const result = await validateAdminGroupAccess(botToken, chatId);
+    res.json(result);
+  } catch (error) {
+    console.error('[Provisioning] Error validating admin group:', error);
+    res.status(500).json({ valid: false, error: 'Failed to validate admin group' });
+  }
+});
+
+/**
+ * POST /api/provisioning/create-topics
+ * Create forum topics using a bot token (during provisioning only)
+ * Super-admin only — bot token stays server-side after this call
+ */
+router.post('/create-topics', async (req: Request, res: Response) => {
+  try {
+    const { botToken, chatId, topicsToCreate } = req.body;
+    if (!botToken || !chatId || !Array.isArray(topicsToCreate)) {
+      res.status(400).json({ success: false, error: 'Bot token, chat ID, and topics array are required' });
+      return;
+    }
+
+    const topicIds = await createMissingTopics(botToken, chatId, topicsToCreate);
+    res.json({ success: true, topicIds });
+  } catch (error) {
+    console.error('[Provisioning] Error creating topics:', error);
+    res.status(500).json({ success: false, error: 'Failed to create topics' });
+  }
+});
+
+/**
  * POST /api/provisioning/suggest-names
  * Auto-generate database name, user, queue prefix from lobby name
  */
-router.post('/suggest-names', (req: Request, res: Response) => {
+router.post('/suggest-names', async (req: Request, res: Response) => {
   try {
     const { lobbyName } = req.body;
     if (!lobbyName) {
@@ -76,7 +119,7 @@ router.post('/suggest-names', (req: Request, res: Response) => {
     }
 
     const suggestions = suggestNamesFromLobby(lobbyName);
-    const nextPort = getNextAvailablePort();
+    const nextPort = await getNextAvailablePort();
 
     res.json({
       ...suggestions,
@@ -94,7 +137,7 @@ router.post('/suggest-names', (req: Request, res: Response) => {
  */
 router.post('/deploy', async (req: Request, res: Response) => {
   try {
-    if (isProvisioningLocked()) {
+    if (await isProvisioningLocked()) {
       res.status(409).json({ error: 'Another provisioning is already in progress' });
       return;
     }
@@ -102,7 +145,7 @@ router.post('/deploy', async (req: Request, res: Response) => {
     const provisioningConfig = req.body as ProvisioningConfig;
 
     // Validate required fields
-    const requiredFields = ['botToken', 'lobbyName', 'adminGroupChatId', 'modGroupChatId', 'dbName', 'dbUser', 'dbPassword', 'queuePrefix', 'healthCheckPort'];
+    const requiredFields = ['botToken', 'lobbyName', 'dbName', 'dbUser', 'dbPassword', 'queuePrefix', 'healthCheckPort'];
     for (const field of requiredFields) {
       if (!(provisioningConfig as any)[field]) {
         res.status(400).json({ error: `${field} is required` });
@@ -146,9 +189,9 @@ router.post('/deploy', async (req: Request, res: Response) => {
  * GET /api/provisioning/jobs/:jobId
  * Get provisioning job status
  */
-router.get('/jobs/:jobId', (req: Request, res: Response) => {
+router.get('/jobs/:jobId', async (req: Request, res: Response) => {
   try {
-    const job = getJob(req.params.jobId);
+    const job = await getJob(req.params.jobId);
     if (!job) {
       res.status(404).json({ error: 'Job not found' });
       return;

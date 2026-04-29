@@ -10,6 +10,7 @@ import { requireAdmin } from "../middleware/roleMiddleware";
 import { pool } from "../../db";
 import { config } from "../../utils/config";
 import { getDashboardBot } from "../index";
+import { isArchivePaymentsEnabled } from "../../bot/services/paymentService";
 
 const router = Router();
 
@@ -42,7 +43,7 @@ router.get("/health", async (_req: Request, res: Response) => {
     const bot = getDashboardBot();
     if (bot) {
       try {
-        await bot.telegram.getMe();
+        await bot.api.getMe();
         telegramStatus = "ok";
       } catch {
         telegramStatus = "error";
@@ -188,7 +189,7 @@ router.get("/info", async (_req: Request, res: Response) => {
     const bot = getDashboardBot();
     if (bot) {
       try {
-        const me = await bot.telegram.getMe();
+        const me = await bot.api.getMe();
         botInfo = {
           username: me.username,
           firstName: me.first_name,
@@ -212,7 +213,7 @@ router.get("/info", async (_req: Request, res: Response) => {
       features: {
         queueEnabled: config.queueEnabled,
         dashboardEnabled: config.dashboardEnabled,
-        archivePaymentsEnabled: config.archivePaymentsEnabled,
+        archivePaymentsEnabled: isArchivePaymentsEnabled(),
       },
     });
   } catch (error) {
@@ -287,10 +288,32 @@ function classifyTelegramError(
  * Streams progress via SSE events
  */
 router.post("/check-blocked", async (req: Request, res: Response) => {
+  const scanStartedAt = Date.now();
+  logger.info("[API] Check blocked scan starting", {
+    requestedBy: (req as any).user?.telegram_id,
+  });
+
+  // Detect if the client/proxy hangs up so we can attribute who closed first.
+  let clientAborted = false;
+  req.on("aborted", () => {
+    clientAborted = true;
+    logger.warn("[API] Check blocked scan: client aborted request", {
+      elapsedMs: Date.now() - scanStartedAt,
+    });
+  });
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      logger.warn("[API] Check blocked scan: response closed before end", {
+        elapsedMs: Date.now() - scanStartedAt,
+        clientAborted,
+      });
+    }
+  });
+
   try {
     // Set generous timeout for large lobbies
-    req.setTimeout(300000); // 5 minutes
-    res.setTimeout(300000);
+    req.setTimeout(600000); // 10 minutes
+    res.setTimeout(600000);
 
     const bot = getDashboardBot();
     if (!bot) {
@@ -301,8 +324,13 @@ router.post("/check-blocked", async (req: Request, res: Response) => {
     const { queryMany: dbQueryMany } = await import("../../db");
 
     const users = await dbQueryMany<any>(
-      "SELECT id, telegram_id, alias, first_name, last_name, username FROM users WHERE joined_at IS NOT NULL ORDER BY id"
+      "SELECT id, telegram_id, alias, first_name, last_name, username FROM users WHERE joined_at IS NOT NULL AND is_archived = FALSE ORDER BY id"
     );
+
+    logger.info("[API] Check blocked scan loaded users", {
+      total: users.length,
+      elapsedMs: Date.now() - scanStartedAt,
+    });
 
     // Set up SSE streaming
     res.setHeader("Content-Type", "text/event-stream");
@@ -329,39 +357,60 @@ router.post("/check-blocked", async (req: Request, res: Response) => {
       `data: ${JSON.stringify({ type: "progress", scanned: 0, total, found: 0, elapsedMs: 0 })}\n\n`
     );
 
-    for (const checkUser of users) {
-      try {
-        await bot.telegram.sendChatAction(checkUser.telegram_id, "typing");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      } catch (error: unknown) {
-        const status = classifyTelegramError(error);
+    // Process users in parallel batches for performance
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < users.length; i += BATCH_SIZE) {
+      const batch = users.slice(i, i + BATCH_SIZE);
 
-        const nameParts = [];
-        if (checkUser.first_name) nameParts.push(checkUser.first_name);
-        if (checkUser.last_name) nameParts.push(checkUser.last_name);
-        const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
+      const batchResults = await Promise.allSettled(
+        batch.map(async (checkUser) => {
+          try {
+            await bot.api.sendChatAction(checkUser.telegram_id, "typing");
+            return null; // accessible
+          } catch (error: unknown) {
+            const status = classifyTelegramError(error);
+            const nameParts = [];
+            if (checkUser.first_name) nameParts.push(checkUser.first_name);
+            if (checkUser.last_name) nameParts.push(checkUser.last_name);
+            const name = nameParts.length > 0 ? nameParts.join(" ") : "Unknown";
 
-        results.push({
-          name,
-          username: checkUser.username || null,
-          telegramId: checkUser.telegram_id,
-          alias: checkUser.alias,
-          userId: checkUser.id,
-          status,
+            return {
+              name,
+              username: checkUser.username || null,
+              telegramId: checkUser.telegram_id,
+              alias: checkUser.alias,
+              userId: checkUser.id,
+              status,
+            };
+          }
+        })
+      );
+
+      for (const result of batchResults) {
+        if (result.status === "fulfilled" && result.value !== null) {
+          results.push(result.value);
+        }
+      }
+
+      scanned += batch.length;
+
+      // Send progress after each batch
+      res.write(
+        `data: ${JSON.stringify({ type: "progress", scanned, total, found: results.length, elapsedMs: Date.now() - startTime })}\n\n`
+      );
+
+      // Periodic progress log so we can spot stalls without spamming
+      if (scanned % 250 === 0 || scanned >= users.length) {
+        logger.info("[API] Check blocked scan progress", {
+          scanned,
+          total,
+          found: results.length,
+          elapsedMs: Date.now() - startTime,
         });
       }
 
-      scanned++;
-
-      // Send progress every 5 users
-      if (scanned % 5 === 0 || scanned === total) {
-        res.write(
-          `data: ${JSON.stringify({ type: "progress", scanned, total, found: results.length, elapsedMs: Date.now() - startTime })}\n\n`
-        );
-      }
-
-      // Rate limit protection
-      if (scanned % 20 === 0) {
+      // Rate limit protection between batches
+      if (i + BATCH_SIZE < users.length) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
@@ -427,7 +476,7 @@ router.post("/check-blocked/recheck", async (req: Request, res: Response) => {
     }
 
     try {
-      await bot.telegram.sendChatAction(telegramId, "typing");
+      await bot.api.sendChatAction(telegramId, "typing");
       res.json({ telegramId, status: "accessible" });
     } catch (error: unknown) {
       const status = classifyTelegramError(error);
@@ -469,7 +518,7 @@ router.post("/check-blocked/delete", async (req: Request, res: Response) => {
       adminId
     );
 
-    // Delete in batches
+    // Soft-delete in batches
     const batchSize = 50;
     let deletedCount = 0;
 
@@ -477,13 +526,14 @@ router.post("/check-blocked/delete", async (req: Request, res: Response) => {
       const batch = telegramIds.slice(i, i + batchSize);
       const placeholders = batch.map((_: any, idx: number) => `$${idx + 1}`).join(",");
       const result = await dbQuery(
-        `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+        `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'account_blocked_bot'
+         WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
         batch
       );
       deletedCount += result.rowCount || 0;
     }
 
-    logger.info("[API] Deleted blocked users", {
+    logger.info("[API] Soft-deleted blocked users", {
       archived: archivedCount,
       deleted: deletedCount,
       deletedBy: req.user!.telegram_id,
@@ -526,7 +576,7 @@ router.post("/check-blocked/archive-migrate", async (req: Request, res: Response
       adminId
     );
 
-    // Delete in batches
+    // Soft-delete in batches
     const batchSize = 50;
     let deletedCount = 0;
 
@@ -534,7 +584,8 @@ router.post("/check-blocked/archive-migrate", async (req: Request, res: Response
       const batch = telegramIds.slice(i, i + batchSize);
       const placeholders = batch.map((_: any, idx: number) => `$${idx + 1}`).join(",");
       const result = await dbQuery(
-        `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+        `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'bot_migration'
+         WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
         batch
       );
       deletedCount += result.rowCount || 0;

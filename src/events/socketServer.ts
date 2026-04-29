@@ -12,6 +12,7 @@ import { logger } from "../utils/logger";
 import { config } from "../utils/config";
 import { verifyToken } from "../api/middleware/authMiddleware";
 import { getUserByTelegramId } from "../bot/services/user";
+import { settingsManager } from "../utils/settingsManager";
 import { onEvent } from "./eventBus";
 import {
   DashboardEvent,
@@ -49,7 +50,19 @@ export function initializeSocketServer(httpServer: HttpServer): Server {
   // Authentication middleware
   io.use(async (socket, next) => {
     try {
-      // Get token from handshake query or auth
+      // Check for dashboard API key auth first
+      const apiKey = socket.handshake.auth?.apiKey as string;
+      const dbApiKey = settingsManager.getDashboardApiKey();
+      const validApiKey = dbApiKey || config.dashboardApiKey;
+
+      if (apiKey && validApiKey && apiKey === validApiKey) {
+        // Dashboard API key is valid — allow connection
+        socket.data.dashboardAuth = true;
+        logger.debug("[Socket] Dashboard client authenticated via API key");
+        return next();
+      }
+
+      // Fall back to JWT token auth
       const token = socket.handshake.auth?.token ||
                     socket.handshake.query?.token as string;
 

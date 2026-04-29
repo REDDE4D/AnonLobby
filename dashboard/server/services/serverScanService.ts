@@ -7,7 +7,7 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { getDatabase } from '../db/index.js';
+import { BotModel, ServerScanModel, AuditLogModel } from '../db/models.js';
 import { config } from '../config.js';
 
 export interface ScannedBot {
@@ -61,10 +61,10 @@ export interface BulkRegistrationResult {
  */
 function parseEnvFile(installDir: string): Record<string, string> {
   const envPath = path.join(installDir, '.env');
-  const config: Record<string, string> = {};
+  const envConfig: Record<string, string> = {};
 
   if (!fs.existsSync(envPath)) {
-    return config;
+    return envConfig;
   }
 
   try {
@@ -87,20 +87,19 @@ function parseEnvFile(installDir: string): Record<string, string> {
         value = value.slice(1, -1);
       }
 
-      config[key] = value;
+      envConfig[key] = value;
     }
   } catch (error: any) {
     console.error(`[serverScanService] Failed to parse .env in ${installDir}:`, error.message);
   }
 
-  return config;
+  return envConfig;
 }
 
 /**
  * Mask a database URL for display
  */
 function maskDatabaseUrl(url: string): string {
-  // postgres://user:password@host:port/database
   return url.replace(/:([^@]+)@/, ':***@');
 }
 
@@ -125,25 +124,25 @@ function extractDatabaseInfo(databaseUrl: string): { pgUser?: string; pgDatabase
 /**
  * Check if a bot with this lobby name or install directory is already registered
  */
-function checkIfRegistered(lobbyName: string, installDir: string): { isRegistered: boolean; botId?: string } {
-  const db = getDatabase();
-
-  // Check by lobby_name (case-insensitive)
-  const byName = db.prepare(`
-    SELECT id FROM bots WHERE LOWER(lobby_name) = LOWER(?)
-  `).get(lobbyName) as any;
+async function checkIfRegistered(lobbyName: string, installDir: string): Promise<{ isRegistered: boolean; botId?: string }> {
+  // Check by lobby name (case-insensitive)
+  const byName = await BotModel.findOne(
+    { lobbyName: { $regex: new RegExp(`^${lobbyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } },
+    { _id: 1 }
+  ).lean();
 
   if (byName) {
-    return { isRegistered: true, botId: byName.id };
+    return { isRegistered: true, botId: byName._id };
   }
 
   // Check by install_dir (exact match)
-  const byDir = db.prepare(`
-    SELECT id FROM bots WHERE install_dir = ?
-  `).get(installDir) as any;
+  const byDir = await BotModel.findOne(
+    { installDir },
+    { _id: 1 }
+  ).lean();
 
   if (byDir) {
-    return { isRegistered: true, botId: byDir.id };
+    return { isRegistered: true, botId: byDir._id };
   }
 
   return { isRegistered: false };
@@ -152,8 +151,7 @@ function checkIfRegistered(lobbyName: string, installDir: string): { isRegistere
 /**
  * Scan server for bot instances using PM2
  */
-export function scanServer(telegramId: number): ScanResult {
-  const db = getDatabase();
+export async function scanServer(telegramId: number): Promise<ScanResult> {
   const scannedBots: ScannedBot[] = [];
 
   try {
@@ -225,7 +223,7 @@ export function scanServer(telegramId: number): ScanResult {
       const { pgUser, pgDatabase } = extractDatabaseInfo(databaseUrl);
 
       // Check if already registered
-      const { isRegistered, botId } = checkIfRegistered(lobbyName, normalizedDir);
+      const { isRegistered, botId } = await checkIfRegistered(lobbyName, normalizedDir);
 
       // Find worker process (same directory, different script)
       const workerProc = processes.find((p: any) => {
@@ -267,10 +265,14 @@ export function scanServer(telegramId: number): ScanResult {
   const ttlExpires = now + 3600; // 1 hour TTL
 
   // Cache scan results
-  db.prepare(`
-    INSERT INTO server_scans (id, scan_type, scanned_at, results, scanned_by_telegram_id, ttl_expires_at)
-    VALUES (?, 'pm2', ?, ?, ?, ?)
-  `).run(scanId, now, JSON.stringify(scannedBots), telegramId, ttlExpires);
+  await ServerScanModel.create({
+    _id: scanId,
+    scanType: 'pm2',
+    scannedAt: now,
+    results: scannedBots,
+    scannedByTelegramId: telegramId,
+    ttlExpiresAt: ttlExpires,
+  });
 
   return {
     id: scanId,
@@ -285,24 +287,26 @@ export function scanServer(telegramId: number): ScanResult {
 /**
  * Get cached scan results
  */
-export function getScanResults(scanId: string): ScanResult | null {
-  const db = getDatabase();
+export async function getScanResults(scanId: string): Promise<ScanResult | null> {
   const now = Math.floor(Date.now() / 1000);
 
-  const row = db.prepare(`
-    SELECT * FROM server_scans
-    WHERE id = ? AND (ttl_expires_at IS NULL OR ttl_expires_at > ?)
-  `).get(scanId, now) as any;
+  const doc = await ServerScanModel.findOne({
+    _id: scanId,
+    $or: [
+      { ttlExpiresAt: { $exists: false } },
+      { ttlExpiresAt: { $gt: now } },
+    ],
+  }).lean();
 
-  if (!row) return null;
+  if (!doc) return null;
 
-  const bots = JSON.parse(row.results) as ScannedBot[];
+  const bots = doc.results as ScannedBot[];
   const alreadyRegistered = bots.filter(b => b.isAlreadyRegistered).length;
   const readyToRegister = bots.filter(b => !b.isAlreadyRegistered && b.envVarsComplete).length;
 
   return {
-    id: row.id,
-    scannedAt: row.scanned_at,
+    id: doc._id,
+    scannedAt: doc.scannedAt,
     totalFound: bots.length,
     alreadyRegistered,
     readyToRegister,
@@ -313,15 +317,13 @@ export function getScanResults(scanId: string): ScanResult | null {
 /**
  * Bulk register selected bots
  */
-export function bulkRegister(
+export async function bulkRegister(
   scanId: string,
   selectedBotIds: string[],
   telegramId: number
-): BulkRegistrationResult {
-  const db = getDatabase();
-
+): Promise<BulkRegistrationResult> {
   // Get scan results
-  const scanResults = getScanResults(scanId);
+  const scanResults = await getScanResults(scanId);
   if (!scanResults) {
     throw new Error('Scan results not found or expired');
   }
@@ -362,7 +364,6 @@ export function bulkRegister(
           fs.appendFileSync(envPath, `\nDASHBOARD_API_KEY=${apiKey}\n`);
         } catch (err: any) {
           console.error(`[serverScanService] Failed to write DASHBOARD_API_KEY to ${bot.installDir}/.env:`, err.message);
-          // Still register — admin can manually set key via /connectdashboard
         }
       }
       const botId = crypto.randomUUID();
@@ -370,46 +371,40 @@ export function bulkRegister(
       const apiUrl = `http://${config.botApiHost}:${bot.healthCheckPort}`;
 
       // Create bot record
-      db.prepare(`
-        INSERT INTO bots (
-          id, name, lobby_name, api_key, api_url, managed, install_dir,
-          pm2_bot_name, pm2_worker_name, pg_database, pg_user,
-          health_check_port, version, import_source, imported_at, created_at, created_by, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, 'scan', ?, ?, ?, ?)
-      `).run(
-        botId,
-        bot.lobbyName, // name
-        bot.lobbyName, // lobby_name
+      await BotModel.create({
+        _id: botId,
+        name: bot.lobbyName,
+        lobbyName: bot.lobbyName,
         apiKey,
         apiUrl,
-        bot.installDir,
-        bot.pm2ProcessName,
-        bot.pm2WorkerName || null,
-        bot.pgDatabase || null,
-        bot.pgUser || null,
-        bot.healthCheckPort,
-        bot.version || null,
-        now, // imported_at
-        now, // created_at
-        telegramId,
-        now // updated_at
-      );
+        managed: true,
+        installDir: bot.installDir,
+        pm2BotName: bot.pm2ProcessName,
+        pm2WorkerName: bot.pm2WorkerName || undefined,
+        pgDatabase: bot.pgDatabase || undefined,
+        pgUser: bot.pgUser || undefined,
+        healthCheckPort: bot.healthCheckPort,
+        version: bot.version || undefined,
+        importSource: 'scan',
+        importedAt: now,
+        createdAt: now,
+        createdBy: telegramId,
+        updatedAt: now,
+      });
 
       // Log to audit log
-      db.prepare(`
-        INSERT INTO audit_log (id, event, data, created_at)
-        VALUES (?, 'bot_bulk_registered', ?, ?)
-      `).run(
-        crypto.randomUUID(),
-        JSON.stringify({
+      await AuditLogModel.create({
+        _id: crypto.randomUUID(),
+        event: 'bot_bulk_registered',
+        data: {
           botId,
           lobbyName: bot.lobbyName,
           installDir: bot.installDir,
           scanId,
           registeredBy: telegramId,
-        }),
-        now
-      );
+        },
+        createdAt: now,
+      });
 
       registeredBots.push({
         id: botId,

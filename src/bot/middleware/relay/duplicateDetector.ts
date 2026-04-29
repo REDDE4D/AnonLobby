@@ -5,13 +5,14 @@
  * users from sending the same content multiple times.
  */
 
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { BotContext } from "../auth";
 import { MessageType } from "../../../types/database";
 import {
   isMediaType,
   extractFileData,
   checkDuplicateFile,
+  checkPreviouslyRejectedMedia,
 } from "../../services/mediaService";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
@@ -148,6 +149,32 @@ export async function checkForDuplicateMedia(
 }
 
 /**
+ * Check if media was previously submitted and rejected (soft-deleted).
+ * Only applies during initial media collection for re-applying users.
+ * Returns true if the media was previously rejected, false otherwise.
+ */
+export async function checkForPreviouslyRejectedMedia(
+  userId: number,
+  msg: TelegramMessage,
+  messageType: MessageType
+): Promise<boolean> {
+  if (!isMediaType(messageType)) {
+    return false;
+  }
+
+  const fileData = extractFileData(msg);
+  if (fileData && fileData.file_unique_id) {
+    const previouslyRejected = await checkPreviouslyRejectedMedia(
+      userId,
+      fileData.file_unique_id
+    );
+    return previouslyRejected !== null;
+  }
+
+  return false;
+}
+
+/**
  * Check if media is blocked globally by admin
  * Returns true if blocked, false otherwise
  */
@@ -175,7 +202,7 @@ export function isForwardedFromBot(
   ctx: BotContext,
   msg: TelegramMessage
 ): boolean {
-  const botId = ctx.botInfo?.id;
+  const botId = ctx.me?.id;
   if (!botId) return false;
 
   // Check if message has forward information

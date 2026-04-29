@@ -4,8 +4,8 @@
  * Type-specific message sending functions for different media types
  */
 
-import { Telegram } from "telegraf";
-import { Message } from "telegraf/types";
+import { Api } from "grammy";
+import { Message } from "grammy/types";
 import {
   formatTextMessage,
   formatMediaCaption,
@@ -28,7 +28,7 @@ import { logger } from "../../../../utils/logger";
  * Send text message to recipient
  */
 export async function sendTextToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.TextMessage,
   rankEmoji: string,
@@ -39,7 +39,9 @@ export async function sendTextToRecipient(
   isWhitelisted?: boolean,
   quotedMessagePrefix?: string,
   reputation?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.TextMessage> {
   let formattedText = formatTextMessage(
     rankEmoji,
@@ -48,7 +50,8 @@ export async function sendTextToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -58,6 +61,8 @@ export async function sendTextToRecipient(
 
   return await sendMessageRateLimited(telegram, recipientTelegramId, formattedText, {
     parse_mode: "HTML",
+    message_thread_id: messageThreadId || undefined,
+    message_effect_id: (msg as any).effect_id || undefined,
     protect_content: protectContent || undefined,
     reply_parameters: replyToMessageId
       ? {
@@ -71,7 +76,7 @@ export async function sendTextToRecipient(
  * Send photo message to recipient
  */
 export async function sendPhotoToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.PhotoMessage,
   rankEmoji: string,
@@ -83,7 +88,9 @@ export async function sendPhotoToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.PhotoMessage> {
   // Log function entry to verify it's being called
   logger.info("[RATING] sendPhotoToRecipient called", {
@@ -99,7 +106,8 @@ export async function sendPhotoToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -126,7 +134,7 @@ export async function sendPhotoToRecipient(
       });
       const counts = await getRatingCounts(messageId);
       logger.info("[RATING] Got rating counts", { messageId, counts });
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
       logger.info("[RATING] Built keyboard", { messageId, hasReplyMarkup: !!reply_markup });
     } else {
       logger.info("[RATING] Ratings disabled, skipping keyboard", { messageId });
@@ -142,6 +150,9 @@ export async function sendPhotoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -157,7 +168,7 @@ export async function sendPhotoToRecipient(
  * Send video message to recipient
  */
 export async function sendVideoToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.VideoMessage,
   rankEmoji: string,
@@ -169,7 +180,9 @@ export async function sendVideoToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.VideoMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -178,7 +191,8 @@ export async function sendVideoToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -194,9 +208,16 @@ export async function sendVideoToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
+
+  // Pass video cover and start_timestamp if available (Bot API 8.3+)
+  const videoCover = (msg.video as any).cover;
+  const coverFileId = videoCover?.length > 0
+    ? videoCover[videoCover.length - 1].file_id
+    : undefined;
+  const startTimestamp = (msg.video as any).start_timestamp;
 
   return await sendVideoRateLimited(
     telegram,
@@ -205,6 +226,11 @@ export async function sendVideoToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
+      cover: coverFileId || undefined,
+      start_timestamp: startTimestamp || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -220,7 +246,7 @@ export async function sendVideoToRecipient(
  * Send document message to recipient
  */
 export async function sendDocumentToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.DocumentMessage,
   rankEmoji: string,
@@ -232,7 +258,9 @@ export async function sendDocumentToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.DocumentMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -241,7 +269,8 @@ export async function sendDocumentToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -257,7 +286,7 @@ export async function sendDocumentToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -268,6 +297,9 @@ export async function sendDocumentToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -283,7 +315,7 @@ export async function sendDocumentToRecipient(
  * Send audio message to recipient
  */
 export async function sendAudioToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.AudioMessage,
   rankEmoji: string,
@@ -295,7 +327,9 @@ export async function sendAudioToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.AudioMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -304,7 +338,8 @@ export async function sendAudioToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -320,7 +355,7 @@ export async function sendAudioToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -331,6 +366,8 @@ export async function sendAudioToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -346,7 +383,7 @@ export async function sendAudioToRecipient(
  * Send voice message to recipient
  */
 export async function sendVoiceToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.VoiceMessage,
   rankEmoji: string,
@@ -358,7 +395,9 @@ export async function sendVoiceToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.VoiceMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -367,7 +406,8 @@ export async function sendVoiceToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -383,7 +423,7 @@ export async function sendVoiceToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -394,6 +434,8 @@ export async function sendVoiceToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -409,7 +451,7 @@ export async function sendVoiceToRecipient(
  * Send animation message to recipient
  */
 export async function sendAnimationToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.AnimationMessage,
   rankEmoji: string,
@@ -421,7 +463,9 @@ export async function sendAnimationToRecipient(
   quotedMessagePrefix?: string,
   reputation?: number,
   messageId?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.AnimationMessage> {
   let caption = formatMediaCaption(
     rankEmoji,
@@ -430,7 +474,8 @@ export async function sendAnimationToRecipient(
     replyToAlias,
     roleId,
     isWhitelisted,
-    reputation
+    reputation,
+    senderTelegramId
   );
 
   // If recipient doesn't have the reply message, prepend quoted fallback
@@ -446,7 +491,7 @@ export async function sendAnimationToRecipient(
 
     if (ratingsEnabled) {
       const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts).reply_markup;
+      reply_markup = buildRatingKeyboard(messageId, counts);
     }
   }
 
@@ -457,6 +502,9 @@ export async function sendAnimationToRecipient(
     {
       caption,
       parse_mode: "HTML",
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
+      show_caption_above_media: (msg as any).show_caption_above_media || undefined,
       protect_content: protectContent || undefined,
       reply_parameters: replyToMessageId
         ? {
@@ -473,7 +521,7 @@ export async function sendAnimationToRecipient(
  * Note: Stickers don't support captions, so we send alias as a text message first
  */
 export async function sendStickerToRecipient(
-  telegram: Telegram,
+  telegram: Api,
   recipientTelegramId: number,
   msg: Message.StickerMessage,
   rankEmoji: string,
@@ -484,10 +532,12 @@ export async function sendStickerToRecipient(
   isWhitelisted?: boolean,
   quotedMessagePrefix?: string,
   reputation?: number,
-  protectContent?: boolean
+  protectContent?: boolean,
+  messageThreadId?: number,
+  senderTelegramId?: number
 ): Promise<Message.StickerMessage> {
   // Stickers don't support captions, so send alias as a text message first
-  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, roleId, isWhitelisted, reputation);
+  let aliasText = formatTextMessage(rankEmoji, alias, "", replyToAlias, roleId, isWhitelisted, reputation, senderTelegramId);
 
   // If recipient doesn't have the reply message, prepend quoted fallback
   if (quotedMessagePrefix && !replyToMessageId) {
@@ -496,6 +546,7 @@ export async function sendStickerToRecipient(
 
   await sendMessageRateLimited(telegram, recipientTelegramId, aliasText, {
     parse_mode: "HTML",
+    message_thread_id: messageThreadId || undefined,
     protect_content: protectContent || undefined,
     reply_parameters: replyToMessageId
       ? {
@@ -504,12 +555,14 @@ export async function sendStickerToRecipient(
       : undefined,
   });
 
-  // Then send the sticker
+  // Then send the sticker (with message effect if present)
   return await sendStickerRateLimited(
     telegram,
     recipientTelegramId,
     msg.sticker.file_id as any,
     {
+      message_thread_id: messageThreadId || undefined,
+      message_effect_id: (msg as any).effect_id || undefined,
       protect_content: protectContent || undefined,
     }
   );

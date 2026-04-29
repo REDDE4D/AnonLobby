@@ -23,6 +23,8 @@ import {
   NotificationTypes,
   FieldEmojis,
 } from "../../utils/notificationFormatting";
+import { settingsManager } from "../../utils/settingsManager";
+import { sendNotificationToStaffPrivateChats } from "../../utils/notificationRouting";
 
 /**
  * Process an approval operation job
@@ -205,42 +207,68 @@ async function processSendApprovalNotificationOperation(
     const { createApprovalKeyboard } = await import("../../utils/telegram");
     const keyboard = createApprovalKeyboard(data.userId, approval.id.toString());
 
-    // Send notification to admin group
-    const sendOptions: any = {
-      parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
-    };
+    // Determine routing: admin_group (default), private_topics, or both
+    const approvalRouting = settingsManager.getTopicsEnabled()
+      ? settingsManager.getTopicsApprovalRouting()
+      : "admin_group";
 
-    if (config.approvalTopicId) {
-      sendOptions.message_thread_id = config.approvalTopicId;
+    // Send notification to admin group unless routing is private_topics only
+    if (approvalRouting === "admin_group" || approvalRouting === "both") {
+      if (config.adminGroupChatId) {
+        const sendOptions: any = {
+          parse_mode: "HTML",
+          reply_markup: keyboard,
+        };
+
+        if (config.approvalTopicId) {
+          sendOptions.message_thread_id = config.approvalTopicId;
+        }
+
+        const result = await telegram.sendMessage(
+          Number(config.adminGroupChatId),
+          notificationMessage,
+          sendOptions
+        );
+
+        // Update approval with notification message ID
+        const { updateApprovalNotificationMessageId } = await import(
+          "../../bot/services/approvalService"
+        );
+        await updateApprovalNotificationMessageId(approval.id, result.message_id);
+
+        // Track in topic messages if applicable
+        if (config.approvalTopicId) {
+          const { saveTopicMessage } = await import("../../db");
+          await saveTopicMessage(
+            result.message_id,
+            Number(config.adminGroupChatId),
+            config.approvalTopicId,
+            "approval"
+          );
+        }
+
+        logger.info(
+          `Sent approval notification for user ${data.userAlias} (approval #${approval.id})`
+        );
+      } else {
+        logger.warn(
+          `Cannot send approval notification to admin group - adminGroupChatId not configured`
+        );
+      }
     }
 
-    const result = await telegram.sendMessage(
-      Number(config.adminGroupChatId),
-      notificationMessage,
-      sendOptions
-    );
-
-    // Update approval with notification message ID
-    const { updateApprovalNotificationMessageId } = await import(
-      "../../bot/services/approvalService"
-    );
-    await updateApprovalNotificationMessageId(approval.id, result.message_id);
-
-    // Track in topic messages if applicable
-    if (config.approvalTopicId) {
-      const { saveTopicMessage } = await import("../../db");
-      await saveTopicMessage(
-        result.message_id,
-        Number(config.adminGroupChatId),
-        config.approvalTopicId,
-        "approval"
-      );
+    // Send to admin private chats if routing includes private_topics
+    if (approvalRouting === "private_topics" || approvalRouting === "both") {
+      sendNotificationToStaffPrivateChats(
+        telegram,
+        notificationMessage,
+        { notificationType: "approval", reply_markup: keyboard, trackingEntityId: approval.id }
+      ).catch((err) => {
+        logger.error("Failed to send approval notification to private chats", {
+          error: err,
+        });
+      });
     }
-
-    logger.info(
-      `Sent approval notification for user ${data.userAlias} (approval #${approval.id})`
-    );
   } catch (error) {
     logger.error("Error sending approval notification", {
       userId: data.userId,

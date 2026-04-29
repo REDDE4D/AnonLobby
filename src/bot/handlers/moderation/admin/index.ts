@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { userManagementHandler } from "./userManagement";
 import { settingsCommandsHandler } from "./settingsCommands";
@@ -8,6 +8,8 @@ import { voucherCommandsHandler } from "./voucherCommands";
 import { voucherMenuHandler } from "./voucherMenu";
 import { mediaManagementHandler } from "./mediaManagement";
 import { dashboardCommandsHandler } from "./dashboardCommands";
+import { topicManagementHandler } from "./topicManagement";
+import { federationCommandsHandler } from "./federationCommands";
 
 // Create main admin commands composer
 export const adminCommandsHandler = new Composer<BotContext>();
@@ -21,3 +23,5 @@ adminCommandsHandler.use(voucherCommandsHandler);
 adminCommandsHandler.use(voucherMenuHandler);
 adminCommandsHandler.use(mediaManagementHandler);
 adminCommandsHandler.use(dashboardCommandsHandler);
+adminCommandsHandler.use(topicManagementHandler);
+adminCommandsHandler.use(federationCommandsHandler);

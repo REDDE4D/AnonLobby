@@ -16,5 +16,7 @@ CHECK (deletion_reason IN (
   'account_blocked_bot',
   'account_deactivated',
   'bot_migration',
+  'federation_transfer',
+  'preban',
   'other'
 ));

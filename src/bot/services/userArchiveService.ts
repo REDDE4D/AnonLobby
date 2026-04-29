@@ -3,12 +3,13 @@
  * Handles archiving of user records before deletion
  */
 
-import { query, queryOne, queryMany } from "../../db";
-import { getUserById } from "./user/userCrud";
+import { PoolClient, QueryResultRow } from "pg";
+import { query, queryOne } from "../../db";
+import { User } from "../../types/database";
 import { logger } from "../../utils/logger";
 import { roleCache } from "./roleService";
 
-export type DeletionReason = 'quota_weekly' | 'quota_initial' | 'incomplete' | 'admin_manual' | 'account_blocked_bot' | 'account_deactivated' | 'bot_migration' | 'preban' | 'other';
+export type DeletionReason = 'quota_weekly' | 'quota_initial' | 'incomplete' | 'admin_manual' | 'account_blocked_bot' | 'account_deactivated' | 'bot_migration' | 'federation_transfer' | 'preban' | 'other';
 
 /**
  * Archive a user before deletion
@@ -22,11 +23,21 @@ export type DeletionReason = 'quota_weekly' | 'quota_initial' | 'incomplete' | '
 export async function archiveUser(
   userId: number,
   reason: DeletionReason,
-  deletedByAdminId: number | null = null
+  deletedByAdminId: number | null = null,
+  client?: PoolClient
 ): Promise<boolean> {
+  // When a PoolClient is provided (inside a transaction), use it directly;
+  // otherwise fall back to the pool-level helpers.
+  const q = client
+    ? async <T extends QueryResultRow>(text: string, params?: unknown[]) => (await client.query<T>(text, params)).rows
+    : async <T extends QueryResultRow>(text: string, params?: unknown[]) => (await query<T>(text, params)).rows;
+  const qOne = client
+    ? async <T extends QueryResultRow>(text: string, params?: unknown[]) => { const r = await client.query<T>(text, params); return r.rows[0] ?? null; }
+    : queryOne;
+
   try {
     // Fetch complete user record
-    const user = await getUserById(userId);
+    const user = await qOne<User>("SELECT * FROM users WHERE id = $1", [userId]);
 
     if (!user) {
       logger.warn(`Cannot archive user ${userId}: User not found in database`);
@@ -36,7 +47,7 @@ export async function archiveUser(
     // Compute daily media activity before deletion (messages use ON DELETE CASCADE)
     let dailyMediaActivity: object[] | null = null;
     try {
-      const rows = await queryMany<{ date: string; type: string; count: string }>(
+      const rows = await q<{ date: string; type: string; count: string }>(
         `SELECT DATE(created_at) as date, type, COUNT(*) as count
          FROM messages
          WHERE sender_user_id = $1
@@ -65,8 +76,10 @@ export async function archiveUser(
       logger.warn(`Failed to compute daily activity for user ${userId}`, { error: err });
     }
 
-    // Insert into archived_users with all user fields (including role_id for custom roles)
-    await query(
+    // Upsert into archived_users — ON CONFLICT enforces the one-entry-per-user invariant.
+    // If the user already has an archived_users row (e.g. from a previous failed archival),
+    // it is replaced with the latest snapshot instead of creating a duplicate.
+    await q(
       `INSERT INTO archived_users (
         deletion_reason,
         deleted_by_admin_id,
@@ -86,7 +99,42 @@ export async function archiveUser(
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
         $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34
-      )`,
+      )
+      ON CONFLICT (telegram_id) DO UPDATE SET
+        deletion_reason = EXCLUDED.deletion_reason,
+        deleted_by_admin_id = EXCLUDED.deleted_by_admin_id,
+        id = EXCLUDED.id,
+        alias = EXCLUDED.alias,
+        created_at = EXCLUDED.created_at,
+        joined_at = EXCLUDED.joined_at,
+        last_active_at = EXCLUDED.last_active_at,
+        role = EXCLUDED.role,
+        role_id = EXCLUDED.role_id,
+        is_banned = EXCLUDED.is_banned,
+        ban_reason = EXCLUDED.ban_reason,
+        banned_until = EXCLUDED.banned_until,
+        is_whitelisted = EXCLUDED.is_whitelisted,
+        reputation = EXCLUDED.reputation,
+        initial_media_count = EXCLUDED.initial_media_count,
+        initial_window_expires_at = EXCLUDED.initial_window_expires_at,
+        weekly_media_count = EXCLUDED.weekly_media_count,
+        weekly_period_start = EXCLUDED.weekly_period_start,
+        alias_changed_at = EXCLUDED.alias_changed_at,
+        last_media_at = EXCLUDED.last_media_at,
+        first_name = EXCLUDED.first_name,
+        last_name = EXCLUDED.last_name,
+        username = EXCLUDED.username,
+        language_code = EXCLUDED.language_code,
+        has_submitted_intro = EXCLUDED.has_submitted_intro,
+        intro_submitted_at = EXCLUDED.intro_submitted_at,
+        needs_reapproval = EXCLUDED.needs_reapproval,
+        profile_bio = EXCLUDED.profile_bio,
+        custom_reactions = EXCLUDED.custom_reactions,
+        pinned_messages_used_this_week = EXCLUDED.pinned_messages_used_this_week,
+        pinned_messages_reset_at = EXCLUDED.pinned_messages_reset_at,
+        last_archive_purchase_at = EXCLUDED.last_archive_purchase_at,
+        daily_media_activity = EXCLUDED.daily_media_activity,
+        archived_at = NOW()`,
       [
         reason,
         deletedByAdminId,
@@ -122,6 +170,25 @@ export async function archiveUser(
         user.pinned_messages_reset_at || null,
         user.last_archive_purchase_at || null,
         dailyMediaActivity ? JSON.stringify(dailyMediaActivity) : null,
+      ]
+    );
+
+    // Log this archival event to history for audit trail
+    await q(
+      `INSERT INTO user_archive_history (
+        telegram_id, user_id, alias, role, reputation, joined_at, last_active_at,
+        event_type, deletion_reason, deleted_by_admin_id
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'archived', $8, $9)`,
+      [
+        user.telegram_id,
+        user.id,
+        user.alias || null,
+        user.role,
+        user.reputation,
+        user.joined_at || null,
+        user.last_active_at,
+        reason,
+        deletedByAdminId,
       ]
     );
 
@@ -197,16 +264,12 @@ export async function findArchivedUser(telegramId: number): Promise<ArchivedUser
       custom_reactions: any;
       archived_at: Date;
       deletion_reason: DeletionReason;
-      restored_at: Date | null;
       joined_at: Date | null;
     }>(
       `SELECT archive_id, telegram_id, alias, role, role_id, reputation, is_whitelisted,
-              profile_bio, custom_reactions, archived_at, deletion_reason, restored_at, joined_at
+              profile_bio, custom_reactions, archived_at, deletion_reason, joined_at
        FROM archived_users
-       WHERE telegram_id = $1
-       AND restored_at IS NULL
-       ORDER BY archived_at DESC
-       LIMIT 1`,
+       WHERE telegram_id = $1`,
       [telegramId]
     );
 
@@ -258,10 +321,7 @@ export async function findActivePreban(telegramId: number): Promise<{
        FROM archived_users
        WHERE telegram_id = $1
        AND deletion_reason = 'preban'
-       AND is_banned = TRUE
-       AND restored_at IS NULL
-       ORDER BY archived_at DESC
-       LIMIT 1`,
+       AND is_banned = TRUE`,
       [telegramId]
     );
 
@@ -333,7 +393,14 @@ export async function createPrebanArchive(
         NULL, NULL,
         NULL,
         NULL
-      ) RETURNING archive_id`,
+      )
+      ON CONFLICT (telegram_id) DO UPDATE SET
+        deletion_reason = 'preban',
+        deleted_by_admin_id = EXCLUDED.deleted_by_admin_id,
+        is_banned = TRUE,
+        ban_reason = EXCLUDED.ban_reason,
+        archived_at = NOW()
+      RETURNING archive_id`,
       [bannedByAdminId, telegramId, tempAlias, now, roleId, banReason]
     );
 
@@ -351,20 +418,49 @@ export async function createPrebanArchive(
 }
 
 /**
- * Mark an archived record as restored
- * Called after successfully restoring a user from archive
+ * Mark an archived record as restored by removing it from archived_users and logging to history.
+ * Called after successfully restoring a user from archive.
  *
- * @param archiveId - The archive_id of the record to mark as restored
+ * @param archiveId - The archive_id of the record to remove
+ * @param restoredByAdminId - Optional admin ID who performed the restoration
  */
-export async function markArchiveAsRestored(archiveId: number): Promise<void> {
+export async function markArchiveAsRestored(archiveId: number, restoredByAdminId?: number | null): Promise<void> {
   try {
-    await query(
-      `UPDATE archived_users SET restored_at = NOW() WHERE archive_id = $1`,
+    // Fetch the record before deleting so we can log it to history
+    const archived = await queryOne<{
+      telegram_id: number;
+      id: number;
+      alias: string | null;
+      role: string;
+      reputation: number;
+    }>(
+      `SELECT telegram_id, id, alias, role, reputation FROM archived_users WHERE archive_id = $1`,
       [archiveId]
     );
-    logger.info(`Marked archive record ${archiveId} as restored`);
+
+    if (archived) {
+      // Log restoration event to history
+      await query(
+        `INSERT INTO user_archive_history (
+          telegram_id, user_id, alias, role, reputation,
+          event_type, restored_by_admin_id
+        ) VALUES ($1, $2, $3, $4, $5, 'restored', $6)`,
+        [
+          archived.telegram_id,
+          archived.id,
+          archived.alias,
+          archived.role,
+          archived.reputation,
+          restoredByAdminId ?? null,
+        ]
+      );
+    }
+
+    // Remove from archived_users — the user is no longer archived
+    await query(`DELETE FROM archived_users WHERE archive_id = $1`, [archiveId]);
+    logger.info(`Removed archive record ${archiveId} (user restored)`);
   } catch (error) {
-    logger.error(`Failed to mark archive ${archiveId} as restored`, { error });
+    logger.error(`Failed to remove archive record ${archiveId} on restoration`, { error });
   }
 }
 
@@ -383,7 +479,7 @@ export function isRestorableReason(reason: DeletionReason): boolean {
   // Bot migration users get full restoration (alias, reputation, role, whitelist, bio, etc.)
   // with is_approved = TRUE, no cooldown, and no acknowledgment needed.
   // Quota failures require re-approval through the standard flow (see isReapprovableReason)
-  const restorableReasons: DeletionReason[] = ['incomplete', 'bot_migration'];
+  const restorableReasons: DeletionReason[] = ['incomplete', 'bot_migration', 'federation_transfer'];
   return restorableReasons.includes(reason);
 }
 
@@ -432,7 +528,6 @@ export async function findArchivedUserByAlias(alias: string): Promise<ArchivedUs
       custom_reactions: any;
       archived_at: Date;
       deletion_reason: DeletionReason;
-      restored_at: Date | null;
       joined_at: Date | null;
       first_name: string | null;
       last_name: string | null;
@@ -440,13 +535,10 @@ export async function findArchivedUserByAlias(alias: string): Promise<ArchivedUs
       language_code: string | null;
     }>(
       `SELECT archive_id, id, telegram_id, alias, role, role_id, reputation, is_whitelisted,
-              profile_bio, custom_reactions, archived_at, deletion_reason, restored_at, joined_at,
+              profile_bio, custom_reactions, archived_at, deletion_reason, joined_at,
               first_name, last_name, username, language_code
        FROM archived_users
-       WHERE alias = $1
-       AND restored_at IS NULL
-       ORDER BY archived_at DESC
-       LIMIT 1`,
+       WHERE alias = $1`,
       [alias]
     );
 
@@ -487,11 +579,125 @@ export async function findArchivedUserByAlias(alias: string): Promise<ArchivedUs
  * @param restoredByAdminId - Database ID of admin performing the restoration
  * @returns Promise resolving to the restored user or null on failure
  */
+/**
+ * Un-archive a soft-deleted user, restoring their active status.
+ * Preserves the same user ID and all FK-linked data (topic threads, messages, etc.)
+ *
+ * @param userId - Database ID of the soft-deleted user
+ * @param options - Optional flags to reset quota or require re-approval
+ * @returns The restored user, or null if the user wasn't found/archived
+ */
+export async function unarchiveUser(
+  userId: number,
+  options?: { resetWeeklyQuota?: boolean; requireReapproval?: boolean }
+): Promise<User | null> {
+  const setClauses: string[] = [
+    "is_archived = FALSE",
+    "archived_at = NULL",
+    "archived_reason = NULL",
+    "last_active_at = NOW()",
+    "is_banned = FALSE",
+    "ban_reason = NULL",
+    "banned_until = NULL",
+  ];
+
+  if (options?.resetWeeklyQuota) {
+    setClauses.push("weekly_period_start = NOW()", "weekly_media_count = 0");
+  }
+
+  if (options?.requireReapproval) {
+    setClauses.push(
+      "is_approved = FALSE",
+      "needs_reapproval = TRUE",
+      "initial_media_count = 0",
+      "initial_window_expires_at = NULL",
+      "has_submitted_intro = FALSE",
+      "intro_submitted_at = NULL"
+    );
+  } else {
+    // Ensure user is approved and doesn't need re-approval
+    setClauses.push("is_approved = TRUE", "needs_reapproval = FALSE");
+  }
+
+  // Check for alias conflict: if another active user took this alias while archived
+  const aliasConflict = await queryOne<{ id: number }>(
+    `SELECT u2.id FROM users u1
+     JOIN users u2 ON u2.alias = u1.alias AND u2.id != u1.id AND u2.is_archived = FALSE
+     WHERE u1.id = $1`,
+    [userId]
+  );
+
+  if (aliasConflict) {
+    // Clear alias — user will be prompted to set a new one via requireAliasMiddleware
+    setClauses.push("alias = NULL");
+    logger.info(`Clearing alias for user ${userId} on unarchive: alias taken by user ${aliasConflict.id}`);
+  }
+
+  const user = await queryOne<User>(
+    `UPDATE users SET ${setClauses.join(", ")}
+     WHERE id = $1 AND is_archived = TRUE
+     RETURNING *`,
+    [userId]
+  );
+
+  if (user) {
+    // Clear any lingering pending warnings/quota warnings that would block relay
+    try {
+      await query(`DELETE FROM pending_warnings WHERE user_id = $1`, [user.id]);
+      await query(
+        `UPDATE pending_quota_warnings SET status = 'acknowledged', acknowledged_at = NOW()
+         WHERE user_id = $1 AND status = 'pending'`,
+        [user.id]
+      );
+    } catch (clearError) {
+      logger.warn(`Failed to clear pending warnings on unarchive for user ${user.id}`, { error: clearError });
+    }
+
+    logger.info(`Unarchived user ${userId}: alias=${user.alias}, is_approved=${user.is_approved}`);
+  }
+
+  return user;
+}
+
 export async function restoreArchivedUserByAdmin(
   archivedUser: ArchivedUserDataExtended,
   restoredByAdminId: number
 ): Promise<any | null> {
   try {
+    // Try soft-unarchive first (user row still exists from soft-delete)
+    const existingUser = await queryOne<User>(
+      "SELECT * FROM users WHERE telegram_id = $1",
+      [archivedUser.telegramId]
+    );
+
+    if (existingUser?.is_archived) {
+      // Soft-deleted user: just flip the flag — preserves same ID and all FK references
+      const user = await unarchiveUser(existingUser.id, { resetWeeklyQuota: true });
+
+      if (user) {
+        await markArchiveAsRestored(archivedUser.archiveId, restoredByAdminId);
+
+        // Acknowledge any pending user_removals
+        try {
+          await query(
+            `UPDATE user_removals SET acknowledged_at = NOW()
+             WHERE telegram_id = $1 AND acknowledged_at IS NULL`,
+            [archivedUser.telegramId]
+          );
+        } catch (ackError) {
+          logger.warn(`Failed to acknowledge removals for telegram_id ${archivedUser.telegramId}`, { error: ackError });
+        }
+
+        logger.info(
+          `Admin restored archived user (soft-unarchive): id=${user.id}, alias=${user.alias}, ` +
+          `reputation=${user.reputation}, role=${user.role}, restoredBy=${restoredByAdminId}`
+        );
+      }
+
+      return user;
+    }
+
+    // Fallback for legacy hard-deleted users: INSERT new record
     const now = new Date();
 
     // Determine role - preserve elevated roles
@@ -551,6 +757,10 @@ export async function restoreArchivedUserByAdmin(
           reputation = EXCLUDED.reputation,
           is_whitelisted = EXCLUDED.is_whitelisted,
           is_approved = TRUE,
+          is_archived = FALSE,
+          is_banned = FALSE,
+          ban_reason = NULL,
+          banned_until = NULL,
           profile_bio = EXCLUDED.profile_bio,
           custom_reactions = EXCLUDED.custom_reactions,
           first_name = EXCLUDED.first_name,
@@ -591,7 +801,22 @@ export async function restoreArchivedUserByAdmin(
     }
 
     // Mark the archive record as restored
-    await markArchiveAsRestored(archivedUser.archiveId);
+    await markArchiveAsRestored(archivedUser.archiveId, restoredByAdminId);
+
+    // Clear any pending warnings/quota warnings that would block message relay
+    try {
+      await query(
+        `DELETE FROM pending_warnings WHERE user_id = $1`,
+        [user.id]
+      );
+      await query(
+        `UPDATE pending_quota_warnings SET status = 'acknowledged', acknowledged_at = NOW()
+         WHERE user_id = $1 AND status = 'pending'`,
+        [user.id]
+      );
+    } catch (clearError) {
+      logger.warn(`Failed to clear pending warnings for user ${user.id}`, { error: clearError });
+    }
 
     // Acknowledge any pending user_removals for this telegram_id
     // This prevents the user from getting stuck on an "acknowledge removal" screen
@@ -607,7 +832,7 @@ export async function restoreArchivedUserByAdmin(
     }
 
     logger.info(
-      `Admin restored archived user: id=${user.id}, alias=${user.alias}, ` +
+      `Admin restored archived user (legacy INSERT): id=${user.id}, alias=${user.alias}, ` +
       `reputation=${user.reputation}, role=${user.role}, restoredBy=${restoredByAdminId}`
     );
 

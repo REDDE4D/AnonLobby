@@ -6,11 +6,14 @@
 import { Router, Request, Response } from 'express';
 import axios from 'axios';
 import { requireAuth } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js';
 import { getAllBots, getDecryptedApiKey } from '../services/botRegistry.js';
+import { DashboardAdminModel } from '../db/models.js';
 
 const router = Router();
 
 router.use(requireAuth);
+router.use(requirePermission('stats.view'));
 
 interface BotOverviewStats {
   users: { total: number; active: number; banned: number };
@@ -32,12 +35,24 @@ interface PerBotResult {
  */
 router.get('/', async (_req: Request, res: Response) => {
   try {
-    const allBots = getAllBots();
-    const connectedBots = allBots.filter(b => b.status === 'connected');
+    const allBots = await getAllBots();
+    let connectedBots = allBots.filter(b => b.status === 'connected');
+
+    // Filter to only bots the user has stats.view permission for
+    const user = _req.dashboardUser;
+    if (user && !user.isSuperAdmin) {
+      const admin = await DashboardAdminModel.findById(user.telegramId, { botPermissions: 1 }).lean();
+      const allowedBotIds = new Set(
+        (admin?.botPermissions || [])
+          .filter(bp => bp.permissions.includes('stats.view'))
+          .map(bp => bp.botId)
+      );
+      connectedBots = connectedBots.filter(b => allowedBotIds.has(b.id));
+    }
 
     const results = await Promise.allSettled(
       connectedBots.map(async (bot): Promise<PerBotResult> => {
-        const apiKey = getDecryptedApiKey(bot.id);
+        const apiKey = await getDecryptedApiKey(bot.id);
         if (!apiKey) {
           return {
             botId: bot.id,

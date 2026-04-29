@@ -169,13 +169,15 @@ export interface Flag {
 }
 
 export interface ModerationAction {
-  type: 'warning' | 'kick' | 'ban' | 'mute';
+  type: 'warning' | 'kick' | 'ban' | 'mute' | 'approved' | 'rejected' | 'archived' | 'restored';
   id: number;
   uniqueId: string;
   userId: number;
   userAlias: string;
   reason: string;
   createdAt: string;
+  issuedByUserId?: number | null;
+  issuedByAlias?: string | null;
   moderatorId?: number;
   moderatorAlias?: string;
 }
@@ -396,4 +398,6 @@ export interface MediaItem {
     file_size?: number;
   };
   createdAt: string;
+  /** When set, media must be proxied through this bot (transferred approval media) */
+  sourceBotId?: string;
 }

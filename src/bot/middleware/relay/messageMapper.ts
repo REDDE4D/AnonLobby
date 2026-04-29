@@ -472,16 +472,30 @@ export async function getOriginalMessageId(
           [recipientUserId]
         );
 
+        // Check Redis connectivity to help diagnose cache misses
+        let redisStatus = "unknown";
+        try {
+          const { getCacheStats } = await import("../../../utils/messageMappingCache");
+          const stats = await getCacheStats();
+          redisStatus = stats.connected ? `connected (${stats.keyCount} keys)` : "DISCONNECTED";
+        } catch {
+          redisStatus = "ERROR checking status";
+        }
+
         logger.warn(`[MAPPER] Sample of user's recent mappings (showing what IDs are actually stored):`, {
           searchedFor: {
             recipientUserId,
-            relayedMessageId
+            relayedMessageId,
+            recipientTelegramId,
           },
+          redisStatus,
           userRecentMappings: sampleResult.rows.map(r => ({
             telegram_message_id: r.telegram_message_id,
+            telegram_message_id_type: typeof r.telegram_message_id,
             message_id: r.message_id,
             created_at: r.created_at,
-            matches_searched: r.telegram_message_id === relayedMessageId
+            matches_searched: r.telegram_message_id === relayedMessageId,
+            matches_loose: String(r.telegram_message_id) === String(relayedMessageId),
           }))
         });
       }

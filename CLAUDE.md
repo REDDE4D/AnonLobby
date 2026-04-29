@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Always use Context7 MCP when I need library/API documentation, code generation, setup or configuration steps without me having to explicitly ask.
+
 ## Commands
 
 ### Development
@@ -23,6 +25,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Scaling (Production)
 
 For production deployment with 1000+ users:
+
 - PgBouncer connection pooling (see `docker-compose.pgbouncer.yml`)
 - Migration 011+ adds performance indexes for high-scale operations
 - Message relay uses batching (75 users per batch, 3 parallel batches) for fast delivery
@@ -32,12 +35,14 @@ For production deployment with 1000+ users:
 ### Queue-Based Message Relay (Production)
 
 The bot uses BullMQ for asynchronous message relay processing:
+
 - **Main bot process** - Handles incoming messages, enqueues relay jobs
 - **Worker processes** - Process relay jobs in background (3 workers for load balancing)
 
 **Architecture**: Multiple workers provide load balancing and faster processing. BullMQ handles job locking automatically to prevent duplicates.
 
 **Deployment**:
+
 ```bash
 # Use PM2 ecosystem file (configures 3 workers)
 pm2 start ecosystem.config.cjs
@@ -141,12 +146,14 @@ Multiple cron jobs run automatically (src/bot/jobs.ts):
 ### Large Files Should Be Split
 
 Files exceeding these thresholds should be refactored:
+
 - **500 lines**: Consider splitting if logical separation exists
 - **1000 lines**: Mandatory split into logical modules
 
 ### Directory Structure Best Practices
 
 **Handlers**: Group by feature domain
+
 ```
 src/bot/handlers/
 ├── commands/          (user-facing commands)
@@ -161,6 +168,7 @@ src/bot/handlers/
 ```
 
 **Services**: Group by business domain
+
 ```
 src/bot/services/
 ├── user/              (user management)
@@ -221,6 +229,7 @@ Three roles (enum in DB):
 The bot includes a multi-factor spam detection system that scores messages based on multiple indicators:
 
 **Configuration** (admin settings menu - `/settings` → Relay Settings):
+
 - `Spam Detection Enabled` - Toggle spam detection on/off (default: enabled)
 - `Spam Reject Threshold` - Score threshold for rejection, 0-100 (default: 70)
 - `Spam Warn Threshold` - Score threshold for logging, 0-100 (default: 40)
@@ -230,6 +239,7 @@ The bot includes a multi-factor spam detection system that scores messages based
 Admins can change these settings in real-time via the `/settings` command without restarting the bot.
 
 **Spam Indicators** (weighted scoring):
+
 - Obvious spam patterns (80 points): "make $5000 per day", "guaranteed profit"
 - Commercial patterns (50 points): Multi-word commercial phrases
 - Urgency patterns (30 points): "act now", "limited time"
@@ -239,6 +249,7 @@ Admins can change these settings in real-time via the `/settings` command withou
 - Excessive emoji (35 points): >30% of message
 
 **Allowlist**: Messages containing allowlisted phrases bypass all spam checks:
+
 - "telegram translate", "download telegram", "visit telegram", etc.
 
 Messages scoring 71+ are rejected. Messages scoring 41-70 are logged but allowed.
@@ -266,8 +277,7 @@ Environment variables (see .env.example):
 
 - `BOT_TOKEN` - Required: Telegram bot token from @BotFather
 - `DATABASE_URL` - Required: PostgreSQL connection string
-- `ADMIN_GROUP_CHAT_ID` - Required: Chat ID for admin notifications
-- `MOD_GROUP_CHAT_ID` - Required: Chat ID for mod notifications (can be same as admin)
+- `ADMIN_GROUP_CHAT_ID` - Optional: Chat ID for admin notifications (if not set, manage via dashboard only)
 - `LOBBY_NAME` - Required: Display name for the lobby
 - `NODE_ENV` - Optional: "development" | "production" (affects logging)
 - `INITIAL_ADMIN_TELEGRAM_ID` - Optional: Auto-promote first admin
@@ -314,6 +324,7 @@ Production deployment details including server specifications, SSH access, and d
 #### Error Handling Best Practices
 
 **Telegram API Errors**: Always check error codes for acceptable failures
+
 ```typescript
 try {
   await ctx.telegram.deleteMessage(chatId, messageId);
@@ -321,33 +332,40 @@ try {
   const errorCode = (error as any)?.response?.error_code;
 
   // Message already deleted is acceptable
-  if (errorCode === 400 && (error as any)?.response?.description?.includes('message to delete not found')) {
+  if (
+    errorCode === 400 &&
+    (error as any)?.response?.description?.includes(
+      "message to delete not found",
+    )
+  ) {
     return; // Not an error
   }
 
   // Other errors should be logged
-  logger.error('Failed to delete message', { error, messageId });
+  logger.error("Failed to delete message", { error, messageId });
 }
 ```
 
 **Database Operations**: Use transactions for multi-step operations
+
 ```typescript
-import { withTransaction } from '../db/transactions';
+import { withTransaction } from "../db/transactions";
 
 await withTransaction(async (client) => {
-  await client.query('UPDATE users SET...');
-  await client.query('INSERT INTO audit_log...');
+  await client.query("UPDATE users SET...");
+  await client.query("INSERT INTO audit_log...");
   // Both succeed or both rollback
 });
 ```
 
 **Fail-Safe Defaults**: Security-critical operations should fail closed
+
 ```typescript
 // BAD: Returns permissive default on timeout
 if (timeout) return { allowed: true };
 
 // GOOD: Returns restrictive default on timeout
-if (timeout) return { allowed: false, reason: 'timeout' };
+if (timeout) return { allowed: false, reason: "timeout" };
 ```
 
 ### Logging

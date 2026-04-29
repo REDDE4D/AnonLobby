@@ -8,6 +8,7 @@ import {
 } from "../callbacks/shared/utilities";
 import { getUserById } from "../../services/user";
 import { config } from "../../../utils/config";
+import { editNotificationInStaffPrivateChats } from "../../../utils/notificationRouting";
 
 /**
  * Handle pending rejection with custom reason
@@ -23,7 +24,7 @@ export async function handlePendingRejection(
   }
 
   // User provided a reason for the rejection
-  const messageText = ctx.message && 'text' in ctx.message ? ctx.message.text : '';
+  const messageText = ctx.message && 'text' in ctx.message ? (ctx.message.text ?? '') : '';
   const reason = messageText.trim();
 
   if (reason.length === 0) {
@@ -72,7 +73,8 @@ export async function handlePendingRejection(
     // Update approval status with optimistic locking (race condition protection)
     const updatedApproval = await updateApprovalStatus(
       pendingRejection.approvalId,
-      "rejected"
+      "rejected",
+      moderator.id
     );
     if (!updatedApproval) {
       await ctx.reply("⚠️ Approval was already processed by another admin.");
@@ -91,6 +93,26 @@ export async function handlePendingRejection(
       targetUser.telegram_id
     );
 
+    // Reset user state BEFORE deletion to prevent stuck limbo state
+    // If deletion fails, the user will be in a proper re-approval state instead of
+    // a broken state where they see both "rejected" and "account not yet approved"
+    try {
+      const { query: resetQuery } = await import("../../../db");
+      await resetQuery(
+        `UPDATE users SET initial_media_count = 0, is_approved = FALSE,
+         needs_reapproval = TRUE, has_submitted_intro = FALSE, intro_submitted_at = NULL,
+         initial_window_expires_at = NULL
+         WHERE id = $1`,
+        [targetUser.id]
+      );
+      logger.debug(`Reset state for rejected user ${targetUser.id}`);
+    } catch (e) {
+      logger.error("Failed to reset user state during rejection", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
     // Cleanup approval preview media BEFORE deleting user
     // IMPORTANT: Must cleanup BEFORE user deletion to prevent cascade delete of topic_messages
     // (deleting user → cascades to pending_approvals → cascades to topic_messages)
@@ -104,7 +126,7 @@ export async function handlePendingRejection(
     );
 
     // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
-    if (!previewMessageIds || previewMessageIds.length === 0) {
+    if ((!previewMessageIds || previewMessageIds.length === 0) && config.adminGroupChatId) {
       logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
       const chatId = parseInt(config.adminGroupChatId);
 
@@ -125,7 +147,7 @@ export async function handlePendingRejection(
       );
     }
 
-    if (previewMessageIds && previewMessageIds.length > 0) {
+    if (previewMessageIds && previewMessageIds.length > 0 && config.adminGroupChatId) {
       const chatId = parseInt(config.adminGroupChatId);
       const successfullyDeleted: number[] = [];
       let totalFailed = 0;
@@ -137,7 +159,7 @@ export async function handlePendingRejection(
 
       for (const messageId of previewMessageIds) {
         try {
-          await ctx.telegram.deleteMessage(chatId, messageId);
+          await ctx.api.deleteMessage(chatId, messageId);
           successfullyDeleted.push(messageId);
           logger.info(`[CLEANUP] ✅ Deleted preview message ${messageId} for rejection`);
         } catch (error) {
@@ -183,10 +205,24 @@ export async function handlePendingRejection(
       );
     }
 
+    // Soft-delete user's initial media so they don't appear in future approval attempts
+    try {
+      const { softDeleteUserInitialMedia } = await import("../../services/mediaService");
+      const deletedCount = await softDeleteUserInitialMedia(targetUser.id);
+      if (deletedCount > 0) {
+        logger.info(`Soft-deleted ${deletedCount} initial media messages for rejected user ${targetUser.id}`);
+      }
+    } catch (e) {
+      logger.error("Failed to soft-delete initial media for rejected user", {
+        userId: targetUser.id,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+
     // Notify user before deletion
     try {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         targetUser.telegram_id,
         `❌ <b>Application Rejected</b>\n\n` +
           `Reason: ${escapeHtml(reason)}\n\n` +
@@ -239,20 +275,23 @@ export async function handlePendingRejection(
       });
     }
 
+    // Build the resolved notification text for reuse
+    const rejectedText =
+      `❌ <b>Rejected</b>\n\n` +
+      `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
+      `🆔 User ID: ${targetUser.id}\n` +
+      `📱 Telegram ID: ${targetUser.telegram_id}\n` +
+      `📝 Reason: ${escapeHtml(reason)}\n\n` +
+      `Rejected by: @${ctx.from?.username || ctx.from?.id}`;
+
     // Update the original approval notification message in the admin group
-    if (approval.notification_message_id) {
+    if (approval.notification_message_id && config.adminGroupChatId) {
       try {
         const chatId = parseInt(config.adminGroupChatId);
-        await ctx.telegram.editMessageText(
+        await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,
-          undefined,
-          `❌ <b>Rejected</b>\n\n` +
-            `👤 User: ${escapeHtml(targetUser.alias || "Not set")}\n` +
-            `🆔 User ID: ${targetUser.id}\n` +
-            `📱 Telegram ID: ${targetUser.telegram_id}\n` +
-            `📝 Reason: ${escapeHtml(reason)}\n\n` +
-            `Rejected by: @${ctx.from?.username || ctx.from?.id}`,
+          rejectedText,
           { parse_mode: "HTML" }
         );
         logger.debug(`Successfully updated approval notification message ${approval.notification_message_id}`);
@@ -270,6 +309,11 @@ export async function handlePendingRejection(
       );
     }
 
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(ctx.api, "approval", pendingRejection.approvalId, rejectedText).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
+
     // Delete the user's text message (the reason they typed)
     try {
       await ctx.deleteMessage();
@@ -281,7 +325,7 @@ export async function handlePendingRejection(
     const promptMsgId = (pendingRejection as any).promptMessageId;
     if (promptMsgId) {
       try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, promptMsgId);
+        await ctx.api.deleteMessage(ctx.chat!.id, promptMsgId);
       } catch (e) {
         logger.debug("Could not delete rejection prompt message", { error: e });
       }
@@ -316,7 +360,7 @@ export async function handleRejectionReasonEdit(
   session: { action: "add" | "edit"; reasonId?: number }
 ): Promise<void> {
   // Type guard to ensure we have a text message
-  if (!ctx.message || !("text" in ctx.message)) {
+  if (!ctx.message || !("text" in ctx.message) || !ctx.message.text) {
     await ctx.reply("❌ Please send a text message.");
     return;
   }
@@ -414,7 +458,7 @@ export async function handleRejectionReasonEdit(
     clearRejectionReasonEditSession(user.telegram_id);
 
     // Show updated rejection reasons menu
-    const { Markup } = await import("telegraf");
+    const { InlineKeyboard } = await import("grammy");
     const reasons = await getAllRejectionReasons();
     const activeCount = await getActiveReasonCount();
 
@@ -432,26 +476,24 @@ export async function handleRejectionReasonEdit(
       message += `\n`;
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (activeCount < 10) {
-      buttons.push([
-        Markup.button.callback("➕ Add New Reason", "rejection_reasons:add"),
-      ]);
+      keyboard.text("➕ Add New Reason", "rejection_reasons:add").row();
     }
 
     if (reasons.length > 0) {
-      buttons.push([
-        Markup.button.callback("✏️ Manage Reasons", "rejection_reasons:manage"),
-        Markup.button.callback("📊 View Statistics", "rejection_reasons:stats"),
-      ]);
+      keyboard
+        .text("✏️ Manage Reasons", "rejection_reasons:manage")
+        .text("📊 View Statistics", "rejection_reasons:stats")
+        .row();
     }
 
-    buttons.push([Markup.button.callback("🔙 Back", "admin_menu")]);
+    keyboard.text("🔙 Back", "admin_menu");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
   } catch (error) {
     logger.error("Error handling rejection reason edit", {

@@ -360,7 +360,7 @@ export async function deleteRole(id: number): Promise<void> {
  */
 export async function getRoleUserCounts(): Promise<Record<number, number>> {
   const rows = await queryMany<{ role_id: number; count: number }>(
-    "SELECT role_id, COUNT(*)::int as count FROM users GROUP BY role_id",
+    "SELECT role_id, COUNT(*)::int as count FROM users WHERE is_archived = FALSE GROUP BY role_id",
     []
   );
   const counts: Record<number, number> = {};

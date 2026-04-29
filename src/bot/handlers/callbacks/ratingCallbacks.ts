@@ -3,14 +3,13 @@
  * Handles like, dislike, and flag button clicks on media messages
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
-import { safeAnswerCallback } from "./shared/helpers";
+import { safeAnswerCallback, flagReasonSessionsMap } from "./shared/helpers";
 import { handleRating, RatingType } from "../../services/ratingService";
 import { enqueueRatingUpdateJob } from "../../../queue";
-import { createFlag, hasUserFlaggedMessage } from "../../services/flagService";
-import { sendFlagNotification } from "../../services/flagNotificationService";
+import { hasUserFlaggedMessage } from "../../services/flagService";
 
 export const ratingCallbacks = new Composer<BotContext>();
 
@@ -18,7 +17,7 @@ export const ratingCallbacks = new Composer<BotContext>();
  * Handle like/dislike rating callbacks
  * Pattern: rate:123:like or rate:123:dislike
  */
-ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
+ratingCallbacks.callbackQuery(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   // Extract messageId and ratingType from callback data
@@ -33,7 +32,7 @@ ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
     // Update rater's button immediately
     const { updateRaterButton } = await import("../../services/ratingUpdateService");
     await updateRaterButton(
-      ctx.telegram,
+      ctx.api,
       user.telegram_id,
       ctx.callbackQuery!.message!.message_id,
       messageId,
@@ -125,7 +124,7 @@ ratingCallbacks.action(/^rate:(\d+):(like|dislike)$/, async (ctx) => {
  * Handle flag button callback
  * Pattern: rate:123:flag
  */
-ratingCallbacks.action(/^rate:(\d+):flag$/, async (ctx) => {
+ratingCallbacks.callbackQuery(/^rate:(\d+):flag$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   const match = ctx.match;
@@ -144,28 +143,22 @@ ratingCallbacks.action(/^rate:(\d+):flag$/, async (ctx) => {
       return;
     }
 
-    // Create flag
-    const flag = await createFlag(
-      user.id,
-      messageId,
-      "Flagged via rating button"
+    // Start a reason session - ask user to provide a reason
+    flagReasonSessionsMap.set(user.telegram_id, { messageId });
+
+    await safeAnswerCallback(ctx, "🚩 Please type a reason for flagging", true);
+
+    await ctx.api.sendMessage(
+      ctx.from!.id,
+      "🚩 <b>Flag Content</b>\n\n" +
+        "Please type your reason for flagging this message.\n\n" +
+        "Type <code>/cancel</code> to cancel.",
+      { parse_mode: "HTML" }
     );
 
-    // Send notification to admin group with action buttons
-    await sendFlagNotification(
-      ctx.telegram,
-      flag as any,
-      messageId,
-      user.alias || "Unknown",
-      "Flagged via rating button"
-    );
-
-    await safeAnswerCallback(ctx, "🚩 Message flagged for review", false);
-
-    logger.info("[RATING] Message flagged via rating button", {
+    logger.info("[RATING] Flag reason session started", {
       messageId,
       userId: user.id,
-      flagId: flag.id,
     });
   } catch (error) {
     logger.error("[RATING] Error flagging message", {

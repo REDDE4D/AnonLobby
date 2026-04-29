@@ -21,13 +21,15 @@ import { redisConnection } from "../queue/queueConfig";
 import { logger } from "./logger";
 import { config } from "./config";
 
-// Redis key prefix for message mappings
-const MAPPING_KEY_PREFIX = "msg:mapping:";
+// Redis key prefix for message mappings (namespaced per bot via QUEUE_PREFIX)
+const MAPPING_KEY_PREFIX = config.queuePrefix
+  ? `${config.queuePrefix}:msg:mapping:`
+  : "msg:mapping:";
 
-// Default TTL: 24 hours (extended to reduce cache misses for deletion)
-// Configurable via MAPPING_CACHE_TTL_HOURS environment variable
+// Default TTL: 4 hours (configurable via MAPPING_CACHE_TTL_HOURS env var)
+// Balances cache hit rate for deletions/reactions vs Redis memory usage
 const CACHE_TTL_SECONDS =
-  (config.mappingCacheTtlHours ?? 24) * 60 * 60;
+  (config.mappingCacheTtlHours ?? 4) * 60 * 60;
 
 /**
  * Singleton Redis client for message mapping cache operations

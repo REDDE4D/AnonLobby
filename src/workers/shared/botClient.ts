@@ -6,14 +6,14 @@
  * messages but never receive updates (only the main bot receives updates).
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { config } from "../../utils/config";
 import { logger } from "../../utils/logger";
 
 /**
  * Singleton Telegram API client for workers
  */
-let workerBotClient: Telegram | null = null;
+let workerBotClient: Api | null = null;
 
 /**
  * Get or create the worker bot client
@@ -23,7 +23,7 @@ let workerBotClient: Telegram | null = null;
  *
  * @returns Telegram API client
  */
-export function getWorkerBotClient(): Telegram {
+export function getWorkerBotClient(): Api {
   if (workerBotClient) {
     return workerBotClient;
   }
@@ -32,7 +32,7 @@ export function getWorkerBotClient(): Telegram {
 
   // Create Telegram API client (NOT full Telegraf bot)
   // No bot.launch() - workers only send, never receive
-  workerBotClient = new Telegram(config.botToken, {
+  workerBotClient = new Api(config.botToken, {
     // Use custom API root if configured (self-hosted Bot API)
     ...(config.telegramApiRoot && {
       apiRoot: config.telegramApiRoot,

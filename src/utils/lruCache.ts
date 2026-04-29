@@ -23,7 +23,7 @@ export interface LRUCacheOptions {
  */
 export class LRUCache<K, V> {
   protected cache: Map<K, CacheEntry<V>>;
-  private readonly maxSize: number;
+  protected readonly maxSize: number;
   protected readonly ttlMs: number;
   private cleanupInterval: NodeJS.Timeout | null = null;
   private lastEmergencyCleanup: number = 0;

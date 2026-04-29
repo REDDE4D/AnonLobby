@@ -1,0 +1,22 @@
+================================================================================
+  Diff: bot/services/user/recipientFilter.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/services/user/recipientFilter.js
++++ 3.17.1/bot/services/user/recipientFilter.js
+@@ -84,11 +84,12 @@
+         // have a thread mapping. The relay logic routes to the correct thread
+         // (or General if no mapping exists). This prevents messages being silently
+         // dropped when topic sync hasn't completed for all users yet.
+-        // Check if topic is admin-only — if so, only include mod+ users
++        // Check if topic is admin-only — if so, only include mod+ users (and whitelisted if allow_whitelisted)
+         query += `
+        AND (
+          NOT EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.is_admin_only = TRUE)
+          OR r.hierarchy_level >= 50
++         OR (u.is_whitelisted = TRUE AND EXISTS (SELECT 1 FROM lobby_topics lt WHERE lt.id = $2 AND lt.allow_whitelisted = TRUE))
+        )`;
+         // Exclude users who have blocked (muted) this topic
+         query += `

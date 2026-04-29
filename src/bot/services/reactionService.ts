@@ -93,7 +93,7 @@ export async function handleMessageReaction(
 
     // Update ALL relayed message copies with new reaction counts
     await updateAllRelayedMessagesWithReactions(
-      ctx.telegram,
+      ctx.api,
       originalMessageId,
       reactionCounts
     );
@@ -111,7 +111,7 @@ export async function handleMessageReaction(
 /**
  * Extract emoji reactions from Telegram reaction array
  * Accepts ALL standard emoji reactions (supports all ~60 Telegram reactions)
- * Filters out custom emoji reactions, applies Unicode normalization
+ * Filters out custom emoji and paid reactions, applies Unicode normalization
  */
 function extractEmojiReactions(reactions: any[]): string[] {
   if (!reactions || !Array.isArray(reactions)) {
@@ -119,8 +119,19 @@ function extractEmojiReactions(reactions: any[]): string[] {
   }
 
   return reactions
-    .filter((r) => r.type === "emoji")  // Only standard emoji, exclude custom emoji
+    .filter((r) => r.type === "emoji")  // Only standard emoji, exclude custom emoji and paid reactions
     .map((r) => normalizeEmoji(r.emoji)); // Normalize to handle variation selectors
+}
+
+/**
+ * Check if a reaction update contains only paid reactions (no standard emoji)
+ * Used to silently skip paid reaction updates since we don't track them
+ */
+export function containsOnlyPaidReactions(reactions: any[]): boolean {
+  if (!reactions || !Array.isArray(reactions) || reactions.length === 0) {
+    return false;
+  }
+  return reactions.every((r) => r.type === "paid");
 }
 
 /**

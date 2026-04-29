@@ -5,7 +5,7 @@
  * /listblockedmedia - Show all currently blocked media
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { isAdmin } from "../shared";
 import { logger } from "../../../../utils/logger";
@@ -123,7 +123,7 @@ mediaManagementHandler.command("blockmedia", async (ctx) => {
     }
 
     // Extract reason from command
-    const fullText = ctx.message.text || "";
+    const fullText = ctx.message?.text || "";
     const reason =
       fullText.replace("/blockmedia", "").trim() || "No reason provided";
 

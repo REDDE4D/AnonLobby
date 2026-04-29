@@ -5,7 +5,8 @@
  * Includes LRU caching with automatic cleanup to prevent memory leaks.
  */
 
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType } from "../../../../types/database";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
@@ -19,12 +20,13 @@ export interface MediaGroupBuffer {
   userId: number;
   dbMessageIds: number[];
   timeout: NodeJS.Timeout;
-  telegram: Telegram; // Store telegram instance to avoid stale context
+  telegram: Api; // Store telegram instance to avoid stale context
   chatId: number; // Store chat ID for operations
   isProcessing: boolean; // Flag to prevent duplicate processing
   cancelled: boolean; // Flag to cancel timeout callback execution (prevents memory leaks)
   progressMessageId?: number; // Tracks the live progress message being edited
   itemCount: number; // Count of items received for display
+  topicId?: number | null; // Lobby topic ID if message was sent in a topic
 }
 
 /**
@@ -33,24 +35,56 @@ export interface MediaGroupBuffer {
  */
 class MediaGroupBufferCache extends LRUCache<string, MediaGroupBuffer> {
   /**
+   * Cancel a buffer's timeout and set the cancellation flag. Used both by the
+   * overridden delete() and by set() before LRU eviction.
+   */
+  private cancelBuffer(key: string, reason: string): void {
+    const entry = this.cache.get(key);
+    if (!entry) return;
+    try {
+      entry.value.cancelled = true;
+      clearTimeout(entry.value.timeout);
+      logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key} (${reason})`);
+    } catch (error) {
+      logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, { error });
+    }
+  }
+
+  /**
    * Override delete to clear timeout and set cancellation flag before removing
    * This prevents memory leaks from timeout callback promise chains
    */
   delete(key: string): boolean {
-    const entry = this.cache.get(key);
-    if (entry) {
-      try {
-        // Set cancellation flag to prevent timeout callback execution
-        entry.value.cancelled = true;
-        clearTimeout(entry.value.timeout);
-        logger.debug(`[MEDIA_GROUP] Cleared timeout for ${key}`);
-      } catch (error) {
-        logger.error(`[MEDIA_GROUP] Error clearing timeout for ${key}`, {
-          error,
-        });
+    this.cancelBuffer(key, "explicit delete");
+    return super.delete(key);
+  }
+
+  /**
+   * Override set() to ensure LRU eviction also cancels timeouts.
+   *
+   * The parent LRUCache.set() evicts via this.cache.delete() (Map's delete),
+   * which bypasses our delete() override. Without this override, an evicted
+   * buffer's setTimeout would still fire, keeping the buffer object alive via
+   * the callback closure and potentially executing stale work.
+   *
+   * We also need to cancel the existing timeout when updating an entry, since
+   * the parent calls this.cache.delete() at the start of set() for the same
+   * reason.
+   */
+  set(key: string, value: MediaGroupBuffer): void {
+    // If replacing an existing entry, cancel the old timeout first.
+    if (this.cache.has(key)) {
+      this.cancelBuffer(key, "replace");
+    } else if (this.cache.size >= this.maxSize) {
+      // Would trigger LRU eviction in parent set() — pre-cancel the victim's
+      // timeout using our delete() override, then let parent set() proceed
+      // without triggering eviction (size is now maxSize - 1).
+      const firstKey = this.cache.keys().next().value;
+      if (firstKey !== undefined && firstKey !== key) {
+        this.delete(firstKey);
       }
     }
-    return super.delete(key);
+    super.set(key, value);
   }
 
   /**

@@ -57,6 +57,15 @@ export interface RelayJobData {
   /** Sender's reputation points (for rank calculation) */
   senderReputation: number;
 
+  /** Telegram message effect ID (Bot API 7.4+ visual effects like confetti, fire) */
+  effectId?: string;
+
+  /** Whether to show caption above media (Bot API 7.4+) */
+  showCaptionAboveMedia?: boolean;
+
+  /** Lobby topic ID for topic-scoped relay (null/undefined = General/broadcast) */
+  topicId?: number | null;
+
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
 
@@ -106,6 +115,9 @@ export interface MediaGroupRelayJobData {
   /** Sender's reputation points (for rank calculation) */
   senderReputation: number;
 
+  /** Lobby topic ID for topic-scoped relay (null/undefined = General/broadcast) */
+  topicId?: number | null;
+
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
 
@@ -146,7 +158,7 @@ export interface AdminOpsJobData {
   statusMessageId?: number;
 
   /** Type of admin operation */
-  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll";
+  operation: "checkBlocked" | "announce" | "recreateApprovals" | "clearTopic" | "lobbyNotification" | "deleteMessage" | "sendPoll" | "repostPoll" | "syncTopics" | "syncTopicForUser" | "closeTopicInChats" | "reopenTopicInChats" | "renewTopicLinkages";
 
   /** Operation-specific data */
   data?: {
@@ -209,6 +221,18 @@ export interface AdminOpsJobData {
 
     /** For repostPoll operation: whether this is a manual repost (vs automatic) */
     isManualRepost?: boolean;
+
+    /** For syncTopics: specific topic IDs to sync (all if undefined) */
+    topicIds?: number[];
+
+    /** For syncTopicForUser: target user's database ID */
+    targetUserId?: number;
+
+    /** For syncTopicForUser: target user's Telegram ID */
+    targetUserTelegramId?: number;
+
+    /** For syncTopicForUser: whether user has admin permissions */
+    targetUserIsAdmin?: boolean;
   };
 
   /** Job creation timestamp (ms since epoch) */

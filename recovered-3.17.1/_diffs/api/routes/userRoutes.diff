@@ -1,0 +1,121 @@
+================================================================================
+  Diff: api/routes/userRoutes.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/api/routes/userRoutes.js
++++ 3.17.1/api/routes/userRoutes.js
+@@ -118,6 +118,7 @@
+         const reputationMin = req.query.reputationMin;
+         const reputationMax = req.query.reputationMax;
+         const lastActiveAfter = req.query.lastActiveAfter;
++        const federationTransferred = req.query.federationTransferred === "true";
+         // Build query conditions
+         let whereConditions = ["alias IS NOT NULL"];
+         const params = [];
+@@ -153,6 +154,9 @@
+         else if (status === "whitelisted") {
+             whereConditions.push("is_whitelisted = TRUE");
+         }
++        if (federationTransferred) {
++            whereConditions.push("(archived_reason = 'federation_transfer' OR federation_transferred_to IS NOT NULL)");
++        }
+         // Date range filters
+         if (joinedAfter) {
+             whereConditions.push(`joined_at >= $${paramIndex}`);
+@@ -204,7 +208,8 @@
+         const users = await (0, db_1.queryMany)(`SELECT
+         id, telegram_id, username, first_name, last_name, alias,
+         role, reputation, is_banned, is_whitelisted,
+-        weekly_media_count, last_active_at, joined_at
++        weekly_media_count, last_active_at, joined_at,
++        federation_transferred_to, archived_at, archived_reason
+       FROM users
+       WHERE ${whereClause}
+       ORDER BY ${orderByClause}
+@@ -224,6 +229,9 @@
+                 weeklyMediaCount: u.weekly_media_count,
+                 lastActiveAt: u.last_active_at,
+                 joinedAt: u.joined_at,
++                federationTransferredTo: u.federation_transferred_to,
++                archivedAt: u.archived_at,
++                archivedReason: u.archived_reason,
+             })),
+             pagination: {
+                 page,
+@@ -462,46 +470,52 @@
+         const reason = req.query.reason;
+         const sortField = req.query.sortField;
+         const sortDirection = req.query.sortDirection;
++        const federationTransferred = req.query.federationTransferred === "true";
+         // Build query conditions
+-        let whereConditions = ["restored_at IS NULL"]; // Only show non-restored archives
++        let whereConditions = ["a.restored_at IS NULL"]; // Only show non-restored archives
+         const params = [];
+         let paramIndex = 1;
+         // Search by alias, username, or telegram_id
+         if (search) {
+-            whereConditions.push(`(LOWER(alias) LIKE $${paramIndex} OR LOWER(username) LIKE $${paramIndex} OR CAST(telegram_id AS TEXT) LIKE $${paramIndex})`);
++            whereConditions.push(`(LOWER(a.alias) LIKE $${paramIndex} OR LOWER(a.username) LIKE $${paramIndex} OR CAST(a.telegram_id AS TEXT) LIKE $${paramIndex})`);
+             params.push(`%${search.toLowerCase()}%`);
+             paramIndex++;
+         }
+         // Filter by deletion reason
+         if (reason) {
+-            whereConditions.push(`deletion_reason = $${paramIndex}`);
++            whereConditions.push(`a.deletion_reason = $${paramIndex}`);
+             params.push(reason);
+             paramIndex++;
+         }
++        if (federationTransferred) {
++            whereConditions.push("a.deletion_reason = 'federation_transfer'");
++        }
+         const whereClause = whereConditions.join(" AND ");
+         // Validate and build ORDER BY clause
+         const allowedSortFields = {
+-            alias: "alias",
+-            archivedAt: "archived_at",
+-            reputation: "reputation",
+-            deletionReason: "deletion_reason",
+-            telegramId: "telegram_id",
++            alias: "a.alias",
++            archivedAt: "a.archived_at",
++            reputation: "a.reputation",
++            deletionReason: "a.deletion_reason",
++            telegramId: "a.telegram_id",
+         };
+-        let orderByClause = "archived_at DESC NULLS LAST";
++        let orderByClause = "a.archived_at DESC NULLS LAST";
+         if (sortField && allowedSortFields[sortField]) {
+             const direction = sortDirection === "asc" ? "ASC" : "DESC";
+             const nullsLast = direction === "DESC" ? "NULLS LAST" : "NULLS FIRST";
+             orderByClause = `${allowedSortFields[sortField]} ${direction} ${nullsLast}`;
+         }
+         // Get total count
+-        const countResult = await (0, db_1.queryOne)(`SELECT COUNT(*) as count FROM archived_users WHERE ${whereClause}`, params);
++        const countResult = await (0, db_1.queryOne)(`SELECT COUNT(*) as count FROM archived_users a LEFT JOIN users u ON u.telegram_id = a.telegram_id WHERE ${whereClause}`, params);
+         const total = parseInt(countResult?.count || "0");
+         // Get archived users
+         const users = await (0, db_1.queryMany)(`SELECT
+-        archive_id, id as original_id, telegram_id, username, first_name, last_name, alias,
+-        role, reputation, is_whitelisted, deletion_reason, deleted_by_admin_id,
+-        archived_at, joined_at, last_active_at
+-      FROM archived_users
++        a.archive_id, a.id as original_id, a.telegram_id, a.username, a.first_name, a.last_name, a.alias,
++        a.role, a.reputation, a.is_whitelisted, a.deletion_reason, a.deleted_by_admin_id,
++        a.archived_at, a.joined_at, a.last_active_at,
++        u.federation_transferred_to
++      FROM archived_users a
++      LEFT JOIN users u ON u.telegram_id = a.telegram_id
+       WHERE ${whereClause}
+       ORDER BY ${orderByClause}
+       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`, [...params, limit, offset]);
+@@ -525,6 +539,7 @@
+                 archivedAt: u.archived_at,
+                 joinedAt: u.joined_at,
+                 lastActiveAt: u.last_active_at,
++                federationTransferredTo: u.federation_transferred_to,
+             })),
+             pagination: {
+                 page,

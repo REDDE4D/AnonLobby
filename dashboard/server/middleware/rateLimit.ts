@@ -19,14 +19,41 @@ interface RateLimitConfig {
 }
 
 // In-memory storage for rate limit tracking
-// In production with multiple instances, use Redis instead
+// In production with multiple instances, use Redis instead.
+//
+// The store is size-capped with LRU-style eviction to bound memory under
+// abuse scenarios (e.g., a burst of unique IPs from a scraper or attack).
+// Map iteration order is insertion order, so evicting the first key removes
+// the oldest windowStart entry — which is also the least likely to still be
+// within its rate-limit window.
+const MAX_RATE_LIMIT_ENTRIES = 50_000;
+// Max lifetime of any entry in the store. Should be >= the longest windowMs
+// used by any limiter below (currently 60 min for auth). Anything older is
+// guaranteed-stale and safe to evict.
+const MAX_ENTRY_AGE_MS = 60 * 60 * 1000; // 60 minutes
 const rateLimitStore = new Map<string, RateLimitEntry>();
 
-// Cleanup old entries periodically (every 5 minutes)
+function setRateLimitEntry(key: string, entry: RateLimitEntry): void {
+  // Reinsert to move the key to the end of the iteration order
+  // (Map iteration order = insertion order, so deleting the first key
+  // always evicts the oldest entry).
+  rateLimitStore.delete(key);
+  rateLimitStore.set(key, entry);
+
+  // Hard cap to prevent unbounded memory growth under abuse.
+  while (rateLimitStore.size > MAX_RATE_LIMIT_ENTRIES) {
+    const oldestKey = rateLimitStore.keys().next().value;
+    if (oldestKey === undefined) break;
+    rateLimitStore.delete(oldestKey);
+  }
+}
+
+// Cleanup stale entries periodically (every 5 minutes). Hard cap above
+// handles burst overflow; this interval cleans up naturally expired entries.
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of rateLimitStore.entries()) {
-    if (now - entry.windowStart > 3600000) { // 1 hour old
+    if (now - entry.windowStart > MAX_ENTRY_AGE_MS) {
       rateLimitStore.delete(key);
     }
   }
@@ -52,7 +79,7 @@ function createRateLimiter(config: RateLimitConfig) {
     // If no entry or window has expired, create new window
     if (!entry || now - entry.windowStart >= windowMs) {
       entry = { count: 1, windowStart: now };
-      rateLimitStore.set(key, entry);
+      setRateLimitEntry(key, entry);
 
       // Set rate limit headers
       res.setHeader('X-RateLimit-Limit', maxRequests);
@@ -94,17 +121,12 @@ function createRateLimiter(config: RateLimitConfig) {
 }
 
 /**
- * Get client IP address, considering proxies
+ * Get client IP address.
+ * Uses Express req.ip which respects the 'trust proxy' setting.
+ * When trust proxy is configured, Express safely parses X-Forwarded-For
+ * from trusted proxies only. Without trust proxy, it returns socket IP.
  */
 function getClientIp(req: Request): string {
-  // X-Forwarded-For can contain multiple IPs; first one is the client
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
-  if (Array.isArray(forwarded)) {
-    return forwarded[0];
-  }
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
@@ -114,7 +136,7 @@ function getClientIp(req: Request): string {
  */
 export const authRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  maxRequests: parseInt(process.env.DASHBOARD_RATE_LIMIT_AUTH || '15', 10),
+  maxRequests: parseInt(process.env.DASHBOARD_RATE_LIMIT_AUTH || '30', 10),
   keyGenerator: (req) => `auth:${getClientIp(req)}`,
   message: 'Too many authentication attempts, please try again in 15 minutes',
 });
@@ -125,7 +147,7 @@ export const authRateLimiter = createRateLimiter({
  */
 export const apiRateLimiter = createRateLimiter({
   windowMs: 60 * 1000, // 1 minute
-  maxRequests: parseInt(process.env.DASHBOARD_RATE_LIMIT_API || '100', 10),
+  maxRequests: parseInt(process.env.DASHBOARD_RATE_LIMIT_API || '300', 10),
   keyGenerator: (req) => {
     const userId = (req as any).dashboardUser?.telegramId;
     if (userId) {
@@ -170,7 +192,7 @@ export const botRegistrationRateLimiter = createRateLimiter({
  */
 export const sensitiveRateLimiter = createRateLimiter({
   windowMs: 30 * 60 * 1000, // 30 minutes
-  maxRequests: 3,
+  maxRequests: 10,
   keyGenerator: (req) => `sensitive:${getClientIp(req)}`,
   message: 'Too many attempts on sensitive operation, please try again later',
 });

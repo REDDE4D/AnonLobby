@@ -3,7 +3,7 @@
  * Created: 2026-01-05
  */
 
-import { Markup } from "telegraf";
+import { InlineKeyboard } from "grammy";
 import { queryMany } from "../../db";
 import { getRankInfo } from "./rankService";
 import { LRUCache } from "../../utils/lruCache";
@@ -56,6 +56,7 @@ export async function getLeaderboard(
         FROM users
         WHERE alias IS NOT NULL
           AND is_banned = FALSE
+          AND is_archived = FALSE
         ORDER BY reputation DESC, alias ASC
         LIMIT $1
       `;
@@ -78,6 +79,7 @@ export async function getLeaderboard(
           LEFT JOIN messages m ON u.id = m.sender_user_id
           WHERE u.alias IS NOT NULL
             AND u.is_banned = FALSE
+            AND u.is_archived = FALSE
             AND (m.type != 'text' OR m.type IS NULL)
             AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
           GROUP BY u.id, u.alias, u.reputation, u.role, u.is_whitelisted
@@ -100,6 +102,7 @@ export async function getLeaderboard(
           LEFT JOIN messages m ON u.id = m.sender_user_id
           WHERE u.alias IS NOT NULL
             AND u.is_banned = FALSE
+            AND u.is_archived = FALSE
             AND m.type != 'text'
             AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
             AND m.created_at >= NOW() - $2::interval
@@ -309,82 +312,70 @@ export function createLeaderboardKeyboard(
   page: number,
   totalUsers: number
 ) {
-  const buttons: any[][] = [];
   const pageSize = 10;
   const totalPages = Math.ceil(totalUsers / pageSize);
 
+  const keyboard = new InlineKeyboard();
+
   // Row 1: Period tabs (4 buttons)
-  const periodButtons = [
-    Markup.button.callback(
+  keyboard
+    .text(
       period === "daily" ? "● Daily" : "○ Daily",
       `leaderboard:daily:${category}:0`
-    ),
-    Markup.button.callback(
+    )
+    .text(
       period === "weekly" ? "● Weekly" : "○ Weekly",
       `leaderboard:weekly:${category}:0`
-    ),
-    Markup.button.callback(
+    )
+    .text(
       period === "monthly" ? "● Monthly" : "○ Monthly",
       `leaderboard:monthly:${category}:0`
-    ),
-    Markup.button.callback(
+    )
+    .text(
       period === "all_time" ? "● All-Time" : "○ All-Time",
       `leaderboard:all_time:${category}:0`
-    ),
-  ];
-  buttons.push(periodButtons);
+    );
 
   // Row 2: Category tabs (2 buttons)
-  const categoryButtons = [
-    Markup.button.callback(
+  keyboard.row()
+    .text(
       category === "all_media" ? "● 📊 All Media" : "○ 📊 All Media",
       `leaderboard:${period}:all_media:0`
-    ),
-    Markup.button.callback(
+    )
+    .text(
       category === "reputation" ? "● 🏆 Reputation" : "○ 🏆 Reputation",
       `leaderboard:${period}:reputation:0`
-    ),
-  ];
-  buttons.push(categoryButtons);
+    );
 
   // Row 3: Pagination (only if more than 1 page)
   if (totalPages > 1) {
-    const paginationButtons = [];
+    keyboard.row();
 
     if (page > 0) {
-      paginationButtons.push(
-        Markup.button.callback(
-          "◀️ Previous",
-          `leaderboard:${period}:${category}:${page - 1}`
-        )
+      keyboard.text(
+        "◀️ Previous",
+        `leaderboard:${period}:${category}:${page - 1}`
       );
     }
 
-    paginationButtons.push(
-      Markup.button.callback(`Page ${page + 1}/${totalPages}`, "noop")
-    );
+    keyboard.text(`Page ${page + 1}/${totalPages}`, "noop");
 
     if (page < totalPages - 1) {
-      paginationButtons.push(
-        Markup.button.callback(
-          "Next ▶️",
-          `leaderboard:${period}:${category}:${page + 1}`
-        )
+      keyboard.text(
+        "Next ▶️",
+        `leaderboard:${period}:${category}:${page + 1}`
       );
     }
-
-    buttons.push(paginationButtons);
   }
 
   // Row 4: Refresh button
-  buttons.push([
-    Markup.button.callback(
+  keyboard.row()
+    .text(
       "🔄 Refresh",
       `leaderboard_refresh:${period}:${category}:${page}`
-    ),
-  ]);
+    );
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**

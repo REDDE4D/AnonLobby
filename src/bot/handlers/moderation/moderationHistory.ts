@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import {
   getUserByAlias,
@@ -29,7 +29,7 @@ moderationHistoryHandler.command("delwarn", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Delete Warning</b>\n\n" +
@@ -90,7 +90,7 @@ moderationHistoryHandler.command("delkick", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Delete Kick</b>\n\n" +
@@ -151,7 +151,7 @@ moderationHistoryHandler.command("delban", async (ctx) => {
 
   const user = ctx.dbUser!;
 
-  const parts = ctx.message.text.split(" ");
+  const parts = ctx.message!.text.split(" ");
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Delete Ban</b>\n\n" +

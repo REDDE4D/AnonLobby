@@ -143,6 +143,10 @@ export const SETTING_META: Record<string, SettingMeta> = {
     label: 'Block Usernames in Messages',
     subGroup: 'Content',
   },
+  relay_identity_link_enabled: {
+    label: 'Clickable Alias Links for Mods',
+    subGroup: 'Content',
+  },
   protect_content: {
     label: 'Protect Content (Disable Forwarding)',
     subGroup: 'Content Protection',
@@ -299,7 +303,39 @@ export const SETTING_META: Record<string, SettingMeta> = {
     subGroup: 'Content Restrictions',
   },
   media_restricted: {
-    label: 'Media Restricted',
+    label: 'Media Restricted (Master)',
+    subGroup: 'Content Restrictions',
+  },
+  stickers_restricted: {
+    label: 'Stickers Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  gifs_restricted: {
+    label: 'GIFs Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  photos_restricted: {
+    label: 'Photos Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  videos_restricted: {
+    label: 'Videos Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  audio_restricted: {
+    label: 'Audio/Music Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  voice_restricted: {
+    label: 'Voice Messages Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  video_notes_restricted: {
+    label: 'Video Notes Restricted',
+    subGroup: 'Content Restrictions',
+  },
+  documents_restricted: {
+    label: 'Documents Restricted',
     subGroup: 'Content Restrictions',
   },
   cache_default_max_size: {
@@ -337,6 +373,60 @@ export const SETTING_META: Record<string, SettingMeta> = {
   dashboard_bot_id: {
     label: 'Dashboard Bot ID',
     subGroup: 'Dashboard Connection',
+  },
+
+  // === SYSTEM (Topics) ===
+  topics_enabled: {
+    label: 'Topics Mode',
+    subGroup: 'Topics',
+  },
+  topics_approval_routing: {
+    label: 'Approval Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'none', label: 'None (Dashboard Only)' },
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_flag_routing: {
+    label: 'Flag Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'none', label: 'None (Dashboard Only)' },
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_audit_routing: {
+    label: 'Audit Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'none', label: 'None (Dashboard Only)' },
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  topics_botlog_routing: {
+    label: 'Bot Log Routing',
+    subGroup: 'Topics',
+    editorHint: 'dropdown',
+    dropdownOptions: [
+      { value: 'none', label: 'None (Dashboard Only)' },
+      { value: 'admin_group', label: 'Admin Group' },
+      { value: 'private_topics', label: 'Private Topics (DM)' },
+      { value: 'both', label: 'Both' },
+    ],
+  },
+  default_relay_topic_id: {
+    label: 'Default Relay Topic',
+    subGroup: 'Topics',
   },
 };
 

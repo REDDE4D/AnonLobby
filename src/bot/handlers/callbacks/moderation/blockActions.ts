@@ -3,7 +3,7 @@
  * Handles block/unblock-related callbacks
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logCriticalError } from "../../../../utils/auditLog";
 import { getUserById } from "../../../services/user";
@@ -17,7 +17,7 @@ export const moderationBlockActions = new Composer<BotContext>();
 /**
  * Handle block/unblock callback
  */
-moderationBlockActions.action(/^block:(\d+)$/, async (ctx) => {
+moderationBlockActions.callbackQuery(/^block:(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 

@@ -16,6 +16,7 @@
  */
 
 import { Job } from "bullmq";
+import { InputFile } from "grammy";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
@@ -226,7 +227,7 @@ async function sendProgress(
 ): Promise<number | null> {
   try {
     if (messageId) {
-      await telegram.editMessageText(chatId, messageId, undefined, text, {
+      await telegram.editMessageText(chatId, messageId, text, {
         parse_mode: "HTML",
       });
       return messageId;
@@ -424,7 +425,7 @@ export async function processArchiveDeliveryJob(
         // Send this ZIP part
         await telegram.sendDocument(
           data.userTelegramId,
-          { source: zipPath, filename: zipFileName },
+          new InputFile(zipPath, zipFileName),
           {
             caption: `📦 Archive Part ${zipPartNumber} (${currentZipFiles.length} files, ${formatSize(currentZipSize)})`,
           }
@@ -481,7 +482,7 @@ export async function processArchiveDeliveryJob(
 
       await telegram.sendDocument(
         data.userTelegramId,
-        { source: zipPath, filename: zipFileName },
+        new InputFile(zipPath, zipFileName),
         { caption }
       );
 

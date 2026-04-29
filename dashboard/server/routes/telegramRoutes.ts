@@ -4,17 +4,56 @@
  */
 
 import { Router, Request, Response } from 'express';
+import { readFileSync, existsSync } from 'fs';
+import { join } from 'path';
 import { requireAuth } from '../middleware/auth.js';
+import { requirePermission } from '../middleware/permissions.js';
 import { csrfProtection } from '../middleware/csrf.js';
 import {
   validateAdminGroupAccess,
   createMissingTopics,
 } from '../services/telegramValidationService.js';
+import { BotModel } from '../db/models.js';
+import { decryptFromString, isEncryptionConfigured } from '../services/encryptionService.js';
 
 const router = Router();
 
-// All routes require auth + CSRF
+/**
+ * Resolve bot token server-side from DB or .env file — never trust client-provided tokens
+ */
+async function getBotTokenById(botId: string): Promise<string | null> {
+  const bot = await BotModel.findById(botId, {
+    botTokenEncrypted: 1,
+    installDir: 1,
+  }).lean();
+  if (!bot) return null;
+
+  // Try encrypted token from database
+  if (bot.botTokenEncrypted) {
+    if (isEncryptionConfigured()) {
+      return decryptFromString(bot.botTokenEncrypted);
+    }
+    return bot.botTokenEncrypted;
+  }
+
+  // Fallback: read BOT_TOKEN from the bot's .env file
+  if (bot.installDir) {
+    const envPath = join(bot.installDir, '.env');
+    if (existsSync(envPath)) {
+      try {
+        const envContent = readFileSync(envPath, 'utf8');
+        const match = envContent.match(/^BOT_TOKEN=(.+)$/m);
+        if (match) return match[1].trim();
+      } catch { /* ignore */ }
+    }
+  }
+
+  return null;
+}
+
+// All routes require auth + CSRF + topics.manage permission
 router.use(requireAuth);
+router.use(requirePermission('topics.manage'));
 router.use(csrfProtection);
 
 /**
@@ -23,22 +62,17 @@ router.use(csrfProtection);
  */
 router.post('/validate-admin-group', async (req: Request, res: Response) => {
   try {
-    const { botToken, chatId, botId } = req.body;
+    const { chatId, botId } = req.body;
 
-    // If botId is provided, retrieve token from database
-    let token = botToken;
-    if (botId && !token) {
-      const { getBotById } = await import('../services/botRegistry.js');
-      const bot = getBotById(botId);
-      if (!bot) {
-        res.status(404).json({ valid: false, error: 'Bot not found' });
-        return;
-      }
-      token = (bot as any).bot_token;
+    if (!botId || !chatId) {
+      res.status(400).json({ valid: false, error: 'Bot ID and chat ID are required' });
+      return;
     }
 
-    if (!token || !chatId) {
-      res.status(400).json({ valid: false, error: 'Bot token and chat ID are required' });
+    // Always resolve token server-side — never accept tokens from the client
+    const token = await getBotTokenById(botId);
+    if (!token) {
+      res.status(404).json({ valid: false, error: 'Bot not found or token not available' });
       return;
     }
 
@@ -56,22 +90,17 @@ router.post('/validate-admin-group', async (req: Request, res: Response) => {
  */
 router.post('/create-topics', async (req: Request, res: Response) => {
   try {
-    const { botToken, chatId, topicsToCreate, botId } = req.body;
+    const { chatId, topicsToCreate, botId } = req.body;
 
-    // If botId is provided, retrieve token from database
-    let token = botToken;
-    if (botId && !token) {
-      const { getBotById } = await import('../services/botRegistry.js');
-      const bot = getBotById(botId);
-      if (!bot) {
-        res.status(404).json({ success: false, error: 'Bot not found' });
-        return;
-      }
-      token = (bot as any).bot_token;
+    if (!botId || !chatId || !Array.isArray(topicsToCreate)) {
+      res.status(400).json({ success: false, error: 'Bot ID, chat ID, and topics array are required' });
+      return;
     }
 
-    if (!token || !chatId || !Array.isArray(topicsToCreate)) {
-      res.status(400).json({ success: false, error: 'Bot token, chat ID, and topics array are required' });
+    // Always resolve token server-side — never accept tokens from the client
+    const token = await getBotTokenById(botId);
+    if (!token) {
+      res.status(404).json({ success: false, error: 'Bot not found or token not available' });
       return;
     }
 

@@ -6,7 +6,8 @@
  */
 
 import { BotContext } from "../../auth";
-import { Message as TelegramMessage, Telegram } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
+import { Api } from "grammy";
 import { MessageType, User } from "../../../../types/database";
 import { getMessageById } from "../../../services/mediaService";
 import { getUserById, getRecipientsForRelay } from "../../../services/user";
@@ -35,6 +36,13 @@ import {
 } from "../deactivatedUserHandler";
 import { getBlockedUsersFromList } from "../../../../utils/blockedUsersCache";
 import { settingsManager } from "../../../../utils/settingsManager";
+import { roleCache } from "../../../services/roleService";
+import * as topicService from "../../../services/topicService";
+import {
+  getChainRootForMessage,
+  getChainParticipants,
+} from "../../../services/chainParticipantsService";
+import { reorderForConversation } from "../conversationBoost";
 
 /**
  * Relay media group to all recipients
@@ -46,12 +54,48 @@ export async function relayMediaGroupToUsers(
   messageType: MessageType,
   user: User,
   dbMessageIds: number[],
-  telegram: Telegram,
+  telegram: Api,
   chatId: number,
-  mediaGroupId: string
+  mediaGroupId: string,
+  topicId?: number | null,
+  replyToMessageId?: number
 ) {
-  // Get recipients and relay
-  let recipients = await getRecipientsForRelay(user.id);
+  // Get recipients and relay (topic filtering applied inside when topicId is set)
+  let recipients = await getRecipientsForRelay(user.id, topicId ?? undefined);
+
+  // Conversation boost: if this album is a reply, pull other recent
+  // participants in the chain to the front of their role tier.
+  if (replyToMessageId) {
+    try {
+      const chainRootId = await getChainRootForMessage(replyToMessageId);
+      if (chainRootId !== null) {
+        const participants = await getChainParticipants(chainRootId, user.id);
+        if (participants.size > 0) {
+          recipients = reorderForConversation(recipients, participants);
+          logger.debug(
+            `[MEDIA_GROUP] Conversation boost applied: chain_root=${chainRootId}, ` +
+              `participants=${participants.size}, sender=${user.id}`
+          );
+        }
+      }
+    } catch (err) {
+      logger.warn('[MEDIA_GROUP] Conversation boost failed; continuing with normal order', {
+        error: err,
+        replyToMessageId,
+        userId: user.id,
+      });
+    }
+  }
+
+  // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+  // Missing mappings are handled by skipping those recipients — background sync fills gaps
+  let recipientThreadMap: Map<number, number> | undefined;
+  if (topicId && settingsManager.getTopicsEnabled()) {
+    recipientThreadMap = await topicService.getThreadIdsForRecipients(
+      recipients.map((r) => r.id),
+      topicId
+    );
+  }
 
   // Filter out users who are already marked as blocked in Redis cache
   // This prevents race conditions where multiple concurrent operations try to send to blocked users
@@ -78,7 +122,7 @@ export async function relayMediaGroupToUsers(
   if (recipients.length > 200) {
     try {
       const statusMsg = await sendMessageRateLimited(
-        telegram as any,
+        telegram,
         chatId,
         `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
         { parse_mode: "HTML" }
@@ -169,8 +213,13 @@ export async function relayMediaGroupToUsers(
       }
     }
 
+    // Look up (or lazily create) sender's thread ID for topic-scoped relay
+    const senderThreadId = topicId
+      ? await topicService.ensureThreadIdForRecipient(telegram, user.telegram_id, user.id, topicId)
+      : undefined;
+
     const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
-    const senderResult = await relayMediaGroupToRecipient(
+    let senderResult = await relayMediaGroupToRecipient(
       minimalCtx,
       user.telegram_id,
       messages as any,
@@ -184,8 +233,27 @@ export async function relayMediaGroupToUsers(
       user.role_id,
       user.reputation,
       dbMessageIds,
-      senderProtectContent
+      senderProtectContent,
+      senderThreadId ?? undefined
     );
+
+    // Self-healing: if sender's topic thread was deleted, recreate and retry once
+    if (senderResult.isThreadNotFound && topicId && senderThreadId) {
+      const topic = await topicService.getTopicById(topicId);
+      if (topic) {
+        await topicService.deleteThreadMapping(user.id, topicId);
+        const newThreadId = await topicService.createTopicInUserChat(telegram, user.telegram_id, user.id, topic);
+        if (newThreadId) {
+          logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${user.id} (media group), new thread_id=${newThreadId}`);
+          senderResult = await relayMediaGroupToRecipient(
+            minimalCtx, user.telegram_id, messages as any, messageType,
+            rankEmoji, user.alias!, 1, repliedToAlias, senderReplyToMessageId,
+            undefined, user.role_id, user.reputation, dbMessageIds,
+            senderProtectContent, newThreadId
+          );
+        }
+      }
+    }
 
     const senderMessages = senderResult.message;
     if (
@@ -226,7 +294,7 @@ export async function relayMediaGroupToUsers(
     // Delete status message now that sender has their relayed message
     if (statusMessageId) {
       try {
-        await (telegram as any).deleteMessage(chatId, statusMessageId);
+        await telegram.deleteMessage(chatId, statusMessageId);
         statusMessageId = undefined; // Prevent double-deletion later
       } catch (e) {
         // Ignore deletion errors
@@ -278,8 +346,24 @@ export async function relayMediaGroupToUsers(
             );
           }
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
+          // Skip recipients whose topic thread creation failed — don't send to General
+          // Self-healing: next relay or background renewal will fill the missing mapping
+          if (topicId && recipientThreadMap && recipientThreadId === undefined) {
+            logger.warn(
+              `[MEDIA_GROUP] Skipping recipient ${recipient.id} (${recipient.alias}) for topic ${topicId}: no thread mapping available`
+            );
+            return { success: false, isDeactivated: false };
+          }
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relayMediaGroupToRecipient(
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? user.telegram_id : undefined;
+          let relayResult = await relayMediaGroupToRecipient(
             minimalCtx,
             recipient.telegram_id,
             messages as any,
@@ -293,7 +377,9 @@ export async function relayMediaGroupToUsers(
             user.role_id,
             user.reputation,
             dbMessageIds, // Pass message IDs for rating buttons
-            recipientProtectContent
+            recipientProtectContent,
+            recipientThreadId,
+            recipientSenderTelegramId
           );
 
           // Check if user is deactivated/blocked
@@ -302,6 +388,24 @@ export async function relayMediaGroupToUsers(
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && topicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(topicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, topicId);
+              const newThreadId = await topicService.createTopicInUserChat(telegram, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (media group), new thread_id=${newThreadId}`);
+                relayResult = await relayMediaGroupToRecipient(
+                  minimalCtx, recipient.telegram_id, messages as any, messageType,
+                  rankEmoji, user.alias!, 1, repliedToAlias, recipientReplyToMessageId,
+                  undefined, user.role_id, user.reputation, dbMessageIds,
+                  recipientProtectContent, newThreadId, recipientSenderTelegramId
+                );
+              }
+            }
           }
 
           const relayedMessages = relayResult.message;
@@ -438,7 +542,7 @@ export async function relayMediaGroupToUsers(
   // Delete status message if it wasn't already deleted after sender relay
   if (statusMessageId) {
     try {
-      await (telegram as any).deleteMessage(chatId, statusMessageId);
+      await telegram.deleteMessage(chatId, statusMessageId);
     } catch (e) {
       // Ignore deletion errors
     }
@@ -455,7 +559,7 @@ export async function relayMediaGroupToUsers(
 
   if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
     await sendMessageRateLimited(
-      telegram as any,
+      telegram,
       chatId,
       `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
         recipients.length - failedRelays - deactivatedRelays

@@ -1,0 +1,54 @@
+================================================================================
+  Diff: bot/middleware/relay/mediaGroup/relay.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/middleware/relay/mediaGroup/relay.js
++++ 3.17.1/bot/middleware/relay/mediaGroup/relay.js
+@@ -55,17 +55,42 @@
+ const settingsManager_1 = require("../../../../utils/settingsManager");
+ const roleService_1 = require("../../../services/roleService");
+ const topicService = __importStar(require("../../../services/topicService"));
++const chainParticipantsService_1 = require("../../../services/chainParticipantsService");
++const conversationBoost_1 = require("../conversationBoost");
+ /**
+  * Relay media group to all recipients
+  * Handles batching, message mapping, and deactivated user cleanup
+  */
+-async function relayMediaGroupToUsers(minimalCtx, messages, messageType, user, dbMessageIds, telegram, chatId, mediaGroupId, topicId) {
++async function relayMediaGroupToUsers(minimalCtx, messages, messageType, user, dbMessageIds, telegram, chatId, mediaGroupId, topicId, replyToMessageId) {
+     // Get recipients and relay (topic filtering applied inside when topicId is set)
+     let recipients = await (0, user_1.getRecipientsForRelay)(user.id, topicId ?? undefined);
+-    // Pre-fetch (and lazily create) recipient thread IDs for topic-scoped relay
++    // Conversation boost: if this album is a reply, pull other recent
++    // participants in the chain to the front of their role tier.
++    if (replyToMessageId) {
++        try {
++            const chainRootId = await (0, chainParticipantsService_1.getChainRootForMessage)(replyToMessageId);
++            if (chainRootId !== null) {
++                const participants = await (0, chainParticipantsService_1.getChainParticipants)(chainRootId, user.id);
++                if (participants.size > 0) {
++                    recipients = (0, conversationBoost_1.reorderForConversation)(recipients, participants);
++                    logger_1.logger.debug(`[MEDIA_GROUP] Conversation boost applied: chain_root=${chainRootId}, ` +
++                        `participants=${participants.size}, sender=${user.id}`);
++                }
++            }
++        }
++        catch (err) {
++            logger_1.logger.warn('[MEDIA_GROUP] Conversation boost failed; continuing with normal order', {
++                error: err,
++                replyToMessageId,
++                userId: user.id,
++            });
++        }
++    }
++    // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
++    // Missing mappings are handled by skipping those recipients — background sync fills gaps
+     let recipientThreadMap;
+     if (topicId && settingsManager_1.settingsManager.getTopicsEnabled()) {
+-        recipientThreadMap = await topicService.ensureThreadIdsForRecipients(telegram, recipients.map((r) => ({ id: r.id, telegram_id: r.telegram_id })), topicId);
++        recipientThreadMap = await topicService.getThreadIdsForRecipients(recipients.map((r) => r.id), topicId);
+     }
+     // Filter out users who are already marked as blocked in Redis cache
+     // This prevents race conditions where multiple concurrent operations try to send to blocked users

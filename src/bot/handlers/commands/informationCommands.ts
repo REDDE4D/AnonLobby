@@ -1,4 +1,4 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
 import { logger } from "../../../utils/logger";

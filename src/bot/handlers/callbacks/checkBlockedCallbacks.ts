@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
@@ -57,7 +57,7 @@ function getCheckBlockedResults(
 /**
  * Handle delete blocked users callback
  */
-checkBlockedCallbacks.action(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
+checkBlockedCallbacks.callbackQuery(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -128,15 +128,12 @@ checkBlockedCallbacks.action(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
 
   await safeEditMessageText(ctx, confirmMessage, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback(
-          "✅ Yes, Delete",
-          `delete_blocked_confirm:${scanId}:${category}`
-        ),
-        Markup.button.callback("❌ Cancel", "delete_blocked_cancel"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text(
+        "✅ Yes, Delete",
+        `delete_blocked_confirm:${scanId}:${category}`
+      )
+      .text("❌ Cancel", "delete_blocked_cancel"),
   });
 
   await safeAnswerCallback(ctx);
@@ -145,7 +142,7 @@ checkBlockedCallbacks.action(/^delete_blocked:([^:]+):(.+)$/, async (ctx) => {
 /**
  * Confirm deletion
  */
-checkBlockedCallbacks.action(
+checkBlockedCallbacks.callbackQuery(
   /^delete_blocked_confirm:([^:]+):(.+)$/,
   async (ctx) => {
     const user = ctx.dbUser!;
@@ -227,7 +224,8 @@ checkBlockedCallbacks.action(
         const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(",");
 
         const result = await query(
-          `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+          `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'account_blocked_bot'
+           WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
           batch
         );
 
@@ -272,12 +270,9 @@ checkBlockedCallbacks.action(
 
       await safeEditMessageText(ctx, successMessage, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       });
 
       await safeAnswerCallback(
@@ -305,12 +300,9 @@ checkBlockedCallbacks.action(
           }`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:users"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:users")
+            .text("❌ Close", "admin_action:close"),
         }
       );
 
@@ -328,7 +320,7 @@ checkBlockedCallbacks.action(
 /**
  * Cancel deletion
  */
-checkBlockedCallbacks.action("delete_blocked_cancel", async (ctx) => {
+checkBlockedCallbacks.callbackQuery("delete_blocked_cancel", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -341,12 +333,9 @@ checkBlockedCallbacks.action("delete_blocked_cancel", async (ctx) => {
     `❌ <b>Cancelled</b>\n\n` + `No changes were made.`,
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [
-          Markup.button.callback("⬅️ Back", "admin_action:users"),
-          Markup.button.callback("❌ Close", "admin_action:close"),
-        ],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⬅️ Back", "admin_action:users")
+        .text("❌ Close", "admin_action:close"),
     }
   );
 
@@ -358,7 +347,7 @@ checkBlockedCallbacks.action("delete_blocked_cancel", async (ctx) => {
  * Archives ALL inaccessible users with 'bot_migration' reason
  * for seamless restoration when they /start on the new bot
  */
-checkBlockedCallbacks.action(/^archive_migration:([^:]+)$/, async (ctx) => {
+checkBlockedCallbacks.callbackQuery(/^archive_migration:([^:]+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -405,15 +394,12 @@ checkBlockedCallbacks.action(/^archive_migration:([^:]+)$/, async (ctx) => {
 
   await safeEditMessageText(ctx, confirmMessage, {
     parse_mode: "HTML",
-    reply_markup: Markup.inlineKeyboard([
-      [
-        Markup.button.callback(
-          "✅ Yes, Archive for Migration",
-          `archive_migration_confirm:${scanId}`
-        ),
-        Markup.button.callback("❌ Cancel", "delete_blocked_cancel"),
-      ],
-    ]).reply_markup,
+    reply_markup: new InlineKeyboard()
+      .text(
+        "✅ Yes, Archive for Migration",
+        `archive_migration_confirm:${scanId}`
+      )
+      .text("❌ Cancel", "delete_blocked_cancel"),
   });
 
   await safeAnswerCallback(ctx);
@@ -422,7 +408,7 @@ checkBlockedCallbacks.action(/^archive_migration:([^:]+)$/, async (ctx) => {
 /**
  * Confirm migration archive - execute the archival
  */
-checkBlockedCallbacks.action(
+checkBlockedCallbacks.callbackQuery(
   /^archive_migration_confirm:([^:]+)$/,
   async (ctx) => {
     const user = ctx.dbUser!;
@@ -473,7 +459,7 @@ checkBlockedCallbacks.action(
         `Archived ${archivedCount}/${usersToArchive.length} users for bot migration`
       );
 
-      // Delete archived users in batches
+      // Soft-delete archived users in batches
       const batchSize = 50;
       let deletedCount = 0;
 
@@ -482,7 +468,8 @@ checkBlockedCallbacks.action(
         const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(",");
 
         const result = await query(
-          `DELETE FROM users WHERE telegram_id IN (${placeholders})`,
+          `UPDATE users SET is_archived = TRUE, archived_at = NOW(), archived_reason = 'bot_migration'
+           WHERE telegram_id IN (${placeholders}) AND is_archived = FALSE`,
           batch
         );
 
@@ -494,7 +481,7 @@ checkBlockedCallbacks.action(
       await auditAdminAction(
         user.alias!,
         "Archived Users for Bot Migration",
-        `Archived ${archivedCount} user(s), deleted ${deletedCount} from active users`
+        `Archived ${archivedCount} user(s), soft-deleted ${deletedCount} from active users`
       );
 
       checkBlockedCache.delete(scanId);
@@ -515,12 +502,9 @@ checkBlockedCallbacks.action(
 
       await safeEditMessageText(ctx, successMessage, {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("⬅️ Back", "admin_action:users"),
-            Markup.button.callback("❌ Close", "admin_action:close"),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("⬅️ Back", "admin_action:users")
+          .text("❌ Close", "admin_action:close"),
       });
 
       await safeAnswerCallback(
@@ -547,12 +531,9 @@ checkBlockedCallbacks.action(
           }`,
         {
           parse_mode: "HTML",
-          reply_markup: Markup.inlineKeyboard([
-            [
-              Markup.button.callback("⬅️ Back", "admin_action:users"),
-              Markup.button.callback("❌ Close", "admin_action:close"),
-            ],
-          ]).reply_markup,
+          reply_markup: new InlineKeyboard()
+            .text("⬅️ Back", "admin_action:users")
+            .text("❌ Close", "admin_action:close"),
         }
       );
 

@@ -3,12 +3,13 @@
  * Handles interactive poll creation with inline keyboard buttons
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { LRUCache } from "../../../../utils/lruCache";
 import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
 import { auditAdminAction } from "../../../../utils/auditLog";
+import { escapeHtml } from "../../../../utils/telegram";
 
 export const pollCreationMenuCallbacks = new Composer<BotContext>();
 
@@ -117,114 +118,90 @@ function formatPollPreview(session: PollCreationSession): string {
  * Helper to create main menu keyboard
  */
 function createPollMenuKeyboard(session: PollCreationSession) {
-  const buttons: any[][] = [];
+  const keyboard = new InlineKeyboard();
 
   // Question button
-  buttons.push([
-    Markup.button.callback(
-      session.question ? "✏️ Edit Question" : "➕ Set Question",
-      "poll:set_question"
-    ),
-  ]);
+  keyboard.text(
+    session.question ? "✏️ Edit Question" : "➕ Set Question",
+    "poll:set_question"
+  ).row();
 
   // Add option button
-  if (session.options.length < 10) {
-    buttons.push([
-      Markup.button.callback("➕ Add Option", "poll:add_option"),
-    ]);
+  if (session.options.length < 12) {
+    keyboard.text("➕ Add Option", "poll:add_option").row();
   }
 
   // Edit/remove options (show only if options exist)
   if (session.options.length > 0) {
-    const optionButtons = [];
-    for (let i = 0; i < Math.min(session.options.length, 5); i++) {
+    const optionCount = Math.min(session.options.length, 5);
+    for (let i = 0; i < optionCount; i++) {
       const label = `${i + 1}. ${session.options[i].substring(0, 15)}${session.options[i].length > 15 ? "..." : ""}`;
-      optionButtons.push(
-        Markup.button.callback(label, `poll:edit_option:${i}`)
-      );
-    }
-
-    // Show in rows of 2
-    for (let i = 0; i < optionButtons.length; i += 2) {
-      buttons.push(optionButtons.slice(i, i + 2));
+      keyboard.text(label, `poll:edit_option:${i}`);
+      // Start a new row after every 2 buttons, or at the end
+      if (i % 2 === 1 || i === optionCount - 1) {
+        keyboard.row();
+      }
     }
   }
 
   // Settings row 1: Voting type
-  buttons.push([
-    Markup.button.callback(
-      session.isAnonymous ? "🔒 Anonymous" : "🔓 Public",
-      "poll:toggle_anonymous"
-    ),
-    Markup.button.callback(
-      session.allowsMultipleAnswers ? "☑️ Multiple" : "◻️ Single",
-      "poll:toggle_multiple"
-    ),
-  ]);
+  keyboard.text(
+    session.isAnonymous ? "🔒 Anonymous" : "🔓 Public",
+    "poll:toggle_anonymous"
+  ).text(
+    session.allowsMultipleAnswers ? "☑️ Multiple" : "◻️ Single",
+    "poll:toggle_multiple"
+  ).row();
 
   // Settings row 2: Quiz mode
-  buttons.push([
-    Markup.button.callback(
-      session.isQuizMode ? "🎓 Quiz Mode ON" : "📊 Regular Poll",
-      "poll:toggle_quiz"
-    ),
-  ]);
+  keyboard.text(
+    session.isQuizMode ? "🎓 Quiz Mode ON" : "📊 Regular Poll",
+    "poll:toggle_quiz"
+  ).row();
 
   // Quiz settings (only if quiz mode is on)
   if (session.isQuizMode) {
-    buttons.push([
-      Markup.button.callback(
-        session.correctOptionId !== undefined
-          ? `✅ Correct: #${session.correctOptionId + 1}`
-          : "⚠️ Set Correct Answer",
-        "poll:set_correct"
-      ),
-    ]);
-    buttons.push([
-      Markup.button.callback(
-        session.explanation ? "✏️ Edit Explanation" : "➕ Add Explanation",
-        "poll:set_explanation"
-      ),
-    ]);
+    keyboard.text(
+      session.correctOptionId !== undefined
+        ? `✅ Correct: #${session.correctOptionId + 1}`
+        : "⚠️ Set Correct Answer",
+      "poll:set_correct"
+    ).row();
+    keyboard.text(
+      session.explanation ? "✏️ Edit Explanation" : "➕ Add Explanation",
+      "poll:set_explanation"
+    ).row();
   }
 
   // Deadline
-  buttons.push([
-    Markup.button.callback(
-      session.deadlineMinutes
-        ? `⏰ Deadline: ${session.deadlineMinutes}m`
-        : "⏰ Set Deadline",
-      "poll:set_deadline"
-    ),
-  ]);
+  keyboard.text(
+    session.deadlineMinutes
+      ? `⏰ Deadline: ${session.deadlineMinutes}m`
+      : "⏰ Set Deadline",
+    "poll:set_deadline"
+  ).row();
 
   // Auto-repost
-  buttons.push([
-    Markup.button.callback(
-      session.autoRepostEnabled && session.repostIntervalMinutes
-        ? `🔄 Auto-repost: ${formatRepostInterval(session.repostIntervalMinutes)}`
-        : session.autoRepostEnabled
-        ? "🔄 Auto-repost: Set interval"
-        : "🔄 Enable Auto-repost",
-      "poll:configure_repost"
-    ),
-  ]);
+  keyboard.text(
+    session.autoRepostEnabled && session.repostIntervalMinutes
+      ? `🔄 Auto-repost: ${formatRepostInterval(session.repostIntervalMinutes)}`
+      : session.autoRepostEnabled
+      ? "🔄 Auto-repost: Set interval"
+      : "🔄 Enable Auto-repost",
+    "poll:configure_repost"
+  ).row();
 
   // Action buttons
   const canSend = session.question && session.options.length >= 2 &&
                   (!session.isQuizMode || session.correctOptionId !== undefined);
 
   if (canSend) {
-    buttons.push([
-      Markup.button.callback("✅ Send Poll", "poll:send"),
-    ]);
+    keyboard.text("✅ Send Poll", "poll:send").row();
   }
 
-  buttons.push([
-    Markup.button.callback("❌ Cancel", "poll:cancel"),
-  ]);
+  keyboard.text("❌ Cancel", "poll:cancel");
 
-  return Markup.inlineKeyboard(buttons);
+  return keyboard;
 }
 
 /**
@@ -240,13 +217,13 @@ async function showPollMenu(ctx: any, session: PollCreationSession) {
       message,
       {
         parse_mode: "HTML",
-        reply_markup: keyboard.reply_markup,
+        reply_markup: keyboard,
       }
     );
   } else {
     await ctx.reply(message, {
       parse_mode: "HTML",
-      reply_markup: keyboard.reply_markup,
+      reply_markup: keyboard,
     });
   }
 }
@@ -254,7 +231,7 @@ async function showPollMenu(ctx: any, session: PollCreationSession) {
 /**
  * Set question - prompt for text input
  */
-pollCreationMenuCallbacks.action("poll:set_question", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:set_question", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -284,7 +261,7 @@ pollCreationMenuCallbacks.action("poll:set_question", async (ctx) => {
 /**
  * Add option - prompt for text input
  */
-pollCreationMenuCallbacks.action("poll:add_option", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:add_option", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -297,8 +274,8 @@ pollCreationMenuCallbacks.action("poll:add_option", async (ctx) => {
     return;
   }
 
-  if (session.options.length >= 10) {
-    await safeAnswerCallback(ctx, "❌ Max 10 options");
+  if (session.options.length >= 12) {
+    await safeAnswerCallback(ctx, "❌ Max 12 options");
     return;
   }
 
@@ -318,7 +295,7 @@ pollCreationMenuCallbacks.action("poll:add_option", async (ctx) => {
 /**
  * Edit option - show edit/delete menu
  */
-pollCreationMenuCallbacks.action(/^poll:edit_option:(\d+)$/, async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery(/^poll:edit_option:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -348,14 +325,18 @@ pollCreationMenuCallbacks.action(/^poll:edit_option:(\d+)$/, async (ctx) => {
       "What would you like to do?",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("✏️ Edit Text", `poll:edit_option_text:${optionIndex}`)],
-        [Markup.button.callback("🗑️ Delete", `poll:delete_option:${optionIndex}`)],
-        session.isQuizMode && !isCorrectAnswer
-          ? [Markup.button.callback("✅ Mark Correct", `poll:mark_correct:${optionIndex}`)]
-          : [],
-        [Markup.button.callback("« Back", "poll:back_to_menu")],
-      ].filter(row => row.length > 0)).reply_markup,
+      reply_markup: (() => {
+        const kb = new InlineKeyboard()
+          .text("✏️ Edit Text", `poll:edit_option_text:${optionIndex}`)
+          .row()
+          .text("🗑️ Delete", `poll:delete_option:${optionIndex}`)
+          .row();
+        if (session.isQuizMode && !isCorrectAnswer) {
+          kb.text("✅ Mark Correct", `poll:mark_correct:${optionIndex}`).row();
+        }
+        kb.text("« Back", "poll:back_to_menu");
+        return kb;
+      })(),
     }
   );
 
@@ -365,7 +346,7 @@ pollCreationMenuCallbacks.action(/^poll:edit_option:(\d+)$/, async (ctx) => {
 /**
  * Edit option text
  */
-pollCreationMenuCallbacks.action(/^poll:edit_option_text:(\d+)$/, async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery(/^poll:edit_option_text:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -396,7 +377,7 @@ pollCreationMenuCallbacks.action(/^poll:edit_option_text:(\d+)$/, async (ctx) =>
 /**
  * Delete option
  */
-pollCreationMenuCallbacks.action(/^poll:delete_option:(\d+)$/, async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery(/^poll:delete_option:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -430,7 +411,7 @@ pollCreationMenuCallbacks.action(/^poll:delete_option:(\d+)$/, async (ctx) => {
 /**
  * Mark option as correct answer
  */
-pollCreationMenuCallbacks.action(/^poll:mark_correct:(\d+)$/, async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery(/^poll:mark_correct:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -454,7 +435,7 @@ pollCreationMenuCallbacks.action(/^poll:mark_correct:(\d+)$/, async (ctx) => {
 /**
  * Back to main menu
  */
-pollCreationMenuCallbacks.action("poll:back_to_menu", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:back_to_menu", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -474,7 +455,7 @@ pollCreationMenuCallbacks.action("poll:back_to_menu", async (ctx) => {
 /**
  * Toggle anonymous voting
  */
-pollCreationMenuCallbacks.action("poll:toggle_anonymous", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:toggle_anonymous", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -497,7 +478,7 @@ pollCreationMenuCallbacks.action("poll:toggle_anonymous", async (ctx) => {
 /**
  * Toggle multiple choice
  */
-pollCreationMenuCallbacks.action("poll:toggle_multiple", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:toggle_multiple", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -520,7 +501,7 @@ pollCreationMenuCallbacks.action("poll:toggle_multiple", async (ctx) => {
 /**
  * Toggle quiz mode
  */
-pollCreationMenuCallbacks.action("poll:toggle_quiz", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:toggle_quiz", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -550,7 +531,7 @@ pollCreationMenuCallbacks.action("poll:toggle_quiz", async (ctx) => {
 /**
  * Set correct answer - show option picker
  */
-pollCreationMenuCallbacks.action("poll:set_correct", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:set_correct", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -568,21 +549,21 @@ pollCreationMenuCallbacks.action("poll:set_correct", async (ctx) => {
     return;
   }
 
-  const buttons = session.options.map((opt, idx) => [
-    Markup.button.callback(
+  const kb = new InlineKeyboard();
+  session.options.forEach((opt, idx) => {
+    kb.text(
       `${idx + 1}. ${opt.substring(0, 30)}${opt.length > 30 ? "..." : ""}`,
       `poll:mark_correct:${idx}`
-    ),
-  ]);
-
-  buttons.push([Markup.button.callback("« Back", "poll:back_to_menu")]);
+    ).row();
+  });
+  kb.text("« Back", "poll:back_to_menu");
 
   await safeEditMessageText(
     ctx,
     "<b>Select Correct Answer</b>\n\nChoose which option is the correct answer:",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: kb,
     }
   );
 
@@ -592,7 +573,7 @@ pollCreationMenuCallbacks.action("poll:set_correct", async (ctx) => {
 /**
  * Set explanation - prompt for text input
  */
-pollCreationMenuCallbacks.action("poll:set_explanation", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:set_explanation", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -620,7 +601,7 @@ pollCreationMenuCallbacks.action("poll:set_explanation", async (ctx) => {
 /**
  * Set deadline - prompt for number input
  */
-pollCreationMenuCallbacks.action("poll:set_deadline", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:set_deadline", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -649,7 +630,7 @@ pollCreationMenuCallbacks.action("poll:set_deadline", async (ctx) => {
 /**
  * Send poll - validate and enqueue
  */
-pollCreationMenuCallbacks.action("poll:send", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:send", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -752,7 +733,7 @@ pollCreationMenuCallbacks.action("poll:send", async (ctx) => {
 /**
  * Cancel poll creation
  */
-pollCreationMenuCallbacks.action("poll:cancel", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:cancel", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -799,7 +780,7 @@ export async function startPollCreation(ctx: BotContext) {
 /**
  * Configure repost settings - show interval picker
  */
-pollCreationMenuCallbacks.action("poll:configure_repost", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:configure_repost", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -820,15 +801,20 @@ pollCreationMenuCallbacks.action("poll:configure_repost", async (ctx) => {
       "<i>Maximum 10 reposts per poll.</i>",
     {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard([
-        [Markup.button.callback("⏱️ Hourly", "poll:repost_interval:60")],
-        [Markup.button.callback("⏱️ Every 3 hours", "poll:repost_interval:180")],
-        [Markup.button.callback("⏱️ Every 6 hours", "poll:repost_interval:360")],
-        [Markup.button.callback("⏱️ Daily (24h)", "poll:repost_interval:1440")],
-        [Markup.button.callback("✏️ Custom interval", "poll:repost_interval:custom")],
-        [Markup.button.callback("❌ Disable Auto-repost", "poll:repost_interval:disable")],
-        [Markup.button.callback("« Back", "poll:back_to_menu")],
-      ]).reply_markup,
+      reply_markup: new InlineKeyboard()
+        .text("⏱️ Hourly", "poll:repost_interval:60")
+        .row()
+        .text("⏱️ Every 3 hours", "poll:repost_interval:180")
+        .row()
+        .text("⏱️ Every 6 hours", "poll:repost_interval:360")
+        .row()
+        .text("⏱️ Daily (24h)", "poll:repost_interval:1440")
+        .row()
+        .text("✏️ Custom interval", "poll:repost_interval:custom")
+        .row()
+        .text("❌ Disable Auto-repost", "poll:repost_interval:disable")
+        .row()
+        .text("« Back", "poll:back_to_menu"),
     }
   );
 
@@ -838,7 +824,7 @@ pollCreationMenuCallbacks.action("poll:configure_repost", async (ctx) => {
 /**
  * Set repost interval
  */
-pollCreationMenuCallbacks.action(/^poll:repost_interval:(60|180|360|1440|custom|disable)$/, async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery(/^poll:repost_interval:(60|180|360|1440|custom|disable)$/, async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -885,7 +871,7 @@ pollCreationMenuCallbacks.action(/^poll:repost_interval:(60|180|360|1440|custom|
 /**
  * Back to main menu
  */
-pollCreationMenuCallbacks.action("poll:back_to_menu", async (ctx) => {
+pollCreationMenuCallbacks.callbackQuery("poll:back_to_menu", async (ctx) => {
   const user = ctx.dbUser!;
   if (!hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
@@ -916,14 +902,3 @@ function formatRepostInterval(minutes: number): string {
   return days % 1 === 0 ? `${days}d` : `${Math.floor(days)}d ${(minutes % 1440) / 60}h`;
 }
 
-/**
- * Escape HTML special characters
- */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}

@@ -3,13 +3,13 @@
  * Handles viewing approval media from member list
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import {
   Message,
   InputMediaPhoto,
   InputMediaVideo,
   InputMediaDocument,
-} from "telegraf/types";
+} from "grammy/types";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { delay } from "../../../../utils/time";
@@ -28,7 +28,7 @@ export const memberListViewMedia = new Composer<BotContext>();
 /**
  * Handle view media callback
  */
-memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
+memberListViewMedia.callbackQuery(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
   const userId = parseInt(ctx.match[1]);
   const approvalId = parseInt(ctx.match[2]);
 
@@ -62,7 +62,7 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     const messages = await getMessagesByIds(messageIds);
 
     if (messages.length === 0) {
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         ctx.chat!.id,
         `❌ <b>No Media Found</b>\n\n` +
           `Could not retrieve media for user ${user.alias}.\n` +
@@ -85,7 +85,7 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
       sendOptions.message_thread_id = threadId;
     }
 
-    const headerMsg = await ctx.telegram.sendMessage(
+    const headerMsg = await ctx.api.sendMessage(
       ctx.chat!.id,
       `📱 <b>Initial Media from ${escapeHtml(user.alias!)}</b>\n\n` +
         `👤 User ID: ${user.id}\n` +
@@ -173,7 +173,7 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
             mediaOptions.message_thread_id = threadId;
           }
 
-          const sentMessages = await ctx.telegram.sendMediaGroup(
+          const sentMessages = await ctx.api.sendMediaGroup(
             ctx.chat!.id,
             mediaGroup as any,
             mediaOptions
@@ -227,35 +227,35 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         let sentMsg;
         switch (message.type) {
           case "audio":
-            sentMsg = await ctx.telegram.sendAudio(
+            sentMsg = await ctx.api.sendAudio(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "voice":
-            sentMsg = await ctx.telegram.sendVoice(
+            sentMsg = await ctx.api.sendVoice(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "animation":
-            sentMsg = await ctx.telegram.sendAnimation(
+            sentMsg = await ctx.api.sendAnimation(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "video_note":
-            sentMsg = await ctx.telegram.sendVideoNote(
+            sentMsg = await ctx.api.sendVideoNote(
               ctx.chat!.id,
               fileId,
               mediaOptions
             );
             break;
           case "sticker":
-            sentMsg = await ctx.telegram.sendSticker(
+            sentMsg = await ctx.api.sendSticker(
               ctx.chat!.id,
               fileId,
               threadId ? { message_thread_id: threadId } : {}
@@ -298,35 +298,37 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
 
     // Always save to topic_messages table for cleanup fallback
     const { config } = await import("../../../../utils/config");
-    // Use thread ID if available, otherwise use 0 (no topic)
-    const topicId = config.approvalTopicId || (threadId ? threadId : 0);
+    if (config.adminGroupChatId) {
+      // Use thread ID if available, otherwise use 0 (no topic)
+      const topicId = config.approvalTopicId || (threadId ? threadId : 0);
 
-    // Save to database even when topicId is 0 (no topic configured)
-    // The approval_id is what matters for cleanup, not the topicId
-    const { saveTopicMessage } = await import("../../../../db/index");
-    let savedCount = 0;
-    let failedCount = 0;
-    for (const messageId of sentMessageIds) {
-      try {
-        await saveTopicMessage(
-          messageId,
-          parseInt(config.adminGroupChatId),
-          topicId,
-          "approval",
-          { approvalId }
-        );
-        savedCount++;
-      } catch (error) {
-        failedCount++;
-        logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, {
-          error,
-          approvalId,
-        });
+      // Save to database even when topicId is 0 (no topic configured)
+      // The approval_id is what matters for cleanup, not the topicId
+      const { saveTopicMessage } = await import("../../../../db/index");
+      let savedCount = 0;
+      let failedCount = 0;
+      for (const messageId of sentMessageIds) {
+        try {
+          await saveTopicMessage(
+            messageId,
+            parseInt(config.adminGroupChatId, 10),
+            topicId,
+            "approval",
+            { approvalId }
+          );
+          savedCount++;
+        } catch (error) {
+          failedCount++;
+          logger.error(`[VIEW MEDIA] Failed to save topic message ${messageId}`, {
+            error,
+            approvalId,
+          });
+        }
       }
+      logger.info(
+        `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
+      );
     }
-    logger.info(
-      `[VIEW MEDIA] Saved ${savedCount} preview messages to topic_messages table with approval_id=${approvalId}, topic_id=${topicId} (${failedCount} failed)`
-    );
 
     logger.info(
       `[VIEW MEDIA] ✅ Displayed ${messages.length} media files for approval ${approvalId} (${sentMessageIds.length} messages sent, ${failedMediaCount} failed)`
@@ -342,7 +344,7 @@ memberListViewMedia.action(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         summaryOptions.message_thread_id = threadId;
       }
 
-      await ctx.telegram.sendMessage(
+      await ctx.api.sendMessage(
         ctx.chat!.id,
         `⚠️ <b>Media Display Summary</b>\n\n` +
           `✅ Successfully sent: ${messages.length - failedMediaCount}/${

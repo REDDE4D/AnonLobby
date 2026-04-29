@@ -1,9 +1,17 @@
-import { Telegraf } from "telegraf";
+import { Api, InlineKeyboard } from "grammy";
 import { escapeHtml } from "../../utils/telegram";
-import { sendMessageRateLimited } from "./rateLimit";
+import {
+  sendMessageRateLimited,
+  sendPhotoRateLimited,
+  sendVideoRateLimited,
+  sendDocumentRateLimited,
+  sendAudioRateLimited,
+  sendVoiceRateLimited,
+  sendAnimationRateLimited,
+  sendStickerRateLimited,
+} from "./rateLimit";
 import { sendLobbyNotification } from "../handlers/moderation/shared";
 import { logger } from "../../utils/logger";
-import { Markup } from "telegraf";
 import {
   createPendingWarning,
   getUserWarnings,
@@ -20,20 +28,104 @@ import {
 } from "../../utils/notificationFormatting";
 
 /**
+ * Send a preview of the original message that triggered the warning.
+ * For text messages, returns the text to inline in the warning notification.
+ * For media messages, sends the media as a separate message before the warning.
+ */
+async function sendOriginalMessagePreview(
+  telegram: Api,
+  chatId: number,
+  message: any
+): Promise<string | null> {
+  if (!message) return null;
+
+  try {
+    // For text messages, return the content to inline in the warning text
+    if (message.type === "text" && message.caption) {
+      const truncated = message.caption.length > 500
+        ? message.caption.substring(0, 500) + "..."
+        : message.caption;
+      return `\n📎 <b>Message you were warned for:</b>\n<blockquote>${escapeHtml(truncated)}</blockquote>\n`;
+    }
+
+    // For media messages, send the media first with a caption
+    const fileId = message.file_data?.file_id;
+    if (!fileId) return null;
+
+    const caption = `📎 <b>Message you were warned for:</b>` +
+      (message.caption ? `\n\n<i>${escapeHtml(message.caption)}</i>` : "");
+    const extra = { parse_mode: "HTML" as const, caption };
+
+    switch (message.type) {
+      case "photo":
+        await sendPhotoRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "video":
+        await sendVideoRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "document":
+        await sendDocumentRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "audio":
+        await sendAudioRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "voice":
+        await sendVoiceRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "animation":
+        await sendAnimationRateLimited(telegram, chatId, fileId, extra);
+        break;
+      case "sticker":
+        await sendStickerRateLimited(telegram, chatId, fileId);
+        break;
+      case "video_note":
+        await telegram.sendVideoNote(chatId, fileId);
+        break;
+      default:
+        return null;
+    }
+
+    // Media was sent as a separate message, no text to inline
+    return null;
+  } catch (error) {
+    logger.warn("Failed to send original message preview in warning", {
+      chatId,
+      messageType: message.type,
+      error,
+    });
+    return null;
+  }
+}
+
+/**
  * Unified Warning Notification System
  * Sends consistent warning notifications to users with Accept/Reject flow
  */
 export async function sendWarningNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string,
   warningId: number,
-  autoBanned: boolean
+  autoBanned: boolean,
+  originalMessage?: any
 ): Promise<void> {
   const warningCount = await getUserWarnings(targetUser.id);
   const moderatorDisplay = formatModerator(moderator.alias || "Moderator", moderator.reputation || 0);
   const timestamp = formatTimestamp(new Date());
+
+  // Send original message preview if available (before the warning text)
+  let inlinePreview = "";
+  if (originalMessage) {
+    const preview = await sendOriginalMessagePreview(
+      telegram,
+      targetUser.telegram_id,
+      originalMessage
+    );
+    if (preview) {
+      inlinePreview = preview;
+    }
+  }
 
   if (autoBanned) {
     // Auto-banned at 3 warnings - permanent ban notification
@@ -44,40 +136,49 @@ export async function sendWarningNotification(
         `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
         `${FieldEmojis.warnings} <b>Warnings:</b> ${warningCount.length}/3\n` +
         `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
-        `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
+        `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n` +
+        inlinePreview + `\n` +
         `🚫 <b>PERMANENT BAN TRIGGERED</b>\n` +
         `You have been permanently banned for accumulating 3 warnings.\n\n` +
         `${formatFooter(FieldEmojis.help, 'Contact an administrator if you believe this was a mistake.')}`,
       { parse_mode: "HTML" }
     );
   } else {
-    // Create pending warning record for Accept/Reject flow
-    const pendingWarning = await createPendingWarning(warningId, targetUser.id);
+    try {
+      // Create pending warning record for Accept/Reject flow
+      const pendingWarning = await createPendingWarning(warningId, targetUser.id);
 
-    // Notify target user with Accept/Reject buttons
-    await sendMessageRateLimited(
-      telegram,
-      targetUser.telegram_id,
-      `${NotificationTypes.WARNING.emoji} <b>${NotificationTypes.WARNING.title}</b>\n\n` +
-        `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
-        `${FieldEmojis.warnings} <b>Warnings:</b> ${warningCount.length}/3\n` +
-        `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
-        `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
-        `⚠️ <b>You cannot send or receive messages until you respond.</b>\n\n` +
-        `<b>Choose your response:</b>\n` +
-        `• <b>Accept</b>: Blocked for 30 minutes, then fully unblocked\n` +
-        `• <b>Reject</b>: 48-hour ban\n\n` +
-        `${formatFooter(FieldEmojis.help, 'Please review the rules with /rules')}`,
-      {
-        parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Accept Warning", `warning_accept:${pendingWarning.id}`),
-            Markup.button.callback("❌ Reject Warning", `warning_reject:${pendingWarning.id}`)
-          ]
-        ]).reply_markup
-      }
-    );
+      // Notify target user with Accept/Reject buttons
+      await sendMessageRateLimited(
+        telegram,
+        targetUser.telegram_id,
+        `${NotificationTypes.WARNING.emoji} <b>${NotificationTypes.WARNING.title}</b>\n\n` +
+          `<b>Reason:</b> <i>${escapeHtml(reason)}</i>\n` +
+          `${FieldEmojis.warnings} <b>Warnings:</b> ${warningCount.length}/3\n` +
+          `${FieldEmojis.moderator} <b>Moderator:</b> ${moderatorDisplay}\n` +
+          `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n` +
+          inlinePreview + `\n` +
+          `⚠️ <b>You cannot send or receive messages until you respond.</b>\n\n` +
+          `<b>Choose your response:</b>\n` +
+          `• <b>Accept</b>: Blocked for 30 minutes, then fully unblocked\n` +
+          `• <b>Reject</b>: 48-hour ban\n\n` +
+          `${formatFooter(FieldEmojis.help, 'Please review the rules with /rules')}`,
+        {
+          parse_mode: "HTML",
+          reply_markup: new InlineKeyboard()
+            .text("✅ Accept Warning", `warning_accept:${pendingWarning.id}`)
+            .text("❌ Reject Warning", `warning_reject:${pendingWarning.id}`)
+        }
+      );
+    } catch (error) {
+      // Log failure but don't throw - the warning was already issued in the database
+      // Users can still respond via the buttons resent when they try to send a message
+      logger.warn("Failed to send warning notification to user", {
+        targetUserId: targetUser.id,
+        warningId,
+        error,
+      });
+    }
   }
 }
 
@@ -117,7 +218,7 @@ export async function sendWarningLobbyNotification(
  * Sends consistent ban notifications to users
  */
 export async function sendBanNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string
@@ -175,7 +276,7 @@ export async function sendBanLobbyNotification(
  * Sends consistent kick notifications to users
  */
 export async function sendKickNotification(
-  telegram: Telegraf["telegram"],
+  telegram: Api,
   targetUser: any,
   moderator: any,
   reason: string,

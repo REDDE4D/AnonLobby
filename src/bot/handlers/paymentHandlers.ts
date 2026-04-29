@@ -1,6 +1,7 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
+import { query } from "../../db";
 import {
   getPurchaseByInvoicePayload,
   updatePurchaseStatus,
@@ -124,7 +125,7 @@ paymentHandlers.on("message", async (ctx, next) => {
     return next();
   }
 
-  const payment = ctx.message.successful_payment;
+  const payment = ctx.message.successful_payment!;
   const user = ctx.dbUser!;
 
   logger.info(`Successful payment received from user ${user.alias}`, {
@@ -182,6 +183,14 @@ paymentHandlers.on("message", async (ctx, next) => {
       const categoryLabel = categoryLabels[payload.category] || payload.category;
       purchaseTypeLabel = `${categoryLabel} Only`;
     }
+
+    // Persist the Telegram charge ID immediately so it's available for refunds
+    // even while delivery is still in progress (completePurchase is called again
+    // at the end of delivery, which is a no-op for the charge ID column)
+    await query(
+      `UPDATE archive_purchases SET telegram_payment_charge_id = $2 WHERE id = $1`,
+      [purchase.id, payment.telegram_payment_charge_id]
+    );
 
     // Enqueue archive delivery job (processed by background worker)
     const enqueueResult = await enqueueArchiveDeliveryJob({

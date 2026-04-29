@@ -117,10 +117,10 @@ export async function emitApprovalCreated(
 }
 
 /**
- * Emit an approval processed event (approved, rejected, blocked, or failed)
+ * Emit an approval processed event (approved, rejected, blocked, deleted, or failed)
  */
 export async function emitApprovalProcessed(
-  action: "approved" | "rejected" | "blocked" | "failed",
+  action: "approved" | "rejected" | "blocked" | "deleted" | "failed",
   approvalId: number,
   userId: number,
   userAlias: string,
@@ -132,6 +132,8 @@ export async function emitApprovalProcessed(
     ? "approval:approved"
     : action === "blocked"
     ? "approval:blocked"
+    : action === "deleted"
+    ? "approval:rejected"
     : action === "failed"
     ? "approval:failed"
     : "approval:rejected";

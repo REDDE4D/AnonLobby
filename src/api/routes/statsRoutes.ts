@@ -31,13 +31,13 @@ router.get("/overview", async (_req: Request, res: Response) => {
       pending: string;
     }>(`
       SELECT
-        COUNT(*) as total,
-        COUNT(*) FILTER (WHERE alias IS NOT NULL AND is_banned = FALSE) as active,
+        COUNT(*) FILTER (WHERE alias IS NOT NULL AND is_archived = FALSE AND federation_transferred_to IS NULL) as total,
+        COUNT(*) FILTER (WHERE alias IS NOT NULL AND is_banned = FALSE AND is_archived = FALSE AND federation_transferred_to IS NULL) as active,
         (
-          COUNT(*) FILTER (WHERE is_banned = TRUE) +
+          COUNT(*) FILTER (WHERE is_banned = TRUE AND is_archived = FALSE) +
           COALESCE((SELECT COUNT(*) FROM archived_users WHERE is_banned = TRUE), 0)
         ) as banned,
-        COUNT(*) FILTER (WHERE alias IS NOT NULL AND needs_reapproval = TRUE) as pending
+        COUNT(*) FILTER (WHERE alias IS NOT NULL AND needs_reapproval = TRUE AND is_archived = FALSE) as pending
       FROM users
     `);
 

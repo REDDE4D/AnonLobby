@@ -3,7 +3,7 @@
  * Handle confirmation and cancellation of user-targeted message purge operations
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -43,7 +43,7 @@ function formatTypeBreakdown(breakdown: Record<string, number>): string {
  * Confirm purge user action
  * Callback: purge_user:confirm:{adminTelegramId}
  */
-purgeUserCallbacks.action(/^purge_user:confirm:(\d+)$/, async (ctx) => {
+purgeUserCallbacks.callbackQuery(/^purge_user:confirm:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const targetAdminTelegramId = ctx.match[1];
 
@@ -223,7 +223,7 @@ purgeUserCallbacks.action(/^purge_user:confirm:(\d+)$/, async (ctx) => {
  * Cancel purge user action
  * Callback: purge_user:cancel:{adminTelegramId}
  */
-purgeUserCallbacks.action(/^purge_user:cancel:(\d+)$/, async (ctx) => {
+purgeUserCallbacks.callbackQuery(/^purge_user:cancel:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const targetAdminTelegramId = ctx.match[1];
 

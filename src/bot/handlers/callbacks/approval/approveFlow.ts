@@ -1,6 +1,6 @@
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
-import { auditApprovalAction } from "../../../../utils/auditLog";
+import { auditApprovalAction, auditAdminAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
 import {
@@ -20,6 +20,7 @@ import {
 } from "../shared/mediaRelay";
 import { cleanupApprovalMedia } from "./helpers";
 import { emitApprovalProcessed, telegramSource } from "../../../../events";
+import { editNotificationInStaffPrivateChats } from "../../../../utils/notificationRouting";
 
 export const approveFlow = new Composer<BotContext>();
 
@@ -27,7 +28,7 @@ export const approveFlow = new Composer<BotContext>();
  * Handle approve user callback
  * Format: approve:approvalId
  */
-approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
+approveFlow.callbackQuery(/^approve:(\d+)$/, async (ctx) => {
   const approvalId = parseInt(ctx.match[1]);
   const user = ctx.dbUser!;
 
@@ -64,7 +65,7 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
     // Update approval status with optimistic locking FIRST (race condition protection)
     // This must be done before the capacity check to handle cases where the user
     // was deleted by another admin action (e.g., reject or block flow)
-    const updatedApproval = await updateApprovalStatus(approvalId, "approved");
+    const updatedApproval = await updateApprovalStatus(approvalId, "approved", ctx.dbUser!.id);
     if (!updatedApproval) {
       // Approval was already processed by another admin (race condition)
       logger.warn(
@@ -216,6 +217,20 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
       });
     }
 
+    // Update approval notification in all staff private topics
+    editNotificationInStaffPrivateChats(
+      ctx.api,
+      "approval",
+      approvalId,
+      `✅ <b>Approved</b>\n\n` +
+        `👤 User: ${escapeHtml(user.alias || "Not set")}\n` +
+        `🆔 User ID: ${user.id}\n` +
+        `📱 Telegram ID: ${user.telegram_id}\n\n` +
+        `Approved by: @${ctx.from?.username || ctx.from?.id}`
+    ).catch((err) => {
+      logger.error("Failed to edit staff approval notifications", { error: err });
+    });
+
     // Answer callback IMMEDIATELY
     await safeAnswerCallback(ctx, "✅ User approved");
     logger.info(
@@ -244,7 +259,43 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
     (async () => {
       try {
         // Send welcome message with rules
-        await sendApprovalWelcomeMessage(ctx.telegram, user.telegram_id);
+        await sendApprovalWelcomeMessage(ctx.api, user.telegram_id);
+
+        // Sync lobby topics for the newly approved user (if topics enabled)
+        // Retry up to 3 times with backoff to handle transient failures
+        const { settingsManager } = await import("../../../../utils/settingsManager");
+        if (settingsManager.getTopicsEnabled()) {
+          const topicService = await import("../../../services/topicService");
+          const { roleCache } = await import("../../../services/roleService");
+          const userRole = user.role_id ? roleCache.getById(user.role_id) : null;
+          const isStaff = (userRole?.hierarchy_level ?? 0) >= 50;
+
+          let topicSyncSuccess = false;
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              await topicService.syncAllTopicsForUser(ctx.api, user.telegram_id, user.id, isStaff, user.is_whitelisted ?? false);
+              logger.info(`Synced lobby topics for approved user ${user.id}`);
+              topicSyncSuccess = true;
+              break;
+            } catch (topicError) {
+              logger.error(`Failed to sync topics for approved user (attempt ${attempt}/3)`, {
+                userId: user.id,
+                error: topicError instanceof Error ? topicError.message : topicError,
+              });
+              if (attempt < 3) {
+                await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+              }
+            }
+          }
+
+          if (!topicSyncSuccess) {
+            await auditAdminAction(
+              adminAlias,
+              `Topic Sync Failed`,
+              `Failed to sync lobby topics for approved user ${user.alias || user.id} after 3 attempts. Topics may need manual resync.`
+            );
+          }
+        }
 
         // Relay user's initial media to the lobby
         const { getMessagesByIds } = await import(
@@ -260,12 +311,25 @@ approveFlow.action(/^approve:(\d+)$/, async (ctx) => {
           const recipients = await getRecipientsForRelay(user.id);
           const rankEmoji = getRankEmoji(user.reputation);
 
+          // Determine default topic for initial media relay
+          let defaultTopicId: number | null = null;
+          if (settingsManager.getTopicsEnabled()) {
+            defaultTopicId = settingsManager.getDefaultRelayTopicId();
+            if (!defaultTopicId) {
+              const topicService = await import("../../../services/topicService");
+              const topics = await topicService.getAllTopics();
+              const defaultTopic = topics.find((t) => !t.is_admin_only && !t.is_closed);
+              defaultTopicId = defaultTopic?.id ?? null;
+            }
+          }
+
           await relayInitialMediaToLobby(
-            ctx.telegram,
+            ctx.api,
             messages,
             user,
             recipients,
-            rankEmoji
+            rankEmoji,
+            defaultTopicId
           );
         }
       } catch (error) {

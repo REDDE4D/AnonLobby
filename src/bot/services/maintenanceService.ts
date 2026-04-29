@@ -8,7 +8,7 @@
  * - Extending/reducing maintenance duration
  */
 
-import { Telegram } from "telegraf";
+import { Api } from "grammy";
 import { queryMany } from "../../db";
 import { User } from "../../types/database";
 import { updateSetting } from "./settingsService";
@@ -22,12 +22,12 @@ const NOTIFICATION_BATCH_SIZE = 50;
 const NOTIFICATION_BATCH_DELAY_MS = 100;
 
 // Store Telegram instance for notifications
-let telegramInstance: Telegram | null = null;
+let telegramInstance: Api | null = null;
 
 /**
  * Set the Telegram instance for sending notifications
  */
-export function setMaintenanceTelegramInstance(telegram: Telegram): void {
+export function setMaintenanceTelegramInstance(telegram: Api): void {
   telegramInstance = telegram;
 }
 
@@ -174,7 +174,7 @@ export async function notifyAllUsers(): Promise<{
 
   // Get all active users
   const users = await queryMany<User>(
-    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL`
+    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const reason = settingsManager.getMaintenanceReason();
@@ -289,7 +289,7 @@ export async function updateMaintenanceMessages(): Promise<number> {
         }
 
         try {
-          await telegramInstance!.editMessageText(telegramId, item.messageId, undefined, message, {
+          await telegramInstance!.editMessageText(telegramId, item.messageId, message, {
             parse_mode: "HTML",
           });
           validMessageIds.push(item);
@@ -346,7 +346,7 @@ async function notifyMaintenanceEnded(): Promise<number> {
 
   // Get all active users
   const users = await queryMany<User>(
-    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL`
+    `SELECT * FROM users WHERE is_banned = false AND alias IS NOT NULL AND is_archived = FALSE`
   );
 
   const message =

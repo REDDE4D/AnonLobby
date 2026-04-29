@@ -3,7 +3,7 @@
  * View poll history, results, and manage active polls
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -12,6 +12,7 @@ import {
   hasModerationPermission,
 } from "../shared/helpers";
 import { auditAdminAction } from "../../../../utils/auditLog";
+import { escapeHtml } from "../../../../utils/telegram";
 import {
   getRecentPolls,
   getTotalPollCount,
@@ -25,7 +26,7 @@ export const pollManagementCallbacks = new Composer<BotContext>();
 /**
  * Poll Management Main Menu
  */
-pollManagementCallbacks.action(/^admin:polls(?::(\d+))?$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:polls(?::(\d+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -42,7 +43,7 @@ pollManagementCallbacks.action(/^admin:polls(?::(\d+))?$/, async (ctx) => {
 /**
  * View Poll Details
  */
-pollManagementCallbacks.action(/^admin:poll:view:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:view:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -59,7 +60,7 @@ pollManagementCallbacks.action(/^admin:poll:view:(\d+)$/, async (ctx) => {
 /**
  * View Poll Results
  */
-pollManagementCallbacks.action(/^admin:poll:results:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:results:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -76,7 +77,7 @@ pollManagementCallbacks.action(/^admin:poll:results:(\d+)$/, async (ctx) => {
 /**
  * Close Poll - Show confirmation
  */
-pollManagementCallbacks.action(/^admin:poll:close:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:close:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -108,12 +109,9 @@ pollManagementCallbacks.action(/^admin:poll:close:(\d+)$/, async (ctx) => {
         `<i>Users will no longer be able to vote.</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback("✅ Yes, Close Poll", `admin:poll:close:confirm:${pollId}`),
-            Markup.button.callback("❌ Cancel", `admin:poll:view:${pollId}`),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Yes, Close Poll", `admin:poll:close:confirm:${pollId}`)
+          .text("❌ Cancel", `admin:poll:view:${pollId}`),
       }
     );
 
@@ -131,7 +129,7 @@ pollManagementCallbacks.action(/^admin:poll:close:(\d+)$/, async (ctx) => {
 /**
  * Close Poll - Confirm
  */
-pollManagementCallbacks.action(/^admin:poll:close:confirm:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:close:confirm:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -180,7 +178,7 @@ pollManagementCallbacks.action(/^admin:poll:close:confirm:(\d+)$/, async (ctx) =
 /**
  * Repost Poll - Show confirmation
  */
-pollManagementCallbacks.action(/^admin:poll:repost:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:repost:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -222,15 +220,9 @@ pollManagementCallbacks.action(/^admin:poll:repost:(\d+)$/, async (ctx) => {
         `<i>The poll will be sent with current vote counts and a "Reposted at" timestamp.</i>`,
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [
-            Markup.button.callback(
-              "✅ Yes, Repost Now",
-              `admin:poll:repost:confirm:${pollId}`
-            ),
-            Markup.button.callback("❌ Cancel", `admin:poll:view:${pollId}`),
-          ],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("✅ Yes, Repost Now", `admin:poll:repost:confirm:${pollId}`)
+          .text("❌ Cancel", `admin:poll:view:${pollId}`),
       }
     );
 
@@ -248,7 +240,7 @@ pollManagementCallbacks.action(/^admin:poll:repost:(\d+)$/, async (ctx) => {
 /**
  * Repost Poll - Confirm
  */
-pollManagementCallbacks.action(/^admin:poll:repost:confirm:(\d+)$/, async (ctx) => {
+pollManagementCallbacks.callbackQuery(/^admin:poll:repost:confirm:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasModerationPermission(user)) {
@@ -324,7 +316,7 @@ async function showPollList(ctx: BotContext, page: number) {
       `Page ${page + 1} of ${totalPages} | Total: ${totalPolls} polls\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (polls.length === 0) {
       message += `<i>No polls found.</i>`;
@@ -350,40 +342,36 @@ async function showPollList(ctx: BotContext, page: number) {
           `  Votes: ${turnout} | ${timeInfo}\n` +
           `  By: ${escapeHtml(poll.created_by_alias)}\n\n`;
 
-        buttons.push([
-          Markup.button.callback(
+        keyboard
+          .text(
             `📊 #${poll.id} - ${poll.question.substring(0, 20)}...`,
             `admin:poll:view:${poll.id}`
-          ),
-        ]);
+          )
+          .row();
       });
     }
 
     // Create new poll button
-    buttons.push([
-      Markup.button.callback("➕ Create New Poll", "admin_action:createpoll"),
-    ]);
+    keyboard.text("➕ Create New Poll", "admin_action:createpoll").row();
 
     // Pagination buttons
-    const navButtons: any[] = [];
     if (page > 0) {
-      navButtons.push(Markup.button.callback("⬅️ Prev", `admin:polls:${page - 1}`));
+      keyboard.text("⬅️ Prev", `admin:polls:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      navButtons.push(Markup.button.callback("➡️ Next", `admin:polls:${page + 1}`));
+      keyboard.text("➡️ Next", `admin:polls:${page + 1}`);
     }
-    if (navButtons.length > 0) {
-      buttons.push(navButtons);
+    if (page > 0 || page < totalPages - 1) {
+      keyboard.row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔙 Back to Admin", "admin_action:back"),
-      Markup.button.callback("🔒 Close", "admin_action:close"),
-    ]);
+    keyboard
+      .text("🔙 Back to Admin", "admin_action:back")
+      .text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -471,38 +459,33 @@ async function showPollDetails(ctx: BotContext, pollId: number) {
       message += `${index + 1}. ${escapeHtml(option)}\n`;
     });
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     if (poll.unique_voters > 0) {
-      buttons.push([
-        Markup.button.callback("📈 View Results", `admin:poll:results:${poll.id}`),
-      ]);
+      keyboard.text("📈 View Results", `admin:poll:results:${poll.id}`).row();
     }
 
     // Add "Repost Now" button if poll can be reposted
     if (!poll.is_closed && poll.repost_count < poll.max_reposts) {
-      buttons.push([
-        Markup.button.callback(
+      keyboard
+        .text(
           `🔄 Repost Now (${poll.repost_count}/${poll.max_reposts})`,
           `admin:poll:repost:${poll.id}`
-        ),
-      ]);
+        )
+        .row();
     }
 
     if (!poll.is_closed) {
-      buttons.push([
-        Markup.button.callback("🔒 Close Poll", `admin:poll:close:${poll.id}`),
-      ]);
+      keyboard.text("🔒 Close Poll", `admin:poll:close:${poll.id}`).row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔙 Back to List", "admin:polls:0"),
-      Markup.button.callback("🔒 Close", "admin_action:close"),
-    ]);
+    keyboard
+      .text("🔙 Back to List", "admin:polls:0")
+      .text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -573,26 +556,21 @@ async function showPollResults(ctx: BotContext, pollId: number) {
       message += `<b>Accuracy:</b> ${correctPercent}% got it right\n`;
     }
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
-    buttons.push([
-      Markup.button.callback("🔄 Refresh", `admin:poll:results:${poll.id}`),
-    ]);
+    keyboard.text("🔄 Refresh", `admin:poll:results:${poll.id}`).row();
 
     if (!poll.is_closed) {
-      buttons.push([
-        Markup.button.callback("🔒 Close Poll", `admin:poll:close:${poll.id}`),
-      ]);
+      keyboard.text("🔒 Close Poll", `admin:poll:close:${poll.id}`).row();
     }
 
-    buttons.push([
-      Markup.button.callback("🔙 Back to Details", `admin:poll:view:${poll.id}`),
-      Markup.button.callback("🔒 Close", "admin_action:close"),
-    ]);
+    keyboard
+      .text("🔙 Back to Details", `admin:poll:view:${poll.id}`)
+      .text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     await safeAnswerCallback(ctx);
@@ -615,17 +593,6 @@ function createProgressBar(percentage: number, length: number = 20): string {
   return "█".repeat(filled) + "░".repeat(empty);
 }
 
-/**
- * Helper: Escape HTML
- */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
 
 /**
  * Helper: Format time ago

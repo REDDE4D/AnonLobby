@@ -3,30 +3,28 @@
  *
  * Handles processing and relaying of single messages (text or single media items)
  * including reply chain tracking and batch relay operations.
+ *
+ * Delegates to:
+ * - `userProgressTracker.ts` for batching rapid media upload progress messages
+ * - `replyResolver.ts` for resolving reply chains with retry-based mapping lookup
  */
 
 import { BotContext } from "../auth";
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { MessageType } from "../../../types/database";
 import {
   storeMessage,
   extractFileData,
-  getMessageById,
-  getMessageType,
 } from "../../services/mediaService";
 import { generateDedupKey } from "./dedupKey";
-import { getUserById, getRecipientsForRelay } from "../../services/user";
+import { getRecipientsForRelay } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
 import { sendMessageRateLimited } from "../../services/rateLimit";
 import { logger, logError } from "../../../utils/logger";
 import { logCriticalError } from "../../../utils/auditLog";
 import { settingsManager } from "../../../utils/settingsManager";
+import { roleCache } from "../../services/roleService";
 import {
-  formatQuotedMessage,
-  parseRelayedMessageHeader,
-} from "../../../utils/messageFormatting";
-import {
-  getOriginalMessageId,
   getRelayedMessageId,
   getRelayedMessageIdsBatch,
   storeMessageMapping,
@@ -57,107 +55,19 @@ import {
 import { getBlockedUsersFromList } from "../../../utils/blockedUsersCache";
 import { config } from "../../../utils/config";
 import { enqueueRelayJob } from "../../../queue";
-
-/**
- * User progress tracker for batching rapid single media sends
- */
-interface UserProgressTracker {
-  progressMessageId: number;
-  itemCount: number;
-  lastUpdateTime: number;
-  timeout: NodeJS.Timeout;
-  jobIds: string[];
-}
-
-/**
- * Map of userId to their active progress tracker
- * Used to reuse progress messages when users send multiple single media items rapidly
- */
-const userProgressTrackers = new Map<number, UserProgressTracker>();
-
-/**
- * Timeout window for batching single media items (3 seconds)
- * If another media arrives within this window, it reuses the same progress message
- */
-const SINGLE_MEDIA_BATCH_WINDOW_MS = 3000;
-
-/**
- * Cleanup stale progress trackers periodically
- */
-setInterval(() => {
-  const now = Date.now();
-  const staleThreshold = 30000; // 30 seconds
-  let cleanedCount = 0;
-
-  for (const [userId, tracker] of userProgressTrackers.entries()) {
-    if (now - tracker.lastUpdateTime > staleThreshold) {
-      clearTimeout(tracker.timeout);
-      userProgressTrackers.delete(userId);
-      cleanedCount++;
-    }
-  }
-
-  if (cleanedCount > 0) {
-    logger.debug(
-      `[USER_PROGRESS] Cleaned up ${cleanedCount} stale progress trackers`
-    );
-  }
-}, 30000); // Check every 30 seconds
-
-/**
- * Finalize user progress by showing the final processing message
- */
-async function finalizeUserProgress(
-  userId: number,
-  chatId: number,
-  telegram: any
-): Promise<void> {
-  const tracker = userProgressTrackers.get(userId);
-  if (!tracker) {
-    return;
-  }
-
-  // Build final message
-  const itemText =
-    tracker.itemCount === 1 ? "Media" : `${tracker.itemCount} Media`;
-  let queueInfo = "";
-  if (tracker.jobIds.length > 0) {
-    if (tracker.jobIds.length === 1) {
-      queueInfo = `\nQueue: #${tracker.jobIds[0]}`;
-    } else {
-      // Show first and last job IDs if multiple
-      queueInfo = `\nQueues: #${tracker.jobIds[0]}...#${
-        tracker.jobIds[tracker.jobIds.length - 1]
-      }`;
-    }
-  }
-  const finalText = `✅ ${itemText} received - PROCESSING please wait${queueInfo}`;
-
-  try {
-    await telegram.editMessageText(
-      chatId,
-      tracker.progressMessageId,
-      undefined,
-      finalText
-    );
-  } catch (error) {
-    logger.debug("Failed to finalize progress message", { error });
-    // If edit fails, try sending new message
-    try {
-      await telegram.sendMessage(chatId, finalText);
-    } catch (e2) {
-      logger.error("Failed to send final progress message", { e2 });
-    }
-  }
-
-  // Clean up tracker
-  clearTimeout(tracker.timeout);
-  userProgressTrackers.delete(userId);
-
-  logger.debug(
-    `[USER_PROGRESS] Finalized progress for user ${userId}: ${tracker.itemCount} items`
-  );
-}
+import * as topicService from "../../services/topicService";
+import {
+  UserProgressTracker,
+  userProgressTrackers,
+  SINGLE_MEDIA_BATCH_WINDOW_MS,
+  finalizeUserProgress,
+} from "./userProgressTracker";
+import { resolveReplyChain } from "./replyResolver";
+import {
+  getChainRootForMessage,
+  getChainParticipants,
+} from "../../services/chainParticipantsService";
+import { reorderForConversation } from "./conversationBoost";
 
 /**
  * Handle single message (text or single media, including media group items)
@@ -174,110 +84,48 @@ export async function handleSingleMessage(
   );
 
   try {
-    // Check if this is a reply to another message
-    let replyToMessageId: number | undefined = undefined;
-    let repliedToAlias: string | undefined = undefined;
-    let quotedMessagePrefix: string | undefined = undefined;
+    // Resolve reply chain (retry-based mapping lookup with quoted fallback)
+    const replyResolution = await resolveReplyChain(msg, user.id, user.telegram_id);
+    const { replyToMessageId, repliedToAlias, quotedMessagePrefix } = replyResolution;
 
-    // DEBUG: Log reply_to_message detection
-    const hasReplyProperty = "reply_to_message" in msg;
-    const replyValue = (msg as any).reply_to_message;
-    logger.info(`[REPLY_DEBUG] Checking for reply: hasProperty=${hasReplyProperty}, value=${replyValue ? 'present' : 'missing'}, msgId=${msg.message_id}`);
-    if (replyValue) {
-      logger.info(`[REPLY_DEBUG] reply_to_message details: message_id=${replyValue.message_id}, from=${JSON.stringify(replyValue.from)}`);
+    // Resolve sender's topic (if topics are enabled and message has a thread ID)
+    let lobbyTopicId: number | null = null;
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
+      const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
+      if (topic) {
+        // Reject messages to closed topics
+        if (topic.is_closed) {
+          await ctx.reply("This topic is currently closed.", {
+            message_thread_id: msg.message_thread_id,
+          });
+          return;
+        }
+        lobbyTopicId = topic.id;
+      }
     }
 
-    if ("reply_to_message" in msg && msg.reply_to_message) {
-      // Retry logic to handle race condition with batch storage
-      // When messages are relayed, mappings are batch-stored AFTER relay completes
-      // This creates a timing window where fast replies might not find the mapping yet
-      // CHANGED: More aggressive retry delays for large relays (can take 30-60 seconds)
-      const maxRetries = 5; // Increased from 3
-      const retryDelays = [200, 500, 1000, 2000, 3000]; // Total 6.7 seconds (was 800ms)
-      let originalDbMessageId: number | undefined;
-
-      for (let attempt = 0; attempt < maxRetries; attempt++) {
-        originalDbMessageId = await getOriginalMessageId(
-          user.telegram_id,
-          msg.reply_to_message.message_id,
-          user.id
+    // Block messages sent to "All" / General thread when topics are synced for this user
+    if (settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "Please send your message in a specific topic, not the General thread.\n\n" +
+          "If you don't see any topics, contact an admin to resync your topics."
         );
-
-        if (originalDbMessageId) {
-          break; // Found it!
-        }
-
-        if (attempt < maxRetries - 1) {
-          // Wait before retry with exponential backoff
-          await new Promise((resolve) =>
-            setTimeout(resolve, retryDelays[attempt])
-          );
-          logger.debug(
-            `Retry ${attempt + 1}/${maxRetries} for reply mapping lookup - user ${
-              user.id
-            } replying to telegram_msg_id ${msg.reply_to_message.message_id}`
-          );
-        }
+        return;
       }
+    }
 
-      if (originalDbMessageId) {
-        // Found the mapping - fetch original message and sender
-        const originalMessage = await getMessageById(originalDbMessageId);
-        if (originalMessage) {
-          const originalSender = await getUserById(
-            originalMessage.sender_user_id
-          );
-          if (originalSender) {
-            replyToMessageId = originalDbMessageId;
-            repliedToAlias = originalSender.alias || undefined;
-            logger.debug(
-              `Reply detected: replying to message ${originalDbMessageId} from ${repliedToAlias}`
-            );
-
-            // Always prepare fallback quote in case some recipients don't have the original
-            // (e.g., they blocked the sender, or partial relay failure)
-            quotedMessagePrefix = formatQuotedMessage({
-              senderAlias: originalSender.alias || "Unknown",
-              senderRankEmoji: getRankEmoji(originalSender.reputation),
-              messageType: originalMessage.type,
-              content: originalMessage.caption || undefined,
-            });
-          }
-        }
-      } else {
-        // FALLBACK: Could not find reply mapping after retries
-        // This happens when:
-        // 1. User replied extremely fast (race condition with batch storage)
-        // 2. Mapping was never stored (partial batch failure)
-        // 3. Cache evicted and DB lookup failed
-        logger.warn(
-          `Reply mapping not found after ${maxRetries} retries, using quoted fallback ` +
-            `for user ${user.id} replying to telegram_msg_id ${msg.reply_to_message.message_id}`
+    // Reject when thread_id was provided but didn't match any known topic
+    if (settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
+      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
+      if (hasSyncedTopics) {
+        await ctx.reply(
+          "This topic is not recognized. It may have been removed.\n" +
+          "Please use one of the active topics.",
+          { message_thread_id: msg.message_thread_id }
         );
-
-        // Try to extract info from the reply_to_message directly
-        // This is the relayed message the user is replying to
-        const replyMsg = msg.reply_to_message;
-        if ("text" in replyMsg || "caption" in replyMsg) {
-          const content =
-            ("text" in replyMsg ? replyMsg.text : replyMsg.caption) || "";
-
-          // Parse the relayed message format to extract alias/rank
-          // Format is usually: "[emoji] Alias\n\n[content]"
-          const parsed = parseRelayedMessageHeader(content);
-
-          quotedMessagePrefix = formatQuotedMessage({
-            senderAlias: parsed.alias || "Unknown",
-            senderRankEmoji: parsed.emoji || "",
-            messageType:
-              getMessageType({ message: replyMsg } as any) || "text",
-            content: parsed.content,
-          });
-
-          logger.info(
-            `Using fallback quote for reply: alias=${parsed.alias}, emoji=${parsed.emoji}`
-          );
-        }
+        return;
       }
     }
 
@@ -295,7 +143,8 @@ export async function handleSingleMessage(
       undefined,
       replyToMessageId,
       repliedToAlias,
-      fileData
+      fileData,
+      lobbyTopicId
     );
     logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
 
@@ -315,7 +164,7 @@ export async function handleSingleMessage(
     // We have all the data we need (file_id, caption, etc.) stored in the database
     const { deleteMessageWithRetry } = await import("../../../utils/telegram");
     const deleteResult = await deleteMessageWithRetry(
-      ctx.telegram,
+      ctx.api,
       ctx.chat!.id,
       msg.message_id
     );
@@ -352,17 +201,16 @@ export async function handleSingleMessage(
 
         // Update the progress message
         try {
-          await ctx.telegram.editMessageText(
+          await ctx.api.editMessageText(
             ctx.chat!.id,
             confirmationMessageId,
-            undefined,
             `📤 Uploading ${existingTracker.itemCount} media items...`
           );
         } catch (e) {
           logger.warn(`Failed to update progress message: ${e}`);
           // If edit fails, send new message
           try {
-            const confirmMsg = await ctx.telegram.sendMessage(
+            const confirmMsg = await ctx.api.sendMessage(
               ctx.chat!.id,
               "📤 Uploading media..."
             );
@@ -376,7 +224,7 @@ export async function handleSingleMessage(
         clearTimeout(existingTracker.timeout);
         existingTracker.timeout = setTimeout(() => {
           // Timeout fired - finalize the message
-          finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+          finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
         }, SINGLE_MEDIA_BATCH_WINDOW_MS);
 
         logger.debug(
@@ -385,7 +233,7 @@ export async function handleSingleMessage(
       } else {
         // No active tracker - create new progress message
         try {
-          const confirmMsg = await ctx.telegram.sendMessage(
+          const confirmMsg = await ctx.api.sendMessage(
             ctx.chat!.id,
             "📤 Uploading media..."
           );
@@ -403,7 +251,7 @@ export async function handleSingleMessage(
             lastUpdateTime: now,
             jobIds: [],
             timeout: setTimeout(() => {
-              finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+              finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
             }, SINGLE_MEDIA_BATCH_WINDOW_MS),
           };
           userProgressTrackers.set(user.id, tracker);
@@ -418,10 +266,10 @@ export async function handleSingleMessage(
     } else {
       // For text: brief checkmark that auto-deletes
       try {
-        const confirmMsg = await ctx.telegram.sendMessage(ctx.chat!.id, "✓");
+        const confirmMsg = await ctx.api.sendMessage(ctx.chat!.id, "✓");
         setTimeout(async () => {
           try {
-            await ctx.telegram.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
+            await ctx.api.deleteMessage(ctx.chat!.id, confirmMsg.message_id);
           } catch (e) {
             // Ignore deletion errors
           }
@@ -446,7 +294,7 @@ export async function handleSingleMessage(
       if (quotaResult.rejectionReason) {
         // Media type was rejected during initial collection
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           quotaResult.rejectionReason,
           { parse_mode: "HTML" }
@@ -457,7 +305,7 @@ export async function handleSingleMessage(
         return;
       } else if (quotaResult.newCount !== undefined) {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `📸 Media ${
             quotaResult.newCount
@@ -478,7 +326,7 @@ export async function handleSingleMessage(
         `User ${user.id} tried to send text before completing initial quota`
       );
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
           `You need to send ${settingsManager.getInitialMediaRequirement()} media items (photos, videos, etc.) before you can send text messages.\n` +
@@ -494,10 +342,13 @@ export async function handleSingleMessage(
     const permissionError = await checkUserMessagePermission(user.id);
     if (permissionError) {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
-        permissionError,
-        { parse_mode: "HTML" }
+        permissionError.message,
+        {
+          parse_mode: "HTML",
+          ...(permissionError.replyMarkup && { reply_markup: permissionError.replyMarkup }),
+        }
       );
       return;
     }
@@ -529,6 +380,9 @@ export async function handleSingleMessage(
           senderRoleId: user.role_id,
           senderIsWhitelisted: user.is_whitelisted,
           senderReputation: user.reputation,
+          effectId: (msg as any).effect_id || undefined,
+          showCaptionAboveMedia: (msg as any).show_caption_above_media || undefined,
+          topicId: lobbyTopicId,
           createdAt: Date.now(),
         });
 
@@ -536,7 +390,7 @@ export async function handleSingleMessage(
           // Rate limit exceeded
           if (enqueueResult.rateLimit && !enqueueResult.rateLimit.allowed) {
             await sendMessageRateLimited(
-              ctx.telegram,
+              ctx.api,
               ctx.chat!.id,
               `⚠️ <b>Slow Down</b>\n\n${enqueueResult.rateLimit.reason}`,
               { parse_mode: "HTML" }
@@ -589,14 +443,13 @@ export async function handleSingleMessage(
       if (tracker) {
         // Finalize immediately for legacy relay
         clearTimeout(tracker.timeout);
-        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.telegram);
+        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
       } else {
         // Fallback if no tracker exists
         try {
-          await ctx.telegram.editMessageText(
+          await ctx.api.editMessageText(
             ctx.chat!.id,
             confirmationMessageId,
-            undefined,
             "✅ Media received - PROCESSING please wait"
           );
         } catch (error) {
@@ -607,8 +460,44 @@ export async function handleSingleMessage(
       }
     }
 
-    // Get recipients
-    let recipients = await getRecipientsForRelay(user.id);
+    // Get recipients (topic filtering applied inside when lobbyTopicId is set)
+    let recipients = await getRecipientsForRelay(user.id, lobbyTopicId ?? undefined);
+
+    // Conversation boost: if this is a reply, pull other recent participants
+    // in the chain to the front of their role tier. Pure post-cache reorder —
+    // the recipient cache from getRecipientsForRelay is preserved.
+    if (replyToMessageId) {
+      try {
+        const chainRootId = await getChainRootForMessage(replyToMessageId);
+        if (chainRootId !== null) {
+          const participants = await getChainParticipants(chainRootId, user.id);
+          if (participants.size > 0) {
+            recipients = reorderForConversation(recipients, participants);
+            logger.debug(
+              `[RELAY] Conversation boost applied: chain_root=${chainRootId}, ` +
+                `participants=${participants.size}, sender=${user.id}`
+            );
+          }
+        }
+      } catch (err) {
+        // Boost is best-effort — never fail the relay because of it.
+        logger.warn('[RELAY] Conversation boost failed; continuing with normal order', {
+          error: err,
+          replyToMessageId,
+          userId: user.id,
+        });
+      }
+    }
+
+    // Pre-fetch recipient thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+    // Missing mappings are handled by skipping those recipients — background sync fills gaps
+    let recipientThreadMap: Map<number, number> | undefined;
+    if (lobbyTopicId && settingsManager.getTopicsEnabled()) {
+      recipientThreadMap = await topicService.getThreadIdsForRecipients(
+        recipients.map((r) => r.id),
+        lobbyTopicId
+      );
+    }
 
     // Filter out users who are already marked as blocked in Redis cache
     // This prevents race conditions where multiple concurrent operations try to send to blocked users
@@ -635,7 +524,7 @@ export async function handleSingleMessage(
     if (recipients.length > 200) {
       try {
         const statusMsg = await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `📤 <b>Sending to ${recipients.length} users...</b>\n\nThis may take a moment.`,
           { parse_mode: "HTML" }
@@ -686,22 +575,48 @@ export async function handleSingleMessage(
         }
       }
 
+      // Look up (or lazily create) sender's thread ID for topic-scoped relay
+      const senderThreadId = lobbyTopicId
+        ? await topicService.ensureThreadIdForRecipient(ctx.api, user.telegram_id, user.id, lobbyTopicId)
+        : undefined;
+
       const senderProtectContent = settingsManager.shouldProtectContent(undefined, user.is_whitelisted, user.role_id);
-      const senderMsg = await relaySenderSingleMessage(
+      let senderMsg = await relaySenderSingleMessage({
         ctx,
-        msg,
+        msg: msg as any,
         messageType,
         rankEmoji,
-        user.alias!,
-        repliedToAlias,
-        senderReplyToMessageId,
-        user.role_id,
-        user.is_whitelisted,
-        senderQuotedPrefix,
-        user.reputation,
-        dbMessage.id,
-        senderProtectContent
-      );
+        alias: user.alias!,
+        replyToAlias: repliedToAlias,
+        replyToMessageId: senderReplyToMessageId,
+        roleId: user.role_id,
+        isWhitelisted: user.is_whitelisted,
+        quotedMessagePrefix: senderQuotedPrefix,
+        reputation: user.reputation,
+        messageId: dbMessage.id,
+        protectContent: senderProtectContent,
+        messageThreadId: senderThreadId ?? undefined,
+      });
+
+      // Self-healing: if sender's topic thread was deleted, recreate and retry once
+      if (senderMsg?.isThreadNotFound && lobbyTopicId && senderThreadId) {
+        const topic = await topicService.getTopicById(lobbyTopicId);
+        if (topic) {
+          await topicService.deleteThreadMapping(user.id, lobbyTopicId);
+          const newThreadId = await topicService.createTopicInUserChat(ctx.api, user.telegram_id, user.id, topic);
+          if (newThreadId) {
+            logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${user.id}, new thread_id=${newThreadId}`);
+            senderMsg = await relaySenderSingleMessage({
+              ctx, msg: msg as any, messageType, rankEmoji, alias: user.alias!,
+              replyToAlias: repliedToAlias, replyToMessageId: senderReplyToMessageId,
+              roleId: user.role_id, isWhitelisted: user.is_whitelisted,
+              quotedMessagePrefix: senderQuotedPrefix, reputation: user.reputation,
+              messageId: dbMessage.id, protectContent: senderProtectContent,
+              messageThreadId: newThreadId,
+            });
+          }
+        }
+      }
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
         await addMappingToCache(user.telegram_id, senderMsg.message.message_id, dbMessage.id);
@@ -716,7 +631,7 @@ export async function handleSingleMessage(
       // Delete status message now that sender has their relayed message
       if (statusMessageId) {
         try {
-          await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+          await ctx.api.deleteMessage(ctx.chat!.id, statusMessageId);
           statusMessageId = undefined; // Prevent double-deletion later
         } catch (e) {
           // Ignore deletion errors
@@ -772,24 +687,41 @@ export async function handleSingleMessage(
             messageType,
           });
 
+          // Look up recipient's thread ID for topic-scoped relay
+          const recipientThreadId = recipientThreadMap?.get(recipient.id);
+
+          // Skip recipients whose topic thread creation failed — don't send to General
+          // Self-healing: next relay or background renewal will fill the missing mapping
+          if (lobbyTopicId && recipientThreadMap && recipientThreadId === undefined) {
+            logger.warn(
+              `[RELAY] Skipping recipient ${recipient.id} (${recipient.alias}) for topic ${lobbyTopicId}: no thread mapping available`
+            );
+            return { success: false, isDeactivated: false, mapping: null };
+          }
+
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
-          const relayResult = await relaySingleMessageToRecipient(
+          // Clickable alias link for recipients with view_user_info permission
+          const identityLinkEnabled = settingsManager.getOrDefault("relay_identity_link_enabled", false);
+          const recipientSenderTelegramId = identityLinkEnabled && roleCache.hasPermission(recipient.role_id, "view_user_info")
+            ? user.telegram_id : undefined;
+          let relayResult = await relaySingleMessageToRecipient({
             ctx,
-            recipient.telegram_id,
-            msg as any,
+            recipientTelegramId: recipient.telegram_id,
+            msg: msg as any,
             messageType,
             rankEmoji,
-            user.alias!,
-            repliedToAlias,
-            recipientReplyToMessageId,
-            undefined, // use default retries
-            user.role_id,
-            user.is_whitelisted,
-            quotedPrefixForRecipient, // Pass quoted fallback for recipients missing original
-            user.reputation, // Pass reputation for cosmetic perks
-            dbMessage.id, // Pass database message ID for rating buttons
-            recipientProtectContent
-          );
+            alias: user.alias!,
+            replyToAlias: repliedToAlias,
+            replyToMessageId: recipientReplyToMessageId,
+            roleId: user.role_id,
+            isWhitelisted: user.is_whitelisted,
+            quotedMessagePrefix: quotedPrefixForRecipient,
+            reputation: user.reputation,
+            messageId: dbMessage.id,
+            protectContent: recipientProtectContent,
+            messageThreadId: recipientThreadId,
+            senderTelegramId: recipientSenderTelegramId,
+          });
 
           // Check if user is deactivated/blocked
           if (relayResult.isDeactivated && relayResult.recipientTelegramId) {
@@ -797,6 +729,27 @@ export async function handleSingleMessage(
             await markUserAsBlockedImmediate(relayResult.recipientTelegramId);
             deactivatedUserTelegramIds.push(relayResult.recipientTelegramId);
             return { success: false, isDeactivated: true, mapping: null };
+          }
+
+          // Self-healing: if recipient's topic thread was deleted, recreate and retry once
+          if (relayResult.isThreadNotFound && lobbyTopicId && recipientThreadId) {
+            const topic = await topicService.getTopicById(lobbyTopicId);
+            if (topic) {
+              await topicService.deleteThreadMapping(recipient.id, lobbyTopicId);
+              const newThreadId = await topicService.createTopicInUserChat(ctx.api, recipient.telegram_id, recipient.id, topic);
+              if (newThreadId) {
+                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id}, new thread_id=${newThreadId}`);
+                relayResult = await relaySingleMessageToRecipient({
+                  ctx, recipientTelegramId: recipient.telegram_id, msg: msg as any,
+                  messageType, rankEmoji, alias: user.alias!, replyToAlias: repliedToAlias,
+                  replyToMessageId: recipientReplyToMessageId, roleId: user.role_id,
+                  isWhitelisted: user.is_whitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
+                  reputation: user.reputation, messageId: dbMessage.id,
+                  protectContent: recipientProtectContent, messageThreadId: newThreadId,
+                  senderTelegramId: recipientSenderTelegramId,
+                });
+              }
+            }
           }
 
           const relayedMsg = relayResult.message;
@@ -920,7 +873,7 @@ export async function handleSingleMessage(
     // Delete status message if it wasn't already deleted after sender relay
     if (statusMessageId) {
       try {
-        await ctx.telegram.deleteMessage(ctx.chat!.id, statusMessageId);
+        await ctx.api.deleteMessage(ctx.chat!.id, statusMessageId);
       } catch (e) {
         // Ignore deletion errors
       }
@@ -936,7 +889,7 @@ export async function handleSingleMessage(
     if (failedRelays > 0 && (failedRelays >= 10 || failureRate > 0.05)) {
       try {
         await sendMessageRateLimited(
-          ctx.telegram,
+          ctx.api,
           ctx.chat!.id,
           `⚠️ <b>Some Delivery Issues</b>\n\nYour message was sent to ${
             recipients.length - failedRelays - deactivatedRelays
@@ -972,7 +925,7 @@ export async function handleSingleMessage(
     // Notify user that relay failed
     try {
       await sendMessageRateLimited(
-        ctx.telegram,
+        ctx.api,
         ctx.chat!.id,
         `❌ <b>Message Relay Failed</b>\n\n` +
           `There was an error processing your message. This has been logged for review.\n\n` +

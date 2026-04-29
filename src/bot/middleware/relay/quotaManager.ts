@@ -68,6 +68,23 @@ export async function updateUserQuota(
     await updateLastMediaAt(userId);
     await updateLastActive(userId);
 
+    // For instant-approved users: still track initial media count without blocking relay
+    // This ensures media sent after instant approval counts towards the initial requirement
+    const approvalConfig = settingsManager.getApprovalConfiguration();
+    if (
+      ctx.dbUser!.is_approved &&
+      approvalConfig.mode === "instant" &&
+      isValidInitialMediaType(messageType) &&
+      currentInitialCount < settingsManager.getInitialMediaRequirement()
+    ) {
+      const newCount = await incrementInitialMediaCount(userId, mediaCount);
+      ctx.dbUser!.initial_media_count = newCount;
+      logger.info(
+        `Instant-approved user ${userId} initial media count: ${newCount}/${settingsManager.getInitialMediaRequirement()}`
+      );
+      // Don't block - continue to relay the message
+    }
+
     logger.debug(
       `User ${userId} initial count before increment: ${currentInitialCount}`
     );
@@ -178,12 +195,20 @@ export function canSendTextMessage(ctx: BotContext): boolean {
 }
 
 /**
+ * Result from checkUserMessagePermission when user is blocked
+ */
+export interface PermissionError {
+  message: string;
+  replyMarkup?: import("grammy").InlineKeyboard;
+}
+
+/**
  * Check if user is in a state where they cannot send messages
- * Returns error message if blocked, undefined if allowed
+ * Returns PermissionError if blocked, undefined if allowed
  */
 export async function checkUserMessagePermission(
   userId: number
-): Promise<string | undefined> {
+): Promise<PermissionError | undefined> {
   // Check if user is muted
   const { getUserActiveMute } = await import(
     "../../services/moderationService"
@@ -207,12 +232,13 @@ export async function checkUserMessagePermission(
       timeDisplay = `${days} day${days !== 1 ? "s" : ""}`;
     }
 
-    return (
-      `🔇 <b>You Are Muted</b>\n\n` +
-      `Reason: ${activeMute.reason}\n` +
-      `Time remaining: ${timeDisplay}\n` +
-      `Expires: ${new Date(activeMute.muted_until).toLocaleString()}`
-    );
+    return {
+      message:
+        `🔇 <b>You Are Muted</b>\n\n` +
+        `Reason: ${activeMute.reason}\n` +
+        `Time remaining: ${timeDisplay}\n` +
+        `Expires: ${new Date(activeMute.muted_until).toLocaleString()}`,
+    };
   }
 
   // Check if user has pending warning
@@ -236,35 +262,61 @@ export async function checkUserMessagePermission(
         timeDisplay = `${hours} hour${hours !== 1 ? 's' : ''}`;
       }
 
-      return (
-        `⏳ <b>Warning Timeout Active</b>\n\n` +
-        `You accepted a warning and are temporarily blocked.\n\n` +
-        `Time remaining: ${timeDisplay}\n` +
-        `You'll be able to send messages again at ${new Date(pendingWarning.unblock_at).toLocaleString()}`
-      );
+      return {
+        message:
+          `⏳ <b>Warning Timeout Active</b>\n\n` +
+          `You accepted a warning and are temporarily blocked.\n\n` +
+          `Time remaining: ${timeDisplay}\n` +
+          `You'll be able to send messages again at ${new Date(pendingWarning.unblock_at).toLocaleString()}`,
+      };
     } else if (pendingWarning.status === 'pending') {
-      // User hasn't responded yet
-      return (
-        `⚠️ <b>Warning Response Required</b>\n\n` +
-        `You have received a warning and must respond before sending messages.\n\n` +
-        `Please check your messages and click Accept or Reject.`
-      );
+      // User hasn't responded yet - resend Accept/Reject buttons
+      // so users can respond even if they scrolled past the original notification
+      const { InlineKeyboard } = await import("grammy");
+      return {
+        message:
+          `⚠️ <b>Warning Response Required</b>\n\n` +
+          `You have received a warning and must respond before sending messages.\n\n` +
+          `Choose your response:\n` +
+          `• <b>Accept</b>: Blocked for 30 minutes, then fully unblocked\n` +
+          `• <b>Reject</b>: 48-hour ban`,
+        replyMarkup: new InlineKeyboard()
+          .text("✅ Accept Warning", `warning_accept:${pendingWarning.id}`)
+          .text("❌ Reject Warning", `warning_reject:${pendingWarning.id}`),
+      };
     }
   }
 
   // Check if user has pending quota warning (must acknowledge before sending)
+  // Include the acknowledge button inline so the user can always acknowledge,
+  // even if they scrolled past or never received the original notification
   const { getUserPendingQuotaWarning } = await import(
     "../../services/quotaService"
   );
   const pendingQuotaWarning = await getUserPendingQuotaWarning(userId);
 
   if (pendingQuotaWarning) {
-    return (
-      `⚠️ <b>Quota Warning - Acknowledgment Required</b>\n\n` +
-      `You have an unacknowledged quota warning.\n` +
-      `Please check your messages and tap the Acknowledge button.\n\n` +
-      `You cannot send or receive messages until you acknowledge the warning.`
-    );
+    const { InlineKeyboard } = await import("grammy");
+    return {
+      message:
+        `⚠️ <b>Quota Warning - Acknowledgment Required</b>\n\n` +
+        `You have an unacknowledged quota warning.\n` +
+        `Tap the button below to acknowledge and resume messaging.\n\n` +
+        `You cannot send or receive messages until you acknowledge the warning.`,
+      replyMarkup: new InlineKeyboard()
+        .text("✅ I Understand", `quota_warning_ack:${pendingQuotaWarning.id}`),
+    };
+  }
+
+  // Check if user is awaiting approval (check BEFORE needs_reapproval so users
+  // who submitted their media/intro see "Awaiting Approval" instead of "Re-Approval Required")
+  if (await isAwaitingApproval(userId)) {
+    return {
+      message:
+        `⏳ <b>Awaiting Approval</b>\n\n` +
+        `Your submission is still pending admin review.\n` +
+        `You cannot send messages until you are approved.`,
+    };
   }
 
   // Check if user needs re-approval (e.g., after being kicked)
@@ -275,23 +327,12 @@ export async function checkUserMessagePermission(
   );
 
   if (needsReapproval?.needs_reapproval) {
-    return (
-      `⚠️ <b>Re-Approval Required</b>\n\n` +
-      `You need to be re-approved to send messages.\n` +
-      `Please send /start to begin the re-approval process.`
-    );
-  }
-
-  // Note: Rejection check removed - now handled by is_approved flag in /start command
-  // Users who were rejected get a removal record by telegram_id, shown on next /start
-
-  // Check if user is awaiting approval
-  if (await isAwaitingApproval(userId)) {
-    return (
-      `⏳ <b>Awaiting Approval</b>\n\n` +
-      `Your submission is still pending admin review.\n` +
-      `You cannot send messages until you are approved.`
-    );
+    return {
+      message:
+        `⚠️ <b>Re-Approval Required</b>\n\n` +
+        `You need to be re-approved to send messages.\n` +
+        `Please send /start to begin the re-approval process.`,
+    };
   }
 
   // Final safety gate: check is_approved flag
@@ -303,11 +344,12 @@ export async function checkUserMessagePermission(
   );
 
   if (userApproved && !userApproved.is_approved) {
-    return (
-      `⚠️ <b>Account Not Yet Approved</b>\n\n` +
-      `You need to complete the onboarding process before you can send messages.\n` +
-      `Please send /start to begin.`
-    );
+    return {
+      message:
+        `⚠️ <b>Account Not Yet Approved</b>\n\n` +
+        `You need to complete the onboarding process before you can send messages.\n` +
+        `Please send /start to begin.`,
+    };
   }
 
   return undefined;

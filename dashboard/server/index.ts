@@ -14,17 +14,19 @@ import { config } from './config.js';
 // ES module equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-import { initializeDatabase, closeDatabase } from './db/index.js';
+import { connectDatabase, closeDatabase } from './db/index.js';
+import { DashboardAdminModel } from './db/models.js';
 import { startHealthMonitor, stopHealthMonitor } from './services/healthMonitor.js';
 import { initSocketServer } from './socketServer.js';
 
 // Import middleware
+import helmet from 'helmet';
 import { apiRateLimiter, mediaRateLimiter } from './middleware/rateLimit.js';
 import { csrfTokenGenerator, csrfProtection, csrfTokenHandler } from './middleware/csrf.js';
 
 // Import routes
 import authRoutes from './routes/authRoutes.js';
-import botRoutes from './routes/botRoutes.js';
+import botRoutes from './routes/bots/index.js';
 import envRoutes from './routes/envRoutes.js';
 import importRoutes from './routes/importRoutes.js';
 import proxyRoutes from './routes/proxyRoutes.js';
@@ -32,9 +34,17 @@ import mfaRoutes from './routes/mfaRoutes.js';
 import sessionRoutes from './routes/sessionRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import crossBotStatsRoutes from './routes/crossBotStatsRoutes.js';
+import crossBotModerationRoutes from './routes/crossBotModerationRoutes.js';
+import crossBotAnnouncementRoutes from './routes/crossBotAnnouncementRoutes.js';
+import crossBotUserSearchRoutes from './routes/crossBotUserSearchRoutes.js';
+import crossBotUserManagementRoutes from './routes/crossBotUserManagementRoutes.js';
+import crossBotRulesRoutes from './routes/crossBotRulesRoutes.js';
 import provisioningRoutes from './routes/provisioningRoutes.js';
 import telegramRoutes from './routes/telegramRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import crosspostRoutes from './routes/crosspostRoutes.js';
+import federationRoutes from './routes/federation/index.js';
 
 let server: http.Server | null = null;
 
@@ -44,20 +54,69 @@ let server: http.Server | null = null;
 function createApp(): Express {
   const app = express();
 
+  // Trust first proxy (reverse proxy for HTTPS termination)
+  if (config.nodeEnv === 'production') {
+    app.set('trust proxy', 1);
+  }
+
+  // Security headers
+  // Build CSP connect-src dynamically to include the dashboard's own origin
+  const cspConnectSrc: string[] = ["'self'", "ws:", "wss:"];
+  if (config.corsOrigins.length > 0) {
+    cspConnectSrc.push(...config.corsOrigins);
+  }
+
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "https://telegram.org"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com"],
+        imgSrc: ["'self'", "data:", "https:", "blob:"],
+        connectSrc: cspConnectSrc,
+        frameSrc: ["'none'"],
+        objectSrc: ["'none'"],
+        // Do not add upgrade-insecure-requests — server may run on plain HTTP
+        upgradeInsecureRequests: null,
+      },
+    },
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: false,
+    // Enable HSTS in production (HTTPS terminated by reverse proxy)
+    strictTransportSecurity: config.nodeEnv === 'production'
+      ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+      : false,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    permittedCrossDomainPolicies: { permittedPolicies: 'none' },
+  }));
+
+  // Permissions-Policy header (not natively in Helmet)
+  // X-Robots-Tag prevents search engines from indexing any response
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+    next();
+  });
+
   // CORS configuration
+  const corsOrigins = config.nodeEnv === 'development'
+    ? ['http://localhost:5173', 'http://localhost:5001', 'http://localhost:5000', 'http://localhost:3000']
+    : config.corsOrigins.length > 0
+      ? config.corsOrigins
+      : false; // Deny all cross-origin if not configured in production
+
   app.use(cors({
-    origin: config.nodeEnv === 'development'
-      ? ['http://localhost:5173', 'http://localhost:5001', 'http://localhost:5000', 'http://localhost:3000']
-      : true,
+    origin: corsOrigins,
     credentials: true,
   }));
 
-  // Body parsers
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+  // Body parsers with size limits to prevent DoS
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
   // Cookie parser
-  app.use(cookieParser(config.jwtSecret));
+  app.use(cookieParser(config.cookieSecret));
 
   // CSRF token generator (sets token cookie for new sessions)
   app.use(csrfTokenGenerator);
@@ -70,13 +129,16 @@ function createApp(): Express {
     });
   }
 
-  // Health check endpoint
+  // Prevent caching on all API responses (critical for cookies through Cloudflare)
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
+  // Health check endpoint (minimal response to avoid info leak)
   app.get('/health', (_req: Request, res: Response) => {
-    res.json({
-      status: 'healthy',
-      timestamp: new Date().toISOString(),
-      version: process.env.npm_package_version || 'unknown',
-    });
+    res.status(200).send('ok');
   });
 
   // CSRF token endpoint (GET - no CSRF check needed)
@@ -98,6 +160,24 @@ function createApp(): Express {
   // Cross-bot stats (aggregated data from all bots)
   app.use('/api/cross-bot-stats', apiRateLimiter, crossBotStatsRoutes);
 
+  // Cross-bot moderation (ban/preban across multiple bots)
+  app.use('/api/cross-bot-moderation', csrfProtection, apiRateLimiter, crossBotModerationRoutes);
+
+  // Cross-bot announcements (send to multiple bots)
+  app.use('/api/cross-bot-announcements', csrfProtection, apiRateLimiter, crossBotAnnouncementRoutes);
+
+  // Cross-bot user search
+  app.use('/api/cross-bot-users', apiRateLimiter, crossBotUserSearchRoutes);
+
+  // Cross-bot user management (copy between bots, permanent delete)
+  app.use('/api/cross-bot-users', csrfProtection, apiRateLimiter, crossBotUserManagementRoutes);
+
+  // Cross-bot rules copy
+  app.use('/api/cross-bot-rules', apiRateLimiter, crossBotRulesRoutes);
+
+  // Crosspost prevention (bot-facing + admin-facing routes; auth handled inside router)
+  app.use('/api/crosspost', apiRateLimiter, crosspostRoutes);
+
   // Apply rate limiting to bot routes (CSRF applied inside router for protected routes only)
   app.use('/api/bots', apiRateLimiter, botRoutes);
 
@@ -116,6 +196,12 @@ function createApp(): Express {
   // Audit log routes (query, statistics, export)
   app.use('/api/audit-logs', apiRateLimiter, auditRoutes);
 
+  // Admin management routes (super-admin only)
+  app.use('/api/admins', apiRateLimiter, adminRoutes);
+
+  // Federation routes (mixed auth: bot API key + dashboard session; CSRF handled inside router)
+  app.use('/api/federation', apiRateLimiter, federationRoutes);
+
   // Proxy routes with dynamic rate limiting based on path
   // Media endpoints get higher rate limit for dashboard moderation page
   app.use('/api/proxy', csrfProtection, (req: Request, res: Response, next: NextFunction) => {
@@ -126,30 +212,45 @@ function createApp(): Express {
     return apiRateLimiter(req, res, next);
   }, proxyRoutes);
 
+  // robots.txt - block all crawlers from indexing
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+  });
+
   // Serve static files in production
   if (config.nodeEnv === 'production') {
     const staticPath = path.join(__dirname, '../dist');
-    app.use(express.static(staticPath));
 
-    // SPA fallback
+    // Hashed assets (JS/CSS chunks) - long cache
+    app.use('/assets', express.static(path.join(staticPath, 'assets'), {
+      maxAge: '1y',
+      immutable: true,
+    }));
+
+    // Other static files - short cache
+    app.use(express.static(staticPath, {
+      maxAge: 0,
+      etag: true,
+    }));
+
+    // SPA fallback - no cache for index.html
     app.get('*', (req: Request, res: Response, next: NextFunction) => {
       if (req.path.startsWith('/api') || req.path === '/health') {
         return next();
       }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(staticPath, 'index.html'));
     });
   }
 
-  // 404 handler for unmatched API routes
+  // 404 handler for unmatched API routes (no identifying info)
   app.use('/api', (_req: Request, res: Response) => {
-    res.status(404).json({
-      error: 'Not found',
-      path: _req.originalUrl,
-      source: 'dashboard-server',
-    });
+    res.status(404).json({ error: 'Not found' });
   });
 
-  // Error handling
+  // Error handling (no identifying info in production)
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[Server] Error:', err);
     res.status(500).json({
@@ -164,14 +265,32 @@ function createApp(): Express {
 /**
  * Start the dashboard server
  */
-export function startServer(): void {
+export async function startServer(): Promise<void> {
   if (server) {
     console.log('[Server] Already running');
     return;
   }
 
-  // Initialize database
-  initializeDatabase();
+  // Initialize database (async - connect to MongoDB)
+  await connectDatabase();
+
+  // Bootstrap super-admin
+  if (config.superAdminId) {
+    const existing = await DashboardAdminModel.findById(config.superAdminId);
+    if (!existing) {
+      await DashboardAdminModel.create({
+        _id: config.superAdminId,
+        username: `admin_${config.superAdminId}`,
+        displayName: 'Super Admin',
+        passwordHash: '',
+        isSuperAdmin: true,
+        isActive: true,
+        registeredAt: Math.floor(Date.now() / 1000),
+        botPermissions: [],
+      });
+      console.log(`[Server] Super-admin bootstrapped for Telegram ID ${config.superAdminId}`);
+    }
+  }
 
   // Create app
   const app = createApp();
@@ -180,10 +299,12 @@ export function startServer(): void {
   const httpServer = http.createServer(app);
 
   // Initialize Socket.IO server
-  const corsOrigins = config.nodeEnv === 'development'
+  const socketCorsOrigins = config.nodeEnv === 'development'
     ? ['http://localhost:5173', 'http://localhost:5001', 'http://localhost:5000', 'http://localhost:3000']
-    : true;
-  initSocketServer(httpServer, corsOrigins as string[] | boolean);
+    : config.corsOrigins.length > 0
+      ? config.corsOrigins
+      : false;
+  initSocketServer(httpServer, socketCorsOrigins as string[] | boolean);
 
   // Start server
   server = httpServer;
@@ -220,13 +341,16 @@ async function shutdown(): Promise<void> {
     server = null;
   }
 
-  closeDatabase();
+  await closeDatabase();
 
   console.log('[Server] Shutdown complete');
   process.exit(0);
 }
 
 // Start server
-startServer();
+startServer().catch((err) => {
+  console.error('[Server] Failed to start:', err);
+  process.exit(1);
+});
 
 export default { startServer };

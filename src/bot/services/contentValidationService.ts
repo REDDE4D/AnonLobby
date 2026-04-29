@@ -1,4 +1,4 @@
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { settingsManager } from "../../utils/settingsManager";
 
 /**

@@ -1,4 +1,4 @@
-import { Composer, Markup } from "telegraf";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { safeAnswerCallback } from "./shared/helpers";
@@ -22,7 +22,7 @@ export const voucherEntrySessionsMap = new Map<number, { timestamp: number }>();
  * Handle "Have a voucher code?" button
  * Pattern: voucher:enter
  */
-voucherCallbacks.action("voucher:enter", async (ctx) => {
+voucherCallbacks.callbackQuery("voucher:enter", async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
@@ -44,9 +44,8 @@ voucherCallbacks.action("voucher:enter", async (ctx) => {
         "<i>💡 Tip: The code is case-insensitive</i>",
       {
         parse_mode: "HTML",
-        reply_markup: Markup.inlineKeyboard([
-          [Markup.button.callback("❌ Cancel", "voucher:cancel")],
-        ]).reply_markup,
+        reply_markup: new InlineKeyboard()
+          .text("❌ Cancel", "voucher:cancel"),
       }
     );
 
@@ -63,7 +62,7 @@ voucherCallbacks.action("voucher:enter", async (ctx) => {
  * Handle "Cancel" button during voucher entry
  * Pattern: voucher:cancel
  */
-voucherCallbacks.action("voucher:cancel", async (ctx) => {
+voucherCallbacks.callbackQuery("voucher:cancel", async (ctx) => {
   const userId = ctx.from?.id;
 
   if (userId) {
@@ -83,7 +82,7 @@ voucherCallbacks.action("voucher:cancel", async (ctx) => {
  * Handle purchase type selection after voucher validation
  * Pattern: voucher:select:{voucherId}
  */
-voucherCallbacks.action(/^voucher:select:(\d+)$/, async (ctx) => {
+voucherCallbacks.callbackQuery(/^voucher:select:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const voucherId = parseInt(ctx.match[1], 10);
 
@@ -126,23 +125,23 @@ voucherCallbacks.action(/^voucher:select:(\d+)$/, async (ctx) => {
     message += `━━━━━━━━━━━━━━━━━━━━\n\n`;
     message += `<b>Choose what to download:</b>`;
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
 
     // Full archive option
-    buttons.push([
-      Markup.button.callback(
+    keyboard
+      .text(
         `💎 Full Archive (${totalFiles} files)`,
         `voucher:confirm:${voucherId}:full`
-      ),
-    ]);
+      )
+      .row();
 
     // Category selection option
-    buttons.push([
-      Markup.button.callback(
+    keyboard
+      .text(
         "📁 Select by Category",
         `voucher:category:${voucherId}`
-      ),
-    ]);
+      )
+      .row();
 
     // Incremental option if available
     if (lastPurchase) {
@@ -151,20 +150,20 @@ voucherCallbacks.action(/^voucher:select:(\d+)$/, async (ctx) => {
       const newTotal = Object.values(newCounts).reduce((a, b) => a + b, 0);
 
       if (newTotal > 0) {
-        buttons.push([
-          Markup.button.callback(
+        keyboard
+          .text(
             `📥 Incremental (${newTotal} new files)`,
             `voucher:confirm:${voucherId}:incremental`
-          ),
-        ]);
+          )
+          .row();
       }
     }
 
-    buttons.push([Markup.button.callback("❌ Cancel", "voucher:cancel")]);
+    keyboard.text("❌ Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`User ${user.alias} viewing voucher purchase options`, {
@@ -185,7 +184,7 @@ voucherCallbacks.action(/^voucher:select:(\d+)$/, async (ctx) => {
  * Handle category selection menu
  * Pattern: voucher:category:{voucherId}
  */
-voucherCallbacks.action(/^voucher:category:(\d+)$/, async (ctx) => {
+voucherCallbacks.callbackQuery(/^voucher:category:(\d+)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const voucherId = parseInt(ctx.match[1], 10);
 
@@ -210,22 +209,24 @@ voucherCallbacks.action(/^voucher:category:(\d+)$/, async (ctx) => {
     let message = "📁 <b>Select Category</b>\n\n";
     message += "Choose a category to download:\n\n";
 
-    const buttons: any[][] = [];
+    const keyboard = new InlineKeyboard();
+    let hasCategories = false;
 
     // Add button for each category with files
     for (const [type, count] of Object.entries(allCounts)) {
       if (count > 0) {
         const label = categoryLabels[type] || type;
-        buttons.push([
-          Markup.button.callback(
+        keyboard
+          .text(
             `${label} (${count} files)`,
             `voucher:confirm:${voucherId}:category:${type}`
-          ),
-        ]);
+          )
+          .row();
+        hasCategories = true;
       }
     }
 
-    if (buttons.length === 0) {
+    if (!hasCategories) {
       await ctx.editMessageText("❌ No files available in any category.", {
         parse_mode: "HTML",
       });
@@ -234,14 +235,14 @@ voucherCallbacks.action(/^voucher:category:(\d+)$/, async (ctx) => {
 
     message += "<i>💡 Select one category to download</i>";
 
-    buttons.push([
-      Markup.button.callback("« Back", `voucher:select:${voucherId}`),
-    ]);
-    buttons.push([Markup.button.callback("❌ Cancel", "voucher:cancel")]);
+    keyboard
+      .text("« Back", `voucher:select:${voucherId}`)
+      .row()
+      .text("❌ Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`User ${user.alias} viewing voucher category menu`, {
@@ -265,7 +266,7 @@ voucherCallbacks.action(/^voucher:category:(\d+)$/, async (ctx) => {
  * - voucher:confirm:{voucherId}:incremental
  * - voucher:confirm:{voucherId}:category:{type}
  */
-voucherCallbacks.action(/^voucher:confirm:(\d+):(full|incremental|category)(?::(.+))?$/, async (ctx) => {
+voucherCallbacks.callbackQuery(/^voucher:confirm:(\d+):(full|incremental|category)(?::(.+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
   const voucherId = parseInt(ctx.match[1], 10);
   const purchaseType = ctx.match[2] as "full" | "incremental" | "category";
@@ -313,22 +314,18 @@ voucherCallbacks.action(/^voucher:confirm:(\d+):(full|incremental|category)(?::(
     message += "━━━━━━━━━━━━━━━━━━━━\n\n";
     message += "<i>⚠️ This will use your voucher code.\nProceed with redemption?</i>";
 
-    const buttons = [
-      [
-        Markup.button.callback(
-          "✅ Confirm & Download",
-          `voucher:redeem:${voucherId}:${purchaseType}${category ? `:${category}` : ""}`
-        ),
-      ],
-      [
-        Markup.button.callback("« Back", `voucher:select:${voucherId}`),
-        Markup.button.callback("❌ Cancel", "voucher:cancel"),
-      ],
-    ];
+    const keyboard = new InlineKeyboard()
+      .text(
+        "✅ Confirm & Download",
+        `voucher:redeem:${voucherId}:${purchaseType}${category ? `:${category}` : ""}`
+      )
+      .row()
+      .text("« Back", `voucher:select:${voucherId}`)
+      .text("❌ Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
-      reply_markup: Markup.inlineKeyboard(buttons).reply_markup,
+      reply_markup: keyboard,
     });
 
     logger.info(`User ${user.alias} confirming voucher redemption`, {
@@ -355,7 +352,7 @@ voucherCallbacks.action(/^voucher:confirm:(\d+):(full|incremental|category)(?::(
  * - voucher:redeem:{voucherId}:incremental
  * - voucher:redeem:{voucherId}:category:{type}
  */
-voucherCallbacks.action(/^voucher:redeem:(\d+):(full|incremental|category)(?::(.+))?$/, async (ctx) => {
+voucherCallbacks.callbackQuery(/^voucher:redeem:(\d+):(full|incremental|category)(?::(.+))?$/, async (ctx) => {
   const user = ctx.dbUser!;
   const voucherId = parseInt(ctx.match[1], 10);
   const purchaseType = ctx.match[2] as "full" | "incremental" | "category";

@@ -3,7 +3,7 @@
  * Combines all moderation action handlers
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { moderationWarnActions } from "./warnActions";
 import { moderationKickActions } from "./kickActions";

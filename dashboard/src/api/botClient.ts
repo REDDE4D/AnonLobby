@@ -66,6 +66,7 @@ export interface Bot {
   updatedAt?: number;
   managed?: boolean;
   healthCheckPort?: number;
+  deactivated?: boolean;
 }
 
 export interface BotListResponse {
@@ -296,8 +297,7 @@ export interface ProvisioningConfig {
   botToken: string;
   lobbyName: string;
   botUsername: string;
-  adminGroupChatId: string;
-  modGroupChatId: string;
+  adminGroupChatId?: string;
   backupGroupChatId?: string;
   approvalTopicId?: string;
   auditLogTopicId?: string;
@@ -317,6 +317,13 @@ export interface ProvisioningConfig {
   initialMediaWindowMinutes?: number;
   maintenanceMode?: boolean;
   healthCheckPort: number;
+  // Topics mode settings
+  topicsEnabled?: boolean;
+  topicsApprovalRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+  topicsFlagRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+  topicsAuditRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
+  // Federation
+  federationId?: string;
 }
 
 export interface ProvisioningJob {
@@ -340,6 +347,16 @@ export async function validateBotToken(botToken: string): Promise<TokenValidatio
 
 export async function validateChatId(botToken: string, chatId: string): Promise<ChatValidationResult> {
   const { data } = await api.post('/provisioning/validate-chat', { botToken, chatId });
+  return data;
+}
+
+export async function provisioningValidateAdminGroup(botToken: string, chatId: string): Promise<any> {
+  const { data } = await api.post('/provisioning/validate-admin-group', { botToken, chatId });
+  return data;
+}
+
+export async function provisioningCreateTopics(botToken: string, chatId: string, topicsToCreate: string[]): Promise<any> {
+  const { data } = await api.post('/provisioning/create-topics', { botToken, chatId, topicsToCreate });
   return data;
 }
 
@@ -393,6 +410,14 @@ export async function restartManagedBot(id: string): Promise<void> {
   await api.post(`/bots/${id}/restart`);
 }
 
+export async function deactivateManagedBot(id: string): Promise<void> {
+  await api.post(`/bots/${id}/deactivate`);
+}
+
+export async function activateManagedBot(id: string): Promise<void> {
+  await api.post(`/bots/${id}/activate`);
+}
+
 export async function getBotProcesses(id: string): Promise<ProcessInfo> {
   const { data } = await api.get(`/bots/${id}/processes`);
   return data;
@@ -419,6 +444,66 @@ export async function runBotMigrationsApi(id: string): Promise<string> {
 
 export async function fullDeleteBot(id: string, options: { dropDatabase?: boolean; removeFiles?: boolean }): Promise<void> {
   await api.delete(`/bots/${id}/full-delete`, { data: options });
+}
+
+// ==================== Database Migration API ====================
+
+export interface DbMigrationConfig {
+  newSuperuserUrl: string;
+  newDbName?: string;
+  newDbUser?: string;
+  newDbPassword: string;
+  createNewDatabase: boolean;
+}
+
+export interface DbMigrationJob {
+  id: string;
+  botId: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  currentStep: string | null;
+  totalSteps: number;
+  currentStepNumber: number;
+  errorMessage: string | null;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+}
+
+export interface DbConnectionTestResult {
+  success: boolean;
+  error?: string;
+  version?: string;
+}
+
+export interface LocalDbInfo {
+  available: boolean;
+  host: string;
+  port: string;
+}
+
+export async function getLocalDbInfo(botId: string): Promise<LocalDbInfo> {
+  const { data } = await api.get(`/bots/${botId}/local-db-info`);
+  return data;
+}
+
+export async function startLocalDbMigration(botId: string, config: { newDbName?: string; newDbUser?: string; newDbPassword: string }): Promise<{ jobId: string }> {
+  const { data } = await api.post(`/bots/${botId}/migrate-database-local`, config);
+  return data;
+}
+
+export async function testDbConnection(botId: string, connectionUrl: string): Promise<DbConnectionTestResult> {
+  const { data } = await api.post(`/bots/${botId}/test-db-connection`, { connectionUrl });
+  return data;
+}
+
+export async function startDbMigration(botId: string, config: DbMigrationConfig): Promise<{ jobId: string }> {
+  const { data } = await api.post(`/bots/${botId}/migrate-database`, config);
+  return data;
+}
+
+export async function getDbMigrationJob(botId: string, jobId: string): Promise<DbMigrationJob> {
+  const { data } = await api.get(`/bots/${botId}/migrate-database/${jobId}`);
+  return data;
 }
 
 export default api;

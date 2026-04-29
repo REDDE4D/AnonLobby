@@ -3,7 +3,7 @@
  * Handles member search functionality
  */
 
-import { Composer, Markup } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import {
@@ -18,7 +18,7 @@ export const memberListSearch = new Composer<BotContext>();
 /**
  * Handle search members button
  */
-memberListSearch.action("search_members", async (ctx) => {
+memberListSearch.callbackQuery("search_members", async (ctx) => {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin" && user.role !== "mod") {
@@ -48,7 +48,7 @@ memberListSearch.action("search_members", async (ctx) => {
 /**
  * Text handler for member search input
  */
-memberListSearch.on("text", async (ctx, next) => {
+memberListSearch.on("message:text", async (ctx, next) => {
   const userId = ctx.from?.id;
 
   // Check for member search session first
@@ -117,8 +117,8 @@ memberListSearch.on("text", async (ctx, next) => {
 
       // Add search button
       const buttonsWithSearch = [
-        ...keyboard.reply_markup.inline_keyboard,
-        [Markup.button.callback("🔍 Search Again", "search_members")],
+        ...keyboard.inline_keyboard,
+        [{ text: "🔍 Search Again", callback_data: "search_members" }],
       ];
 
       await ctx.reply(

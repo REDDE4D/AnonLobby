@@ -3,9 +3,10 @@
  * Handles inline keyboard button callbacks for custom poll voting
  */
 
-import { Composer } from "telegraf";
+import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
+import { escapeHtml } from "../../../utils/telegram";
 import {
   recordVote,
   getUserVote,
@@ -27,7 +28,7 @@ const multiChoiceSelections = new Map<string, number[]>(); // Key: `${userId}-${
 /**
  * Handle vote button click
  */
-pollVoteCallbacks.action(/^vote:(\d+):(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^vote:(\d+):(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
   const optionIndex = parseInt(ctx.match[2], 10);
   const user = ctx.dbUser!;
@@ -36,19 +37,19 @@ pollVoteCallbacks.action(/^vote:(\d+):(\d+)$/, async (ctx) => {
     // Get poll data
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
     // Check if poll is closed
     if (poll.is_closed) {
-      await ctx.answerCbQuery("🔒 This poll is closed.");
+      await ctx.answerCallbackQuery("🔒 This poll is closed.");
       return;
     }
 
     // Validate option index
     if (optionIndex < 0 || optionIndex >= poll.options.length) {
-      await ctx.answerCbQuery("❌ Invalid option.");
+      await ctx.answerCallbackQuery("❌ Invalid option.");
       return;
     }
 
@@ -61,7 +62,7 @@ pollVoteCallbacks.action(/^vote:(\d+):(\d+)$/, async (ctx) => {
     }
   } catch (error) {
     logger.error("Error handling vote", { error, pollId, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
@@ -90,7 +91,7 @@ async function handleSingleChoiceVote(
     try {
       await ctx.editMessageText(updatedMessage, {
         parse_mode: "HTML",
-        reply_markup: updatedKeyboard.reply_markup,
+        reply_markup: updatedKeyboard,
       });
     } catch (error) {
       // Message might be unchanged
@@ -98,7 +99,7 @@ async function handleSingleChoiceVote(
     }
   }
 
-  await ctx.answerCbQuery(`✅ Voted for: ${poll.options[optionIndex]}`);
+  await ctx.answerCallbackQuery(`✅ Voted for: ${poll.options[optionIndex]}`);
 }
 
 /**
@@ -143,7 +144,7 @@ async function handleMultipleChoiceVote(
   try {
     await ctx.editMessageText(updatedMessage, {
       parse_mode: "HTML",
-      reply_markup: updatedKeyboard.reply_markup,
+      reply_markup: updatedKeyboard,
     });
   } catch (error) {
     logger.debug("Could not update poll message", { error });
@@ -151,16 +152,16 @@ async function handleMultipleChoiceVote(
 
   const optionName = poll.options[optionIndex];
   if (optionIndexPos >= 0) {
-    await ctx.answerCbQuery(`➖ Deselected: ${optionName}`);
+    await ctx.answerCallbackQuery(`➖ Deselected: ${optionName}`);
   } else {
-    await ctx.answerCbQuery(`➕ Selected: ${optionName}`);
+    await ctx.answerCallbackQuery(`➕ Selected: ${optionName}`);
   }
 }
 
 /**
  * Handle submit vote for multiple choice polls
  */
-pollVoteCallbacks.action(/^poll_submit:(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^poll_submit:(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
   const selectionKey = `${user.id}-${pollId}`;
@@ -168,19 +169,19 @@ pollVoteCallbacks.action(/^poll_submit:(\d+)$/, async (ctx) => {
   try {
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
     if (poll.is_closed) {
-      await ctx.answerCbQuery("🔒 This poll is closed.");
+      await ctx.answerCallbackQuery("🔒 This poll is closed.");
       return;
     }
 
     // Get selected options
     const selectedOptions = multiChoiceSelections.get(selectionKey);
     if (!selectedOptions || selectedOptions.length === 0) {
-      await ctx.answerCbQuery("❌ No options selected.");
+      await ctx.answerCallbackQuery("❌ No options selected.");
       return;
     }
 
@@ -201,7 +202,7 @@ pollVoteCallbacks.action(/^poll_submit:(\d+)$/, async (ctx) => {
       try {
         await ctx.editMessageText(updatedMessage, {
           parse_mode: "HTML",
-          reply_markup: updatedKeyboard.reply_markup,
+          reply_markup: updatedKeyboard,
         });
       } catch (error) {
         logger.debug("Could not update poll message", { error });
@@ -209,17 +210,17 @@ pollVoteCallbacks.action(/^poll_submit:(\d+)$/, async (ctx) => {
     }
 
     const optionNames = selectedOptions.map((idx) => poll.options[idx]).join(", ");
-    await ctx.answerCbQuery(`✅ Vote submitted: ${optionNames}`);
+    await ctx.answerCallbackQuery(`✅ Vote submitted: ${optionNames}`);
   } catch (error) {
     logger.error("Error submitting vote", { error, pollId, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
 /**
  * Handle clear selection for multiple choice polls
  */
-pollVoteCallbacks.action(/^poll_clear:(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^poll_clear:(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
   const selectionKey = `${user.id}-${pollId}`;
@@ -227,7 +228,7 @@ pollVoteCallbacks.action(/^poll_clear:(\d+)$/, async (ctx) => {
   try {
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
@@ -248,30 +249,30 @@ pollVoteCallbacks.action(/^poll_clear:(\d+)$/, async (ctx) => {
       try {
         await ctx.editMessageText(updatedMessage, {
           parse_mode: "HTML",
-          reply_markup: updatedKeyboard.reply_markup,
+          reply_markup: updatedKeyboard,
         });
       } catch (error) {
         logger.debug("Could not update poll message", { error });
       }
     }
 
-    await ctx.answerCbQuery("🗑️ Selection cleared.");
+    await ctx.answerCallbackQuery("🗑️ Selection cleared.");
   } catch (error) {
     logger.error("Error clearing vote", { error, pollId, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
 /**
  * Handle view results button
  */
-pollVoteCallbacks.action(/^poll_results:(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^poll_results:(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
 
   try {
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
@@ -279,7 +280,7 @@ pollVoteCallbacks.action(/^poll_results:(\d+)$/, async (ctx) => {
     const results = await getPollResults(pollId);
 
     if (!results) {
-      await ctx.answerCbQuery("❌ Could not load results.");
+      await ctx.answerCallbackQuery("❌ Could not load results.");
       return;
     }
 
@@ -307,42 +308,42 @@ pollVoteCallbacks.action(/^poll_results:(\d+)$/, async (ctx) => {
       resultMessage += `\n🔒 Poll is closed`;
     }
 
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
     await ctx.reply(resultMessage, { parse_mode: "HTML" });
   } catch (error) {
     logger.error("Error viewing poll results", { error, pollId });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
 /**
  * Handle admin close poll button
  */
-pollVoteCallbacks.action(/^poll_admin_close:(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^poll_admin_close:(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
   const user = ctx.dbUser!;
 
   try {
     if (!isAdmin(ctx)) {
-      await ctx.answerCbQuery("❌ Admin access required.");
+      await ctx.answerCallbackQuery("❌ Admin access required.");
       return;
     }
 
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
     if (poll.is_closed) {
-      await ctx.answerCbQuery("ℹ️ Poll is already closed.");
+      await ctx.answerCallbackQuery("ℹ️ Poll is already closed.");
       return;
     }
 
     // Close the poll
     await closePoll(pollId);
 
-    await ctx.answerCbQuery("✅ Poll closed.");
+    await ctx.answerCallbackQuery("✅ Poll closed.");
 
     // Notify in chat
     await ctx.reply(
@@ -355,25 +356,25 @@ pollVoteCallbacks.action(/^poll_admin_close:(\d+)$/, async (ctx) => {
     logger.info(`Admin ${user.alias} closed poll ${pollId}`);
   } catch (error) {
     logger.error("Error closing poll", { error, pollId, userId: user.id });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
 /**
  * Handle admin poll info button
  */
-pollVoteCallbacks.action(/^poll_admin_info:(\d+)$/, async (ctx) => {
+pollVoteCallbacks.callbackQuery(/^poll_admin_info:(\d+)$/, async (ctx) => {
   const pollId = parseInt(ctx.match[1], 10);
 
   try {
     if (!isAdmin(ctx)) {
-      await ctx.answerCbQuery("❌ Admin access required.");
+      await ctx.answerCallbackQuery("❌ Admin access required.");
       return;
     }
 
     const poll = await getPollById(pollId);
     if (!poll) {
-      await ctx.answerCbQuery("❌ Poll not found.");
+      await ctx.answerCallbackQuery("❌ Poll not found.");
       return;
     }
 
@@ -404,25 +405,14 @@ pollVoteCallbacks.action(/^poll_admin_info:(\d+)$/, async (ctx) => {
       }
     }
 
-    await ctx.answerCbQuery();
+    await ctx.answerCallbackQuery();
     await ctx.reply(infoMessage, { parse_mode: "HTML" });
   } catch (error) {
     logger.error("Error viewing poll info", { error, pollId });
-    await ctx.answerCbQuery("❌ An error occurred. Please try again.");
+    await ctx.answerCallbackQuery("❌ An error occurred. Please try again.");
   }
 });
 
-/**
- * Escape HTML special characters
- */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 /**
  * Format time remaining in human-readable format

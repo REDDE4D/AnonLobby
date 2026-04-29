@@ -1,0 +1,27 @@
+================================================================================
+  Diff: bot/handlers/callbacks/shared/mediaRelay.js
+  3.16.0 (local) → 3.17.1 (server)
+  Method: diff of compiled JS, ignoring //# sourceMappingURL footer
+================================================================================
+
+--- 3.16.0/bot/handlers/callbacks/shared/mediaRelay.js
++++ 3.17.1/bot/handlers/callbacks/shared/mediaRelay.js
+@@ -61,15 +61,12 @@
+     const alias = sender.alias;
+     logger_1.logger.info(`Relaying ${messages.length} initial media to ${recipients.length} recipients for approved user ${alias}` +
+         (defaultTopicId ? ` (topic: ${defaultTopicId})` : ""));
+-    // Pre-fetch thread IDs for topic-scoped relay
++    // Pre-fetch thread IDs for topic-scoped relay (fetch-only, no lazy creation)
+     let recipientThreadMap;
+     if (defaultTopicId) {
+         const topicService = await Promise.resolve().then(() => __importStar(require("../../../services/topicService")));
+-        const allRecipientInfo = [...recipients, sender].map((r) => ({
+-            id: r.id,
+-            telegram_id: r.telegram_id,
+-        }));
+-        recipientThreadMap = await topicService.ensureThreadIdsForRecipients(telegram, allRecipientInfo, defaultTopicId);
++        const allRecipientIds = [...recipients, sender].map((r) => r.id);
++        recipientThreadMap = await topicService.getThreadIdsForRecipients(allRecipientIds, defaultTopicId);
+     }
+     // Group messages by type - Telegram only allows:
+     // - Photos + Videos together

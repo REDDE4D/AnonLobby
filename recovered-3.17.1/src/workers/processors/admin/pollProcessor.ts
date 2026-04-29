@@ -1,0 +1,368 @@
+/**
+ * Poll Processor
+ * Handles sending new polls and reposting existing polls
+ */
+
+import { Job } from "bullmq";
+import { AdminOpsJobData } from "../../../queue/jobSchemas";
+import { getWorkerBotClient } from "../../shared/botClient";
+import { getAllUsers } from "../../../bot/services/user";
+import { logger } from "../../../utils/logger";
+import { auditAdminAction } from "../../../utils/auditLog";
+import {
+  createProgressBar,
+  shouldUpdateProgress,
+} from "../../../utils/progressBar";
+import { escapeHtml } from "../../../utils/telegram";
+import { sendMessageRateLimited } from "../../../bot/services/rateLimit";
+import {
+  createPoll,
+  updatePollDeliveryStats,
+  getPollById,
+  recordPollRepost,
+  canRepostPoll,
+} from "../../../bot/services/pollService";
+import { getPollResults } from "../../../bot/services/voteService";
+import {
+  formatPollMessage,
+  createPollKeyboard,
+} from "../../../bot/services/pollFormatter";
+
+/**
+ * Process sendPoll operation
+ * Sends a poll to all active users
+ */
+export async function processSendPollOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+
+  // Validate required fields
+  if (
+    !data.data?.pollQuestion ||
+    !data.data?.pollOptions ||
+    data.data.pollOptions.length < 2
+  ) {
+    throw new Error("Poll question and at least 2 options are required");
+  }
+
+  const {
+    pollQuestion,
+    pollOptions,
+    isAnonymous = true,
+    allowsMultipleAnswers = false,
+    type = "regular",
+    correctOptionId,
+    explanation,
+    closeDate,
+  } = data.data;
+
+  try {
+    // Create poll record in database
+    const pollRecord = await createPoll({
+      createdByUserId: data.adminUserId,
+      createdByAlias: data.adminAlias,
+      question: pollQuestion,
+      options: pollOptions,
+      isAnonymous,
+      allowsMultipleAnswers,
+      pollType: type,
+      correctOptionId,
+      explanation,
+      closeDate,
+      jobId: job.id?.toString(),
+    });
+
+    logger.info(`Created poll record ${pollRecord.id} for job ${job.id}`);
+
+    // Get all active users
+    const users = await getAllUsers();
+    const activeUsers = users.filter((u) => u.alias && !u.is_banned);
+
+    let sentCount = 0;
+    let failCount = 0;
+
+    // Send initial status message
+    const statusMsg = await telegram.sendMessage(
+      data.adminChatId,
+      `📊 <b>Sending Poll...</b>\n\n` +
+        `Question: ${escapeHtml(pollQuestion)}\n` +
+        `Options: ${pollOptions.length}\n\n` +
+        `This may take a moment. Please wait...`,
+      { parse_mode: "HTML" }
+    );
+
+    let lastUpdate = 0;
+    const startTime = Date.now();
+
+    // Format poll message (initial state with no votes)
+    const pollMessage = formatPollMessage(pollRecord);
+    const pollKeyboard = createPollKeyboard(pollRecord.id, pollRecord);
+
+    // Send poll to each active user
+    for (const u of activeUsers) {
+      try {
+        await sendMessageRateLimited(
+          telegram,
+          u.telegram_id,
+          pollMessage,
+          {
+            parse_mode: "HTML",
+            reply_markup: pollKeyboard,
+          }
+        );
+
+        sentCount++;
+
+        // Update progress
+        if (shouldUpdateProgress(sentCount, activeUsers.length, lastUpdate)) {
+          lastUpdate = sentCount;
+          try {
+            const progressBar = createProgressBar(
+              sentCount,
+              activeUsers.length,
+              20,
+              true,
+              startTime
+            );
+
+            await telegram.editMessageText(
+              data.adminChatId,
+              statusMsg.message_id,
+              `📊 <b>Sending Poll...</b>\n\n` +
+                `${progressBar}\n\n` +
+                `📊 <b>Statistics:</b>\n` +
+                `  ✓ Sent: ${sentCount}\n` +
+                `  ✗ Failed: ${failCount}`,
+              { parse_mode: "HTML" }
+            );
+          } catch (error) {
+            // Ignore edit errors
+          }
+        }
+      } catch (error) {
+        failCount++;
+        logger.debug(`Failed to send poll to user ${u.id}`, { error });
+      }
+    }
+
+    // Update poll record with delivery statistics
+    await updatePollDeliveryStats(pollRecord.id, sentCount, failCount);
+
+    // Update status with final results
+    await telegram.editMessageText(
+      data.adminChatId,
+      statusMsg.message_id,
+      `✅ <b>Poll Delivered!</b>\n\n` +
+        `📊 <b>Statistics:</b>\n` +
+        `  • Total active users: ${activeUsers.length}\n` +
+        `  • Successfully sent: ${sentCount}\n` +
+        `  • Failed: ${failCount}\n\n` +
+        `Poll ID: <code>${pollRecord.id}</code>`,
+      { parse_mode: "HTML" }
+    );
+
+    await auditAdminAction(
+      data.adminAlias,
+      "Poll Sent",
+      `"${pollQuestion.substring(0, 50)}${pollQuestion.length > 50 ? "..." : ""}" with ${pollOptions.length} options (Poll ID: ${pollRecord.id})`
+    );
+
+    logger.info(`Poll sent by admin ${data.adminAlias}`, {
+      pollId: pollRecord.id,
+      sentCount,
+      failCount,
+      activeUsers: activeUsers.length,
+      question: pollQuestion.substring(0, 100),
+    });
+  } catch (error) {
+    logger.error("Error sending poll", { error });
+
+    // Send error message to admin
+    try {
+      await telegram.sendMessage(
+        data.adminChatId,
+        "❌ An error occurred while sending the poll.",
+        { parse_mode: "HTML" }
+      );
+    } catch (sendError) {
+      logger.error("Failed to send error message to admin", { sendError });
+    }
+
+    throw error;
+  }
+}
+
+/**
+ * Process repostPoll operation
+ * Reposts an existing poll to all active users with current vote counts
+ */
+export async function processRepostPollOperation(
+  job: Job<AdminOpsJobData>
+): Promise<void> {
+  const data = job.data;
+  const telegram = getWorkerBotClient();
+
+  if (!data.data?.pollId) {
+    throw new Error("Poll ID is required for repost operation");
+  }
+
+  const pollId = data.data.pollId;
+  const isManualRepost = data.data.isManualRepost ?? false;
+
+  try {
+    const poll = await getPollById(pollId);
+    if (!poll) {
+      throw new Error(`Poll ${pollId} not found`);
+    }
+
+    // Validate poll can be reposted
+    const validation = await canRepostPoll(pollId);
+    if (!validation.allowed) {
+      if (data.adminChatId) {
+        await telegram.sendMessage(
+          data.adminChatId,
+          `❌ Cannot repost poll #${pollId}: ${validation.reason}`,
+          { parse_mode: "HTML" }
+        );
+      }
+      return;
+    }
+
+    // Get all active users
+    const users = await getAllUsers();
+    const activeUsers = users.filter((u) => u.alias && !u.is_banned);
+
+    let sentCount = 0;
+    let failCount = 0;
+
+    // Send status message if manual repost
+    let statusMsg;
+    if (isManualRepost && data.adminChatId) {
+      statusMsg = await telegram.sendMessage(
+        data.adminChatId,
+        `🔄 <b>Reposting Poll #${pollId}...</b>\n\n` +
+          `Question: ${escapeHtml(poll.question)}\n\n` +
+          `This may take a moment. Please wait...`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    // Get current results
+    const results = await getPollResults(pollId);
+
+    let lastUpdate = 0;
+    const startTime = Date.now();
+
+    // Format poll message with current votes + repost timestamp
+    const repostTimestamp = new Date().toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    const pollMessage =
+      formatPollMessage(poll, results || undefined) +
+      `\n\n🔄 <i>Reposted at ${repostTimestamp}</i>`;
+
+    const pollKeyboard = createPollKeyboard(pollId, poll);
+
+    // Send poll to each active user
+    for (const u of activeUsers) {
+      try {
+        await sendMessageRateLimited(telegram, u.telegram_id, pollMessage, {
+          parse_mode: "HTML",
+          reply_markup: pollKeyboard,
+        });
+
+        sentCount++;
+
+        // Update progress (manual repost only)
+        if (
+          isManualRepost &&
+          statusMsg &&
+          shouldUpdateProgress(sentCount, activeUsers.length, lastUpdate)
+        ) {
+          lastUpdate = sentCount;
+          try {
+            const progressBar = createProgressBar(
+              sentCount,
+              activeUsers.length,
+              20,
+              true,
+              startTime
+            );
+
+            await telegram.editMessageText(
+              data.adminChatId,
+              statusMsg.message_id,
+              `🔄 <b>Reposting Poll #${pollId}...</b>\n\n` +
+                `${progressBar}\n\n` +
+                `📊 <b>Statistics:</b>\n` +
+                `  ✓ Sent: ${sentCount}\n` +
+                `  ✗ Failed: ${failCount}`,
+              { parse_mode: "HTML" }
+            );
+          } catch (error) {
+            // Ignore edit errors
+          }
+        }
+      } catch (error) {
+        failCount++;
+        logger.debug(`Failed to repost poll to user ${u.id}`, { error });
+      }
+    }
+
+    // Record repost in database
+    await recordPollRepost(pollId);
+
+    // Update status with final results (manual repost only)
+    if (isManualRepost && statusMsg && data.adminChatId) {
+      await telegram.editMessageText(
+        data.adminChatId,
+        statusMsg.message_id,
+        `✅ <b>Poll #${pollId} Reposted!</b>\n\n` +
+          `📊 <b>Statistics:</b>\n` +
+          `  • Total active users: ${activeUsers.length}\n` +
+          `  • Successfully sent: ${sentCount}\n` +
+          `  • Failed: ${failCount}\n\n` +
+          `Repost count: ${poll.repost_count + 1}/${poll.max_reposts}`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    const repostType = isManualRepost ? "Manual" : "Auto";
+    await auditAdminAction(
+      data.adminAlias,
+      `${repostType} Poll Repost`,
+      `Poll #${pollId} - "${poll.question.substring(0, 50)}${poll.question.length > 50 ? "..." : ""}" (${poll.repost_count + 1}/${poll.max_reposts})`
+    );
+
+    logger.info(`${repostType} repost of poll ${pollId} by ${data.adminAlias}`, {
+      pollId,
+      sentCount,
+      failCount,
+      activeUsers: activeUsers.length,
+      repostCount: poll.repost_count + 1,
+    });
+  } catch (error) {
+    logger.error("Error reposting poll", { error, pollId });
+
+    // Send error message to admin
+    if (data.adminChatId) {
+      try {
+        await telegram.sendMessage(
+          data.adminChatId,
+          `❌ An error occurred while reposting poll #${pollId}.`,
+          { parse_mode: "HTML" }
+        );
+      } catch (sendError) {
+        logger.error("Failed to send error message to admin", { sendError });
+      }
+    }
+
+    throw error;
+  }
+}

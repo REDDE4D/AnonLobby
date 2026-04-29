@@ -1,7 +1,7 @@
 import { queryOne, queryMany } from "../../db";
 import { Message, MessageType, FileData } from "../../types/database";
 import { BotContext } from "../middleware/auth";
-import { Message as TelegramMessage } from "telegraf/types";
+import { Message as TelegramMessage } from "grammy/types";
 import { getOrCreateFile, getFileById, fileToFileData } from "./fileService";
 
 // Re-export for backward compatibility
@@ -21,6 +21,7 @@ export type { Message, MessageType, FileData };
  * @param replyToMessageId - Optional ID of message being replied to
  * @param repliedToAlias - Optional alias of user being replied to
  * @param fileData - Optional file metadata (file_id, file_unique_id, etc.)
+ * @param topicId - Optional lobby topic ID if message was sent in a topic
  * @returns Promise resolving to the stored Message object
  * @throws {Error} If message storage fails
  */
@@ -32,7 +33,8 @@ export async function storeMessage(
   mediaGroupId?: string,
   replyToMessageId?: number,
   repliedToAlias?: string,
-  fileData?: FileData | null
+  fileData?: FileData | null,
+  topicId?: number | null
 ): Promise<Message> {
   // Get or create file record if this is a media message
   let fileId: number | null = null;
@@ -40,6 +42,21 @@ export async function storeMessage(
     const file = await getOrCreateFile(fileData);
     if (file) {
       fileId = file.id;
+    }
+  }
+
+  // Resolve chain_root_id when this message is a reply.
+  // - If parent has chain_root_id, copy it (we are mid-chain).
+  // - Else use parent.id (parent IS the chain root).
+  // - If parent doesn't exist (deleted, etc.), leave NULL.
+  let chainRootId: number | null = null;
+  if (replyToMessageId) {
+    const parent = await queryOne<{ id: number; chain_root_id: number | null }>(
+      `SELECT id, chain_root_id FROM messages WHERE id = $1`,
+      [replyToMessageId]
+    );
+    if (parent) {
+      chainRootId = parent.chain_root_id ?? parent.id;
     }
   }
 
@@ -53,8 +70,10 @@ export async function storeMessage(
       reply_to_message_id,
       replied_to_alias,
       file_data,
-      file_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      file_id,
+      topic_id,
+      chain_root_id
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     RETURNING *`,
     [
       senderUserId,
@@ -66,6 +85,8 @@ export async function storeMessage(
       repliedToAlias || null,
       fileData ? JSON.stringify(fileData) : null,  // Keep for backward compat
       fileId,  // New column
+      topicId || null,
+      chainRootId,
     ]
   );
 
@@ -112,7 +133,7 @@ export async function getMessagesByIds(
   if (messageIds.length === 0) return [];
 
   return queryMany<Message>(
-    "SELECT * FROM messages WHERE id = ANY($1) ORDER BY created_at ASC",
+    "SELECT * FROM messages WHERE id = ANY($1) AND (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY created_at ASC",
     [messageIds]
   );
 }
@@ -354,11 +375,34 @@ export async function getInitialMediaMessages(
   return queryMany<Message>(
     `SELECT * FROM messages
      WHERE sender_user_id = $1
-     AND type != 'text'
+     AND type IN ('photo', 'video')
+     AND (is_deleted IS NULL OR is_deleted = FALSE)
      ORDER BY created_at DESC
      LIMIT $2`,
     [userId, count]
   ).then(messages => messages.reverse()); // Reverse to get oldest first
+}
+
+/**
+ * Soft-delete all photo/video media messages for a user
+ * Used when a user is rejected to prevent old media from appearing in future approval attempts
+ *
+ * @param userId - Database ID of the user
+ * @returns Number of messages soft-deleted
+ */
+export async function softDeleteUserInitialMedia(
+  userId: number
+): Promise<number> {
+  const { query } = await import("../../db");
+  const result = await query(
+    `UPDATE messages
+     SET is_deleted = TRUE, deleted_at = NOW()
+     WHERE sender_user_id = $1
+     AND type IN ('photo', 'video')
+     AND (is_deleted IS NULL OR is_deleted = FALSE)`,
+    [userId]
+  );
+  return result.rowCount || 0;
 }
 
 /**
@@ -410,6 +454,31 @@ export async function checkDuplicateFile(
      ORDER BY m.created_at DESC
      LIMIT 1`,
     [userId, fileUniqueId, timeThreshold]
+  );
+}
+
+/**
+ * Check if a file was previously submitted by this user and soft-deleted (e.g., after rejection).
+ * Unlike checkDuplicateFile, this INCLUDES soft-deleted messages to prevent
+ * rejected users from re-submitting the same media.
+ *
+ * @param userId - User ID to check
+ * @param fileUniqueId - Telegram's permanent file identifier
+ * @returns The soft-deleted message if found, null otherwise
+ */
+export async function checkPreviouslyRejectedMedia(
+  userId: number,
+  fileUniqueId: string
+): Promise<Message | null> {
+  return queryOne<Message>(
+    `SELECT m.* FROM messages m
+     JOIN files f ON m.file_id = f.id
+     WHERE m.sender_user_id = $1
+       AND f.file_unique_id = $2
+       AND m.is_deleted = TRUE
+     ORDER BY m.created_at DESC
+     LIMIT 1`,
+    [userId, fileUniqueId]
   );
 }
 

@@ -25,7 +25,7 @@ export function setCsrfCookie(res: Response, token: string): void {
   res.cookie(CSRF_COOKIE_NAME, token, {
     httpOnly: false, // Must be readable by JavaScript
     secure: config.secureCookies,
-    sameSite: 'strict',
+    sameSite: 'lax', // Must be 'lax' (not 'strict') to survive page reloads/navigations
     maxAge: 24 * 60 * 60 * 1000, // 24 hours
     path: '/',
   });
@@ -71,8 +71,10 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
   }
 
   // Tokens must match (timing-safe comparison)
-  if (!crypto.timingSafeEqual(Buffer.from(cookieToken), Buffer.from(headerToken))) {
-    console.log('[CSRF] Token mismatch');
+  // timingSafeEqual requires equal-length buffers; reject mismatched lengths first
+  const cookieBuf = Buffer.from(cookieToken);
+  const headerBuf = Buffer.from(headerToken);
+  if (cookieBuf.length !== headerBuf.length || !crypto.timingSafeEqual(cookieBuf, headerBuf)) {
     res.status(403).json({
       error: 'CSRF token invalid',
       code: 'CSRF_INVALID',

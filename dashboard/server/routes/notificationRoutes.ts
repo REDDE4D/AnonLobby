@@ -24,7 +24,7 @@ router.use(requireAuth);
  * GET /api/notifications
  * List notifications for the current user
  */
-router.get('/', (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
     const botId = req.query.botId as string | undefined;
@@ -32,7 +32,7 @@ router.get('/', (req: Request, res: Response) => {
     const page = parseInt(req.query.page as string) || 1;
     const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
 
-    const result = getNotifications({
+    const result = await getNotifications({
       telegramId,
       botId,
       unreadOnly,
@@ -51,12 +51,12 @@ router.get('/', (req: Request, res: Response) => {
  * GET /api/notifications/unread-count
  * Get unread notification count
  */
-router.get('/unread-count', (req: Request, res: Response) => {
+router.get('/unread-count', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
     const botId = req.query.botId as string | undefined;
 
-    const count = getUnreadCount(telegramId, botId);
+    const count = await getUnreadCount(telegramId, botId);
     res.json({ count });
   } catch (error) {
     console.error('[Notifications] Error getting unread count:', error);
@@ -71,17 +71,17 @@ router.use(csrfProtection);
  * POST /api/notifications
  * Store a new notification
  */
-router.post('/', (req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
-    const { botId, eventType, title, message, source, eventData } = req.body;
+    const { botId, eventType, title, message, source, eventData, link } = req.body;
 
     if (!eventType || !title || !message) {
       res.status(400).json({ error: 'eventType, title, and message are required' });
       return;
     }
 
-    const notification = createNotification({
+    const notification = await createNotification({
       telegramId,
       botId,
       eventType,
@@ -89,6 +89,7 @@ router.post('/', (req: Request, res: Response) => {
       message,
       source: source || 'system',
       eventData,
+      link,
     });
 
     res.status(201).json(notification);
@@ -103,12 +104,12 @@ router.post('/', (req: Request, res: Response) => {
  * Mark all notifications as read
  * NOTE: Must be registered BEFORE /:id routes to prevent Express matching issues
  */
-router.post('/mark-all-read', (req: Request, res: Response) => {
+router.post('/mark-all-read', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
     const botId = req.body.botId as string | undefined;
 
-    const count = markAllAsRead(telegramId, botId);
+    const count = await markAllAsRead(telegramId, botId);
     res.json({ success: true, count });
   } catch (error) {
     console.error('[Notifications] Error marking all as read:', error);
@@ -120,12 +121,12 @@ router.post('/mark-all-read', (req: Request, res: Response) => {
  * PATCH /api/notifications/:id/read
  * Mark a notification as read
  */
-router.patch('/:id/read', (req: Request, res: Response) => {
+router.patch('/:id/read', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
     const { id } = req.params;
 
-    const success = markAsRead(id, telegramId);
+    const success = await markAsRead(id, telegramId);
     if (!success) {
       res.status(404).json({ error: 'Notification not found' });
       return;
@@ -142,12 +143,12 @@ router.patch('/:id/read', (req: Request, res: Response) => {
  * DELETE /api/notifications/:id
  * Delete a notification
  */
-router.delete('/:id', (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   try {
     const telegramId = req.dashboardUser!.telegramId;
     const { id } = req.params;
 
-    const success = deleteNotification(id, telegramId);
+    const success = await deleteNotification(id, telegramId);
     if (!success) {
       res.status(404).json({ error: 'Notification not found' });
       return;
