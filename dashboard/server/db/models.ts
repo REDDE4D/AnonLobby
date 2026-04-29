@@ -709,3 +709,140 @@ pendingBanSyncSchema.index({ federationId: 1 });
 pendingBanSyncSchema.index({ targetBotId: 1 });
 
 export const PendingBanSyncModel = mongoose.model<IPendingBanSync>('PendingBanSync', pendingBanSyncSchema);
+
+// ============================================================================
+// TelegramApiCredentials (singleton — global Telegram API id/hash for Telethon)
+// ============================================================================
+
+export interface ITelegramApiCredentials {
+  _id: string; // 'global'
+  apiId: number;
+  apiHashEncrypted: string;
+  updatedAt: number; // ms
+  updatedByTelegramId: number;
+}
+
+const telegramApiCredentialsSchema = new Schema<ITelegramApiCredentials>({
+  _id: { type: String, required: true },
+  apiId: { type: Number, required: true },
+  apiHashEncrypted: { type: String, required: true },
+  updatedAt: { type: Number, required: true },
+  updatedByTelegramId: { type: Number, required: true },
+}, { _id: false, collection: 'telegram_api_credentials' });
+
+export const TelegramApiCredentialsModel = mongoose.model<ITelegramApiCredentials>(
+  'TelegramApiCredentials',
+  telegramApiCredentialsSchema,
+);
+
+// ============================================================================
+// TelegramAccount (saved Telethon user-account session — used to drive @BotFather)
+// ============================================================================
+
+export type TelegramAccountStatus = 'active' | 'frozen' | 'logged_out' | 'error';
+
+export interface ITelegramAccount {
+  _id: string; // uuid
+  label: string;
+  phoneNumber: string;
+  telegramUserId: number;
+  apiId: number;
+  apiHashEncrypted: string;
+  sessionEncrypted: string;
+  status: TelegramAccountStatus;
+  statusMessage?: string;
+  botsCreatedCount: number;
+  botCap: number; // Telegram limit (~20 bots per user)
+  createdByTelegramId: number;
+  createdAt: number; // ms
+  updatedAt: number; // ms
+  lastUsedAt?: number; // ms
+}
+
+const telegramAccountSchema = new Schema<ITelegramAccount>({
+  _id: { type: String, required: true },
+  label: { type: String, required: true },
+  phoneNumber: { type: String, required: true },
+  telegramUserId: { type: Number, required: true },
+  apiId: { type: Number, required: true },
+  apiHashEncrypted: { type: String, required: true },
+  sessionEncrypted: { type: String, required: true },
+  status: {
+    type: String,
+    enum: ['active', 'frozen', 'logged_out', 'error'],
+    default: 'active',
+  },
+  statusMessage: String,
+  botsCreatedCount: { type: Number, default: 0 },
+  botCap: { type: Number, default: 20 },
+  createdByTelegramId: { type: Number, required: true },
+  createdAt: { type: Number, required: true },
+  updatedAt: { type: Number, required: true },
+  lastUsedAt: Number,
+}, { _id: false, collection: 'telegram_accounts' });
+
+telegramAccountSchema.index({ status: 1 });
+telegramAccountSchema.index({ telegramUserId: 1 }, { unique: true });
+
+export const TelegramAccountModel = mongoose.model<ITelegramAccount>(
+  'TelegramAccount',
+  telegramAccountSchema,
+);
+
+// ============================================================================
+// BotCreationRequest (audit trail of BotFather automations)
+// ============================================================================
+
+export interface IBotCommandSpec {
+  command: string;
+  description: string;
+}
+
+export interface IBotCreationRequest {
+  _id: string;
+  provisioningJobId?: string;
+  telegramAccountId: string;
+  requestedBotName: string;
+  requestedBotUsername: string;
+  commands: IBotCommandSpec[];
+  lobbyConfig?: any;
+  outcome: 'pending' | 'succeeded' | 'failed';
+  errorMessage?: string;
+  resultingBotId?: string;
+  resultingBotToken?: string; // encrypted
+  createdByTelegramId: number;
+  createdAt: number; // ms
+}
+
+const botCommandSpecSchema = new Schema<IBotCommandSpec>({
+  command: { type: String, required: true },
+  description: { type: String, required: true },
+}, { _id: false });
+
+const botCreationRequestSchema = new Schema<IBotCreationRequest>({
+  _id: { type: String, required: true },
+  provisioningJobId: String,
+  telegramAccountId: { type: String, required: true },
+  requestedBotName: { type: String, required: true },
+  requestedBotUsername: { type: String, required: true },
+  commands: { type: [botCommandSpecSchema], default: [] },
+  lobbyConfig: Schema.Types.Mixed,
+  outcome: {
+    type: String,
+    enum: ['pending', 'succeeded', 'failed'],
+    default: 'pending',
+  },
+  errorMessage: String,
+  resultingBotId: String,
+  resultingBotToken: String,
+  createdByTelegramId: { type: Number, required: true },
+  createdAt: { type: Number, required: true },
+}, { _id: false, collection: 'bot_creation_requests' });
+
+botCreationRequestSchema.index({ telegramAccountId: 1 });
+botCreationRequestSchema.index({ createdAt: -1 });
+
+export const BotCreationRequestModel = mongoose.model<IBotCreationRequest>(
+  'BotCreationRequest',
+  botCreationRequestSchema,
+);

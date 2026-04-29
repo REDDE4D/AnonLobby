@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { validateBotToken } from '../../api/botClient';
+import {
+  listTelegramAccounts,
+  mintBotToken,
+  type TelegramAccount,
+} from '../../api/telegramAccountApi';
 import type { WizardState } from './types';
 
 interface Step1Props {
@@ -10,6 +15,42 @@ interface Step1Props {
 
 export default function Step1TokenForm({ state, onChange }: Step1Props) {
  const [validationError, setValidationError] = useState<string | null>(null);
+ const [tokenSource, setTokenSource] = useState<'manual' | 'auto'>('manual');
+ const [autoAccountId, setAutoAccountId] = useState('');
+ const [autoDisplayName, setAutoDisplayName] = useState('');
+ const [autoUsername, setAutoUsername] = useState('');
+ const [autoError, setAutoError] = useState<string | null>(null);
+
+ const accountsQuery = useQuery({
+   queryKey: ['telegram-accounts'],
+   queryFn: listTelegramAccounts,
+   enabled: tokenSource === 'auto',
+ });
+ const eligibleAccounts: TelegramAccount[] = (accountsQuery.data || []).filter(
+   (a) => a.status === 'active' && a.botsCreatedCount < a.botCap,
+ );
+
+ const mintMutation = useMutation({
+   mutationFn: () => mintBotToken({
+     telegramAccountId: autoAccountId,
+     botName: autoDisplayName.trim(),
+     botUsername: autoUsername.trim(),
+   }),
+   onSuccess: (res) => {
+     if (res.ok && res.token && res.botUsername) {
+       onChange({
+         botToken: res.token,
+         botUsername: res.botUsername,
+         botFirstName: autoDisplayName.trim(),
+         tokenValidated: true,
+       });
+       setAutoError(null);
+     } else {
+       setAutoError(res.message || res.error || 'Failed to mint token');
+     }
+   },
+   onError: (err: any) => setAutoError(err.response?.data?.error || 'Failed to mint token'),
+ });
 
  const validateMutation = useMutation({
  mutationFn: () => validateBotToken(state.botToken),
@@ -41,6 +82,29 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
  </p>
  </div>
 
+ {/* Token source picker */}
+ <div className="flex gap-2 p-1 rounded-lg bg-white/[0.04] border border-white/[0.06] w-fit">
+ <button
+ type="button"
+ onClick={() => setTokenSource('manual')}
+ className={`px-3 py-1.5 text-[13px] rounded-md font-medium transition-colors ${
+ tokenSource === 'manual' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
+ }`}
+ >
+ Paste token
+ </button>
+ <button
+ type="button"
+ onClick={() => setTokenSource('auto')}
+ className={`px-3 py-1.5 text-[13px] rounded-md font-medium transition-colors ${
+ tokenSource === 'auto' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
+ }`}
+ >
+ Mint via Telegram account
+ </button>
+ </div>
+
+ {tokenSource === 'manual' ? (
  <div>
  <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
  Bot Token *
@@ -81,6 +145,74 @@ export default function Step1TokenForm({ state, onChange }: Step1Props) {
  </div>
  )}
  </div>
+ ) : (
+ <div className="space-y-3 p-4 rounded-lg border border-white/[0.06] bg-white/[0.02]">
+ <p className="text-[13px] text-slate-400">
+ Pick a saved Telegram account — the dashboard will message @BotFather as that user
+ to create a brand-new bot and capture its token automatically.
+ </p>
+ <div>
+ <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">Telegram account *</label>
+ <select
+ value={autoAccountId}
+ onChange={(e) => setAutoAccountId(e.target.value)}
+ className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+ >
+ <option value="">Choose an account…</option>
+ {eligibleAccounts.map((a) => (
+ <option key={a.id} value={a.id}>
+ {a.label} ({a.phoneNumber}) — {a.botsCreatedCount}/{a.botCap} bots
+ </option>
+ ))}
+ </select>
+ {accountsQuery.data && eligibleAccounts.length === 0 && (
+ <p className="text-[12px] text-amber-400 mt-1">
+ No active accounts with capacity. Add one under Administration → Telegram Accounts.
+ </p>
+ )}
+ </div>
+ <div>
+ <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">Display name *</label>
+ <input
+ type="text"
+ value={autoDisplayName}
+ onChange={(e) => setAutoDisplayName(e.target.value)}
+ placeholder="My new bot"
+ className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+ />
+ </div>
+ <div>
+ <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">Bot username *</label>
+ <input
+ type="text"
+ value={autoUsername}
+ onChange={(e) => setAutoUsername(e.target.value)}
+ placeholder="my_new_bot (must end in 'bot')"
+ className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+ />
+ </div>
+ <button
+ type="button"
+ onClick={() => { setAutoError(null); mintMutation.mutate(); }}
+ disabled={!autoAccountId || !autoDisplayName.trim() || !autoUsername.trim() || mintMutation.isPending}
+ className="px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
+ >
+ {mintMutation.isPending ? 'Talking to BotFather…' : 'Mint token'}
+ </button>
+
+ {state.tokenValidated && tokenSource === 'auto' && (
+ <div className="mt-2 p-3 rounded-lg bg-green-500/10 text-green-400 flex items-center gap-2">
+ <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+ <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+ </svg>
+ <span>Created @{state.botUsername} — token ready.</span>
+ </div>
+ )}
+ {autoError && (
+ <div className="mt-2 p-3 rounded-lg bg-red-500/10 text-red-400 text-[13px]">{autoError}</div>
+ )}
+ </div>
+ )}
 
  <div>
  <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">

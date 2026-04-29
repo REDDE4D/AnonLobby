@@ -26,6 +26,9 @@ import {
 import { getBotById } from '../../services/botRegistry.js';
 import { logAuditEvent } from '../../services/auditLogService.js';
 import { requireManagedBot } from './helpers.js';
+import { revokeBotToken } from '../../services/botFatherService.js';
+import { encryptToString } from '../../services/encryptionService.js';
+import { BotModel } from '../../db/models.js';
 
 const router = Router();
 
@@ -233,6 +236,92 @@ router.post('/:id/run-migrations', requirePermission('system.manage'), requireMa
     res.status(500).json({ error: `Migration failed: ${output}` });
   }
 });
+
+/**
+ * POST /api/bots/:id/replace-token
+ *
+ * Use a saved Telegram user-account session to talk to @BotFather, revoke the
+ * current token, persist the new one to the bot's .env + Mongo, and restart
+ * the PM2 process so it picks up the change.
+ *
+ * Request body:
+ *   { telegramAccountId: string, restart?: boolean (default true) }
+ */
+router.post(
+  '/:id/replace-token',
+  requireAdmin,
+  requireManagedBot,
+  async (req: Request, res: Response) => {
+    try {
+      const botId = req.params.id;
+      const { telegramAccountId, restart = true } = req.body || {};
+      if (!telegramAccountId || typeof telegramAccountId !== 'string') {
+        res.status(400).json({ error: 'telegramAccountId is required' });
+        return;
+      }
+
+      const bot = await getBotById(botId);
+      if (!bot) {
+        res.status(404).json({ error: 'Bot not found' });
+        return;
+      }
+      const username = bot.telegramBotUsername;
+      if (!username) {
+        res.status(400).json({
+          error: 'Bot has no telegramBotUsername on record. Set it before replacing the token.',
+        });
+        return;
+      }
+
+      const result = await revokeBotToken({
+        telegramAccountId,
+        botUsername: username,
+      });
+
+      if (!result.ok) {
+        res.status(502).json({
+          error: result.message,
+          code: result.error,
+        });
+        return;
+      }
+
+      // Persist: .env file (BOT_TOKEN) + Mongo botTokenEncrypted
+      await updateBotEnvConfig(botId, { BOT_TOKEN: result.token });
+      await BotModel.updateOne(
+        { _id: botId },
+        {
+          $set: {
+            botTokenEncrypted: encryptToString(result.token),
+            updatedAt: Math.floor(Date.now() / 1000),
+          },
+        },
+      );
+
+      if (restart) {
+        await restartBot(botId);
+      }
+
+      await logAuditEvent({
+        event: 'bot.token_replaced',
+        resourceType: 'bot',
+        resourceId: botId,
+        userTelegramId: req.dashboardUser?.telegramId,
+        severity: 'warning',
+        data: {
+          botName: bot.name,
+          telegramAccountId,
+          restarted: !!restart,
+        },
+      });
+
+      res.json({ success: true, restarted: !!restart });
+    } catch (error: any) {
+      console.error('[Bots] Error replacing token:', error);
+      res.status(500).json({ error: error.message || 'Failed to replace token' });
+    }
+  },
+);
 
 /**
  * DELETE /api/bots/:id/full-delete

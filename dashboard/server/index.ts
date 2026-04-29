@@ -41,6 +41,7 @@ import crossBotUserManagementRoutes from './routes/crossBotUserManagementRoutes.
 import crossBotRulesRoutes from './routes/crossBotRulesRoutes.js';
 import provisioningRoutes from './routes/provisioningRoutes.js';
 import telegramRoutes from './routes/telegramRoutes.js';
+import telegramAccountRoutes from './routes/telegramAccountRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import crosspostRoutes from './routes/crosspostRoutes.js';
@@ -192,6 +193,9 @@ function createApp(): Express {
 
   // Telegram validation routes (admin group validation and topic management)
   app.use('/api/telegram', apiRateLimiter, telegramRoutes);
+
+  // Telegram user-account management (saved Telethon sessions used to drive @BotFather)
+  app.use('/api/telegram-accounts', apiRateLimiter, telegramAccountRoutes);
 
   // Audit log routes (query, statistics, export)
   app.use('/api/audit-logs', apiRateLimiter, auditRoutes);

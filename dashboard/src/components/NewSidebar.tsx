@@ -99,6 +99,7 @@ const SECTIONS: Section[] = [
       { to: '/bots', label: 'Bots', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/admin-management', label: 'Manage Admins', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/federation', label: 'Federation', superAdminOnly: true, permission: 'federation.manage' },
+      { to: '/telegram-accounts', label: 'Telegram Accounts', superAdminOnly: true, permission: 'bots.manage' },
       { to: '/security/sessions', label: 'Sessions' },
       { to: '/security/mfa', label: 'MFA Setup' },
       { to: '/account', label: 'Account Settings' },

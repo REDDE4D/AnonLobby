@@ -44,6 +44,7 @@ const AccountSettingsPage = lazy(() => import('./pages/AccountSettingsPage'));
 const CasesPage = lazy(() => import('./pages/CasesPage'));
 const CrosspostProtectionPage = lazy(() => import('./pages/CrosspostProtectionPage'));
 const FederationPage = lazy(() => import('./pages/FederationPage'));
+const TelegramAccountsPage = lazy(() => import('./pages/TelegramAccountsPage'));
 
 function PageLoader() {
  return (
@@ -117,6 +118,7 @@ function App() {
  <Route path="/bots" element={<PermissionGuard permission="bots.manage" superAdminOnly><BotsPage /></PermissionGuard>} />
  <Route path="/admin-management" element={<PermissionGuard permission="bots.manage" superAdminOnly><AdminManagementPage /></PermissionGuard>} />
  <Route path="/federation" element={<PermissionGuard permission="federation.manage" superAdminOnly><FederationPage /></PermissionGuard>} />
+ <Route path="/telegram-accounts" element={<PermissionGuard permission="bots.manage" superAdminOnly><TelegramAccountsPage /></PermissionGuard>} />
 
  {/* User account (no permission needed - own account) */}
  <Route path="/notifications" element={<NotificationsPage />} />

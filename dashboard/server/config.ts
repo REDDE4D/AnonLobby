@@ -47,6 +47,10 @@ export interface DashboardConfig {
   webauthnRpId: string;
   webauthnRpName: string;
   webauthnOrigin: string;
+  // Telethon bridge (Python venv used to drive @BotFather)
+  tdataVenvPython: string;
+  tdataScriptsDir: string;
+  tdataUploadDir: string;
 }
 
 function parseAdminIds(value: string | undefined): number[] {
@@ -134,6 +138,12 @@ export function loadConfig(): DashboardConfig {
     webauthnRpId: process.env.WEBAUTHN_RP_ID || (isProduction ? '' : 'localhost'),
     webauthnRpName: process.env.WEBAUTHN_RP_NAME || 'Panel',
     webauthnOrigin: process.env.WEBAUTHN_ORIGIN || (isProduction ? '' : 'http://localhost:5173'),
+    tdataVenvPython: process.env.TDATA_VENV_PYTHON
+      || path.join(process.cwd(), 'tdata-venv', 'bin', 'python'),
+    tdataScriptsDir: process.env.TDATA_SCRIPTS_DIR
+      || path.join(__dirname, 'scripts', 'tg'),
+    tdataUploadDir: process.env.TDATA_UPLOAD_DIR
+      || path.join(process.cwd(), 'data', 'tdata-uploads'),
   };
 }
 

@@ -16,6 +16,7 @@ import {
 } from '../services/provisioningService.js';
 import type { ProvisioningConfig } from '../services/provisioningService.js';
 import { getDashboardIO } from '../socketServer.js';
+import { createBotViaBotFather } from '../services/botFatherService.js';
 
 const router = Router();
 
@@ -103,6 +104,42 @@ router.post('/create-topics', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('[Provisioning] Error creating topics:', error);
     res.status(500).json({ success: false, error: 'Failed to create topics' });
+  }
+});
+
+/**
+ * POST /api/provisioning/mint-token
+ * Mint a fresh bot token by talking to @BotFather using a saved Telegram
+ * user-account session. The frontend then passes the returned token to
+ * /api/provisioning/deploy as if the operator had typed it themselves.
+ */
+router.post('/mint-token', async (req: Request, res: Response) => {
+  try {
+    const { telegramAccountId, botName, botUsername, commands } = req.body;
+    if (!telegramAccountId || !botName || !botUsername) {
+      res.status(400).json({
+        error: 'telegramAccountId, botName and botUsername are required',
+      });
+      return;
+    }
+    if (!/^[A-Za-z0-9_]{5,32}$/.test(botUsername) || !/bot$/i.test(botUsername)) {
+      res.status(400).json({
+        error: 'botUsername must be 5-32 characters, alphanumeric/underscore, ending in "bot"',
+      });
+      return;
+    }
+    const telegramId = (req as any).dashboardUser?.telegramId;
+    const result = await createBotViaBotFather({
+      telegramAccountId,
+      botName: String(botName).slice(0, 64),
+      botUsername: String(botUsername),
+      commands: Array.isArray(commands) ? commands : [],
+      createdByTelegramId: telegramId || 0,
+    });
+    res.json(result);
+  } catch (error: any) {
+    console.error('[Provisioning] Error minting token:', error);
+    res.status(500).json({ error: error.message || 'Failed to mint token' });
   }
 });
 

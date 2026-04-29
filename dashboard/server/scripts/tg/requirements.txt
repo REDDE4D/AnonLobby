@@ -1,0 +1,4 @@
+telethon==1.43.2
+opentele==1.15.1
+tgcrypto>=1.2.5
+PyQt5>=5.15

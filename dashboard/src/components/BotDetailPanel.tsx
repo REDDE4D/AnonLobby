@@ -16,6 +16,7 @@ import {
 import LogViewer from './LogViewer';
 import BotStatsPanel from './BotStatsPanel';
 import DatabaseMigrationModal from './DatabaseMigrationModal';
+import ReplaceTokenModal from './ReplaceTokenModal';
 
 interface BotDetailPanelProps {
  botId: string;
@@ -57,6 +58,7 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  const [deleteOptions, setDeleteOptions] = useState({ dropDatabase: true, removeFiles: true });
  const [showDbMigration, setShowDbMigration] = useState(false);
  const [showDeactivateConfirm, setShowDeactivateConfirm] = useState(false);
+ const [showReplaceToken, setShowReplaceToken] = useState(false);
 
  // Process status query
  const processQuery = useQuery({
@@ -218,6 +220,14 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  className="px-3 py-1.5 bg-blue-500 hover:bg-blue-600 text-white text-sm rounded-lg font-medium transition-colors disabled:opacity-50"
  >
  Restart
+ </button>
+ <button
+ onClick={() => setShowReplaceToken(true)}
+ disabled={isAnyLoading}
+ className="px-3 py-1.5 bg-purple-500/20 border border-purple-500/40 text-purple-200 hover:bg-purple-500/30 text-sm rounded-lg font-medium transition-colors disabled:opacity-50"
+ title="Talk to @BotFather as a saved Telegram account, revoke this bot's token, and rotate it."
+ >
+ Replace Token
  </button>
  </div>
 
@@ -481,6 +491,19 @@ export default function BotDetailPanel({ botId, botStatus, deactivated, onDelete
  onClose={() => {
  setShowDbMigration(false);
  queryClient.invalidateQueries({ queryKey: ['bot-processes', botId] });
+ }}
+ />
+ )}
+
+ {/* Replace Token Modal */}
+ {showReplaceToken && (
+ <ReplaceTokenModal
+ botId={botId}
+ onClose={() => setShowReplaceToken(false)}
+ onReplaced={() => {
+ setShowReplaceToken(false);
+ queryClient.invalidateQueries({ queryKey: ['bot-processes', botId] });
+ queryClient.invalidateQueries({ queryKey: ['bots'] });
  }}
  />
  )}
