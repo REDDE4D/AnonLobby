@@ -12,6 +12,7 @@ import {
  getCategoryMeta,
 } from '../utils/settingsMeta';
 import { PageHeader, Card, Button } from '../components/ui';
+import { resetAllQuotas } from '../api/userApi';
 
 // Category icon components
 function CategoryIcon({ icon, className }: { icon: string; className?: string }) {
@@ -96,6 +97,22 @@ export default function SettingsPage() {
  mutationFn: refreshSettings,
  onSuccess: () => {
  queryClient.invalidateQueries({ queryKey: ['settings'] });
+ },
+ });
+
+ // Reset-all-quotas (post-downtime recovery)
+ const [showResetAllConfirm, setShowResetAllConfirm] = useState(false);
+ const [resetAllConfirmText, setResetAllConfirmText] = useState('');
+
+ const resetAllQuotasMutation = useMutation({
+ mutationFn: () => resetAllQuotas(),
+ onSuccess: (result) => {
+ setShowResetAllConfirm(false);
+ setResetAllConfirmText('');
+ alert(`Weekly quota reset for ${result.count} user${result.count !== 1 ? 's' : ''}.`);
+ },
+ onError: (error: Error) => {
+ alert(`Failed to reset all quotas: ${error.message}`);
  },
  });
 
@@ -330,6 +347,65 @@ export default function SettingsPage() {
  )}
  </div>
  </div>
+
+ {/* Maintenance */}
+ <Card padding="lg" className="border-red-500/20 bg-red-500/[0.02]">
+ <div className="space-y-3">
+ <div>
+ <h3 className="text-[16px] font-semibold text-[var(--color-text-primary)]">Maintenance</h3>
+ <p className="text-[13px] text-[var(--color-text-secondary)] mt-1">
+ One-shot recovery actions. Use after extended downtime to prevent the daily quota-enforcement job from auto-banning active users.
+ </p>
+ </div>
+ <Button
+ variant="danger"
+ onClick={() => setShowResetAllConfirm(true)}
+ disabled={resetAllQuotasMutation.isPending}
+ >
+ Reset All Weekly Quotas
+ </Button>
+ </div>
+ </Card>
+
+ {showResetAllConfirm && (
+ <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+ <div className="glass-panel rounded-2xl p-6 max-w-md w-full mx-4 shadow-[var(--shadow-xl)]">
+ <h3 className="text-lg font-semibold text-[var(--color-text-primary)] mb-2">
+ Reset All Weekly Quotas
+ </h3>
+ <p className="text-[var(--color-text-secondary)] mb-3">
+ This resets the weekly media counter and the 7-day window for <strong>every non-banned user</strong>.
+ Use this after the bot has been offline long enough that the daily enforcement job would otherwise ban
+ active users. This action cannot be undone.
+ </p>
+ <p className="text-[13px] text-[var(--color-text-secondary)] mb-2">
+ Type <code className="px-1 py-0.5 bg-[var(--color-surface-tertiary)] rounded">RESET ALL</code> to confirm:
+ </p>
+ <input
+ type="text"
+ value={resetAllConfirmText}
+ onChange={(e) => setResetAllConfirmText(e.target.value)}
+ className="w-full px-3 py-2 mb-4 text-[14px] bg-white/[0.04] border border-white/[0.08] rounded-lg focus:ring-2 focus:ring-red-500/50 text-white outline-none"
+ placeholder="RESET ALL"
+ />
+ <div className="flex justify-end gap-3">
+ <button
+ onClick={() => { setShowResetAllConfirm(false); setResetAllConfirmText(''); }}
+ className="px-4 py-2 text-[14px] font-medium text-[var(--color-text-primary)] bg-[var(--color-surface-tertiary)] rounded-xl hover:bg-[var(--color-surface-tertiary)] transition-colors"
+ >
+ Cancel
+ </button>
+ <button
+ onClick={() => resetAllQuotasMutation.mutate()}
+ disabled={resetAllConfirmText !== 'RESET ALL' || resetAllQuotasMutation.isPending}
+ className="px-4 py-2 text-[14px] font-medium bg-red-500 text-white rounded-xl hover:bg-red-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+ >
+ {resetAllQuotasMutation.isPending ? 'Resetting...' : 'Reset All Quotas'}
+ </button>
+ </div>
+ </div>
+ </div>
+ )}
  </div>
  );
 }
