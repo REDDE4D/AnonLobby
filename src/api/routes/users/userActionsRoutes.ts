@@ -157,6 +157,81 @@ router.post("/:id/reset-quota", requireAdmin, async (req: Request, res: Response
 });
 
 /**
+ * POST /api/users/bulk/reset-quota
+ * Reset weekly quota for many users at once (admin only)
+ * Body: { ids: number[] }
+ */
+router.post("/bulk/reset-quota", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const { ids } = req.body ?? {};
+
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "ids must be a non-empty array" });
+      return;
+    }
+
+    if (ids.length > 500) {
+      res.status(400).json({ error: "Too many ids (max 500 per request)" });
+      return;
+    }
+
+    const numericIds: number[] = [];
+    for (const raw of ids) {
+      const n = typeof raw === "number" ? raw : parseInt(String(raw), 10);
+      if (!Number.isInteger(n) || n <= 0) {
+        res.status(400).json({ error: "ids must contain only positive integers" });
+        return;
+      }
+      numericIds.push(n);
+    }
+
+    const result = await query(
+      `UPDATE users SET weekly_media_count = 0, weekly_period_start = NOW() WHERE id = ANY($1::int[])`,
+      [numericIds]
+    );
+
+    const count = result.rowCount ?? 0;
+
+    logger.info("[API] Bulk quota reset via dashboard", {
+      resetBy: req.user!.telegram_id,
+      requestedCount: numericIds.length,
+      affectedCount: count,
+    });
+
+    res.json({ success: true, count });
+  } catch (error) {
+    logger.error("[API] Error in bulk quota reset", { error });
+    res.status(500).json({ error: "Failed to reset quotas" });
+  }
+});
+
+/**
+ * POST /api/users/reset-all-quotas
+ * Reset weekly quota for every non-banned user (admin only)
+ * Intended for post-downtime recovery: bot was offline long enough that the
+ * daily enforcement job would otherwise auto-ban active users.
+ */
+router.post("/reset-all-quotas", requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const result = await query(
+      `UPDATE users SET weekly_media_count = 0, weekly_period_start = NOW() WHERE banned = false`
+    );
+
+    const count = result.rowCount ?? 0;
+
+    logger.info("[API] Reset-all weekly quotas via dashboard", {
+      resetBy: req.user!.telegram_id,
+      affectedCount: count,
+    });
+
+    res.json({ success: true, count });
+  } catch (error) {
+    logger.error("[API] Error in reset-all quotas", { error });
+    res.status(500).json({ error: "Failed to reset all quotas" });
+  }
+});
+
+/**
  * POST /api/users/:id/require-reapproval
  * Set user to require reapproval (admin only)
  * This kicks the user from the lobby and requires them to go through approval again.
