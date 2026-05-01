@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getUsers } from '../../api/client';
 import { getRoles } from '../../api/roleClient';
@@ -10,6 +10,8 @@ import { Modal, Button } from '../../components/ui';
 import type { User, Role } from '../../types';
 import type { Column } from '../../components/DataTable';
 import type { FederationGroup } from '../../api/federationApi';
+import { bulkResetQuota } from '../../api/userApi';
+import { useAuth } from '../../context/AuthContext';
 
 interface ActiveUsersTabProps {
  externalSearch?: string;
@@ -20,6 +22,7 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
  const queryClient = useQueryClient();
  const [searchParams, setSearchParams] = useSearchParams();
  const { currentBot } = useBot();
+ const { isAdmin } = useAuth();
 
  // Parse URL params or use defaults
  const page = parseInt(searchParams.get('page') || '1');
@@ -47,6 +50,22 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
  const [selectedTargetBot, setSelectedTargetBot] = useState('');
  const [transferProgress, setTransferProgress] = useState<{ current: number; total: number; errors: string[] } | null>(null);
  const transferAbortRef = useRef(false);
+
+ // Bulk quota reset state
+ const [showResetQuotaConfirm, setShowResetQuotaConfirm] = useState(false);
+
+ const bulkResetQuotaMutation = useMutation({
+  mutationFn: (ids: number[]) => bulkResetQuota(ids),
+  onSuccess: (result) => {
+   queryClient.invalidateQueries({ queryKey: ['users'] });
+   setShowResetQuotaConfirm(false);
+   setSelectedUserIds(new Set());
+   alert(`Weekly quota reset for ${result.count} user${result.count !== 1 ? 's' : ''}.`);
+  },
+  onError: (error: Error) => {
+   alert(`Failed to reset quotas: ${error.message}`);
+  },
+ });
 
  // Detect if current bot is in a federation
  const { data: federationGroups } = useQuery({
@@ -249,7 +268,8 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
  },
  ];
 
- const columns: Column<User>[] = federation
+ const showCheckboxes = isAdmin;
+ const columns: Column<User>[] = showCheckboxes
   ? [
    {
     key: '_select',
@@ -596,17 +616,26 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
  )}
 
  {/* Floating bulk action bar */}
- {federation && selectedUserIds.size > 0 && (
+ {isAdmin && selectedUserIds.size > 0 && (
   <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 px-5 py-3 rounded-xl bg-[#1e1b2e] border border-indigo-500/30 shadow-lg shadow-black/40">
    <span className="text-sm text-slate-300">
     {selectedUserIds.size} user{selectedUserIds.size !== 1 ? 's' : ''} selected
    </span>
    <button
-    onClick={() => { setShowTransferModal(true); setSelectedTargetBot(''); setTransferProgress(null); }}
-    className="px-4 py-1.5 text-sm font-medium rounded-lg bg-indigo-500 text-white hover:bg-indigo-400 transition-colors"
+    onClick={() => setShowResetQuotaConfirm(true)}
+    disabled={bulkResetQuotaMutation.isPending}
+    className="px-4 py-1.5 text-sm font-medium rounded-lg bg-amber-500 text-white hover:bg-amber-400 transition-colors disabled:opacity-50"
    >
-    Transfer to...
+    Reset Quota ({selectedUserIds.size})
    </button>
+   {federation && (
+    <button
+     onClick={() => { setShowTransferModal(true); setSelectedTargetBot(''); setTransferProgress(null); }}
+     className="px-4 py-1.5 text-sm font-medium rounded-lg bg-indigo-500 text-white hover:bg-indigo-400 transition-colors"
+    >
+     Transfer to...
+    </button>
+   )}
    <button
     onClick={() => setSelectedUserIds(new Set())}
     className="px-3 py-1.5 text-sm text-slate-400 hover:text-slate-200 transition-colors"
@@ -614,6 +643,27 @@ export default function ActiveUsersTab({ externalSearch }: ActiveUsersTabProps) 
     Clear
    </button>
   </div>
+ )}
+
+ {/* Bulk reset-quota confirmation modal */}
+ {showResetQuotaConfirm && (
+  <Modal isOpen onClose={() => setShowResetQuotaConfirm(false)} title="Reset Weekly Quota">
+   <div className="space-y-4">
+    <p className="text-sm text-[var(--color-text-secondary)]">
+     Reset the weekly quota for <strong>{selectedUserIds.size}</strong> selected user{selectedUserIds.size !== 1 ? 's' : ''}? Their weekly counter returns to 0 and a fresh 7-day window starts now.
+    </p>
+    <div className="flex gap-2 justify-end">
+     <Button variant="secondary" onClick={() => setShowResetQuotaConfirm(false)}>Cancel</Button>
+     <Button
+      variant="primary"
+      onClick={() => bulkResetQuotaMutation.mutate(Array.from(selectedUserIds))}
+      disabled={bulkResetQuotaMutation.isPending}
+     >
+      {bulkResetQuotaMutation.isPending ? 'Resetting...' : 'Reset Quota'}
+     </Button>
+    </div>
+   </div>
+  </Modal>
  )}
 
  {/* Bulk transfer modal */}
