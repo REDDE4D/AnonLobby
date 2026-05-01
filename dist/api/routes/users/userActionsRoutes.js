@@ -46,6 +46,70 @@ const index_1 = require("../../index");
 const user_2 = require("../../../bot/services/user");
 const recipientFilter_1 = require("../../../bot/services/user/recipientFilter");
 const router = (0, express_1.Router)({ mergeParams: true });
+// IMPORTANT: literal-path routes (e.g. /bulk/..., /reset-all-quotas) must be
+// registered BEFORE any /:id/... route — otherwise Express matches the :id
+// parameter against the literal segment ("bulk", "reset-all-quotas") and
+// the request hits the wrong handler.
+/**
+ * POST /api/users/bulk/reset-quota
+ * Reset weekly quota for many users at once (admin only)
+ * Body: { ids: number[] }
+ */
+router.post("/bulk/reset-quota", roleMiddleware_1.requireAdmin, async (req, res) => {
+    try {
+        const { ids } = req.body ?? {};
+        if (!Array.isArray(ids) || ids.length === 0) {
+            res.status(400).json({ error: "ids must be a non-empty array" });
+            return;
+        }
+        if (ids.length > 500) {
+            res.status(400).json({ error: "Too many ids (max 500 per request)" });
+            return;
+        }
+        const numericIds = [];
+        for (const raw of ids) {
+            const n = typeof raw === "number" ? raw : parseInt(String(raw), 10);
+            if (!Number.isInteger(n) || n <= 0) {
+                res.status(400).json({ error: "ids must contain only positive integers" });
+                return;
+            }
+            numericIds.push(n);
+        }
+        const result = await (0, db_1.query)(`UPDATE users SET weekly_media_count = 0, weekly_period_start = NOW() WHERE id = ANY($1::int[])`, [numericIds]);
+        const count = result.rowCount ?? 0;
+        logger_1.logger.info("[API] Bulk quota reset via dashboard", {
+            resetBy: req.user.telegram_id,
+            requestedCount: numericIds.length,
+            affectedCount: count,
+        });
+        res.json({ success: true, count });
+    }
+    catch (error) {
+        logger_1.logger.error("[API] Error in bulk quota reset", { error });
+        res.status(500).json({ error: "Failed to reset quotas" });
+    }
+});
+/**
+ * POST /api/users/reset-all-quotas
+ * Reset weekly quota for every non-banned user (admin only)
+ * Intended for post-downtime recovery: bot was offline long enough that the
+ * daily enforcement job would otherwise auto-ban active users.
+ */
+router.post("/reset-all-quotas", roleMiddleware_1.requireAdmin, async (req, res) => {
+    try {
+        const result = await (0, db_1.query)(`UPDATE users SET weekly_media_count = 0, weekly_period_start = NOW() WHERE banned = false`);
+        const count = result.rowCount ?? 0;
+        logger_1.logger.info("[API] Reset-all weekly quotas via dashboard", {
+            resetBy: req.user.telegram_id,
+            affectedCount: count,
+        });
+        res.json({ success: true, count });
+    }
+    catch (error) {
+        logger_1.logger.error("[API] Error in reset-all quotas", { error });
+        res.status(500).json({ error: "Failed to reset all quotas" });
+    }
+});
 /**
  * POST /api/users/:id/send-message
  * Send a message to the user via the bot (admin only)

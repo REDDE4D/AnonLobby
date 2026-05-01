@@ -841,6 +841,17 @@ const botCreationRequestSchema = new Schema<IBotCreationRequest>({
 
 botCreationRequestSchema.index({ telegramAccountId: 1 });
 botCreationRequestSchema.index({ createdAt: -1 });
+// Uniqueness should only apply when provisioningJobId is actually set —
+// replace-token / standalone newbot calls insert without one. A non-sparse
+// unique index treats every missing value as null and trips on the second
+// insert; partialFilterExpression scopes the constraint to populated values.
+botCreationRequestSchema.index(
+  { provisioningJobId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { provisioningJobId: { $type: 'string' } },
+  },
+);
 
 export const BotCreationRequestModel = mongoose.model<IBotCreationRequest>(
   'BotCreationRequest',
