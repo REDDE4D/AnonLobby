@@ -207,6 +207,16 @@ export async function resetUserQuota(id: number): Promise<void> {
   await getBotApi().post(`/users/${id}/reset-quota`);
 }
 
+export async function bulkResetQuota(ids: number[]): Promise<{ count: number }> {
+  const { data } = await getBotApi().post('/users/bulk/reset-quota', { ids });
+  return data;
+}
+
+export async function resetAllQuotas(): Promise<{ count: number }> {
+  const { data } = await getBotApi().post('/users/reset-all-quotas');
+  return data;
+}
+
 export async function requireReapproval(id: number): Promise<void> {
   await getBotApi().post(`/users/${id}/require-reapproval`);
 }
