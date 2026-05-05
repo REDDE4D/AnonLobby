@@ -310,31 +310,21 @@ export async function relaySingleMessageToRecipient(
           waitMs,
         });
         await new Promise((resolve) => setTimeout(resolve, waitMs));
-        continue; // Retry immediately after waiting
+        continue; // Retry immediately after waiting (429 is pre-delivery, safe to retry)
       }
 
-      // Standard exponential backoff for other errors: 200ms, 400ms, 800ms
-      if (attempt < maxRetries - 1) {
-        const backoffMs =
-          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
-        logger.warn("Failed to relay message, retrying", {
-          recipientTelegramId,
-          messageType,
-          attempt: attempt + 1,
-          maxRetries,
-          backoffMs,
-          error,
-        });
-        await new Promise((resolve) => setTimeout(resolve, backoffMs));
-      }
+      // Any other thrown error: do NOT retry. The inner rate-limit layer already
+      // handles 429 and pre-send network failures. If we got here with a different
+      // error, the request may have been transmitted — retrying risks duplicate
+      // delivery. Bail out and let the recipient be reported as failed.
+      break;
     }
   }
 
-  // All retries failed - log with full context
-  logger.error("Failed to relay message to recipient after all retries", {
+  // Failed - log with full context (no further retries to avoid duplicates)
+  logger.error("Failed to relay message to recipient (not retrying to avoid duplicates)", {
     recipientTelegramId,
     messageType,
-    maxRetries,
     error: lastError,
   });
 
@@ -511,10 +501,9 @@ export async function relaySingleMediaGroupMessage(
     } catch (error) {
       lastError = error;
 
-      // Check for rate limiting (429 errors)
+      // Check for rate limiting (429 errors) — pre-delivery, safe to retry
       const rateLimitInfo = isRateLimitError(error);
       if (rateLimitInfo.isRateLimited) {
-        // Use Telegram's retry_after value (plus small buffer) for rate limit errors
         const waitMs = (rateLimitInfo.retryAfterSeconds + 1) * 1000;
         logger.warn("Rate limited by Telegram, waiting before retry", {
           recipientTelegramId,
@@ -526,35 +515,21 @@ export async function relaySingleMediaGroupMessage(
           waitMs,
         });
         await new Promise((resolve) => setTimeout(resolve, waitMs));
-        continue; // Retry immediately after waiting
+        continue;
       }
 
-      // Standard exponential backoff for other errors: 200ms, 400ms, 800ms
-      if (attempt < maxRetries - 1) {
-        const backoffMs =
-          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
-        logger.warn("Failed to relay media group message, retrying", {
-          recipientTelegramId,
-          messageType,
-          albumNumber,
-          attempt: attempt + 1,
-          maxRetries,
-          backoffMs,
-          error,
-        });
-        await new Promise((resolve) => setTimeout(resolve, backoffMs));
-      }
+      // Any other error: do NOT retry. Same reasoning as relaySingleMessageToRecipient —
+      // the request may have been transmitted, retry would duplicate the album item.
+      break;
     }
   }
 
-  // All retries failed - log with full context
   logger.error(
-    "Failed to relay media group message to recipient after all retries",
+    "Failed to relay media group message to recipient (not retrying to avoid duplicates)",
     {
       recipientTelegramId,
       messageType,
       albumNumber,
-      maxRetries,
       error: lastError,
     }
   );

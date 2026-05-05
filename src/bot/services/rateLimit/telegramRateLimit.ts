@@ -294,37 +294,26 @@ async function processUserQueue(chatId: number): Promise<void> {
           // Don't reject - just silently fail for blocked users
           message.resolve(null);
         }
-        // Check for network errors (ECONNRESET, ETIMEDOUT, ENOTFOUND, etc.)
+        // Pre-send network failures (couldn't establish a connection / resolve DNS).
+        // Safe to retry — the request never reached Telegram, so no duplicate delivery.
         else if (
-          error?.code === "ECONNRESET" ||
-          error?.code === "ETIMEDOUT" ||
           error?.code === "ENOTFOUND" ||
           error?.code === "ECONNREFUSED" ||
-          error?.type === "system" ||
-          error?.cause?.code ||
           (error?.message &&
-            (error.message.includes("ECONNRESET") ||
-              error.message.includes("ETIMEDOUT") ||
-              error.message.includes("ENOTFOUND") ||
-              error.message.includes("socket hang up") ||
-              error.message.includes("network timeout") ||
-              (error.message.includes("request to") &&
-                error.message.includes("failed"))))
+            (error.message.includes("ENOTFOUND") ||
+              error.message.includes("ECONNREFUSED")))
         ) {
           logger.warn(
-            `Network error sending to chat ${message.chatId}, will retry`,
+            `Pre-send network error to chat ${message.chatId}, will retry`,
             {
               errorCode: error?.code,
-              errorType: error?.type,
               errorMessage: error?.message,
-              errorCause: error?.cause?.message || error?.cause?.code,
               attempt: message.retries + 1,
               maxRetries: MAX_RETRIES,
             }
           );
 
           if (message.retries < MAX_RETRIES) {
-            // Re-queue with incremented retry count and exponential backoff
             const retryDelayMs = getRetryDelay(message.retries);
             await sleep(retryDelayMs);
 
@@ -334,7 +323,7 @@ async function processUserQueue(chatId: number): Promise<void> {
             });
           } else {
             logger.error(
-              `Max retries exceeded for message to chat ${message.chatId} due to network errors`,
+              `Max retries exceeded for message to chat ${message.chatId} due to pre-send network errors`,
               {
                 error: error?.message || error,
                 errorCode: error?.code,
@@ -342,12 +331,47 @@ async function processUserQueue(chatId: number): Promise<void> {
             );
             message.reject(
               new Error(
-                `Network error after ${MAX_RETRIES} retries: ${
+                `Pre-send network error after ${MAX_RETRIES} retries: ${
                   error?.message || error
                 }`
               )
             );
           }
+        }
+        // Post-send network failures (ECONNRESET, ETIMEDOUT, socket hang up, etc.)
+        // The request was already transmitted — Telegram may have delivered it. Retrying
+        // is non-idempotent and can cause duplicate messages to recipients. Fail hard
+        // instead. The outer relay layer treats this as a single failed recipient.
+        else if (
+          error?.code === "ECONNRESET" ||
+          error?.code === "ETIMEDOUT" ||
+          error?.type === "system" ||
+          error?.cause?.code ||
+          (error?.message &&
+            (error.message.includes("ECONNRESET") ||
+              error.message.includes("ETIMEDOUT") ||
+              error.message.includes("socket hang up") ||
+              error.message.includes("network timeout") ||
+              (error.message.includes("request to") &&
+                error.message.includes("failed"))))
+        ) {
+          logger.warn(
+            `[NO_RETRY] Post-send network error to chat ${message.chatId}; ` +
+              `not retrying (delivery status unknown — would risk duplicate)`,
+            {
+              errorCode: error?.code,
+              errorType: error?.type,
+              errorMessage: error?.message,
+              errorCause: error?.cause?.message || error?.cause?.code,
+            }
+          );
+          message.reject(
+            new Error(
+              `Post-send network error (not retried to avoid duplicate): ${
+                error?.message || error
+              }`
+            )
+          );
         }
         // Other errors
         else {
