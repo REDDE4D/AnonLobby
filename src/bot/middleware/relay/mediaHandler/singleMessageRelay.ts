@@ -95,7 +95,7 @@ export async function relaySingleMessageToRecipient(
   const maxRetries = retries;
   let lastError: unknown;
 
-  logger.info("[RATING] relaySingleMessageToRecipient called", {
+  logger.debug("[RATING] relaySingleMessageToRecipient called", {
     messageId: messageId ?? null,
     messageType,
     recipientTelegramId,

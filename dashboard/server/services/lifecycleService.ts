@@ -72,6 +72,11 @@ export async function startBot(botId: string): Promise<void> {
     timeout: 30000,
     stdio: 'pipe',
   });
+
+  // Reset status so the UI doesn't show stale state until the next health check
+  await BotModel.updateOne({ _id: botId }, {
+    $set: { status: 'unknown', updatedAt: Math.floor(Date.now() / 1000) },
+  });
 }
 
 /**
@@ -89,6 +94,11 @@ export async function stopBot(botId: string): Promise<void> {
   } catch {
     // Process may not exist, that's ok
   }
+
+  // Reflect stopped state immediately; next health check will confirm.
+  await BotModel.updateOne({ _id: botId }, {
+    $set: { status: 'disconnected', updatedAt: Math.floor(Date.now() / 1000) },
+  });
 }
 
 /**
@@ -111,12 +121,14 @@ export async function deactivateBot(botId: string, deactivatedBy?: number): Prom
     // Process may not exist, that's ok
   }
 
-  // Update MongoDB
+  // Health monitor skips deactivated bots, so we must update status here
+  // or the UI keeps showing the last-known status (often 'connected') forever.
   await BotModel.updateOne({ _id: botId }, {
     $set: {
       deactivated: true,
       deactivatedAt: Math.floor(Date.now() / 1000),
       deactivatedBy: deactivatedBy || undefined,
+      status: 'disconnected',
       updatedAt: Math.floor(Date.now() / 1000),
     },
   });
@@ -132,10 +144,12 @@ export async function activateBot(botId: string): Promise<void> {
   // Set BOT_DEACTIVATED=false in .env
   await updateBotEnvConfig(botId, { BOT_DEACTIVATED: 'false' });
 
-  // Update MongoDB
+  // Bot is activated but not auto-started; status remains disconnected
+  // until the operator starts it (which sets it to 'unknown').
   await BotModel.updateOne({ _id: botId }, {
     $set: {
       deactivated: false,
+      status: 'disconnected',
       updatedAt: Math.floor(Date.now() / 1000),
     },
     $unset: {
@@ -164,6 +178,11 @@ export async function restartBot(botId: string): Promise<void> {
     cwd: bot.installDir,
     timeout: 30000,
     stdio: 'pipe',
+  });
+
+  // Reset status so the UI doesn't show stale state until the next health check
+  await BotModel.updateOne({ _id: botId }, {
+    $set: { status: 'unknown', updatedAt: Math.floor(Date.now() / 1000) },
   });
 }
 

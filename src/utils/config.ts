@@ -84,6 +84,9 @@ interface Config {
   dashboardApiKey?: string;
   // WebSocket configuration for real-time dashboard updates
   websocketEnabled: boolean;
+  // CORS allowlist for production (comma-separated origins). When unset in production,
+  // CORS falls back to same-origin only.
+  allowedOrigins: string[];
   // Message mapping Redis cache configuration
   mappingCacheTtlHours: number;
   // LRU cache configuration for different deployment sizes
@@ -364,6 +367,12 @@ function parseConfig(): Config {
     dashboardApiKey: process.env.DASHBOARD_API_KEY || undefined,
     // WebSocket configuration - enabled by default when dashboard is enabled
     websocketEnabled: process.env.WEBSOCKET_ENABLED !== "false",
+    // Comma-separated list of origins allowed to call the API / open WebSocket
+    // connections in production. Empty list = same-origin only.
+    allowedOrigins: (process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0),
     // Message mapping Redis cache TTL (default: 4 hours)
     // Controls how long mappings stay in Redis before expiring
     // Longer TTL = more cache hits but more memory usage

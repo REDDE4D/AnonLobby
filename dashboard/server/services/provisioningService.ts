@@ -603,9 +603,14 @@ export async function provisionBot(
     throw new Error('Another provisioning is already in progress');
   }
 
-  // Build context
-  const pgHost = extractHost(config.postgresSuperuserUrl);
-  const databaseUrl = `postgresql://${provisioningConfig.dbUser}:${encodeURIComponent(provisioningConfig.dbPassword)}@${pgHost}/${provisioningConfig.dbName}`;
+  // Build context.
+  // Admin operations (CREATE DATABASE / CREATE ROLE) must hit Postgres directly via
+  // postgresSuperuserUrl — PgBouncer in transaction-pool mode rejects those statements.
+  // The bot's runtime DATABASE_URL should go through PgBouncer for connection pooling.
+  // POSTGRES_RUNTIME_HOST overrides the host:port for the runtime URL only.
+  // If unset, falls back to the superuser host (preserves prior behavior).
+  const runtimeHost = config.postgresRuntimeHost || extractHost(config.postgresSuperuserUrl);
+  const databaseUrl = `postgresql://${provisioningConfig.dbUser}:${encodeURIComponent(provisioningConfig.dbPassword)}@${runtimeHost}/${provisioningConfig.dbName}`;
 
   const apiKey = generateSecureToken(32);
   const suggestions = suggestNamesFromLobby(provisioningConfig.lobbyName);

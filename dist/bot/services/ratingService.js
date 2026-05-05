@@ -194,7 +194,7 @@ function formatRatingButton(emoji, count) {
  * Build inline keyboard with rating buttons
  */
 function buildRatingKeyboard(messageId, counts) {
-    logger_1.logger.info("[RATING] Building rating keyboard", {
+    logger_1.logger.debug("[RATING] Building rating keyboard", {
         messageId,
         counts,
     });

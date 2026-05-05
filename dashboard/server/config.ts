@@ -33,6 +33,10 @@ export interface DashboardConfig {
   maxSessionsPerUser: number;
   // Bot provisioning
   postgresSuperuserUrl: string;
+  // Optional host:port override used in the runtime DATABASE_URL of newly provisioned
+  // bots. Lets the dashboard provision admin operations against direct Postgres while
+  // pointing bots at PgBouncer. When unset, the runtime URL reuses the superuser host.
+  postgresRuntimeHost: string;
   botCodeSourceDir: string;
   botsBaseDir: string;
   redisHost: string;
@@ -125,6 +129,7 @@ export function loadConfig(): DashboardConfig {
     maxSessionsPerUser: parseInt(process.env.DASHBOARD_SESSION_MAX_PER_USER || '5', 10),
     // Bot provisioning (validated at provisioning time, not startup)
     postgresSuperuserUrl: process.env.POSTGRES_SUPERUSER_URL || '',
+    postgresRuntimeHost: process.env.POSTGRES_RUNTIME_HOST || '',
     botCodeSourceDir: process.env.BOT_CODE_SOURCE_DIR || '',
     botsBaseDir: process.env.BOTS_BASE_DIR || path.join(__dirname, '../../../'),
     redisHost: process.env.REDIS_HOST || 'localhost',

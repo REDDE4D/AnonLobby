@@ -157,6 +157,12 @@ function parseConfig() {
         dashboardApiKey: process.env.DASHBOARD_API_KEY || undefined,
         // WebSocket configuration - enabled by default when dashboard is enabled
         websocketEnabled: process.env.WEBSOCKET_ENABLED !== "false",
+        // Comma-separated list of origins allowed to call the API / open WebSocket
+        // connections in production. Empty list = same-origin only.
+        allowedOrigins: (process.env.ALLOWED_ORIGINS || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0),
         // Message mapping Redis cache TTL (default: 4 hours)
         // Controls how long mappings stay in Redis before expiring
         // Longer TTL = more cache hits but more memory usage

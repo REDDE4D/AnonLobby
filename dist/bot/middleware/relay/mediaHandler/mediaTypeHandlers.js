@@ -43,8 +43,7 @@ async function sendTextToRecipient(telegram, recipientTelegramId, msg, rankEmoji
  * Send photo message to recipient
  */
 async function sendPhotoToRecipient(telegram, recipientTelegramId, msg, rankEmoji, alias, replyToAlias, replyToMessageId, roleId, isWhitelisted, quotedMessagePrefix, reputation, messageId, protectContent, messageThreadId, senderTelegramId) {
-    // Log function entry to verify it's being called
-    logger_1.logger.info("[RATING] sendPhotoToRecipient called", {
+    logger_1.logger.debug("[RATING] sendPhotoToRecipient called", {
         messageId: messageId ?? null,
         recipientTelegramId,
         hasMessageId: messageId !== undefined,
@@ -57,25 +56,22 @@ async function sendPhotoToRecipient(telegram, recipientTelegramId, msg, rankEmoj
     // Build rating keyboard if enabled and messageId provided
     let reply_markup = undefined;
     const ratingsEnabled = settingsManager_1.settingsManager.getOrDefault("media_ratings_enabled", false);
-    logger_1.logger.info("[RATING] Photo relay - checking rating keyboard", {
+    logger_1.logger.debug("[RATING] Photo relay - checking rating keyboard", {
         messageId: messageId ?? null,
         ratingsEnabled,
         recipientTelegramId,
-        settingsManagerHasValue: settingsManager_1.settingsManager.getOrDefault("media_ratings_enabled", "DEFAULT") !== "DEFAULT",
     });
     if (messageId) {
         if (ratingsEnabled) {
-            logger_1.logger.info("[RATING] Adding rating keyboard to photo", {
+            const counts = await (0, ratingService_1.getRatingCounts)(messageId);
+            reply_markup = (0, ratingService_1.buildRatingKeyboard)(messageId, counts);
+            logger_1.logger.debug("[RATING] Added rating keyboard to photo", {
                 messageId,
                 recipientTelegramId,
             });
-            const counts = await (0, ratingService_1.getRatingCounts)(messageId);
-            logger_1.logger.info("[RATING] Got rating counts", { messageId, counts });
-            reply_markup = (0, ratingService_1.buildRatingKeyboard)(messageId, counts);
-            logger_1.logger.info("[RATING] Built keyboard", { messageId, hasReplyMarkup: !!reply_markup });
         }
         else {
-            logger_1.logger.info("[RATING] Ratings disabled, skipping keyboard", { messageId });
+            logger_1.logger.debug("[RATING] Ratings disabled, skipping keyboard", { messageId });
         }
     }
     else {

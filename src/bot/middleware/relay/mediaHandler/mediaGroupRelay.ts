@@ -184,7 +184,7 @@ export async function relayMediaGroupToRecipient(
         return { message: null, isDeactivated: false, isThreadNotFound: false };
       }
 
-      logger.info(
+      logger.debug(
         `[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
           `count=${media.length}, album=${albumNumber}, attempt=${
             attempt + 1
@@ -208,17 +208,20 @@ export async function relayMediaGroupToRecipient(
         }
       );
 
-      // Success - log if retry was needed
       if (result) {
-        logger.info(
-          `[MEDIA_GROUP] Successfully sent media group: ` +
-            `recipientId=${recipientTelegramId}, ` +
-            `messageType=${messageType}, albumNumber=${albumNumber}, ` +
-            `sentCount=${messages.length}, resultCount=${result.length}, ` +
-            `attempt=${attempt + 1}, resultMessageIds=[${result
-              .map((r) => r.message_id)
-              .join(", ")}]`
-        );
+        if (attempt > 0) {
+          logger.info(
+            `[MEDIA_GROUP] Sent media group after retry: ` +
+              `recipientId=${recipientTelegramId}, attempt=${attempt + 1}`
+          );
+        } else {
+          logger.debug(
+            `[MEDIA_GROUP] Sent media group: ` +
+              `recipientId=${recipientTelegramId}, ` +
+              `messageType=${messageType}, albumNumber=${albumNumber}, ` +
+              `sentCount=${messages.length}, resultCount=${result.length}`
+          );
+        }
 
         // ADDED: Small delay to ensure media group processes before rating buttons
         // This prevents rate limiter from batching all media groups before button messages
@@ -259,7 +262,7 @@ export async function relayMediaGroupToRecipient(
                 buttonMessageId = buttonMessage.message_id;
               }
 
-              logger.info(`[MEDIA_GROUP] Sent rating keyboard for album (message ${firstMessageId})`);
+              logger.debug(`[MEDIA_GROUP] Sent rating keyboard for album (message ${firstMessageId})`);
             }
           } catch (keyboardError) {
             // Non-critical - log but don't fail the relay

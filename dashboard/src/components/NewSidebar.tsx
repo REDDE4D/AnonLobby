@@ -178,9 +178,14 @@ function NewSidebarInner({
   onClose,
 }: NewSidebarProps) {
   const { isSuperAdmin, hasPermission, user } = useAuth();
-  const { bots, currentBot, setCurrentBot, isMultiBot } = useBot();
+  const { bots, currentBot, setCurrentBot } = useBot();
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Sidebar should only list active bots; deactivated ones live in /bots management.
+  // Recompute multi-bot off the visible list so a single active bot doesn't show a chevron.
+  const visibleBots = bots.filter((bot) => !bot.deactivated);
+  const isMultiBot = visibleBots.length > 1;
 
   // Collapsed sections state
   const activeSection = deriveSection(location.pathname);
@@ -328,7 +333,7 @@ function NewSidebarInner({
           {botDropdownOpen && isMultiBot && (
             <div className="absolute left-0 right-0 top-full mt-1 glass-panel-strong rounded-xl overflow-hidden z-50 shadow-[0_16px_48px_rgba(0,0,0,0.4)]">
               <div className="max-h-56 overflow-y-auto">
-                {bots.map((bot) => (
+                {visibleBots.map((bot) => (
                   <button
                     key={bot.id}
                     onClick={() => {

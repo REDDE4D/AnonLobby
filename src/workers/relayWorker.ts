@@ -60,6 +60,12 @@ let archiveDeliveryWorker: Worker<ArchiveDeliveryJobData> | null = null;
 let isShuttingDown = false;
 
 /**
+ * Background interval handles captured so they can be cleared on shutdown.
+ * Uncleared intervals keep the event loop alive and block process.exit.
+ */
+let crosspostRefreshInterval: NodeJS.Timeout | null = null;
+
+/**
  * Start the relay worker
  */
 async function startWorker() {
@@ -98,7 +104,7 @@ async function startWorker() {
     }
 
     // Periodically refresh crosspost settings (every 5 minutes)
-    setInterval(async () => {
+    crosspostRefreshInterval = setInterval(async () => {
       try {
         await refreshCrosspostSettings();
       } catch (error) {
@@ -476,6 +482,20 @@ async function shutdown(signal: string) {
   logger.info(`[RELAY_WORKER] Received ${signal}, starting graceful shutdown...`);
 
   try {
+    // Stop background intervals so they don't keep the event loop alive after workers close.
+    if (crosspostRefreshInterval) {
+      clearInterval(crosspostRefreshInterval);
+      crosspostRefreshInterval = null;
+    }
+    try {
+      const { stopRateLimitWatchdog } = await import(
+        "../bot/services/rateLimit/telegramRateLimit"
+      );
+      stopRateLimitWatchdog();
+    } catch (error) {
+      logger.warn("[RELAY_WORKER] Failed to stop rate limit watchdog", { error });
+    }
+
     // Note: settingsManager.stop() may not exist in all versions
     // If it doesn't exist, the auto-refresh will stop when process exits
     logger.info("[RELAY_WORKER] Stopping settings auto-refresh...");

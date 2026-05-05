@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.MessagePriority = void 0;
 exports.queueMessage = queueMessage;
 exports.getQueueStats = getQueueStats;
+exports.stopRateLimitWatchdog = stopRateLimitWatchdog;
 exports.clearQueue = clearQueue;
 const logger_1 = require("../../../utils/logger");
 const lruCache_1 = require("../../../utils/lruCache");
@@ -41,7 +42,7 @@ let globalProcessingActive = false;
  * Cleans up queues that have been processing for too long
  * Reduced threshold and frequency to prevent memory accumulation
  */
-setInterval(() => {
+const watchdogInterval = setInterval(() => {
     // Check per-user queue sizes
     for (const [chatId, queue] of userQueues.entries()) {
         // Reduced threshold from 2x to 1x for earlier cleanup
@@ -82,26 +83,27 @@ const lastSendTimePerChat = new lruCache_1.LRUCache({
 // Start automatic cleanup (runs every hour)
 lastSendTimePerChat.startAutoCleanup();
 // Configuration
-// TELEGRAM HARD RATE LIMIT: 30 messages per second (even with self-hosted Bot API)
-// - Self-hosted Bot API does NOT bypass Telegram's global 30 msg/s rate limit
-// - With 3 workers, strategy: Push throughput higher and handle 429s with retries
+// TELEGRAM HARD RATE LIMITS:
+// - Global: 30 messages/sec per bot token (shared across ALL workers — self-hosted API does NOT bypass)
+// - Per chat: ~1 msg/sec sustained for private chats, less for groups
+// - Bursts above either limit get 429 + retry_after of 15-90s
 //
-// AGGRESSIVE TUNING (accepts occasional 429s for higher throughput):
-// - Target: ~45-60 msg/s attempt rate (intentionally exceeds limit)
-// - Per worker: ~15-20 msg/s target
-// - CONCURRENT_SENDS = 5 allows parallel processing per worker
-// - PER_CHAT_MIN_DELAY_MS = 40ms (25 msg/s theoretical, but concurrent processing)
-// - Result: Higher throughput with automatic 429 retry handling
+// Production logs (Jan-Apr 2026) showed ~45,000 429 errors and ~3,800 final delivery
+// failures with the previous "intentionally exceed and retry" tuning. The retries
+// stacked up across 3 PM2 workers and produced retry_after windows of 53-73s.
 //
-// This is faster but will hit 429s occasionally - retries handle them gracefully
-const MIN_DELAY_MS = 10; // Minimal base delay
-const MAX_DELAY_MS = 15; // Minimal jitter
-const PER_CHAT_MIN_DELAY_MS = 40; // 40ms = ~25 msg/s theoretical per chat
-const MAX_RETRIES = 5; // Increased retries for better reliability during high load
-const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
-const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
-const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
-const CONCURRENT_SENDS = 5; // Parallel sends per worker for higher throughput
+// Current strategy: stay closer to documented limits.
+// - Per worker: 2 concurrent sends (3 workers × 2 = 6 in-flight ≈ within global 30/s)
+// - Per chat: 200ms gap (5 msg/s theoretical, well under sustained burst tolerance)
+// - Backoff: exponential WITH jitter so workers don't synchronize on the same retry instant
+const MIN_DELAY_MS = 10;
+const MAX_DELAY_MS = 15;
+const PER_CHAT_MIN_DELAY_MS = 200;
+const MAX_RETRIES = 5;
+const INITIAL_RETRY_DELAY_MS = 1000;
+const MAX_RETRY_DELAY_MS = 60000;
+const MAX_ITERATIONS = 10000;
+const CONCURRENT_SENDS = 2;
 /**
  * Get a random delay between min and max (in milliseconds)
  */
@@ -109,11 +111,14 @@ function getRandomDelay(min, max) {
     return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 /**
- * Calculate exponential backoff delay
+ * Calculate exponential backoff delay with jitter.
+ * Jitter prevents 3 PM2 workers from retrying the same chat at the same instant,
+ * which would re-trigger the same 429 in lock-step.
  */
 function getRetryDelay(retryCount) {
-    const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, retryCount);
-    return Math.min(delay, MAX_RETRY_DELAY_MS);
+    const base = INITIAL_RETRY_DELAY_MS * Math.pow(2, retryCount);
+    const jittered = base * (0.5 + Math.random());
+    return Math.min(jittered, MAX_RETRY_DELAY_MS);
 }
 /**
  * Sleep for a given number of milliseconds
@@ -216,31 +221,20 @@ async function processUserQueue(chatId) {
                     // Don't reject - just silently fail for blocked users
                     message.resolve(null);
                 }
-                // Check for network errors (ECONNRESET, ETIMEDOUT, ENOTFOUND, etc.)
-                else if (error?.code === "ECONNRESET" ||
-                    error?.code === "ETIMEDOUT" ||
-                    error?.code === "ENOTFOUND" ||
+                // Pre-send network failures (couldn't establish a connection / resolve DNS).
+                // Safe to retry — the request never reached Telegram, so no duplicate delivery.
+                else if (error?.code === "ENOTFOUND" ||
                     error?.code === "ECONNREFUSED" ||
-                    error?.type === "system" ||
-                    error?.cause?.code ||
                     (error?.message &&
-                        (error.message.includes("ECONNRESET") ||
-                            error.message.includes("ETIMEDOUT") ||
-                            error.message.includes("ENOTFOUND") ||
-                            error.message.includes("socket hang up") ||
-                            error.message.includes("network timeout") ||
-                            (error.message.includes("request to") &&
-                                error.message.includes("failed"))))) {
-                    logger_1.logger.warn(`Network error sending to chat ${message.chatId}, will retry`, {
+                        (error.message.includes("ENOTFOUND") ||
+                            error.message.includes("ECONNREFUSED")))) {
+                    logger_1.logger.warn(`Pre-send network error to chat ${message.chatId}, will retry`, {
                         errorCode: error?.code,
-                        errorType: error?.type,
                         errorMessage: error?.message,
-                        errorCause: error?.cause?.message || error?.cause?.code,
                         attempt: message.retries + 1,
                         maxRetries: MAX_RETRIES,
                     });
                     if (message.retries < MAX_RETRIES) {
-                        // Re-queue with incremented retry count and exponential backoff
                         const retryDelayMs = getRetryDelay(message.retries);
                         await sleep(retryDelayMs);
                         queue.unshift({
@@ -249,12 +243,36 @@ async function processUserQueue(chatId) {
                         });
                     }
                     else {
-                        logger_1.logger.error(`Max retries exceeded for message to chat ${message.chatId} due to network errors`, {
+                        logger_1.logger.error(`Max retries exceeded for message to chat ${message.chatId} due to pre-send network errors`, {
                             error: error?.message || error,
                             errorCode: error?.code,
                         });
-                        message.reject(new Error(`Network error after ${MAX_RETRIES} retries: ${error?.message || error}`));
+                        message.reject(new Error(`Pre-send network error after ${MAX_RETRIES} retries: ${error?.message || error}`));
                     }
+                }
+                // Post-send network failures (ECONNRESET, ETIMEDOUT, socket hang up, etc.)
+                // The request was already transmitted — Telegram may have delivered it. Retrying
+                // is non-idempotent and can cause duplicate messages to recipients. Fail hard
+                // instead. The outer relay layer treats this as a single failed recipient.
+                else if (error?.code === "ECONNRESET" ||
+                    error?.code === "ETIMEDOUT" ||
+                    error?.type === "system" ||
+                    error?.cause?.code ||
+                    (error?.message &&
+                        (error.message.includes("ECONNRESET") ||
+                            error.message.includes("ETIMEDOUT") ||
+                            error.message.includes("socket hang up") ||
+                            error.message.includes("network timeout") ||
+                            (error.message.includes("request to") &&
+                                error.message.includes("failed"))))) {
+                    logger_1.logger.warn(`[NO_RETRY] Post-send network error to chat ${message.chatId}; ` +
+                        `not retrying (delivery status unknown — would risk duplicate)`, {
+                        errorCode: error?.code,
+                        errorType: error?.type,
+                        errorMessage: error?.message,
+                        errorCause: error?.cause?.message || error?.cause?.code,
+                    });
+                    message.reject(new Error(`Post-send network error (not retried to avoid duplicate): ${error?.message || error}`));
                 }
                 // Other errors
                 else {
@@ -391,6 +409,13 @@ function getQueueStats() {
         processingUsers: processingUsers.size,
         trackedChats: lastSendTimePerChat.size(),
     };
+}
+/**
+ * Stop the watchdog interval and disable cleanup loop. Call from shutdown hooks.
+ */
+function stopRateLimitWatchdog() {
+    clearInterval(watchdogInterval);
+    lastSendTimePerChat.stopAutoCleanup?.();
 }
 /**
  * Clear queue and reset state (for testing or emergency stops)

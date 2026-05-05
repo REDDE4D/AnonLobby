@@ -299,7 +299,7 @@ export function buildRatingKeyboard(
   messageId: number,
   counts: RatingCounts
 ): InlineKeyboard {
-  logger.info("[RATING] Building rating keyboard", {
+  logger.debug("[RATING] Building rating keyboard", {
     messageId,
     counts,
   });

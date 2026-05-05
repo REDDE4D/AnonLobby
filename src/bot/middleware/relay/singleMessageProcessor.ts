@@ -680,7 +680,7 @@ export async function handleSingleMessage(
             );
           }
 
-          logger.info("[RATING] About to relay message to recipient", {
+          logger.debug("[RATING] About to relay message to recipient", {
             messageId: dbMessage.id,
             recipientId: recipient.id,
             recipientTelegramId: recipient.telegram_id,

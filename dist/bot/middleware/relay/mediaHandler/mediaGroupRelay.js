@@ -147,7 +147,7 @@ protectContent, messageThreadId, senderTelegramId) {
                 logger_1.logger.error("[MEDIA_GROUP] No valid media items in group");
                 return { message: null, isDeactivated: false, isThreadNotFound: false };
             }
-            logger_1.logger.info(`[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
+            logger_1.logger.debug(`[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
                 `count=${media.length}, album=${albumNumber}, attempt=${attempt + 1}, ` +
                 `mediaTypes=[${media.map((m) => m.type).join(", ")}]`);
             // Send media group
@@ -160,15 +160,17 @@ protectContent, messageThreadId, senderTelegramId) {
                     }
                     : undefined,
             });
-            // Success - log if retry was needed
             if (result) {
-                logger_1.logger.info(`[MEDIA_GROUP] Successfully sent media group: ` +
-                    `recipientId=${recipientTelegramId}, ` +
-                    `messageType=${messageType}, albumNumber=${albumNumber}, ` +
-                    `sentCount=${messages.length}, resultCount=${result.length}, ` +
-                    `attempt=${attempt + 1}, resultMessageIds=[${result
-                        .map((r) => r.message_id)
-                        .join(", ")}]`);
+                if (attempt > 0) {
+                    logger_1.logger.info(`[MEDIA_GROUP] Sent media group after retry: ` +
+                        `recipientId=${recipientTelegramId}, attempt=${attempt + 1}`);
+                }
+                else {
+                    logger_1.logger.debug(`[MEDIA_GROUP] Sent media group: ` +
+                        `recipientId=${recipientTelegramId}, ` +
+                        `messageType=${messageType}, albumNumber=${albumNumber}, ` +
+                        `sentCount=${messages.length}, resultCount=${result.length}`);
+                }
                 // ADDED: Small delay to ensure media group processes before rating buttons
                 // This prevents rate limiter from batching all media groups before button messages
                 // when multiple albums are sent in rapid succession
@@ -198,7 +200,7 @@ protectContent, messageThreadId, senderTelegramId) {
                             if (buttonMessage && "message_id" in buttonMessage) {
                                 buttonMessageId = buttonMessage.message_id;
                             }
-                            logger_1.logger.info(`[MEDIA_GROUP] Sent rating keyboard for album (message ${firstMessageId})`);
+                            logger_1.logger.debug(`[MEDIA_GROUP] Sent rating keyboard for album (message ${firstMessageId})`);
                         }
                     }
                     catch (keyboardError) {

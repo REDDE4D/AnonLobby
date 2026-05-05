@@ -60,7 +60,7 @@ let globalProcessingActive = false;
  * Cleans up queues that have been processing for too long
  * Reduced threshold and frequency to prevent memory accumulation
  */
-setInterval(() => {
+const watchdogInterval = setInterval(() => {
   // Check per-user queue sizes
   for (const [chatId, queue] of userQueues.entries()) {
     // Reduced threshold from 2x to 1x for earlier cleanup
@@ -126,26 +126,27 @@ const lastSendTimePerChat = new LRUCache<number, number>({
 lastSendTimePerChat.startAutoCleanup();
 
 // Configuration
-// TELEGRAM HARD RATE LIMIT: 30 messages per second (even with self-hosted Bot API)
-// - Self-hosted Bot API does NOT bypass Telegram's global 30 msg/s rate limit
-// - With 3 workers, strategy: Push throughput higher and handle 429s with retries
+// TELEGRAM HARD RATE LIMITS:
+// - Global: 30 messages/sec per bot token (shared across ALL workers — self-hosted API does NOT bypass)
+// - Per chat: ~1 msg/sec sustained for private chats, less for groups
+// - Bursts above either limit get 429 + retry_after of 15-90s
 //
-// AGGRESSIVE TUNING (accepts occasional 429s for higher throughput):
-// - Target: ~45-60 msg/s attempt rate (intentionally exceeds limit)
-// - Per worker: ~15-20 msg/s target
-// - CONCURRENT_SENDS = 5 allows parallel processing per worker
-// - PER_CHAT_MIN_DELAY_MS = 40ms (25 msg/s theoretical, but concurrent processing)
-// - Result: Higher throughput with automatic 429 retry handling
+// Production logs (Jan-Apr 2026) showed ~45,000 429 errors and ~3,800 final delivery
+// failures with the previous "intentionally exceed and retry" tuning. The retries
+// stacked up across 3 PM2 workers and produced retry_after windows of 53-73s.
 //
-// This is faster but will hit 429s occasionally - retries handle them gracefully
-const MIN_DELAY_MS = 10; // Minimal base delay
-const MAX_DELAY_MS = 15; // Minimal jitter
-const PER_CHAT_MIN_DELAY_MS = 40; // 40ms = ~25 msg/s theoretical per chat
-const MAX_RETRIES = 5; // Increased retries for better reliability during high load
-const INITIAL_RETRY_DELAY_MS = 1000; // Start with 1 second for 429 errors
-const MAX_RETRY_DELAY_MS = 60000; // Max 60 seconds retry delay for persistent rate limits
-const MAX_ITERATIONS = 10000; // Process up to 10000 messages per cycle
-const CONCURRENT_SENDS = 5; // Parallel sends per worker for higher throughput
+// Current strategy: stay closer to documented limits.
+// - Per worker: 2 concurrent sends (3 workers × 2 = 6 in-flight ≈ within global 30/s)
+// - Per chat: 200ms gap (5 msg/s theoretical, well under sustained burst tolerance)
+// - Backoff: exponential WITH jitter so workers don't synchronize on the same retry instant
+const MIN_DELAY_MS = 10;
+const MAX_DELAY_MS = 15;
+const PER_CHAT_MIN_DELAY_MS = 200;
+const MAX_RETRIES = 5;
+const INITIAL_RETRY_DELAY_MS = 1000;
+const MAX_RETRY_DELAY_MS = 60000;
+const MAX_ITERATIONS = 10000;
+const CONCURRENT_SENDS = 2;
 
 /**
  * Get a random delay between min and max (in milliseconds)
@@ -155,11 +156,14 @@ function getRandomDelay(min: number, max: number): number {
 }
 
 /**
- * Calculate exponential backoff delay
+ * Calculate exponential backoff delay with jitter.
+ * Jitter prevents 3 PM2 workers from retrying the same chat at the same instant,
+ * which would re-trigger the same 429 in lock-step.
  */
 function getRetryDelay(retryCount: number): number {
-  const delay = INITIAL_RETRY_DELAY_MS * Math.pow(2, retryCount);
-  return Math.min(delay, MAX_RETRY_DELAY_MS);
+  const base = INITIAL_RETRY_DELAY_MS * Math.pow(2, retryCount);
+  const jittered = base * (0.5 + Math.random());
+  return Math.min(jittered, MAX_RETRY_DELAY_MS);
 }
 
 /**
@@ -552,6 +556,14 @@ export function getQueueStats(): {
     processingUsers: processingUsers.size,
     trackedChats: lastSendTimePerChat.size(),
   };
+}
+
+/**
+ * Stop the watchdog interval and disable cleanup loop. Call from shutdown hooks.
+ */
+export function stopRateLimitWatchdog(): void {
+  clearInterval(watchdogInterval);
+  lastSendTimePerChat.stopAutoCleanup?.();
 }
 
 /**

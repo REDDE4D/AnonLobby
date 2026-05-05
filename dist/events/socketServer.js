@@ -33,11 +33,19 @@ function initializeSocketServer(httpServer) {
         return io;
     }
     // Create Socket.IO server with CORS configuration
+    // - Dev: allow local dashboards.
+    // - Prod: explicit allowlist from ALLOWED_ORIGINS, or false (same-origin only) if unset.
+    const corsOrigin = config_1.config.nodeEnv === "development"
+        ? ["http://localhost:5173", "http://localhost:3000"]
+        : config_1.config.allowedOrigins.length > 0
+            ? config_1.config.allowedOrigins
+            : false;
+    if (config_1.config.nodeEnv !== "development" && config_1.config.allowedOrigins.length === 0) {
+        logger_1.logger.warn("[Socket] ALLOWED_ORIGINS not set in production — Socket.IO restricted to same-origin only");
+    }
     io = new socket_io_1.Server(httpServer, {
         cors: {
-            origin: config_1.config.nodeEnv === "development"
-                ? ["http://localhost:5173", "http://localhost:3000"]
-                : true,
+            origin: corsOrigin,
             credentials: true,
         },
         // Increase ping timeout for stability

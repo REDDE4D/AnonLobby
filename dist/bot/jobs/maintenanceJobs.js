@@ -167,14 +167,31 @@ function setupMaintenanceJobs() {
         try {
             const { query } = await Promise.resolve().then(() => __importStar(require("../../db")));
             const retentionDays = config_1.config.messageMappingRetentionDays;
-            const result = await query(`DELETE FROM relayed_messages
-         WHERE created_at < NOW() - INTERVAL '${retentionDays} days'
-         RETURNING id`);
-            const deletedCount = result.rowCount || 0;
-            if (deletedCount > 0) {
-                logger_1.logger.info(`Cleaned up ${deletedCount} old message mapping records (>${retentionDays} days old)`);
+            // Bound retentionDays defensively — used in INTERVAL literal below.
+            const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(retentionDays) || 30)));
+            // Delete in batches to avoid long-running locks on the relayed_messages table,
+            // which is on the hot path for reply/reaction lookups.
+            const BATCH_SIZE = 10000;
+            const MAX_BATCHES = 200; // safety cap: 2M rows per run
+            let deletedCount = 0;
+            let batch = 0;
+            while (batch < MAX_BATCHES) {
+                const result = await query(`DELETE FROM relayed_messages
+           WHERE id IN (
+             SELECT id FROM relayed_messages
+             WHERE created_at < NOW() - INTERVAL '${safeDays} days'
+             LIMIT $1
+           )`, [BATCH_SIZE]);
+                const rows = result.rowCount || 0;
+                deletedCount += rows;
+                batch++;
+                if (rows < BATCH_SIZE)
+                    break;
             }
-            await (0, auditLog_1.logScheduledJob)("🗄️ Message Mapping Cleanup (Clean Old Message Mappings)", "completed", `Removed ${deletedCount} old message mappings (older than ${retentionDays} days)`);
+            if (deletedCount > 0) {
+                logger_1.logger.info(`Cleaned up ${deletedCount} old message mapping records (>${safeDays} days old) in ${batch} batches`);
+            }
+            await (0, auditLog_1.logScheduledJob)("🗄️ Message Mapping Cleanup (Clean Old Message Mappings)", "completed", `Removed ${deletedCount} old message mappings (older than ${safeDays} days)`);
         }
         catch (error) {
             logger_1.logger.error("Error in message mapping cleanup job", { error });

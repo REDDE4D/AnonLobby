@@ -498,7 +498,7 @@ async function handleSingleMessage(ctx, msg, messageType) {
                 else if (replyToMessageId && !recipientReplyToMessageId) {
                     logger_1.logger.debug(`[RELAY] Recipient ${recipient.id} (${recipient.alias}) missing reply message ID for original message ${replyToMessageId}`);
                 }
-                logger_1.logger.info("[RATING] About to relay message to recipient", {
+                logger_1.logger.debug("[RATING] About to relay message to recipient", {
                     messageId: dbMessage.id,
                     recipientId: recipient.id,
                     recipientTelegramId: recipient.telegram_id,

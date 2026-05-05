@@ -124,11 +124,17 @@ function createApp(): Express {
   const expressApp = express();
 
   // CORS configuration
+  // - Dev: allow local dashboards.
+  // - Prod: explicit allowlist from ALLOWED_ORIGINS, or false (same-origin only) if unset.
+  const corsOrigin =
+    config.nodeEnv === "development"
+      ? ["http://localhost:5173", "http://localhost:3000"]
+      : config.allowedOrigins.length > 0
+      ? config.allowedOrigins
+      : false;
   expressApp.use(
     cors({
-      origin: config.nodeEnv === "development"
-        ? ["http://localhost:5173", "http://localhost:3000"]
-        : true, // Allow same-origin in production
+      origin: corsOrigin,
       credentials: true,
     })
   );

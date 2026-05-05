@@ -92,8 +92,7 @@ export async function sendPhotoToRecipient(
   messageThreadId?: number,
   senderTelegramId?: number
 ): Promise<Message.PhotoMessage> {
-  // Log function entry to verify it's being called
-  logger.info("[RATING] sendPhotoToRecipient called", {
+  logger.debug("[RATING] sendPhotoToRecipient called", {
     messageId: messageId ?? null,
     recipientTelegramId,
     hasMessageId: messageId !== undefined,
@@ -119,25 +118,22 @@ export async function sendPhotoToRecipient(
   let reply_markup: any = undefined;
 
   const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
-  logger.info("[RATING] Photo relay - checking rating keyboard", {
+  logger.debug("[RATING] Photo relay - checking rating keyboard", {
     messageId: messageId ?? null,
     ratingsEnabled,
     recipientTelegramId,
-    settingsManagerHasValue: settingsManager.getOrDefault("media_ratings_enabled", "DEFAULT") !== "DEFAULT",
   });
 
   if (messageId) {
     if (ratingsEnabled) {
-      logger.info("[RATING] Adding rating keyboard to photo", {
+      const counts = await getRatingCounts(messageId);
+      reply_markup = buildRatingKeyboard(messageId, counts);
+      logger.debug("[RATING] Added rating keyboard to photo", {
         messageId,
         recipientTelegramId,
       });
-      const counts = await getRatingCounts(messageId);
-      logger.info("[RATING] Got rating counts", { messageId, counts });
-      reply_markup = buildRatingKeyboard(messageId, counts);
-      logger.info("[RATING] Built keyboard", { messageId, hasReplyMarkup: !!reply_markup });
     } else {
-      logger.info("[RATING] Ratings disabled, skipping keyboard", { messageId });
+      logger.debug("[RATING] Ratings disabled, skipping keyboard", { messageId });
     }
   } else {
     logger.warn("[RATING] No messageId provided, cannot add rating keyboard");

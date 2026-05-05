@@ -175,6 +175,7 @@ export async function updateBotHealth(
  */
 export async function getBotStatusCounts(): Promise<Record<Bot['status'], number>> {
   const results = await BotModel.aggregate([
+    { $match: { deactivated: { $ne: true } } },
     { $group: { _id: '$status', count: { $sum: 1 } } },
   ]);
 
@@ -269,6 +270,14 @@ function docToBot(doc: any): Bot {
     botToken = undefined;
   }
 
+  // Deactivated bots are never health-checked, so doc.status can be a stale
+  // "connected" from before deactivation. Force it to "disconnected" so the UI
+  // never shows a deactivated bot as online.
+  const isDeactivated = doc.deactivated === true;
+  const reportedStatus: Bot['status'] = isDeactivated
+    ? 'disconnected'
+    : (doc.status || 'unknown');
+
   return {
     id: doc._id,
     name: doc.name,
@@ -277,7 +286,7 @@ function docToBot(doc: any): Bot {
     apiKeyRotatedAt: doc.apiKeyRotatedAt || undefined,
     telegramBotUsername: doc.telegramBotUsername || undefined,
     lobbyName: doc.lobbyName || undefined,
-    status: doc.status || "unknown",
+    status: reportedStatus,
     lastHealthCheck: doc.lastHealthCheck || undefined,
     version: doc.version || undefined,
     createdAt: doc.createdAt,
