@@ -23,7 +23,7 @@
 module.exports = {
   apps: [
     {
-      name: "ToddLobby",
+      name: "Lobby",
       script: "./dist/bot/index.js",
       instances: 1, // ALWAYS 1 - never scale horizontally (also serves dashboard)
       exec_mode: "fork",
@@ -38,7 +38,7 @@ module.exports = {
       merge_logs: true,
     },
     {
-      name: "ToddLobby-worker",
+      name: "Worker",
       script: "./dist/workers/relayWorker.js",
       instances: 3, // Fixed 3 workers (Redis locks make this safe)
       exec_mode: "fork",
@@ -52,7 +52,7 @@ module.exports = {
       merge_logs: true,
     },
     {
-      name: "NutHouse-bullboard",
+      name: "-bullboard",
       script: "./dist/scripts/startBullBoard.js",
       instances: 1, // Always 1 - standalone dashboard
       exec_mode: "fork",
