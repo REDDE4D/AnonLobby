@@ -8,6 +8,7 @@
 
 import { Api } from "grammy";
 import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import { logger } from "../../utils/logger";
 
 /**
@@ -32,10 +33,11 @@ export function getWorkerBotClient(): Api {
 
   // Create Telegram API client (NOT full Telegraf bot)
   // No bot.launch() - workers only send, never receive
+  const telegramApiRoot = dynamicSettings.getTelegramApiRoot();
   workerBotClient = new Api(config.botToken, {
     // Use custom API root if configured (self-hosted Bot API)
-    ...(config.telegramApiRoot && {
-      apiRoot: config.telegramApiRoot,
+    ...(telegramApiRoot && {
+      apiRoot: telegramApiRoot,
     }),
   });
 

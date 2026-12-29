@@ -2,6 +2,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { isAdmin } from "./shared";
 
 /**
@@ -19,7 +20,7 @@ topicCleanupHandler.command("clearbotlog", async (ctx) => {
     return;
   }
 
-  if (!config.botLogTopicId) {
+  if (!dynamicSettings.getBotLogTopicId()) {
     await ctx.reply("❌ Bot log topic is not configured.");
     return;
   }
@@ -48,7 +49,7 @@ topicCleanupHandler.command("clearapprovals", async (ctx) => {
     return;
   }
 
-  if (!config.approvalTopicId) {
+  if (!dynamicSettings.getApprovalTopicId()) {
     await ctx.reply("❌ Approval topic is not configured.");
     return;
   }
@@ -77,7 +78,7 @@ topicCleanupHandler.command("clearaudit", async (ctx) => {
     return;
   }
 
-  if (!config.auditLogTopicId) {
+  if (!dynamicSettings.getAuditLogTopicId()) {
     await ctx.reply("❌ Audit log topic is not configured.");
     return;
   }
@@ -106,7 +107,7 @@ topicCleanupHandler.command("clearflag", async (ctx) => {
     return;
   }
 
-  if (!config.flagTopicId) {
+  if (!dynamicSettings.getFlagTopicId()) {
     await ctx.reply("❌ Flag topic is not configured.");
     return;
   }

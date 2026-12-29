@@ -80,6 +80,20 @@ export const QueueNames = {
    * Uses low concurrency (1) since ZIP creation is I/O heavy
    */
   ARCHIVE_DELIVERY: prefixedQueueName("archive-delivery"),
+
+  /**
+   * Queue for federation fanout jobs (synced-relay mode)
+   * One job per (peer, message) — sends bot-to-bot via Bot API 10.0
+   * Uses bounded retries with exponential backoff and a TTL.
+   */
+  FEDERATION_FANOUT: prefixedQueueName("federation-fanout"),
+
+  /**
+   * Queue for perceptual-hash compute jobs (cross-user dedupe phase 2).
+   * One job per newly-relayed image. Worker downloads via Bot API,
+   * computes pHash, writes to `files.phash`.
+   */
+  PERCEPTUAL_HASH: prefixedQueueName("perceptual-hash"),
 } as const;
 
 /**

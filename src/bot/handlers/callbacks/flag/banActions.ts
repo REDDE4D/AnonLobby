@@ -7,7 +7,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger, logModAction } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import { getUserById } from "../../../services/user";
 import {
   safeAnswerCallback,
@@ -157,7 +157,8 @@ flagBanActions.callbackQuery(/^flag_ban_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const chatId = adminGroupChatId ? parseInt(adminGroupChatId, 10) : null;
     const { executeBan } = await import("../../../services/moderationService");
 
     // Load flag data first to get message_id for evidence capture

@@ -2,6 +2,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin } from "../shared";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAllPendingApprovals } from "../../../services/approvalService";
 import { getUserById } from "../../../services/user";
@@ -294,8 +295,6 @@ approvalCommandsHandler.command("recreateapprovals", async (ctx) => {
     // Enqueue the admin operation job
     const { enqueueAdminOpsJob } = await import("../../../../queue");
 
-    const { config } = await import("../../../../utils/config");
-
     const result = await enqueueAdminOpsJob({
       adminUserId: user.id,
       adminChatId: ctx.chat!.id,
@@ -303,7 +302,7 @@ approvalCommandsHandler.command("recreateapprovals", async (ctx) => {
       operation: "recreateApprovals",
       data: {
         // Pass admin group chat ID so worker uses the correct group
-        adminGroupChatId: config.adminGroupChatId,
+        adminGroupChatId: dynamicSettings.getAdminGroupChatId(),
       },
       createdAt: Date.now(),
     });

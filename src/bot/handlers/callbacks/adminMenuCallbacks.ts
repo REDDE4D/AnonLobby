@@ -4,6 +4,7 @@ import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 
 // Import submodules
 import {
@@ -289,7 +290,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearbotlog", async (ctx) => {
     return;
   }
 
-  if (!config.botLogTopicId) {
+  if (!dynamicSettings.getBotLogTopicId()) {
     await safeEditMessageText(
       ctx,
       "❌ <b>Bot Log Topic Not Configured</b>\n\n" +
@@ -330,7 +331,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearapprovals", async (ctx) => {
     return;
   }
 
-  if (!config.approvalTopicId) {
+  if (!dynamicSettings.getApprovalTopicId()) {
     await safeEditMessageText(
       ctx,
       "❌ <b>Approval Topic Not Configured</b>\n\n" +
@@ -371,7 +372,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearaudit", async (ctx) => {
     return;
   }
 
-  if (!config.auditLogTopicId) {
+  if (!dynamicSettings.getAuditLogTopicId()) {
     await safeEditMessageText(
       ctx,
       "❌ <b>Audit Log Topic Not Configured</b>\n\n" +
@@ -412,11 +413,11 @@ adminMenuCallbacks.callbackQuery("admin_action:clearflag", async (ctx) => {
     return;
   }
 
-  if (!config.flagTopicId) {
+  if (!dynamicSettings.getFlagTopicId()) {
     await safeEditMessageText(
       ctx,
       "❌ <b>Flag Topic Not Configured</b>\n\n" +
-        "The flag topic is not configured in the environment.",
+        "The flag topic is not configured.",
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()

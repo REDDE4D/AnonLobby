@@ -1,8 +1,14 @@
 import { queryOne, queryMany } from "../../../db";
 import { User } from "../../../types/database";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
+import { invalidateRecipientCache } from "./recipientFilter";
 
 /**
  * Ban a user
+ *
+ * Invalidates the recipient cache: a banned user must immediately stop
+ * appearing as a recipient in every other sender's cached list, so a full
+ * clear (matching deleteUserWithReason) is the correct choice here.
  */
 export async function banUser(userId: number, reason: string): Promise<User> {
   const user = await queryOne<User>(
@@ -17,6 +23,7 @@ export async function banUser(userId: number, reason: string): Promise<User> {
     throw new Error("User not found");
   }
 
+  invalidateRecipientCache();
   return user;
 }
 
@@ -46,6 +53,7 @@ export async function tempBanUser(
     throw new Error("User not found");
   }
 
+  invalidateRecipientCache();
   return user;
 }
 
@@ -65,16 +73,18 @@ export async function unbanUser(userId: number): Promise<User> {
     throw new Error("User not found");
   }
 
+  // An unbanned user must reappear as a recipient for all senders.
+  invalidateRecipientCache();
+
   // Notify the user they've been unbanned
   try {
     const { getDashboardBot } = await import("../../../api/index");
     const bot = getDashboardBot();
     if (bot) {
-      const { config } = await import("../../../utils/config");
       await bot.api.sendMessage(
         user.telegram_id,
         `✅ <b>Unbanned</b>\n\n` +
-          `You have been unbanned from <b>${config.lobbyName}</b>.\n\n` +
+          `You have been unbanned from <b>${dynamicSettings.getLobbyName()}</b>.\n\n` +
           `Send /start to rejoin the lobby.`,
         { parse_mode: "HTML" },
       );
@@ -100,6 +110,11 @@ export async function checkAndUnbanExpiredBans(): Promise<number[]> {
      RETURNING id`,
     []
   );
+
+  // If any bans expired, those users are recipients again everywhere.
+  if (expiredBans.length > 0) {
+    invalidateRecipientCache();
+  }
 
   return expiredBans.map((user) => user.id);
 }

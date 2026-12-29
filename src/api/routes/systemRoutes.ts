@@ -9,6 +9,7 @@ import { requireAuthOrApiKey } from "../middleware/authMiddleware";
 import { requireAdmin } from "../middleware/roleMiddleware";
 import { pool } from "../../db";
 import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import { getDashboardBot } from "../index";
 import { isArchivePaymentsEnabled } from "../../bot/services/paymentService";
 
@@ -52,7 +53,7 @@ router.get("/health", async (_req: Request, res: Response) => {
 
     // Check Redis (for BullMQ)
     let redisStatus = "unknown";
-    if (config.queueEnabled) {
+    if (dynamicSettings.getQueueEnabled()) {
       try {
         const { Redis } = await import("ioredis");
         const redis = new Redis({
@@ -83,7 +84,7 @@ router.get("/health", async (_req: Request, res: Response) => {
         },
         redis: {
           status: redisStatus,
-          enabled: config.queueEnabled,
+          enabled: dynamicSettings.getQueueEnabled(),
         },
       },
       uptime: process.uptime(),
@@ -101,7 +102,7 @@ router.get("/health", async (_req: Request, res: Response) => {
  */
 router.get("/queues", async (_req: Request, res: Response) => {
   try {
-    if (!config.queueEnabled) {
+    if (!dynamicSettings.getQueueEnabled()) {
       res.json({
         enabled: false,
         message: "Queue system is not enabled",
@@ -130,7 +131,7 @@ router.get("/queues", async (_req: Request, res: Response) => {
  */
 router.post("/queues/clean", async (req: Request, res: Response) => {
   try {
-    if (!config.queueEnabled) {
+    if (!dynamicSettings.getQueueEnabled()) {
       res.status(400).json({ error: "Queue system is not enabled" });
       return;
     }
@@ -205,14 +206,14 @@ router.get("/info", async (_req: Request, res: Response) => {
     res.json({
       version,
       environment: config.nodeEnv,
-      lobbyName: config.lobbyName,
+      lobbyName: dynamicSettings.getLobbyName(),
       uptime: process.uptime(),
       nodeVersion: process.version,
       platform: process.platform,
       bot: botInfo,
       features: {
-        queueEnabled: config.queueEnabled,
-        dashboardEnabled: config.dashboardEnabled,
+        queueEnabled: dynamicSettings.getQueueEnabled(),
+        dashboardEnabled: dynamicSettings.getDashboardEnabled(),
         archivePaymentsEnabled: isArchivePaymentsEnabled(),
       },
     });
@@ -423,7 +424,7 @@ router.post("/check-blocked", async (req: Request, res: Response) => {
     logger.info("[API] Check blocked scan completed", {
       totalUsers: users.length,
       inaccessible: results.length,
-      scannedBy: req.user!.telegram_id,
+      scannedBy: (req as any).user?.telegram_id,
     });
 
     // Send complete event with full results
@@ -536,7 +537,7 @@ router.post("/check-blocked/delete", async (req: Request, res: Response) => {
     logger.info("[API] Soft-deleted blocked users", {
       archived: archivedCount,
       deleted: deletedCount,
-      deletedBy: req.user!.telegram_id,
+      deletedBy: (req as any).user?.telegram_id,
     });
 
     res.json({ success: true, archived: archivedCount, deleted: deletedCount });
@@ -596,7 +597,7 @@ router.post("/check-blocked/archive-migrate", async (req: Request, res: Response
     logger.info("[API] Archived users for bot migration", {
       archived: archivedCount,
       deleted: deletedCount,
-      archivedBy: req.user!.telegram_id,
+      archivedBy: (req as any).user?.telegram_id,
     });
 
     res.json({ success: true, archived: archivedCount, deleted: deletedCount });

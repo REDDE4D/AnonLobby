@@ -17,6 +17,7 @@ try {
  */
 
 import { config } from "../utils/config";
+import * as dynamicSettings from '../utils/dynamicSettings';
 import { settingsManager } from "../utils/settingsManager";
 import { logger, setLogLevel } from "../utils/logger";
 import {
@@ -43,6 +44,7 @@ import { registerPaymentHandlers } from "./payments";
 import { registerShutdownHandlers } from "./shutdown";
 import { setupScheduledJobs, setJobsBotInstance } from "./jobs";
 import { setMaintenanceTelegramInstance } from "./services/maintenanceService";
+import { runStartupHealthCheck as runHubHealthCheck } from "./services/hubGroupService";
 
 /**
  * Setup process-level error handlers
@@ -96,9 +98,10 @@ function logStartupInfo(): void {
   logger.info("Starting AnonLobby Bot...");
   logger.info("=".repeat(60));
   logger.info(`Environment: ${config.nodeEnv}`);
-  logger.info(`Lobby name: ${config.lobbyName}`);
-  if (config.adminGroupChatId) {
-    logger.info(`Admin Group Chat ID: ${config.adminGroupChatId}`);
+  logger.info(`Lobby name: ${dynamicSettings.getLobbyName()}`);
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+  if (adminGroupChatId) {
+    logger.info(`Admin Group Chat ID: ${adminGroupChatId}`);
   } else {
     logger.info("Admin Group Chat ID: not configured");
   }
@@ -107,17 +110,21 @@ function logStartupInfo(): void {
   logger.info(`Initial Window Minutes: ${settingsManager.getInitialMediaWindowMinutes()}`);
 
   // Log topic IDs if configured
-  if (config.approvalTopicId) {
-    logger.info(`📍 Approval Topic ID: ${config.approvalTopicId}`);
+  const approvalTopicId = dynamicSettings.getApprovalTopicId();
+  if (approvalTopicId) {
+    logger.info(`📍 Approval Topic ID: ${approvalTopicId}`);
   }
-  if (config.auditLogTopicId) {
-    logger.info(`📍 Audit Log Topic ID: ${config.auditLogTopicId}`);
+  const auditLogTopicId = dynamicSettings.getAuditLogTopicId();
+  if (auditLogTopicId) {
+    logger.info(`📍 Audit Log Topic ID: ${auditLogTopicId}`);
   }
-  if (config.botLogTopicId) {
-    logger.info(`📍 Bot Log Topic ID: ${config.botLogTopicId}`);
+  const botLogTopicId = dynamicSettings.getBotLogTopicId();
+  if (botLogTopicId) {
+    logger.info(`📍 Bot Log Topic ID: ${botLogTopicId}`);
   }
-  if (config.flagTopicId) {
-    logger.info(`📍 Flag Topic ID: ${config.flagTopicId}`);
+  const flagTopicId = dynamicSettings.getFlagTopicId();
+  if (flagTopicId) {
+    logger.info(`📍 Flag Topic ID: ${flagTopicId}`);
   }
 
   logger.info("=".repeat(60));
@@ -223,7 +230,7 @@ async function initializeSettings(): Promise<void> {
  * Configure bot to skip pending updates from Telegram
  */
 async function clearPendingUpdates(bot: ReturnType<typeof createBot>): Promise<void> {
-  if (!config.skipPendingUpdatesOnRestart) {
+  if (!dynamicSettings.getSkipPendingUpdatesOnRestart()) {
     return;
   }
 
@@ -250,6 +257,7 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
     "message",
     "edited_message",
     "callback_query",
+    "chat_member",
     "poll",
     "poll_answer",
     "pre_checkout_query",
@@ -271,14 +279,15 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
     logger.warn("Failed to refresh allowed updates, continuing anyway", { error });
   }
 
+  const skipPending = dynamicSettings.getSkipPendingUpdatesOnRestart();
   bot.start({
-    drop_pending_updates: config.skipPendingUpdatesOnRestart,
+    drop_pending_updates: skipPending,
     allowed_updates: [...allowedUpdates],
   });
 
   logger.info("✅ Bot started successfully!");
   logger.info("💳 Payment updates (pre_checkout_query) are now enabled");
-  if (config.skipPendingUpdatesOnRestart) {
+  if (skipPending) {
     logger.info(
       "⏭️  All pending updates from previous session have been deleted (SKIP_PENDING_UPDATES_ON_RESTART=true)"
     );
@@ -312,8 +321,15 @@ async function main(): Promise<void> {
     setMaintenanceTelegramInstance(bot.api);
     setDashboardBotInstance(bot);
 
+    // Hub group health check — non-blocking on failure (just logs/audits)
+    try {
+      await runHubHealthCheck(bot);
+    } catch (err) {
+      logger.warn("Hub health check threw", { error: err });
+    }
+
     // Clear queues if configured
-    if (config.clearQueuesOnRestart) {
+    if (dynamicSettings.getClearQueuesOnRestart()) {
       await clearAllQueues();
       logger.info("⚠️ CLEAR_QUEUES_ON_RESTART is enabled - all queues have been cleared");
     }
@@ -353,7 +369,7 @@ async function main(): Promise<void> {
     logger.info("Press Ctrl+C to stop");
 
     // Log startup events
-    await auditSystemEvent("Bot Started", `${config.lobbyName} bot is now online`);
+    await auditSystemEvent("Bot Started", `${dynamicSettings.getLobbyName()} bot is now online`);
     const { version } = await import("../../package.json");
     await logBotStartup(version);
   } catch (error) {

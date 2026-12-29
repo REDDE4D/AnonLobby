@@ -20,6 +20,7 @@ import inviteKeyRoutes from './inviteKeyRoutes.js';
 import crudRoutes from './crudRoutes.js';
 import lifecycleRoutes from './lifecycleRoutes.js';
 import migrationRoutes from './migrationRoutes.js';
+import invitationRoutes from './invitationRoutes.js';
 
 const router = Router();
 
@@ -39,5 +40,6 @@ router.use('/', inviteKeyRoutes);
 router.use('/', crudRoutes);
 router.use('/', lifecycleRoutes);
 router.use('/', migrationRoutes);
+router.use('/', invitationRoutes);
 
 export default router;

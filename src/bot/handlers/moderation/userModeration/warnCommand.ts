@@ -53,7 +53,7 @@ warnCommandHandler.command("warn", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Warn User</b>\n\n" +
-          "Usage: `/warn <alias> [reason]` or reply to a message with `/warn [reason]`\n\n" +
+          "Usage: `/warn &lt;alias&gt; [reason]` or reply to a message with `/warn [reason]`\n\n" +
           "Issues a warning to a user.",
         { parse_mode: "HTML" }
       );

@@ -8,11 +8,26 @@ import { config } from '../config.js';
 import { BotCreationRequestModel } from './models.js';
 
 /**
+ * Redact credentials from a MongoDB connection URI so it is safe to log.
+ * Returns just the host (and db) with any user:password userinfo stripped.
+ * Falls back to a generic label if the URI can't be parsed.
+ */
+function redactMongoUri(uri: string): string {
+  try {
+    const parsed = new URL(uri);
+    const db = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    return `${parsed.protocol}//${parsed.host}${db}`;
+  } catch {
+    return '<unparseable mongo uri>';
+  }
+}
+
+/**
  * Connect to MongoDB
  */
 export async function connectDatabase(): Promise<void> {
   await mongoose.connect(config.mongoUri);
-  console.log(`[Dashboard DB] Connected to MongoDB at ${config.mongoUri}`);
+  console.log(`[Dashboard DB] Connected to MongoDB at ${redactMongoUri(config.mongoUri)}`);
   await repairIndexes();
 }
 

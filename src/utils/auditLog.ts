@@ -1,5 +1,6 @@
 import { Bot } from "grammy";
 import { config } from "./config";
+import * as dynamicSettings from './dynamicSettings';
 import { logger } from "./logger";
 import { settingsManager } from "./settingsManager";
 import { sendNotificationToStaffPrivateChats } from "./notificationRouting";
@@ -76,27 +77,29 @@ export async function sendAuditLog(message: string, context?: Record<string, unk
       : "admin_group";
 
     // Send to admin group unless routing is private_topics only
-    if (config.adminGroupChatId && (auditRouting === "admin_group" || auditRouting === "both")) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const auditLogTopicId = dynamicSettings.getAuditLogTopicId();
+    if (adminGroupChatId && (auditRouting === "admin_group" || auditRouting === "both")) {
       const sendOptions: { parse_mode: "HTML"; message_thread_id?: number } = { parse_mode: "HTML" };
 
       // If using a forum/topics group, specify the audit log topic ID
-      if (config.auditLogTopicId) {
-        sendOptions.message_thread_id = config.auditLogTopicId;
+      if (auditLogTopicId) {
+        sendOptions.message_thread_id = parseInt(auditLogTopicId, 10);
       }
 
       const sentMessage = await botInstance.api.sendMessage(
-        config.adminGroupChatId,
+        adminGroupChatId,
         auditMessage,
         sendOptions
       );
 
       // Track the message for cleanup
-      if (config.auditLogTopicId) {
+      if (auditLogTopicId) {
         const { saveTopicMessage } = await import("../db/index");
         await saveTopicMessage(
           sentMessage.message_id,
-          parseInt(config.adminGroupChatId, 10),
-          config.auditLogTopicId,
+          parseInt(adminGroupChatId, 10),
+          parseInt(auditLogTopicId, 10),
           "audit"
         );
       }
@@ -289,14 +292,16 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
       : "admin_group";
 
     // Send to admin group unless routing is private_topics only
-    if (config.adminGroupChatId && config.botLogTopicId && (botlogRouting === "admin_group" || botlogRouting === "both")) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const botLogTopicId = dynamicSettings.getBotLogTopicId();
+    if (adminGroupChatId && botLogTopicId && (botlogRouting === "admin_group" || botlogRouting === "both")) {
       const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
         parse_mode: "HTML",
-        message_thread_id: config.botLogTopicId,
+        message_thread_id: parseInt(botLogTopicId, 10),
       };
 
       const sentMessage = await botInstance.api.sendMessage(
-        config.adminGroupChatId,
+        adminGroupChatId,
         logMessage,
         sendOptions
       );
@@ -305,8 +310,8 @@ export async function sendBotLog(message: string, context?: Record<string, unkno
       const { saveTopicMessage } = await import("../db/index");
       await saveTopicMessage(
         sentMessage.message_id,
-        parseInt(config.adminGroupChatId, 10),
-        config.botLogTopicId,
+        parseInt(adminGroupChatId, 10),
+        parseInt(botLogTopicId, 10),
         "bot_log"
       );
     }
@@ -337,7 +342,7 @@ export async function logBotStartup(version?: string) {
     `<b>Status:</b> ✅ Online and Ready\n` +
     (version ? `<b>Version:</b> <code>${version}</code>\n` : "") +
     `<b>Environment:</b> <code>${config.nodeEnv}</code>\n` +
-    `<b>Lobby:</b> ${config.lobbyName}`;
+    `<b>Lobby:</b> ${dynamicSettings.getLobbyName()}`;
 
   await sendBotLog(message);
 }
@@ -450,8 +455,10 @@ export async function sendPurchaseLog(message: string, context?: Record<string, 
       return;
     }
 
-    // Only send to Telegram if PURCHASE_TOPIC_ID is configured
-    if (!config.purchaseTopicId) {
+    const purchaseTopicId = dynamicSettings.getPurchaseTopicId();
+
+    // Only send to Telegram if purchase_topic_id is configured
+    if (!purchaseTopicId) {
       logger.debug(
         "Purchase topic not configured, skipping Telegram notification"
       );
@@ -477,26 +484,25 @@ export async function sendPurchaseLog(message: string, context?: Record<string, 
 
     const sendOptions: { parse_mode: "HTML"; message_thread_id: number } = {
       parse_mode: "HTML",
-      message_thread_id: config.purchaseTopicId,
+      message_thread_id: parseInt(purchaseTopicId, 10),
     };
 
-    if (config.adminGroupChatId) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    if (adminGroupChatId) {
       const sentMessage = await botInstance.api.sendMessage(
-        config.adminGroupChatId,
+        adminGroupChatId,
         logMessage,
         sendOptions
       );
 
       // Track the message for cleanup
-      if (config.purchaseTopicId) {
-        const { saveTopicMessage } = await import("../db/index");
-        await saveTopicMessage(
-          sentMessage.message_id,
-          parseInt(config.adminGroupChatId, 10),
-          config.purchaseTopicId,
-          "purchase_log"
-        );
-      }
+      const { saveTopicMessage } = await import("../db/index");
+      await saveTopicMessage(
+        sentMessage.message_id,
+        parseInt(adminGroupChatId, 10),
+        parseInt(purchaseTopicId, 10),
+        "purchase_log"
+      );
     }
 
     logger.info(`PURCHASE_LOG: ${message}`, context);

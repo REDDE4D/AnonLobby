@@ -107,10 +107,20 @@ export async function runPyScript(
       }
       const trimmed = stdout.trim();
       if (!trimmed) {
+        // Include the tail of stderr so operators see the real failure
+        // (e.g. ModuleNotFoundError) instead of a generic "no JSON output".
+        // Capture enough lines/chars to include a full Python traceback —
+        // the final line alone is rarely actionable.
+        const fullErr = stderr.trim();
+        const errTail = fullErr.split('\n').slice(-40).join('\n').slice(-6000);
         void finish({
           ok: false,
           error: 'no_output',
-          message: `Python script exited with code ${code} but produced no JSON output.`,
+          message: errTail
+            ? `Python script ${scriptName} exited with code ${code} before producing JSON. stderr: ${errTail}`
+            : `Python script ${scriptName} exited with code ${code} but produced no JSON output.`,
+          stderr: errTail || undefined,
+          exitCode: code ?? undefined,
         });
         return;
       }

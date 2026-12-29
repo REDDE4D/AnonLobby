@@ -1,86 +1,58 @@
 /**
  * Deduplication Key Generation
  *
- * Generates hybrid deduplication keys for message relay:
- * - Media (photo/video/document/etc): file_unique_id + user_id (file-level dedup)
- * - Text: message_id + user_id (message-level dedup)
- *
- * This prevents:
- * - Media spam: User accidentally sends same photo 3 times → relay only once
- * - Text duplication: Each text message is unique → relay each one
+ * Generates message-level deduplication keys: messageId + user_id.
  *
  * The dedup key is used for:
- * 1. BullMQ job ID (prevents duplicate jobs in queue)
- * 2. Redis lock key (prevents duplicate processing by workers)
+ * 1. BullMQ job ID (prevents duplicate jobs in queue while processing)
+ * 2. Redis lock key (prevents duplicate processing by concurrent workers)
+ *
+ * Each user send creates a unique DB message row, so each send has a
+ * unique jobId. The Redis lock around relayJobProcessor still protects
+ * against parallel processing of the same dbMessageId.
+ *
+ * Why not file_unique_id?
+ *   File-level dedup combined with BullMQ's removeOnComplete retention
+ *   silently swallows re-sends of the same file within the retention window
+ *   (1h for completed, 24h for failed): queue.add() returns the existing
+ *   job and no relay happens. Message-level dedup makes every send unique.
  */
 
 import { logger } from '../../../utils/logger';
 
 /**
- * Message types that should use file-level deduplication
- * These types have a file_unique_id from Telegram
- */
-const MEDIA_TYPES = [
-  'photo',
-  'video',
-  'document',
-  'audio',
-  'voice',
-  'animation',
-  'sticker',
-  'video_note',
-];
-
-/**
- * Generate deduplication key for relay jobs
- *
- * Strategy:
- * - Media: file_unique_id + user_id (same file by same user = deduplicate)
- * - Text: message_id + user_id (each message unique)
+ * Generate deduplication key for relay jobs.
  *
  * @param userId - User ID
- * @param messageId - Database message ID
- * @param messageType - Message type (text, photo, video, etc.)
- * @param fileUniqueId - Telegram's permanent file ID (for media)
+ * @param messageId - Database message ID (unique per send)
  * @returns Deduplication key
  */
 export function generateDedupKey(
   userId: number,
   messageId: number,
   messageType: string,
-  fileUniqueId?: string
+  _fileUniqueId?: string
 ): string {
-  if (MEDIA_TYPES.includes(messageType) && fileUniqueId) {
-    // File-level: Same file by same user = deduplicate
-    // Example: "AgADBAADr6cxG4..." + "__" + "12345" = "AgADBAADr6cxG4...__12345"
-    // NOTE: Using __ instead of : because BullMQ doesn't allow colons in job IDs
-    const key = `${fileUniqueId}__${userId}`;
-    logger.debug(
-      `[DEDUP] Generated file-level key: ${key} (type: ${messageType})`
-    );
-    return key;
-  } else {
-    // Message-level: Each message is unique
-    // Example: "98765" + "__" + "12345" = "98765__12345"
-    // NOTE: Using __ instead of : because BullMQ doesn't allow colons in job IDs
-    const key = `${messageId}__${userId}`;
-    logger.debug(
-      `[DEDUP] Generated message-level key: ${key} (type: ${messageType})`
-    );
-    return key;
-  }
+  // NOTE: Using __ instead of : because BullMQ doesn't allow colons in job IDs
+  const key = `${messageId}__${userId}`;
+  logger.debug(`[DEDUP] Generated key: ${key} (type: ${messageType})`);
+  return key;
 }
 
 /**
  * Format deduplication key as Redis lock key
  *
- * Adds "relay:lock:" prefix for namespacing in Redis.
+ * Adds "relay:lock:" prefix for namespacing in Redis. When originBotId is set
+ * (federated incoming jobs), prefixes with "f:<originBotId>:" so federated
+ * locks don't collide with local sender locks that share the same dedupKey.
  *
  * @param dedupKey - Deduplication key
+ * @param originBotId - Origin bot ID for federated jobs (null/undefined for local)
  * @returns Redis lock key
  */
-export function formatLockKey(dedupKey: string): string {
-  return `relay:lock:${dedupKey}`;
+export function formatLockKey(dedupKey: string, originBotId?: string | null): string {
+  const prefix = originBotId ? `f:${originBotId}:` : "";
+  return `relay:lock:${prefix}${dedupKey}`;
 }
 
 /**

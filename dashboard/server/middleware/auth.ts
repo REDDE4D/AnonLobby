@@ -10,7 +10,7 @@ import { config } from '../config.js';
 import { DashboardAdminModel } from '../db/models.js';
 
 // JWT configuration
-const JWT_EXPIRY = '24h';
+const JWT_EXPIRY = '7d';
 const PRE_AUTH_EXPIRY = '10m';
 const COOKIE_NAME = 'dashboard_session';
 
@@ -149,7 +149,7 @@ export function setSessionCookie(res: Response, token: string): void {
     httpOnly: true,
     secure: config.secureCookies,
     sameSite: 'lax',
-    maxAge: 24 * 60 * 60 * 1000, // 24 hours
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     path: '/',
   });
 }

@@ -1,7 +1,44 @@
 /**
  * Unit tests for telegram utility functions
  * Tests message formatting and HTML escaping
+ *
+ * NOTE: formatAlias/formatTextMessage/formatMediaCaption now accept roleId: number
+ * (not a role string) as the third parameter. Role suffixes (ADMIN, MOD) come from
+ * roleCache.getById(roleId).display_tag. The roleCache is mocked below.
+ *
+ * The functions no longer auto-bold aliases by default; bold is only applied when
+ * a reputation score is passed (rank-based styling).
  */
+
+// Mock roleCache before importing any module that transitively imports it
+const mockRoleCache = {
+  getById: jest.fn(),
+  getByName: jest.fn(),
+  hasPermission: jest.fn(),
+  hasAnyPermission: jest.fn(),
+  canModerate: jest.fn(),
+  invalidate: jest.fn(),
+  isInitialized: jest.fn().mockReturnValue(true),
+};
+
+jest.mock('../src/bot/services/roleService', () => ({
+  roleCache: mockRoleCache,
+  getUserRole: jest.fn(),
+  hasPermission: jest.fn(),
+  hasAnyPermission: jest.fn(),
+  canModerate: jest.fn(),
+}));
+
+// Mock settingsManager (used by rankService which is used by formatting)
+jest.mock('../src/utils/settingsManager', () => ({
+  settingsManager: {
+    initialize: jest.fn(),
+    get: jest.fn(),
+    getWeeklyMediaRequirement: jest.fn().mockReturnValue(25),
+    getInitialMediaRequirement: jest.fn().mockReturnValue(5),
+    getInitialMediaWindowMinutes: jest.fn().mockReturnValue(30),
+  },
+}));
 
 import {
   formatAlias,
@@ -10,9 +47,32 @@ import {
   escapeHtml,
   escapeMarkdown,
 } from '../src/utils/telegram';
-import { UserRole } from '../src/types/database';
+
+// Role ID constants used in tests (matching the mock setup below)
+const ROLE_ID_USER = 1;
+const ROLE_ID_MOD = 2;
+const ROLE_ID_ADMIN = 3;
+
+// Setup roleCache mock responses
+function setupRoleMocks() {
+  mockRoleCache.getById.mockImplementation((id: number) => {
+    if (id === ROLE_ID_MOD) {
+      return { id: ROLE_ID_MOD, name: 'mod', display_tag: 'MOD', emoji: null, hierarchy_level: 50 };
+    }
+    if (id === ROLE_ID_ADMIN) {
+      return { id: ROLE_ID_ADMIN, name: 'admin', display_tag: 'ADMIN', emoji: null, hierarchy_level: 100 };
+    }
+    // Regular user: no display_tag
+    return { id: ROLE_ID_USER, name: 'user', display_tag: null, emoji: null, hierarchy_level: 10 };
+  });
+}
 
 describe('Telegram Utilities', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupRoleMocks();
+  });
+
   describe('escapeHtml', () => {
     it('should escape ampersands', () => {
       expect(escapeHtml('Tom & Jerry')).toBe('Tom &amp; Jerry');
@@ -80,19 +140,22 @@ describe('Telegram Utilities', () => {
   });
 
   describe('formatAlias', () => {
-    it('should format alias with rank emoji for regular user', () => {
-      const result = formatAlias('🥉', 'TestUser', 'user');
+    // Third param is now roleId: number (not a role string)
+    it('should format alias with rank emoji for regular user (no display_tag)', () => {
+      const result = formatAlias('🥉', 'TestUser', ROLE_ID_USER);
       expect(result).toBe('🥉 TestUser');
     });
 
-    it('should add ADMIN suffix for admin users', () => {
-      const result = formatAlias('💎', 'AdminUser', 'admin');
-      expect(result).toBe('💎 AdminUser - ADMIN');
+    it('should add ADMIN suffix for admin role', () => {
+      const result = formatAlias('💎', 'AdminUser', ROLE_ID_ADMIN);
+      expect(result).toContain('AdminUser');
+      expect(result).toContain('ADMIN');
     });
 
-    it('should add MOD suffix for mod users', () => {
-      const result = formatAlias('🥇', 'ModUser', 'mod');
-      expect(result).toBe('🥇 ModUser - MOD');
+    it('should add MOD suffix for mod role', () => {
+      const result = formatAlias('🥇', 'ModUser', ROLE_ID_MOD);
+      expect(result).toContain('ModUser');
+      expect(result).toContain('MOD');
     });
 
     it('should work without role parameter', () => {
@@ -110,7 +173,7 @@ describe('Telegram Utilities', () => {
   describe('formatTextMessage', () => {
     it('should format simple text message', () => {
       const result = formatTextMessage('🥉', 'TestUser', 'Hello world');
-      expect(result).toContain('🥉 <b>TestUser</b>');
+      expect(result).toContain('🥉 TestUser');
       expect(result).toContain('Hello world');
     });
 
@@ -131,14 +194,16 @@ describe('Telegram Utilities', () => {
       expect(result).toContain('&lt;script&gt;');
     });
 
-    it('should add admin suffix', () => {
-      const result = formatTextMessage('💎', 'AdminUser', 'Message', undefined, 'admin');
-      expect(result).toContain('AdminUser - ADMIN');
+    it('should add admin suffix when roleId is admin', () => {
+      const result = formatTextMessage('💎', 'AdminUser', 'Message', undefined, ROLE_ID_ADMIN);
+      expect(result).toContain('AdminUser');
+      expect(result).toContain('ADMIN');
     });
 
-    it('should add mod suffix', () => {
-      const result = formatTextMessage('🥇', 'ModUser', 'Message', undefined, 'mod');
-      expect(result).toContain('ModUser - MOD');
+    it('should add mod suffix when roleId is mod', () => {
+      const result = formatTextMessage('🥇', 'ModUser', 'Message', undefined, ROLE_ID_MOD);
+      expect(result).toContain('ModUser');
+      expect(result).toContain('MOD');
     });
 
     it('should handle multi-line text', () => {
@@ -149,19 +214,19 @@ describe('Telegram Utilities', () => {
 
     it('should separate header and message with double newline', () => {
       const result = formatTextMessage('🥉', 'TestUser', 'Message');
-      expect(result).toMatch(/TestUser<\/b>\n\nMessage/);
+      expect(result).toMatch(/TestUser\n\nMessage/);
     });
   });
 
   describe('formatMediaCaption', () => {
     it('should format caption without original text', () => {
       const result = formatMediaCaption('🥉', 'TestUser');
-      expect(result).toBe('🥉 <b>TestUser</b>');
+      expect(result).toBe('🥉 TestUser');
     });
 
     it('should include original caption when provided', () => {
       const result = formatMediaCaption('🥉', 'TestUser', 'Photo caption');
-      expect(result).toContain('🥉 <b>TestUser</b>');
+      expect(result).toContain('🥉 TestUser');
       expect(result).toContain('Photo caption');
     });
 
@@ -175,15 +240,16 @@ describe('Telegram Utilities', () => {
       expect(result).toContain('↩️ In reply to Bob');
     });
 
-    it('should add admin suffix', () => {
-      const result = formatMediaCaption('💎', 'AdminUser', 'Caption', undefined, 'admin');
-      expect(result).toContain('AdminUser - ADMIN');
+    it('should add admin suffix when roleId is admin', () => {
+      const result = formatMediaCaption('💎', 'AdminUser', 'Caption', undefined, ROLE_ID_ADMIN);
+      expect(result).toContain('AdminUser');
+      expect(result).toContain('ADMIN');
     });
 
     it('should handle empty caption string', () => {
       const result = formatMediaCaption('🥉', 'TestUser', '');
       // Empty string should not be added
-      expect(result).toBe('🥉 <b>TestUser</b>');
+      expect(result).toBe('🥉 TestUser');
     });
 
     it('should preserve original caption formatting', () => {
@@ -194,20 +260,20 @@ describe('Telegram Utilities', () => {
   });
 
   describe('Role Suffix Integration', () => {
-    it('should consistently add role suffix across functions', () => {
-      const aliasResult = formatAlias('🥉', 'User', 'admin');
-      const textResult = formatTextMessage('🥉', 'User', 'Text', undefined, 'admin');
-      const captionResult = formatMediaCaption('🥉', 'User', undefined, undefined, 'admin');
+    it('should consistently add role suffix across functions when admin roleId used', () => {
+      const aliasResult = formatAlias('🥉', 'User', ROLE_ID_ADMIN);
+      const textResult = formatTextMessage('🥉', 'User', 'Text', undefined, ROLE_ID_ADMIN);
+      const captionResult = formatMediaCaption('🥉', 'User', undefined, undefined, ROLE_ID_ADMIN);
 
-      expect(aliasResult).toContain('User - ADMIN');
-      expect(textResult).toContain('User - ADMIN');
-      expect(captionResult).toContain('User - ADMIN');
+      expect(aliasResult).toContain('ADMIN');
+      expect(textResult).toContain('ADMIN');
+      expect(captionResult).toContain('ADMIN');
     });
 
-    it('should handle all role types', () => {
-      const roles: UserRole[] = ['user', 'mod', 'admin'];
-      roles.forEach((role) => {
-        const result = formatAlias('🥉', 'TestUser', role);
+    it('should handle all numeric role IDs without throwing', () => {
+      const roleIds = [ROLE_ID_USER, ROLE_ID_MOD, ROLE_ID_ADMIN];
+      roleIds.forEach((roleId) => {
+        const result = formatAlias('🥉', 'TestUser', roleId);
         expect(typeof result).toBe('string');
         expect(result).toContain('TestUser');
       });

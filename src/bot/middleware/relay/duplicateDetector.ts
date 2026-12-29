@@ -12,8 +12,13 @@ import {
   isMediaType,
   extractFileData,
   checkDuplicateFile,
+  checkCrossUserDuplicateFile,
   checkPreviouslyRejectedMedia,
+  findSimilarByPerceptualHash,
+  findSimilarByFrameHashes,
 } from "../../services/mediaService";
+import { isWhitelisted } from "../../services/dedupeWhitelistService";
+import { queryOne } from "../../../db";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
 import { AlbumTracker, RELAY_CONFIG, CACHE_CONFIG } from "./types";
@@ -305,4 +310,154 @@ export function setMediaGroupBufferTimer(
     }
     buffer.timer = timer;
   }
+}
+
+export type CrossUserDuplicateAction =
+  | "silent_block"
+  | "block_no_quota"
+  | "block_and_flag";
+
+export interface DuplicateResult {
+  /** 0 = self-dupe, 1 = cross-user file_unique_id, 2 = cross-user perceptual hash. */
+  tier: 0 | 1 | 2;
+  /** Database id of the previous message that matched (tiers 0, 1, and 2). */
+  previousMessageId: number;
+  /** Database id of the matched FILE (tiers 1 and 2). Used by the dispute callback. */
+  previousFileId?: number;
+  /** Action to take. Tier 0 is always 'silent_block' (legacy behavior). */
+  action: CrossUserDuplicateAction;
+}
+
+/**
+ * Optional context for tier-2 evaluation. The caller computes the new file's
+ * pHash (image) or frame hashes (video) before calling.
+ *
+ * Phase 2 introduced the image shape; Phase 3 adds the video shape. In Phase 2
+ * the relay call site does not actually pass either shape (tier 2 is async-only
+ * — hashes are computed after relay, caught on the *next* sighting). The
+ * parameter is reserved for future inline hashing if perf permits.
+ */
+export type DuplicateTier2Context =
+  | { newFileId: number; newPhash: Buffer }
+  | { newFileId: number; newFrameHashes: Buffer[] };
+
+/**
+ * Tiered duplicate evaluator. Returns the first tier that matches, or null
+ * if no duplicate was found.
+ *
+ * Tier 0: per-user file_unique_id (existing behavior).
+ * Tier 1: cross-user file_unique_id within configurable window.
+ * Tier 2: cross-user perceptual hash (images only). Requires the caller to
+ *         pass `tier2Ctx` with the precomputed hash; without it, tier 2 is
+ *         skipped. In Phase 2, hashes are computed async after relay so the
+ *         relay-time call site does not pass `tier2Ctx` — tier 2 only catches
+ *         the *next* sighting of a near-duplicate. The parameter is reserved
+ *         for future inline hashing.
+ */
+export async function evaluateDuplicate(
+  userId: number,
+  msg: TelegramMessage,
+  messageType: MessageType,
+  tier2Ctx?: DuplicateTier2Context
+): Promise<DuplicateResult | null> {
+  if (!isMediaType(messageType)) return null;
+
+  const fileData = extractFileData(msg);
+  if (!fileData || !fileData.file_unique_id) return null;
+
+  // Tier 0: per-user (existing behavior).
+  if (settingsManager.getDuplicateDetectionEnabled()) {
+    const selfHit = await checkDuplicateFile(
+      userId,
+      fileData.file_unique_id,
+      settingsManager.getDuplicateDetectionWindowMinutes(),
+      settingsManager.getDuplicateDetectionWindowDays()
+    );
+    if (selfHit) {
+      return {
+        tier: 0,
+        previousMessageId: (selfHit as any).id,
+        action: "silent_block",
+      };
+    }
+  }
+
+  // Tier 1: cross-user file_unique_id.
+  if (settingsManager.getCrossUserDuplicateEnabled()) {
+    const crossHit = await checkCrossUserDuplicateFile(
+      fileData.file_unique_id,
+      settingsManager.getCrossUserDuplicateWindowDays()
+    );
+    if (crossHit) {
+      // Don't flag the user against themselves — that's tier 0 territory.
+      if ((crossHit as any).sender_user_id === userId) {
+        return {
+          tier: 0,
+          previousMessageId: (crossHit as any).id,
+          action: "silent_block",
+        };
+      }
+      return {
+        tier: 1,
+        previousMessageId: (crossHit as any).id,
+        // The matched message row carries its file FK (messages.file_id ->
+        // files.id). Propagate it so the dispute records previous_file_id and
+        // the dashboard can render the source media. Without this the source
+        // pane is permanently "Media no longer available".
+        previousFileId: (crossHit as any).file_id ?? undefined,
+        action: settingsManager.getCrossUserDuplicateAction(),
+      };
+    }
+  }
+
+  // Tier 2: perceptual hash. Images and videos take different lookup paths;
+  // gate is the message type + presence of tier2Ctx + setting flag.
+  if (
+    tier2Ctx &&
+    settingsManager.getPerceptualDedupeEnabled() &&
+    (messageType === "photo" ||
+      messageType === "video" ||
+      messageType === "animation" ||
+      messageType === "video_note")
+  ) {
+    let similar: { id: number } | null = null;
+    if (messageType === "photo" && "newPhash" in tier2Ctx) {
+      similar = await findSimilarByPerceptualHash(
+        tier2Ctx.newPhash,
+        settingsManager.getPerceptualDedupeWindowDays(),
+        settingsManager.getPerceptualDedupeHammingThresholdImages(),
+        tier2Ctx.newFileId
+      );
+    } else if (messageType !== "photo" && "newFrameHashes" in tier2Ctx) {
+      similar = await findSimilarByFrameHashes(
+        tier2Ctx.newFrameHashes,
+        settingsManager.getPerceptualDedupeWindowDays(),
+        settingsManager.getPerceptualDedupeHammingThresholdVideos(),
+        tier2Ctx.newFileId
+      );
+    }
+    if (similar) {
+      const whitelisted = await isWhitelisted(tier2Ctx.newFileId, similar.id);
+      if (!whitelisted) {
+        const prevMsg = await queryOne<{ id: number }>(
+          `SELECT id FROM messages
+           WHERE file_id = $1
+             AND (is_deleted IS NULL OR is_deleted = FALSE)
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [similar.id]
+        );
+        if (prevMsg) {
+          return {
+            tier: 2,
+            previousMessageId: prevMsg.id,
+            previousFileId: similar.id,
+            action: settingsManager.getCrossUserDuplicateAction(),
+          };
+        }
+      }
+    }
+  }
+
+  return null;
 }

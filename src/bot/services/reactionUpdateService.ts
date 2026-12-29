@@ -13,6 +13,7 @@ import {
   editMessageTextRateLimited,
   editMessageCaptionRateLimited,
 } from "./rateLimit/rateLimitedSenders";
+import { MessagePriority } from "./rateLimit/telegramRateLimit";
 import { getRankEmoji } from "./rankService";
 import { formatTextMessage, formatMediaCaption } from "../../utils/telegram";
 import { roleCache } from "./roleService";
@@ -297,14 +298,17 @@ async function updateSingleRelayedMessage(
     // Append reactions to the formatted content
     const updatedContent = buildContentWithReactions(formattedContent, reactionText);
 
-    // Update the message
+    // Reaction sweeps fan out one edit per relayed copy (~400 edits per change
+    // on a populated lobby). Queue them at BULK so user-visible relays and
+    // commands keep their URGENT priority and aren't starved by reaction storms.
     if (isTextMessage) {
       await editMessageTextRateLimited(
         telegram,
         chatId,
         messageId,
         updatedContent,
-        { parse_mode: "HTML" }
+        { parse_mode: "HTML" },
+        MessagePriority.BULK
       );
     } else {
       await editMessageCaptionRateLimited(
@@ -312,7 +316,8 @@ async function updateSingleRelayedMessage(
         chatId,
         messageId,
         updatedContent,
-        { parse_mode: "HTML" }
+        { parse_mode: "HTML" },
+        MessagePriority.BULK
       );
     }
 

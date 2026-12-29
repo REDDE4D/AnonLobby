@@ -213,6 +213,20 @@ export async function handleRating(
 }
 
 /**
+ * Rating counts for a brand-new message (nobody has rated it yet).
+ *
+ * The relay fan-out always sends freshly-created messages, so their counts are
+ * zero by construction. Use this constant to build the initial keyboard instead
+ * of issuing one identical `getRatingCounts` query per recipient — subsequent
+ * votes are reflected via ratingUpdateService's editMessageReplyMarkup broadcast.
+ */
+export const EMPTY_RATING_COUNTS: RatingCounts = {
+  likes: 0,
+  dislikes: 0,
+  netRating: 0,
+};
+
+/**
  * Get aggregated rating counts for a message
  */
 export async function getRatingCounts(

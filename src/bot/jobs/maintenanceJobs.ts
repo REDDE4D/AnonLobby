@@ -7,7 +7,7 @@
 import cron from "node-cron";
 import { settingsManager } from "../../utils/settingsManager";
 import { logger } from "../../utils/logger";
-import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import {
   logScheduledJob,
   logCriticalError,
@@ -148,7 +148,7 @@ export function setupMaintenanceJobs(): void {
 
     try {
       const { query } = await import("../../db");
-      const retentionDays = config.messageMappingRetentionDays;
+      const retentionDays = dynamicSettings.getMessageMappingRetentionDays();
       // Bound retentionDays defensively — used in INTERVAL literal below.
       const safeDays = Math.max(1, Math.min(3650, Math.floor(Number(retentionDays) || 30)));
 
@@ -197,6 +197,36 @@ export function setupMaintenanceJobs(): void {
     } finally {
       jobMutex.release("Message Mapping Cleanup");
       logger.info(`Message Mapping Cleanup job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Clean up old federation inbox dedup records (run every 6 hours, retain 24 hours)
+  cron.schedule("0 */6 * * *", async () => {
+    if (!jobMutex.tryAcquire("Federation Inbox Dedup Cleanup")) return;
+    const startTime = jobMutex.getStartTime("Federation Inbox Dedup Cleanup");
+
+    logger.info("Running Federation Inbox Dedup Cleanup job");
+
+    try {
+      const { query } = await import("../../db");
+      const result = await query(
+        `DELETE FROM federation_inbox_dedup
+         WHERE received_at < NOW() - INTERVAL '24 hours'`
+      );
+      const deletedCount = result.rowCount || 0;
+      if (deletedCount > 0) {
+        logger.info(`Cleaned up ${deletedCount} old federation inbox dedup records`);
+      }
+    } catch (error) {
+      logger.error("Error in federation inbox dedup cleanup job", { error });
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      await logCriticalError(`Federation inbox dedup cleanup job failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      jobMutex.release("Federation Inbox Dedup Cleanup");
+      logger.info(`Federation Inbox Dedup Cleanup job completed in ${Date.now() - startTime}ms`);
     }
   });
 
@@ -319,6 +349,36 @@ export function setupMaintenanceJobs(): void {
     } finally {
       jobMutex.release("Maintenance Update");
       logger.debug(`Maintenance Update job completed in ${Date.now() - startTime}ms`);
+    }
+  });
+
+  // Sweep expired dispute candidates every hour at :15
+  cron.schedule("15 * * * *", async () => {
+    if (!jobMutex.tryAcquire("Dispute Candidate Sweep")) return;
+    const startTime = jobMutex.getStartTime("Dispute Candidate Sweep");
+    logger.info("Running Dispute Candidate Sweep");
+    await logScheduledJob("🧹 Dispute Candidate Sweep", "started");
+    try {
+      const { sweepExpiredCandidates } = await import(
+        "../services/disputeService"
+      );
+      const n = await sweepExpiredCandidates();
+      await logScheduledJob(
+        "🧹 Dispute Candidate Sweep",
+        "completed",
+        `Removed ${n} expired dispute candidate(s)`
+      );
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logger.error("Dispute candidate sweep failed", { error });
+      await logScheduledJob("🧹 Dispute Candidate Sweep", "failed", errorMsg);
+      await logCriticalError(`Dispute candidate sweep failed: ${errorMsg}`, {
+        error: errorMsg,
+        stack: error instanceof Error ? error.stack : undefined,
+      }).catch(() => {});
+    } finally {
+      jobMutex.release("Dispute Candidate Sweep");
+      logger.debug(`Dispute Candidate Sweep job completed in ${Date.now() - startTime}ms`);
     }
   });
 }

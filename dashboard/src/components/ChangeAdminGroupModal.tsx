@@ -5,7 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { validateAdminGroupAccess, createForumTopics } from '../api/telegramClient';
-import { updateEnvValues } from '../api/envClient';
+import { applyAdminGroup, type AdminGroupApplyPayload } from '../api/adminGroupClient';
 import { TOPIC_CONFIG } from '../config/forumTopics';
 import type { AdminGroupValidationResult } from '../types/telegram';
 
@@ -129,20 +129,25 @@ export default function ChangeAdminGroupModal({
     setError('');
 
     try {
-      const updates: Record<string, string> = {
-        ADMIN_GROUP_CHAT_ID: chatId.trim(),
-      };
-
+      const topicIds: AdminGroupApplyPayload['topicIds'] = {};
       if (validation?.isForum) {
-        for (const [key, cfg] of Object.entries(TOPIC_CONFIG)) {
-          const topicId = topicMappings[key];
-          if (topicId) {
-            updates[cfg.envVar] = topicId;
-          }
-        }
+        if (topicMappings.approval)  topicIds.approval  = topicMappings.approval;
+        if (topicMappings.auditLog)  topicIds.auditLog  = topicMappings.auditLog;
+        if (topicMappings.botLog)    topicIds.botLog    = topicMappings.botLog;
+        if (topicMappings.flag)      topicIds.flag      = topicMappings.flag;
       }
 
-      await updateEnvValues(botId, updates, false);
+      const result = await applyAdminGroup({
+        botId,
+        chatId: chatId.trim(),
+        topicIds,
+      });
+
+      if (!result.ok) {
+        setError(result.error || 'Failed to apply admin group changes');
+        return;
+      }
+
       onSaved();
       onClose();
     } catch (err: any) {
@@ -325,9 +330,9 @@ export default function ChangeAdminGroupModal({
                 </div>
               </div>
 
-              <div className="p-3 bg-yellow-500/10 border border-yellow-500/30 rounded-xl">
-                <p className="text-sm text-yellow-400">
-                  A bot restart is required for these changes to take effect.
+              <div className="p-3 bg-blue-500/10 border border-blue-500/30 rounded-xl">
+                <p className="text-sm text-blue-400">
+                  Changes apply immediately. The bot's settings cache is refreshed automatically.
                 </p>
               </div>
             </div>

@@ -7,7 +7,7 @@ import {
   clearPendingRejectionAction,
 } from "../callbacks/shared/utilities";
 import { getUserById } from "../../services/user";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { editNotificationInStaffPrivateChats } from "../../../utils/notificationRouting";
 
 /**
@@ -126,9 +126,10 @@ export async function handlePendingRejection(
     );
 
     // If cache is empty, try to get messages from database (fallback for bot restarts or cache evictions)
-    if ((!previewMessageIds || previewMessageIds.length === 0) && config.adminGroupChatId) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    if ((!previewMessageIds || previewMessageIds.length === 0) && adminGroupChatId) {
       logger.info(`[CLEANUP] Cache empty, falling back to database lookup for approval ${pendingRejection.approvalId}...`);
-      const chatId = parseInt(config.adminGroupChatId);
+      const chatId = parseInt(adminGroupChatId);
 
       // Always query by approval_id column across ALL topics (most reliable method)
       // This works regardless of whether messages were saved with approvalTopicId, threadId, or topic_id=0
@@ -147,8 +148,8 @@ export async function handlePendingRejection(
       );
     }
 
-    if (previewMessageIds && previewMessageIds.length > 0 && config.adminGroupChatId) {
-      const chatId = parseInt(config.adminGroupChatId);
+    if (previewMessageIds && previewMessageIds.length > 0 && adminGroupChatId) {
+      const chatId = parseInt(adminGroupChatId);
       const successfullyDeleted: number[] = [];
       let totalFailed = 0;
 
@@ -184,10 +185,12 @@ export async function handlePendingRejection(
       );
 
       // Remove from topic_messages table if using approval topic
-      if (config.approvalTopicId && successfullyDeleted.length > 0) {
+      const approvalTopicIdStr = dynamicSettings.getApprovalTopicId();
+      if (approvalTopicIdStr && successfullyDeleted.length > 0) {
+        const approvalTopicId = parseInt(approvalTopicIdStr, 10);
         try {
           const { deleteTopicMessages } = await import("../../../db/index");
-          await deleteTopicMessages(chatId, config.approvalTopicId, successfullyDeleted);
+          await deleteTopicMessages(chatId, approvalTopicId, successfullyDeleted);
           logger.info(`[CLEANUP] ✅ Deleted ${successfullyDeleted.length} messages from topic_messages table`);
         } catch (error) {
           logger.error("[CLEANUP] ❌ Failed to delete topic messages from database", {
@@ -285,9 +288,10 @@ export async function handlePendingRejection(
       `Rejected by: @${ctx.from?.username || ctx.from?.id}`;
 
     // Update the original approval notification message in the admin group
-    if (approval.notification_message_id && config.adminGroupChatId) {
+    const adminGroupChatIdForNotif = dynamicSettings.getAdminGroupChatId();
+    if (approval.notification_message_id && adminGroupChatIdForNotif) {
       try {
-        const chatId = parseInt(config.adminGroupChatId);
+        const chatId = parseInt(adminGroupChatIdForNotif);
         await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,

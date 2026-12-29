@@ -23,6 +23,7 @@ import {
  replaceUserTelegramId,
 } from '../api/client';
 import { getRoles } from '../api/roleClient';
+import { getUserStrikes, resetUserStrikes } from '../api/botClient';
 import type { Role } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { Button, Skeleton, EmptyState } from '../components/ui';
@@ -57,7 +58,7 @@ export default function UserDetailPage() {
  const navigate = useNavigate();
  const queryClient = useQueryClient();
  const { isAdmin } = useAuth();
- const { isMultiBot } = useBot();
+ const { isMultiBot, currentBot } = useBot();
 
  const [showBanModal, setShowBanModal] = useState(false);
  const [showWarnModal, setShowWarnModal] = useState(false);
@@ -203,6 +204,21 @@ export default function UserDetailPage() {
  staleTime: 5 * 60 * 1000,
  });
 
+ const botId = currentBot?.id ?? '';
+
+ const { data: strikesData } = useQuery({
+ queryKey: ['user-strikes', botId, id],
+ queryFn: () => getUserStrikes(botId, Number(id)),
+ enabled: !!id && !!botId && isAdmin,
+ });
+
+ const resetStrikesMutation = useMutation({
+ mutationFn: () => resetUserStrikes(botId, Number(id)),
+ onSuccess: () => {
+ queryClient.invalidateQueries({ queryKey: ['user-strikes', botId, id] });
+ },
+ });
+
  if (isLoading) {
  return (
  <div className="space-y-6">
@@ -300,6 +316,46 @@ export default function UserDetailPage() {
  <UserFlags userId={Number(id)} />
  <ApprovalHistory userId={Number(id)} />
  <PastHistory userId={Number(id)} />
+
+ {/* Invite Strikes */}
+ <div className="glass-panel rounded-2xl p-6">
+ <div className="flex items-center justify-between mb-5">
+ <h2 className="text-[17px] font-semibold text-[var(--color-text-primary)]">Invite Strikes</h2>
+ <button
+ onClick={() => {
+ if (window.confirm('Reset all invite strikes for this user?')) {
+ resetStrikesMutation.mutate();
+ }
+ }}
+ disabled={resetStrikesMutation.isPending || !botId}
+ className="px-3 py-1.5 text-[12px] font-medium text-red-600 bg-red-500/10 hover:bg-red-500/20 rounded-lg transition-colors disabled:opacity-50"
+ >
+ Reset Strikes
+ </button>
+ </div>
+ {!strikesData || strikesData.strikes.length === 0 ? (
+ <p className="text-[15px] text-[var(--color-text-secondary)]">No strikes.</p>
+ ) : (
+ <div className="space-y-3">
+ {strikesData.strikes.map((s: any) => (
+ <div key={s.id} className="flex items-start gap-4 p-4 bg-white/[0.02] rounded-xl">
+ <div className="flex-1 min-w-0">
+ <p className="text-[15px] text-[var(--color-text-primary)]">{s.warning_reason ?? '—'}</p>
+ <div className="flex items-center gap-2 mt-1 text-[13px] text-[var(--color-text-secondary)]">
+ <span>Strike #{s.id}</span>
+ {s.created_at && (
+ <>
+ <span>·</span>
+ <span>{new Date(s.created_at).toLocaleString()}</span>
+ </>
+ )}
+ </div>
+ </div>
+ </div>
+ ))}
+ </div>
+ )}
+ </div>
  </>
  )}
 

@@ -12,6 +12,8 @@ import {
   importFromTdata,
   getApiCredentials,
   saveApiCredentials,
+  getDisputePreviewAccount,
+  saveDisputePreviewAccount,
   type TelegramAccount,
   type TelegramAccountStatus,
 } from '../api/telegramAccountApi';
@@ -60,6 +62,16 @@ export default function TelegramAccountsPage() {
     },
   });
 
+  const { data: previewAccountId } = useQuery({
+    queryKey: ['dispute-preview-account'],
+    queryFn: getDisputePreviewAccount,
+  });
+
+  const savePreviewAccountMutation = useMutation({
+    mutationFn: (accountId: string | null) => saveDisputePreviewAccount(accountId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['dispute-preview-account'] }),
+  });
+
   const apiConfigured = !!apiCreds?.configured;
 
   return (
@@ -89,6 +101,32 @@ export default function TelegramAccountsPage() {
               my.telegram.org/apps
             </a>
             . They are encrypted at rest and shared by every saved account.
+          </div>
+        </Card>
+      )}
+
+      {apiConfigured && accounts && accounts.length > 0 && (
+        <Card>
+          <div className="p-4 space-y-2">
+            <div className="text-[13px] font-medium text-white">Dispute media preview account</div>
+            <p className="text-[12px] text-slate-400 max-w-[640px]">
+              Which account downloads dispute media larger than 20&nbsp;MB (Telegram’s Bot API download cap).
+              “Auto” uses the oldest active account. Dedicating one account here limits the blast radius if it
+              gets rate-limited.
+            </p>
+            <select
+              className="bg-white/[0.04] border border-white/[0.1] rounded-lg px-3 py-2 text-[13px] text-white min-w-[280px]"
+              value={previewAccountId ?? ''}
+              disabled={savePreviewAccountMutation.isPending}
+              onChange={(e) => savePreviewAccountMutation.mutate(e.target.value || null)}
+            >
+              <option value="">Auto (oldest active account)</option>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label} ({a.status})
+                </option>
+              ))}
+            </select>
           </div>
         </Card>
       )}

@@ -1,7 +1,7 @@
 import { query, queryOne, queryMany } from "../../db";
 import { Flag, FlagStatus } from "../../types/database";
 import { logger } from "../../utils/logger";
-import { config } from "../../utils/config";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 
 /**
  * Create a flag for a message
@@ -186,9 +186,10 @@ export async function enqueueFlaggedMessageDeletion(
 
     // Enqueue deletion job — omit statusMessageId so the worker won't send completion messages
     const { enqueueAdminOpsJob } = await import("../../queue");
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
     await enqueueAdminOpsJob({
       adminUserId: moderatorUserId,
-      adminChatId: config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : 0,
+      adminChatId: adminGroupChatId ? parseInt(adminGroupChatId, 10) : 0,
       adminAlias: moderatorAlias,
       operation: "deleteMessage",
       data: {

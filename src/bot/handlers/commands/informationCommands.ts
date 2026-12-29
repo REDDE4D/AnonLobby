@@ -1,6 +1,6 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import { logger } from "../../../utils/logger";
 import { escapeHtml } from "../../../utils/telegram";
 
@@ -55,6 +55,7 @@ informationCommands.command("version", async (ctx) => {
   // Dynamic import to avoid TypeScript compilation issues with JSON modules
   const { readFile } = await import("fs/promises");
   const { join } = await import("path");
+  const lobbyName = dynamicSettings.getLobbyName();
 
   try {
     const packageJsonPath = join(__dirname, "../../../../package.json");
@@ -64,7 +65,7 @@ informationCommands.command("version", async (ctx) => {
     const name = packageJson.name;
 
     await ctx.reply(
-      `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
+      `🤖 <b>${lobbyName} Bot</b>\n\n` +
         `<b>Version:</b> ${version}\n` +
         `<b>Package:</b> ${name}\n\n` +
         `<i>Running smoothly! 🚀</i>`,
@@ -73,7 +74,7 @@ informationCommands.command("version", async (ctx) => {
   } catch (error) {
     logger.error("Error reading package.json", { error });
     await ctx.reply(
-      `🤖 <b>${config.lobbyName} Bot</b>\n\n` +
+      `🤖 <b>${lobbyName} Bot</b>\n\n` +
         `<i>Version information unavailable</i>`,
       { parse_mode: "HTML" }
     );

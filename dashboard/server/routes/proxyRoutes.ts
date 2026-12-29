@@ -19,7 +19,11 @@ const router = Router();
  * This fixes issues where browsers retry image requests without cookies.
  */
 function isMediaRequest(req: Request): boolean {
-  return req.path.includes('/moderation/media/') && !req.path.includes('/debug');
+  if (req.path.includes('/moderation/media/') && !req.path.includes('/debug')) return true;
+  // Per-approval download triggers a save dialog via plain navigation,
+  // so the browser can't set X-Bot-Id. Allow ?botId= query param.
+  if (req.method === 'GET' && /\/moderation\/approvals\/\d+\/download$/.test(req.path)) return true;
+  return false;
 }
 
 /**
@@ -61,7 +65,10 @@ function getBotIdFromRequest(req: Request): string | undefined {
  * Check if a path is for media content that should be streamed
  */
 function isMediaPath(path: string): boolean {
-  return path.includes('/moderation/media/') && !path.includes('/debug');
+  if (path.includes('/moderation/media/') && !path.includes('/debug')) return true;
+  if (/\/moderation\/approvals\/\d+\/download$/.test(path)) return true;
+  if (path === '/moderation/approvals/download') return true;
+  return false;
 }
 
 /**
@@ -74,7 +81,8 @@ function isBinaryContentType(contentType: string | null): boolean {
     contentType.startsWith('video/') ||
     contentType.startsWith('audio/') ||
     contentType.startsWith('application/octet-stream') ||
-    contentType.startsWith('application/pdf')
+    contentType.startsWith('application/pdf') ||
+    contentType.startsWith('application/zip')
   );
 }
 
@@ -157,7 +165,7 @@ router.all('/*', async (req: Request, res: Response) => {
     res.status(response.status);
 
     // Forward relevant headers
-    const headersToForward = ['content-type', 'cache-control', 'etag', 'content-length'];
+    const headersToForward = ['content-type', 'cache-control', 'etag', 'content-length', 'content-disposition'];
     for (const header of headersToForward) {
       const value = response.headers.get(header);
       if (value) {

@@ -324,6 +324,8 @@ export interface ProvisioningConfig {
   topicsAuditRouting?: 'admin_group' | 'private_topics' | 'both' | 'none';
   // Federation
   federationId?: string;
+  templateBotId?: string;
+  settingsCategories?: string[];
 }
 
 export interface ProvisioningJob {
@@ -503,6 +505,101 @@ export async function startDbMigration(botId: string, config: DbMigrationConfig)
 
 export async function getDbMigrationJob(botId: string, jobId: string): Promise<DbMigrationJob> {
   const { data } = await api.get(`/bots/${botId}/migrate-database/${jobId}`);
+  return data;
+}
+
+// === Invitations ===
+
+export interface DashboardInvitation {
+  id: number;
+  recommender_user_id: number;
+  recommender_alias: string | null;
+  recommender_reputation: number | null;
+  reason: string | null;
+  invite_code: string;
+  status: 'pending_review' | 'approved' | 'rejected' | 'used' | 'expired' | 'cancelled';
+  used_by_user_id: number | null;
+  used_by_alias: string | null;
+  used_at: string | null;
+  expires_at: string;
+  created_at: string;
+  reviewed_by_user_id: number | null;
+  reviewed_at: string | null;
+  max_uses: number;
+  uses_count: number;
+}
+
+export interface InvitationsListResponse {
+  invitations: DashboardInvitation[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface InvitationStats {
+  byStatus: Record<string, number>;
+  strikesTotal: number;
+  topInviters: Array<{ id: number; alias: string; used_count: number }>;
+}
+
+export async function listInvitations(
+  botId: string,
+  params: { status?: string; recommender_id?: number; page?: number; limit?: number } = {}
+): Promise<InvitationsListResponse> {
+  const { data } = await api.get(`/bots/${botId}/invitations`, { params });
+  return data;
+}
+
+export async function getInvitationStats(botId: string): Promise<InvitationStats> {
+  const { data } = await api.get(`/bots/${botId}/invitations/stats`);
+  return data;
+}
+
+export async function createDirectInvitation(
+  botId: string,
+  body: { reason?: string; expiry_hours?: number; max_uses?: number }
+): Promise<{ invitation: DashboardInvitation; link: string }> {
+  const { data } = await api.post(`/bots/${botId}/invitations`, body);
+  return data;
+}
+
+export async function approveInvitation(
+  botId: string,
+  invitationId: number
+): Promise<{ approved: boolean; invitation: DashboardInvitation; link: string; recommenderNotified: boolean; notifyError?: string }> {
+  const { data } = await api.post(`/bots/${botId}/invitations/${invitationId}/approve`);
+  return data;
+}
+
+export async function rejectInvitation(
+  botId: string,
+  invitationId: number
+): Promise<{ rejected: boolean; invitation: DashboardInvitation }> {
+  const { data } = await api.post(`/bots/${botId}/invitations/${invitationId}/reject`);
+  return data;
+}
+
+export async function revokeInvitation(
+  botId: string,
+  invitationId: number
+): Promise<{ revoked: boolean; invitation: DashboardInvitation }> {
+  const { data } = await api.post(`/bots/${botId}/invitations/${invitationId}/revoke`);
+  return data;
+}
+
+export async function getUserStrikes(
+  botId: string,
+  userId: number
+): Promise<{ strikes: any[] }> {
+  const { data } = await api.get(`/bots/${botId}/invitations/strikes/${userId}`);
+  return data;
+}
+
+export async function resetUserStrikes(
+  botId: string,
+  userId: number
+): Promise<{ deleted: number }> {
+  const { data } = await api.post(`/bots/${botId}/invitations/strikes/${userId}/reset`);
   return data;
 }
 

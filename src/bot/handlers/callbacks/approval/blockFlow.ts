@@ -3,9 +3,11 @@ import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import {
   getPendingApproval,
   updateApprovalStatus,
+  setApprovalRejectionReason,
 } from "../../../services/approvalService";
 import { getUserById } from "../../../services/user";
 import {
@@ -111,6 +113,10 @@ export async function executeApprovalBlock(
     return;
   }
 
+  // Snapshot the block reason onto the approval for the dashboard history view
+  await setApprovalRejectionReason(approvalId, null, reason)
+    .catch((e) => logger.warn("Failed to set approval block reason", { e, approvalId }));
+
   const targetUser = await getUserById(approval.user_id);
   if (!targetUser) {
     await ctx.reply("❌ User not found.");
@@ -166,9 +172,9 @@ export async function executeApprovalBlock(
   // Update the original approval notification message
   if (approval.notification_message_id) {
     try {
-      const { config } = await import("../../../../utils/config");
-      if (config.adminGroupChatId) {
-        const chatId = parseInt(config.adminGroupChatId, 10);
+      const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+      if (adminGroupChatId) {
+        const chatId = parseInt(adminGroupChatId, 10);
         await ctx.api.editMessageText(
           chatId,
           approval.notification_message_id,

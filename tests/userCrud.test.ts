@@ -12,6 +12,7 @@ jest.mock('../src/db', () => ({
   query: mockQuery,
   queryOne: mockQueryOne,
   queryMany: mockQueryMany,
+  transaction: jest.fn(),
 }));
 
 jest.mock('../src/utils/config', () => ({
@@ -19,6 +20,48 @@ jest.mock('../src/utils/config', () => ({
     initialMediaWindowMinutes: 30,
     initialAdminTelegramId: '999999999',
   },
+}));
+
+// Mock settingsManager used by createUser
+jest.mock('../src/utils/settingsManager', () => ({
+  settingsManager: {
+    initialize: jest.fn(),
+    getInitialMediaWindowMinutes: jest.fn().mockReturnValue(30),
+    get: jest.fn(),
+  },
+}));
+
+// Mock roleCache used by createUser for role_id dual-write
+jest.mock('../src/bot/services/roleService', () => ({
+  roleCache: {
+    getByName: jest.fn().mockReturnValue({ id: 1, name: 'user' }),
+    getById: jest.fn(),
+    hasPermission: jest.fn(),
+    hasAnyPermission: jest.fn(),
+    canModerate: jest.fn(),
+    invalidate: jest.fn(),
+    isInitialized: jest.fn().mockReturnValue(true),
+  },
+  getUserRole: jest.fn(),
+  hasPermission: jest.fn(),
+  hasAnyPermission: jest.fn(),
+  canModerate: jest.fn(),
+}));
+
+// Mock userArchiveService so createUser's archive-lookup path returns null
+// (no archived user to restore) and other archive functions are no-ops
+jest.mock('../src/bot/services/userArchiveService', () => ({
+  findArchivedUser: jest.fn().mockResolvedValue(null),
+  markArchiveAsRestored: jest.fn().mockResolvedValue(undefined),
+  isRestorableReason: jest.fn().mockReturnValue(false),
+  isReapprovableReason: jest.fn().mockReturnValue(false),
+  unarchiveUser: jest.fn().mockResolvedValue(null),
+  archiveUser: jest.fn().mockResolvedValue(undefined),
+}));
+
+// Mock recipientFilter to avoid cache-invalidation side effects
+jest.mock('../src/bot/services/user/recipientFilter', () => ({
+  invalidateRecipientCache: jest.fn(),
 }));
 
 import {
@@ -103,7 +146,7 @@ describe('User CRUD Operations', () => {
 
       expect(result).toEqual(mockUser);
       expect(mockQueryOne).toHaveBeenCalledWith(
-        expect.stringContaining('SELECT * FROM users WHERE alias = $1'),
+        expect.stringContaining('SELECT * FROM users WHERE LOWER(alias)'),
         ['TestUser']
       );
     });

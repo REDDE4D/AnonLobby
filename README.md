@@ -52,7 +52,7 @@ A production-ready Telegram bot that creates an anonymous media-driven lobby whe
 ### 1. Clone and Install Dependencies
 
 ```bash
-git clone https://github.com/yourusername/AnonLobby.git
+git clone https://codeberg.org/redde4d/AnonLobby.git
 cd AnonLobby
 npm install
 ```

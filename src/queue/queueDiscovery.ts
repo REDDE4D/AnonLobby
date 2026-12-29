@@ -52,7 +52,7 @@ const BULLMQ_KEY_TYPES = [
 /**
  * Valid base queue names used in the system
  */
-const VALID_QUEUE_NAMES = ["relay", "media-group-relay", "admin-ops", "approval-ops"] as const;
+const VALID_QUEUE_NAMES = ["relay", "media-group-relay", "admin-ops", "approval-ops", "perceptual-hash"] as const;
 
 /**
  * Parses a Redis key to extract queue name

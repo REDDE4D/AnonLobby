@@ -25,6 +25,12 @@ import {
   getSubGroupForKey,
   getSettingLabel,
 } from "../../../../utils/settingsMeta";
+import {
+  TAXONOMY,
+  getCategoriesForGrouping,
+  findCategoryById,
+  Grouping,
+} from "../settings/taxonomy";
 
 export const settingsMenuCallbacks = new Composer<BotContext>();
 
@@ -80,18 +86,11 @@ settingsMenuCallbacks.callbackQuery("settings_menu:close", async (ctx) => {
 
 /**
  * Category view handlers - show settings in each category
+ * Dynamically registered for all categories defined in the taxonomy.
  */
-const categoryHandlers = [
-  "quotas",
-  "moderation",
-  "relay",
-  "aliases",
-  "rate_limits",
-  "approval",
-  "system",
-] as const;
+const allCategoryIds = TAXONOMY.flatMap((g) => g.categories.map((c) => c.id));
 
-for (const category of categoryHandlers) {
+for (const category of allCategoryIds) {
   settingsMenuCallbacks.callbackQuery(`settings_menu:${category}`, async (ctx) => {
     const user = ctx.dbUser!;
 
@@ -103,8 +102,15 @@ for (const category of categoryHandlers) {
     // Clear any active edit session when navigating to category view
     clearSettingEditSession(user.telegram_id);
 
-    const catDisplay = CATEGORY_DISPLAY[category];
+    const taxonomyEntry = findCategoryById(category)?.entry;
+    const catLabel = taxonomyEntry?.label ?? category;
+    const catIcon = taxonomyEntry?.icon ?? "⚙️";
+    const catDisplay = { label: catLabel, icon: catIcon };
     const catMeta = CATEGORY_SUB_GROUPS[category];
+
+    // Determine back button destination (parent grouping)
+    const parentGrouping = findCategoryById(category)?.grouping;
+    const backCallback = parentGrouping ? `settings_grouping:${parentGrouping}` : "settings_menu:back";
 
     if (catMeta?.hasSubGroups) {
       // Show sub-group navigation buttons
@@ -125,7 +131,7 @@ for (const category of categoryHandlers) {
       }
 
       keyboard
-        .text("⬅️ Back to Menu", "settings_menu:back")
+        .text("⬅️ Back", backCallback)
         .text("❌ Close", "settings_menu:close").style("danger");
 
       await safeEditMessageText(
@@ -135,7 +141,7 @@ for (const category of categoryHandlers) {
         { parse_mode: "HTML", reply_markup: keyboard }
       );
     } else {
-      // Flat view for small categories (Moderation, Aliases)
+      // Flat view for categories without sub-groups
       const settings = await getSettingsByCategory(category as SettingCategory);
 
       if (settings.length === 0) {
@@ -149,13 +155,14 @@ for (const category of categoryHandlers) {
       for (const setting of settings) {
         const displayValue = formatSettingValueForDisplay(setting);
         const label = getSettingLabel(setting.key);
-        message += `<b>${label}:</b> ${displayValue}\n`;
+        const restartFlag = setting.requires_restart ? "⚠️ " : "";
+        message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
         message += `<i>${setting.description}</i>\n\n`;
         keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
       }
 
       keyboard
-        .text("⬅️ Back to Menu", "settings_menu:back")
+        .text("⬅️ Back", backCallback)
         .text("❌ Close", "settings_menu:close").style("danger");
 
       await safeEditMessageText(ctx, message, {
@@ -209,7 +216,8 @@ settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx
   for (const setting of settings) {
     const displayValue = formatSettingValueForDisplay(setting);
     const label = getSettingLabel(setting.key);
-    message += `<b>${label}:</b> ${displayValue}\n`;
+    const restartFlag = setting.requires_restart ? "⚠️ " : "";
+    message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
     message += `<i>${setting.description}</i>\n\n`;
     keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
   }
@@ -228,7 +236,7 @@ settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx
 });
 
 /**
- * Back to main settings menu
+ * Back to main settings menu (root)
  */
 settingsMenuCallbacks.callbackQuery("settings_menu:back", async (ctx) => {
   const user = ctx.dbUser!;
@@ -242,32 +250,59 @@ settingsMenuCallbacks.callbackQuery("settings_menu:back", async (ctx) => {
   clearSettingEditSession(user.telegram_id);
 
   const keyboard = new InlineKeyboard()
-    .text("⚙️ Quotas", "settings_menu:quotas").style("primary")
-    .text("🛡️ Moderation", "settings_menu:moderation").style("primary")
-    .row()
-    .text("📨 Relay", "settings_menu:relay").style("primary")
-    .text("👤 Aliases", "settings_menu:aliases").style("primary")
-    .row()
-    .text("⚡ Rate Limits", "settings_menu:rate_limits").style("primary")
-    .text("✅ Approval", "settings_menu:approval").style("primary")
-    .row()
-    .text("🔧 System", "settings_menu:system").style("primary")
-    .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary")
-    .row()
+    .text("🏛️ Lobby behavior", "settings_grouping:lobby").style("primary").row()
+    .text("⚙️ Operator / Infra", "settings_grouping:operator").style("primary").row()
+    .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary").row()
     .text("❌ Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(
     ctx,
     "⚙️ <b>Settings</b>\n\n" +
-      "Configure bot behavior:\n" +
-      "• <b>Quotas & Moderation</b> - Requirements and thresholds\n" +
-      "• <b>Relay & Aliases</b> - Message handling and display\n" +
-      "• <b>Rate Limits & Approval</b> - Limits and registration\n" +
-      "• <b>System & Rejections</b> - Cache and rejection messages",
+      "Choose a grouping:\n" +
+      "• <b>Lobby behavior</b> — quotas, moderation, relay, aliases, rate limits, approval, appeals, hub\n" +
+      "• <b>Operator / Infra</b> — groups, topics, cache, queue, lifecycle, archive, dashboard, system",
     {
       parse_mode: "HTML",
       reply_markup: keyboard,
     }
+  );
+
+  await safeAnswerCallback(ctx);
+});
+
+/**
+ * Grouping view — shows two-column category buttons for a given grouping
+ */
+settingsMenuCallbacks.callbackQuery(/^settings_grouping:(lobby|operator)$/, async (ctx) => {
+  const user = ctx.dbUser!;
+
+  if (!hasAdminPermission(user)) {
+    await safeAnswerCallback(ctx, "❌ Admin only");
+    return;
+  }
+
+  clearSettingEditSession(user.telegram_id);
+
+  const grouping = ctx.match[1] as Grouping;
+  const categories = getCategoriesForGrouping(grouping);
+  const groupingLabel = grouping === "lobby" ? "🏛️ Lobby behavior" : "⚙️ Operator / Infra";
+
+  const keyboard = new InlineKeyboard();
+  for (let i = 0; i < categories.length; i += 2) {
+    const a = categories[i];
+    const b = categories[i + 1];
+    keyboard.text(`${a.icon} ${a.label}`, `settings_menu:${a.id}`).style("primary");
+    if (b) keyboard.text(`${b.icon} ${b.label}`, `settings_menu:${b.id}`).style("primary");
+    keyboard.row();
+  }
+  keyboard
+    .text("⬅️ Back", "settings_menu:back")
+    .text("❌ Close", "settings_menu:close").style("danger");
+
+  await safeEditMessageText(
+    ctx,
+    `${groupingLabel}\n\nSelect a category:`,
+    { parse_mode: "HTML", reply_markup: keyboard }
   );
 
   await safeAnswerCallback(ctx);
@@ -412,12 +447,17 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) =>
         ? `settings_menu:${setting.category}`
         : "settings_menu:back";
 
+    const restartNote = setting?.requires_restart
+      ? `\n\n⚠️ <b>This change requires a bot restart to take effect.</b>`
+      : "";
+
     // Show success message with back/close buttons
     await safeEditMessageText(
       ctx,
       `✅ <b>Setting Updated</b>\n\n` +
-        `<b>${key}:</b> ${parsedValue}\n\n` +
-        `Setting has been saved successfully.`,
+        `<b>${key}:</b> ${parsedValue}` +
+        restartNote +
+        `\n\nSetting has been saved successfully.`,
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()

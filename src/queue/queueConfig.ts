@@ -8,6 +8,7 @@
 import { QueueOptions, WorkerOptions } from "bullmq";
 import Redis from "ioredis";
 import { config } from "../utils/config";
+import * as dynamicSettings from "../utils/dynamicSettings";
 import { logger } from "../utils/logger";
 
 /**
@@ -86,14 +87,18 @@ export const defaultQueueOptions: QueueOptions = {
  * - The regular `attempts: 3` retry mechanism handles genuine job failures
  * - Stalled job detection causes false positives on long-running relays
  */
+// NOTE: queueWorkerConcurrency and queueJobTimeout are read at module-load time (eager read).
+// These settings have requires_restart: true in the DB schema, so this is intentional.
+// dynamicSettings getters fall back to env vars before settingsManager initializes,
+// giving the same value as the former config.queueWorkerConcurrency / config.queueJobTimeout.
 export const defaultWorkerOptions: WorkerOptions = {
   connection: redisConnection,
-  concurrency: config.queueWorkerConcurrency, // Process N jobs in parallel (default: 3, reduced from 5)
+  concurrency: dynamicSettings.getQueueWorkerConcurrency(), // Process N jobs in parallel (default: 3, reduced from 5)
   limiter: {
     max: config.queueMaxJobsPerSecond, // Max jobs per second (default: 5, reduced from 10)
     duration: 1000, // Per 1 second
   },
-  lockDuration: config.queueJobTimeout, // Job timeout (configurable, default 15 minutes)
+  lockDuration: dynamicSettings.getQueueJobTimeout(), // Job timeout (configurable, default 15 minutes)
   lockRenewTime: 15000, // Renew lock every 15 seconds (more frequent to prevent stalls during slow processing)
   stalledInterval: 300000, // Check for stalled jobs every 5 minutes (reduced from 10 for faster detection)
   maxStalledCount: 0, // DISABLED: Do NOT retry stalled jobs - prevents duplicate relays after lock expiry

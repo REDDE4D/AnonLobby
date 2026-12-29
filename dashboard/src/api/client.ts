@@ -114,6 +114,8 @@ export {
   deleteApproval,
   bulkApprovalAction,
   getApprovalMedia,
+  getApprovalDownloadUrl,
+  downloadApprovalsBulk,
   getRejectionReasons,
   createRejectionReason,
   updateRejectionReason,
@@ -163,6 +165,7 @@ export {
   getApprovalAnalytics,
   getMessageAnalytics,
   getBlockAnalytics,
+  getPhashStatusDistribution,
 } from './statsApi';
 export type {
   RetentionAnalytics,
@@ -170,6 +173,7 @@ export type {
   ApprovalAnalytics,
   MessageAnalytics,
   BlockAnalytics,
+  PhashStatusDistribution,
 } from './statsApi';
 
 // System
@@ -255,3 +259,13 @@ export {
   copyRulesToBot,
 } from './rulesApi';
 export type { Rule, CopyRulesResult } from './rulesApi';
+
+// Disputes (cross-user dedupe)
+export {
+  getDisputes,
+  getDisputeCount,
+  confirmDispute,
+  whitelistDispute,
+  dismissDispute,
+} from './disputesApi';
+export type { Dispute } from './disputesApi';

@@ -66,6 +66,51 @@ if (config.nodeEnv === "development") {
 }
 
 /**
+ * Dedicated logger for album / media-group diagnostics.
+ *
+ * Writes one structured line per event to `logs/album.log` so that when a
+ * future "items vanished from album" report comes in, the relevant trace
+ * is isolated from the firehose in `combined.log`.
+ *
+ * Also echoes to the main `logger` so existing console/file destinations
+ * still see the same lines (useful for `pm2 logs` tailing).
+ *
+ * Each line carries:
+ *   - `mgid`: Telegram media_group_id
+ *   - `event`: one of "incoming", "inherit", "drop:*", "rejected", "buffered",
+ *              "process", "worker", "relay-out", etc.
+ *   - additional event-specific fields (msgId, count, reason, etc.)
+ */
+export const albumLogger = winston.createLogger({
+  level: "info",
+  format: winston.format.combine(
+    winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss.SSS" }),
+    winston.format.json()
+  ),
+  defaultMeta: { service: "anonlobby-bot", channel: "album" },
+  transports: [
+    new winston.transports.File({
+      filename: "logs/album.log",
+      maxsize: 20971520, // 20MB — albums are noisy and we want a wide window
+      maxFiles: 10,
+    }),
+  ],
+});
+
+/**
+ * Log a structured album event. Mirrors to the main logger at info level so
+ * it also shows up in pm2 stdout / combined.log for live tailing.
+ */
+export function logAlbumEvent(
+  event: string,
+  fields: Record<string, unknown>
+): void {
+  const payload = { event, ...fields };
+  albumLogger.info(`[ALBUM] ${event}`, payload);
+  logger.info(`[ALBUM] ${event}`, payload);
+}
+
+/**
  * Log user action
  */
 export function logUserAction(

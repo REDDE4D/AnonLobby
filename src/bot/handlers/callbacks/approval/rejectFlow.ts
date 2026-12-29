@@ -3,9 +3,11 @@ import { BotContext } from "../../../middleware/auth";
 import { auditApprovalAction } from "../../../../utils/auditLog";
 import { escapeHtml } from "../../../../utils/telegram";
 import { logger } from "../../../../utils/logger";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import {
   getPendingApproval,
   updateApprovalStatus,
+  setApprovalRejectionReason,
 } from "../../../services/approvalService";
 import { getUserById } from "../../../services/user";
 import {
@@ -208,6 +210,9 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
       return;
     }
 
+    await setApprovalRejectionReason(approvalId, reasonId, reason)
+      .catch((e) => logger.warn("Failed to set approval rejection reason", { e, approvalId }));
+
     // Get user AFTER locking the approval
     const targetUser = await getUserById(approval.user_id);
     if (!targetUser) {
@@ -345,9 +350,9 @@ rejectFlow.callbackQuery(/^reject_preset:(\d+):(\d+)$/, async (ctx) => {
     // Update the original approval notification message
     if (approval.notification_message_id) {
       try {
-        const { config } = await import("../../../../utils/config");
-        if (config.adminGroupChatId) {
-          const chatId = parseInt(config.adminGroupChatId, 10);
+        const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+        if (adminGroupChatId) {
+          const chatId = parseInt(adminGroupChatId, 10);
           await ctx.api.editMessageText(
             chatId,
             approval.notification_message_id,
@@ -521,6 +526,9 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
     }
     logger.debug(`Updated approval ${approvalId} status to rejected`);
 
+    await setApprovalRejectionReason(approvalId, null, reason)
+      .catch((e) => logger.warn("Failed to set approval rejection reason", { e, approvalId }));
+
     // Get user AFTER locking the approval
     const targetUser = await getUserById(approval.user_id);
     if (!targetUser) {
@@ -647,9 +655,9 @@ rejectFlow.callbackQuery(/^reject_confirm:(\d+):(.+)$/, async (ctx) => {
     // Update the original approval notification message in the admin group
     if (approval.notification_message_id) {
       try {
-        const { config } = await import("../../../../utils/config");
-        if (config.adminGroupChatId) {
-          const chatId = parseInt(config.adminGroupChatId, 10);
+        const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+        if (adminGroupChatId) {
+          const chatId = parseInt(adminGroupChatId, 10);
           await ctx.api.editMessageText(
             chatId,
             approval.notification_message_id,
@@ -778,9 +786,9 @@ rejectFlow.callbackQuery(/^reject_cancel:(\d+)$/, async (ctx) => {
     // Restore the original approval notification message (remove "Rejection in progress..." text)
     if (approval.notification_message_id) {
       try {
-        const { config } = await import("../../../../utils/config");
-        if (config.adminGroupChatId) {
-          const chatId = parseInt(config.adminGroupChatId, 10);
+        const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+        if (adminGroupChatId) {
+          const chatId = parseInt(adminGroupChatId, 10);
           const messageIds = JSON.parse(approval.message_ids);
 
           await ctx.api.editMessageText(

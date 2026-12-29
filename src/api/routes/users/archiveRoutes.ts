@@ -7,7 +7,7 @@ import { Router, Request, Response } from "express";
 import { logger } from "../../../utils/logger";
 import { requireAdmin } from "../../middleware/roleMiddleware";
 import { query, queryOne, queryMany } from "../../../db";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 
 const router = Router({ mergeParams: true });
 
@@ -76,7 +76,7 @@ async function restoreOneArchivedUser(
         archived.telegram_id,
         `✅ <b>Account Restored</b>\n\n` +
           `Your account has been restored by an administrator.\n\n` +
-          `Welcome back to <b>${config.lobbyName}</b>! You can start chatting again right away.`,
+          `Welcome back to <b>${dynamicSettings.getLobbyName()}</b>! You can start chatting again right away.`,
         { parse_mode: "HTML" }
       );
       const { syncTopicsIfEnabled } = await import("../../../bot/services/topicService");

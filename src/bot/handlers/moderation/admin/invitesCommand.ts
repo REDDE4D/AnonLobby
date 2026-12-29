@@ -1,0 +1,24 @@
+import { Composer } from "grammy";
+import { BotContext } from "../../../middleware/auth";
+import { hasModerationPermission } from "../../callbacks/shared/helpers";
+import { buildInvitesListMessage } from "../../callbacks/admin/inviteCallbacks";
+
+export const invitesCommandHandler = new Composer<BotContext>();
+
+/**
+ * /invites — paginated list of pending-review invitations with inline approve/reject.
+ * Mods + admins only.
+ */
+invitesCommandHandler.command("invites", async (ctx) => {
+  const user = ctx.dbUser!;
+  if (!hasModerationPermission(user)) {
+    await ctx.reply("❌ This command is restricted to moderators and admins.");
+    return;
+  }
+
+  const { text, keyboard } = await buildInvitesListMessage(0);
+  await ctx.reply(text, {
+    parse_mode: "HTML",
+    reply_markup: keyboard,
+  });
+});

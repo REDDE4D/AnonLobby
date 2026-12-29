@@ -7,7 +7,7 @@ import {
   getUserWarnings,
 } from "../../services/moderationService";
 import { getUserById } from "../../services/user";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { flagWarningSessionsMap, flagBanSessionsMap, flagReasonSessionsMap, blockReasonSessionsMap, deleteFlagPreviewMessage } from "../callbacks/shared/helpers";
 import {
   sendWarningNotification,
@@ -116,8 +116,9 @@ export async function handleFlagWarningSession(
     await updateFlagStatus(session.flagId, "resolved");
 
     // Delete preview message if it exists
-    if (config.adminGroupChatId) {
-      const chatId = parseInt(config.adminGroupChatId);
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    if (adminGroupChatId) {
+      const chatId = parseInt(adminGroupChatId);
       await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
     }
 
@@ -169,8 +170,9 @@ export async function handleFlagWarningSession(
       (result.autoBanned ? `\n\n🚫 <b>User was auto-banned for 24 hours for accumulating 3 warnings</b>` : ``);
 
     // Update the notification message in admin group if we have the message ID
-    if (session.notificationMessageId && config.adminGroupChatId) {
-      const chatId = parseInt(config.adminGroupChatId);
+    const adminGroupChatIdForWarnNotif = dynamicSettings.getAdminGroupChatId();
+    if (session.notificationMessageId && adminGroupChatIdForWarnNotif) {
+      const chatId = parseInt(adminGroupChatIdForWarnNotif);
       try {
         await ctx.api.editMessageText(
           chatId,
@@ -271,8 +273,9 @@ export async function handleFlagBanSession(
     await updateFlagStatus(session.flagId, "resolved");
 
     // Delete preview message if it exists
-    if (config.adminGroupChatId) {
-      const chatId = parseInt(config.adminGroupChatId);
+    const adminGroupChatIdForBan = dynamicSettings.getAdminGroupChatId();
+    if (adminGroupChatIdForBan) {
+      const chatId = parseInt(adminGroupChatIdForBan);
       await deleteFlagPreviewMessage(ctx.api, chatId, session.flagId);
     }
 
@@ -315,8 +318,9 @@ export async function handleFlagBanSession(
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
     // Update the notification message if we have the message ID
-    if (session.notificationMessageId && config.adminGroupChatId) {
-      const chatId = parseInt(config.adminGroupChatId);
+    const adminGroupChatIdForBanNotif = dynamicSettings.getAdminGroupChatId();
+    if (session.notificationMessageId && adminGroupChatIdForBanNotif) {
+      const chatId = parseInt(adminGroupChatIdForBanNotif);
       try {
         await ctx.api.editMessageText(
           chatId,

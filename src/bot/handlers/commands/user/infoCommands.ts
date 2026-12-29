@@ -6,7 +6,7 @@ import {
   getRankPerks,
   getQuotaForRank,
 } from "../../../services/rankService";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { logger } from "../../../../utils/logger";
 import { hasAnyPermission, hasPermission } from "../../../services/roleService";
@@ -22,7 +22,7 @@ infoCommands.command("help", async (ctx) => {
   const isAdmin = hasPermission(user, "manage_settings");
 
   const helpText =
-    `📚 <b>${config.lobbyName} Help</b>\n` +
+    `📚 <b>${dynamicSettings.getLobbyName()} Help</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `💬 <b>HOW IT WORKS</b>\n` +
     `• Messages are relayed anonymously to all members\n` +
@@ -87,7 +87,7 @@ infoCommands.command("perks", async (ctx) => {
   const allRanks = getAllRanks();
 
   const lines = [
-    `🏆 <b>${config.lobbyName} Rank System</b>`,
+    `🏆 <b>${dynamicSettings.getLobbyName()} Rank System</b>`,
     `━━━━━━━━━━━━━━━━━━━━━━`,
     "",
     `<i>Earn reputation by sending media and unlock progressive perks!</i>`,

@@ -29,6 +29,10 @@ import {
   handleMaintenanceDurationInput,
 } from "./maintenanceTextHandler";
 import { handleTopicTextInput } from "./topicSessions";
+import {
+  hasPendingAppealRejectSession,
+  handleAppealRejectInput,
+} from "./appealRejectTextInput";
 
 export const moderationTextHandler = new Composer<BotContext>();
 
@@ -48,6 +52,9 @@ export const moderationTextHandler = new Composer<BotContext>();
  * 10. Pending rejection action (approval rejection reason input)
  */
 moderationTextHandler.on("message:text", async (ctx, next) => {
+  // Federated messages carry relayed lobby content — not moderation text input.
+  if ((ctx as any).state?.federated) return next();
+
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
 
@@ -69,6 +76,14 @@ moderationTextHandler.on("message:text", async (ctx, next) => {
   // Check for topic management session (admin text input for topic names)
   if (userId) {
     const handled = await handleTopicTextInput(ctx, user);
+    if (handled) return;
+  }
+
+  // Check for ban-appeal rejection-reason session (admin replying after
+  // clicking Reject on an appeal). Must be BEFORE relay; runs before any
+  // moderation/voucher session because it's a fast in-memory map lookup.
+  if (userId && hasPendingAppealRejectSession(userId)) {
+    const handled = await handleAppealRejectInput(ctx);
     if (handled) return;
   }
 

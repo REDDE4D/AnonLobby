@@ -49,21 +49,21 @@ router.get("/by-telegram-id/:telegramId", requireAdmin, async (req: Request, res
   }
 });
 
-// POST /api/users/import-profile - Create or overwrite user from imported profile
-router.post("/import-profile", requireAdmin, async (req: Request, res: Response) => {
+// POST /api/users/import-profile - Create or overwrite user from imported profile.
+// Cross-bot COPY semantics: carries identity + role + approval, but NO stats.
+// New users start at reputation/media-count 0; overwrites leave the target's
+// existing stats untouched.
+export async function handleImportProfile(req: Request, res: Response): Promise<void> {
   try {
     const {
       telegramId,
       alias,
       role: roleName,
-      reputation,
       isWhitelisted,
       overwrite,
       firstName,
       lastName,
       username,
-      weeklyMediaCount,
-      initialMediaCount,
     } = req.body;
 
     if (!telegramId || !alias) {
@@ -95,7 +95,10 @@ router.post("/import-profile", requireAdmin, async (req: Request, res: Response)
       `SELECT id, telegram_id FROM users WHERE alias = $1 AND is_archived = FALSE`,
       [alias]
     );
-    if (aliasOwner && aliasOwner.telegram_id !== telegramId) {
+    // pg returns BIGINT columns as strings, so coerce both sides before
+    // comparing — otherwise an alias owned by the SAME user (string "555" vs
+    // number 555) would falsely trip the alias_taken guard on copy/overwrite.
+    if (aliasOwner && Number(aliasOwner.telegram_id) !== Number(telegramId)) {
       res.json({
         success: false,
         error: "alias_taken",
@@ -109,18 +112,16 @@ router.post("/import-profile", requireAdmin, async (req: Request, res: Response)
     const roleId = roleObj?.id ?? roleCache.getByName("user")!.id;
 
     if (existingUser) {
-      // Overwrite existing user
+      // Overwrite existing user — identity/role/whitelist only. Stats are NOT
+      // touched, so the target keeps its own reputation and media counts.
       await query(
         `UPDATE users SET
-          alias = $1, role_id = $2, role = $3, reputation = $4, is_whitelisted = $5,
-          first_name = $6, last_name = $7, username = $8,
-          weekly_media_count = COALESCE($9, weekly_media_count),
-          initial_media_count = COALESCE($10, initial_media_count)
-        WHERE id = $11`,
+          alias = $1, role_id = $2, role = $3, is_whitelisted = $4,
+          first_name = $5, last_name = $6, username = $7
+        WHERE id = $8`,
         [
-          alias, roleId, roleName || "user", reputation ?? 0, isWhitelisted ?? false,
+          alias, roleId, roleName || "user", isWhitelisted ?? false,
           firstName || null, lastName || null, username || null,
-          weeklyMediaCount, initialMediaCount,
           existingUser.id,
         ]
       );
@@ -128,7 +129,7 @@ router.post("/import-profile", requireAdmin, async (req: Request, res: Response)
       logger.info("[API] User profile overwritten via import", { userId: existingUser.id, telegramId });
       res.json({ success: true, userId: existingUser.id, created: false });
     } else {
-      // Insert new user
+      // Insert new user — stats hard-defaulted to 0 (no stats copied).
       const result = await queryOne<any>(
         `INSERT INTO users (
           telegram_id, alias, role_id, role, reputation, is_whitelisted,
@@ -138,9 +139,9 @@ router.post("/import-profile", requireAdmin, async (req: Request, res: Response)
         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, FALSE)
         RETURNING id`,
         [
-          telegramId, alias, roleId, roleName || "user", reputation ?? 0, isWhitelisted ?? false,
+          telegramId, alias, roleId, roleName || "user", 0, isWhitelisted ?? false,
           firstName || null, lastName || null, username || null,
-          weeklyMediaCount ?? 0, initialMediaCount ?? 0,
+          0, 0,
         ]
       );
       invalidateRecipientCache();
@@ -151,6 +152,8 @@ router.post("/import-profile", requireAdmin, async (req: Request, res: Response)
     logger.error("[API] Error importing user profile", { error });
     res.status(500).json({ error: "Failed to import user profile" });
   }
-});
+}
+
+router.post("/import-profile", requireAdmin, handleImportProfile);
 
 export default router;

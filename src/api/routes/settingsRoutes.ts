@@ -11,6 +11,7 @@ import {
   getSettingsGroupedByCategory,
   getSetting,
   updateSetting,
+  updateSettingsBatch,
   parseSettingValue,
 } from "../../bot/services/settingsService";
 import { settingsManager } from "../../utils/settingsManager";
@@ -19,6 +20,19 @@ const router = Router();
 
 // All routes require authentication (session or API key)
 router.use(requireAuthOrApiKey);
+
+/**
+ * Replace raw values with a masked placeholder for is_secret settings.
+ * Adds is_masked flag so the dashboard can render a reveal-on-click affordance.
+ */
+function maskSecrets(rows: any[]): any[] {
+  return rows.map((row) => {
+    if (row.is_secret) {
+      return { ...row, value: '"••••••"', is_masked: true };
+    }
+    return { ...row, is_masked: false };
+  });
+}
 
 /**
  * GET /api/settings
@@ -32,15 +46,20 @@ router.get("/", requireAdmin, async (_req: Request, res: Response) => {
     const result: Record<string, any[]> = {};
 
     for (const [category, settings] of Object.entries(grouped)) {
-      result[category] = settings.map((s) => ({
+      const mapped = settings.map((s) => ({
         key: s.key,
         value: parseSettingValue(s),
         type: s.type,
         description: s.description,
+        category: s.category,
         minValue: s.min_value,
         maxValue: s.max_value,
         updatedAt: s.updated_at,
+        is_secret: s.is_secret ?? false,
+        requires_restart: s.requires_restart ?? false,
+        scope: s.scope ?? 'bot',
       }));
+      result[category] = maskSecrets(mapped);
     }
 
     res.json({ settings: result });
@@ -64,7 +83,7 @@ router.get("/:key", requireAdmin, async (req: Request, res: Response) => {
       return;
     }
 
-    res.json({
+    const row = {
       key: setting.key,
       value: parseSettingValue(setting),
       type: setting.type,
@@ -73,12 +92,69 @@ router.get("/:key", requireAdmin, async (req: Request, res: Response) => {
       minValue: setting.min_value,
       maxValue: setting.max_value,
       updatedAt: setting.updated_at,
-    });
+      is_secret: setting.is_secret ?? false,
+      requires_restart: setting.requires_restart ?? false,
+      scope: setting.scope ?? 'bot',
+    };
+    const [masked] = maskSecrets([row]);
+    res.json(masked);
   } catch (error) {
     logger.error("[API] Error getting setting", { error });
     res.status(500).json({ error: "Failed to get setting" });
   }
 });
+
+/**
+ * PUT /api/settings/batch
+ * Update multiple settings atomically in a single transaction.
+ * Body: { updates: Array<{ key: string, value: any }> }
+ *
+ * Must be declared BEFORE the /:key route so Express matches "batch"
+ * literally rather than treating it as a setting key.
+ */
+/**
+ * Exported handler — unit-testable without an Express app.
+ */
+export async function handleBatchUpdate(req: Request, res: Response): Promise<void> {
+  try {
+    const { updates } = req.body;
+
+    if (!Array.isArray(updates) || updates.length === 0) {
+      res.status(400).json({ error: "Body must include a non-empty 'updates' array" });
+      return;
+    }
+
+    for (const u of updates) {
+      if (!u || typeof u.key !== "string" || u.value === undefined) {
+        res.status(400).json({ error: "Each update must include 'key' (string) and 'value'" });
+        return;
+      }
+    }
+
+    const adminTelegramId = req.user?.telegram_id ?? 0;
+
+    const updated = await updateSettingsBatch(updates, adminTelegramId);
+
+    logger.info("[API] Settings batch updated", {
+      keys: updated.map((u) => u.key),
+      updatedBy: adminTelegramId || "dashboard-api-key",
+    });
+
+    res.json({
+      success: true,
+      updated: updated.map((u) => ({
+        key: u.key,
+        value: parseSettingValue(u),
+      })),
+    });
+  } catch (error) {
+    logger.error("[API] Error in batch settings update", { error });
+    const errorMessage = error instanceof Error ? error.message : "Failed to update settings";
+    res.status(400).json({ error: errorMessage });
+  }
+}
+
+router.put("/batch", requireAdmin, handleBatchUpdate);
 
 /**
  * PUT /api/settings/:key

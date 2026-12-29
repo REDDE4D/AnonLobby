@@ -1,7 +1,7 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { getRankEmoji } from "../../../services/rankService";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { logger } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
@@ -19,6 +19,7 @@ export const startCommand = new Composer<BotContext>();
  * /start command - onboarding flow
  */
 startCommand.command("start", async (ctx) => {
+  const lobbyName = dynamicSettings.getLobbyName();
   // Handle case where user wasn't created due to cooldown
   // (authMiddleware skips user creation for users on cooldown to prevent clutter)
   if (!ctx.dbUser) {
@@ -141,7 +142,7 @@ startCommand.command("start", async (ctx) => {
       return;
     }
 
-    const { getInvitationByCode, setInviteSession } = await import(
+    const { getInvitationByCode, setInviteSession, reserveInviteSlot } = await import(
       "../../../services/invitationService"
     );
 
@@ -154,14 +155,7 @@ startCommand.command("start", async (ctx) => {
       return;
     }
 
-    if (invitation.status === "used") {
-      await ctx.reply("❌ This invite link has already been used.", {
-        parse_mode: "HTML",
-      });
-      return;
-    }
-
-    if (invitation.status !== "approved") {
+    if (invitation.status !== "approved" && invitation.status !== "used") {
       await ctx.reply("❌ This invite link is not valid.", {
         parse_mode: "HTML",
       });
@@ -191,7 +185,21 @@ startCommand.command("start", async (ctx) => {
       return;
     }
 
-    // Store the invite code in session for consumption during alias setup
+    // Reserve a slot — held against max_uses but not counted as a confirmed
+    // use until the user completes onboarding. The reservation also surfaces
+    // capacity / already-used / status errors that the bare lookup above
+    // can't (since uses_count==max_uses with a pending reservation is still
+    // status='approved').
+    const reservation = await reserveInviteSlot(inviteCode, user.id);
+    if (!reservation.success) {
+      await ctx.reply(`❌ ${reservation.error ?? "This invite link is not valid."}`, {
+        parse_mode: "HTML",
+      });
+      return;
+    }
+
+    // Store the invite code in session as a hint for downstream handlers.
+    // The persistent reservation in invitation_uses is the source of truth.
     setInviteSession(user.telegram_id, inviteCode);
 
     logger.info(`User ${user.telegram_id} initiated onboarding with invite code`, {
@@ -516,7 +524,7 @@ startCommand.command("start", async (ctx) => {
 
       const rankEmoji = getRankEmoji(user.reputation);
       await ctx.reply(
-        `✅ <b>Welcome back to ${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
+        `✅ <b>Welcome back to ${lobbyName}</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
           `You have been re-approved and can now send messages to the lobby.`,
         { parse_mode: "HTML" }
       );
@@ -614,7 +622,7 @@ startCommand.command("start", async (ctx) => {
         : "";
       await ctx.reply(
         `✅ <b>Welcome back to ${
-          config.lobbyName
+          lobbyName
         }</b>, ${rankEmoji} ${escapeHtml(user.alias!)}!\n\n` +
           `You have been re-approved and can now send messages to the lobby.${mediaNote}`,
         { parse_mode: "HTML" }
@@ -719,7 +727,7 @@ startCommand.command("start", async (ctx) => {
     // User already has an alias
     const rankEmoji = getRankEmoji(user.reputation);
     await ctx.reply(
-      `Welcome back to <b>${config.lobbyName}</b>, ${rankEmoji} ${escapeHtml(
+      `Welcome back to <b>${lobbyName}</b>, ${rankEmoji} ${escapeHtml(
         user.alias
       )}!\n\n` +
         `Send any message to chat with the lobby, or use /help for more info.`,
@@ -750,7 +758,7 @@ startCommand.command("start", async (ctx) => {
     if (!pendingInviteCode) {
       await ctx.reply(
         `🔒 <b>Invite Only</b>\n\n` +
-          `${config.lobbyName} is currently invite-only.\n\n` +
+          `${lobbyName} is currently invite-only.\n\n` +
           `You need a valid invite link from an existing member to join.\n\n` +
           `<i>If you have an invite link, please use it to access the lobby.</i>`,
         { parse_mode: "HTML" }
@@ -842,12 +850,15 @@ startCommand.command("start", async (ctx) => {
     }
   }
 
+  const aliasMinLength = settingsManager.getAliasMinLength();
+  const aliasMaxLength = settingsManager.getAliasMaxLength();
+
   await ctx.reply(
-    `🎭 Welcome to <b>${config.lobbyName}</b>!\n\n` +
+    `🎭 Welcome to <b>${lobbyName}</b>!\n\n` +
       `This is an anonymous lobby where you chat with others using an alias.\n\n` +
       requirementsText +
       `<b>Please choose your alias:</b>\n` +
-      `• 3-24 characters\n` +
+      `• ${aliasMinLength}-${aliasMaxLength} characters\n` +
       `• Must include at least one letter or number\n` +
       `• Can include emoji and spaces\n` +
       `• Must be unique\n\n` +

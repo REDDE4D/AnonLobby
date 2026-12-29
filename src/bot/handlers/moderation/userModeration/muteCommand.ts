@@ -59,7 +59,7 @@ muteCommandHandler.command("mute", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Mute User</b>\n\n" +
-          "Usage: Reply to a message with `/mute <duration> [reason]`\n\n" +
+          "Usage: Reply to a message with `/mute &lt;duration&gt; [reason]`\n\n" +
           "Duration examples:\n" +
           "• `5m` - 5 minutes\n" +
           "• `2h` - 2 hours\n" +
@@ -111,7 +111,7 @@ muteCommandHandler.command("mute", async (ctx) => {
     if (parts.length < 3) {
       await ctx.reply(
         "❓ <b>Mute User</b>\n\n" +
-          "Usage: `/mute <alias> <duration> [reason]` or reply to a message with `/mute <duration> [reason]`\n\n" +
+          "Usage: `/mute &lt;alias&gt; &lt;duration&gt; [reason]` or reply to a message with `/mute &lt;duration&gt; [reason]`\n\n" +
           "Duration examples:\n" +
           "• `5m` - 5 minutes\n" +
           "• `2h` - 2 hours\n" +

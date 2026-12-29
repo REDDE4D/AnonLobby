@@ -159,3 +159,21 @@ export async function getBlockAnalytics(): Promise<BlockAnalytics> {
   const { data } = await getBotApi().get('/analytics/blocks');
   return data;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 3: Perceptual hash coverage
+// ---------------------------------------------------------------------------
+
+export interface PhashStatusDistribution {
+  computed: number;
+  pending: number;
+  failed: number;
+  skipped: number;
+  null: number;
+  total: number;
+}
+
+export async function getPhashStatusDistribution(): Promise<PhashStatusDistribution> {
+  const { data } = await getBotApi().get('/stats/phash');
+  return data;
+}

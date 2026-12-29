@@ -297,10 +297,12 @@ memberListViewMedia.callbackQuery(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
     );
 
     // Always save to topic_messages table for cleanup fallback
-    const { config } = await import("../../../../utils/config");
-    if (config.adminGroupChatId) {
+    const { getAdminGroupChatId, getApprovalTopicId } = await import("../../../../utils/dynamicSettings");
+    const adminGroupChatId = getAdminGroupChatId();
+    if (adminGroupChatId) {
       // Use thread ID if available, otherwise use 0 (no topic)
-      const topicId = config.approvalTopicId || (threadId ? threadId : 0);
+      const approvalTopicIdStr = getApprovalTopicId();
+      const topicId = approvalTopicIdStr ? parseInt(approvalTopicIdStr, 10) : (threadId ? threadId : 0);
 
       // Save to database even when topicId is 0 (no topic configured)
       // The approval_id is what matters for cleanup, not the topicId
@@ -311,7 +313,7 @@ memberListViewMedia.callbackQuery(/^viewmedia:(\d+):(\d+)$/, async (ctx) => {
         try {
           await saveTopicMessage(
             messageId,
-            parseInt(config.adminGroupChatId, 10),
+            parseInt(adminGroupChatId, 10),
             topicId,
             "approval",
             { approvalId }

@@ -12,11 +12,14 @@ import {
   updateApprovalStatus,
   approveUserWithCapacityCheck,
   deletePendingApproval,
+  resetUserStateAfterRejection,
+  setApprovalRejectionReason,
 } from "../../../bot/services/approvalService";
 import { getUserById, getRecipientsForRelay, invalidateRecipientCache } from "../../../bot/services/user";
 import { getDashboardBot } from "../../index";
 import { getMessagesByIds } from "../../../bot/services/mediaService";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import {
   getRejectionReasonById,
   trackRejectionReasonUsage,
@@ -169,11 +172,12 @@ router.post("/:id/approve", async (req: Request, res: Response) => {
 
     if (bot && user) {
       // Edit admin group notification message first
-      if (approval.notification_message_id && config.adminGroupChatId) {
+      const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+      if (approval.notification_message_id && adminGroupChatId) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
           await bot.api.editMessageText(
-            config.adminGroupChatId,
+            adminGroupChatId,
             approval.notification_message_id,
             `\u2705 <b>Approved</b>\n\n` +
               `\ud83d\udc64 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
@@ -321,6 +325,25 @@ router.post("/:id/reject", async (req: Request, res: Response) => {
       return;
     }
 
+    // Snapshot the reason onto the approval for the dashboard history view
+    await setApprovalRejectionReason(
+      approvalId,
+      reasonId ?? null,
+      finalReasonText || null
+    ).catch((e) => logger.warn("[API] Failed to set approval rejection reason", { e, approvalId }));
+
+    // Mirror the bot reject flow: clear count + soft-delete media so the
+    // user's next /start doesn't replay the same submission to admins.
+    try {
+      await resetUserStateAfterRejection(approval.user_id);
+    } catch (resetError) {
+      logger.error("[API] Failed to reset user state after rejection", {
+        error: resetError,
+        approvalId,
+        userId: approval.user_id,
+      });
+    }
+
     // Track rejection reason usage
     if (finalReasonText || reasonId) {
       await trackRejectionReasonUsage(
@@ -349,11 +372,12 @@ router.post("/:id/reject", async (req: Request, res: Response) => {
       }
 
       // Edit admin group notification message
-      if (approval.notification_message_id && config.adminGroupChatId) {
+      const adminGroupChatIdForReject = dynamicSettings.getAdminGroupChatId();
+      if (approval.notification_message_id && adminGroupChatIdForReject) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
           await bot.api.editMessageText(
-            config.adminGroupChatId,
+            adminGroupChatIdForReject,
             approval.notification_message_id,
             `\u274c <b>Rejected</b>\n\n` +
               `\ud83d\udc64 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
@@ -444,6 +468,21 @@ router.post("/:id/block", async (req: Request, res: Response) => {
       return;
     }
 
+    await setApprovalRejectionReason(approvalId, null, reason.trim())
+      .catch((e) => logger.warn("[API] Failed to set block reason on approval", { e, approvalId }));
+
+    // Reset onboarding state in case the ban is later lifted — without this
+    // the user's old media stays attached and /start would re-submit it.
+    try {
+      await resetUserStateAfterRejection(approval.user_id);
+    } catch (resetError) {
+      logger.error("[API] Failed to reset user state during block", {
+        error: resetError,
+        approvalId,
+        userId: approval.user_id,
+      });
+    }
+
     const user = await getUserById(approval.user_id);
 
     // Ban the user
@@ -471,11 +510,12 @@ router.post("/:id/block", async (req: Request, res: Response) => {
       }
 
       // Edit admin group notification message
-      if (approval.notification_message_id && config.adminGroupChatId) {
+      const adminGroupChatIdForBlock = dynamicSettings.getAdminGroupChatId();
+      if (approval.notification_message_id && adminGroupChatIdForBlock) {
         try {
           const adminAlias = req.user!.alias || "Dashboard Admin";
           await bot.api.editMessageText(
-            config.adminGroupChatId,
+            adminGroupChatIdForBlock,
             approval.notification_message_id,
             `\ud83d\udeab <b>Blocked</b>\n\n` +
               `\ud83d\udc64 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
@@ -561,11 +601,12 @@ router.delete("/:id", async (req: Request, res: Response) => {
     const bot = getDashboardBot();
     const user = await getUserById(approval.user_id);
 
-    if (bot && user && approval.notification_message_id && config.adminGroupChatId) {
+    const adminGroupChatIdForDelete = dynamicSettings.getAdminGroupChatId();
+    if (bot && user && approval.notification_message_id && adminGroupChatIdForDelete) {
       try {
         const adminAlias = req.user!.alias || "Dashboard Admin";
         await bot.api.editMessageText(
-          config.adminGroupChatId,
+          adminGroupChatIdForDelete,
           approval.notification_message_id,
           `\u{1F5D1}\uFE0F <b>Deleted</b>\n\n` +
             `\ud83d\udc64 <b>User:</b> ${escapeHtml(user.alias || "Not set")}\n` +
@@ -679,6 +720,22 @@ router.post("/bulk", async (req: Request, res: Response) => {
             continue;
           }
 
+          await setApprovalRejectionReason(
+            id,
+            reasonId ?? null,
+            reason || (reasonId ? (await getRejectionReasonById(reasonId))?.reason_text ?? null : null)
+          ).catch(() => {});
+
+          try {
+            await resetUserStateAfterRejection(approval.user_id);
+          } catch (resetError) {
+            logger.error("[API] Failed to reset user state in bulk reject", {
+              error: resetError,
+              approvalId: id,
+              userId: approval.user_id,
+            });
+          }
+
           if (reasonId) {
             trackRejectionReasonUsage(
               reasonId,
@@ -709,6 +766,18 @@ router.post("/bulk", async (req: Request, res: Response) => {
           if (!updated) {
             results.push({ id, success: false, error: "Already processed" });
             continue;
+          }
+
+          await setApprovalRejectionReason(id, null, reason || "Blocked during approval").catch(() => {});
+
+          try {
+            await resetUserStateAfterRejection(approval.user_id);
+          } catch (resetError) {
+            logger.error("[API] Failed to reset user state in bulk block", {
+              error: resetError,
+              approvalId: id,
+              userId: approval.user_id,
+            });
           }
 
           const user = await getUserById(approval.user_id);

@@ -1,5 +1,9 @@
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
+import {
+  acquireGlobalTelegramToken,
+  jitterRetryAfter,
+} from "./globalTelegramRateLimit";
 
 /**
  * Telegram API Rate Limiting and Queue Management
@@ -174,6 +178,18 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * Highest pending priority in a chat's queue, or -Infinity if empty.
+ */
+function maxPriorityInQueue(queue: QueuedMessage[] | undefined): number {
+  if (!queue || queue.length === 0) return -Infinity;
+  let max = queue[0].priority as number;
+  for (let i = 1; i < queue.length; i++) {
+    if ((queue[i].priority as number) > max) max = queue[i].priority as number;
+  }
+  return max;
+}
+
+/**
  * Process a single user's queue
  * Each user's queue is processed independently
  */
@@ -216,6 +232,12 @@ async function processUserQueue(chatId: number): Promise<void> {
         const randomDelay = getRandomDelay(MIN_DELAY_MS, MAX_DELAY_MS);
         await sleep(randomDelay);
 
+        // Bot-wide gate: enforce Telegram's ~30 msg/s global limit across
+        // all processes sharing this bot token. The per-chat sleep above
+        // only spaces a single chat — it cannot stop 4 processes from
+        // collectively exceeding the bucket and triggering a 429 storm.
+        await acquireGlobalTelegramToken();
+
         // Execute the send function
         const result = await message.sendFunction();
 
@@ -226,9 +248,16 @@ async function processUserQueue(chatId: number): Promise<void> {
       } catch (error: any) {
         // Check if it's a rate limit error (429)
         if (error?.response?.error_code === 429) {
+          // When Telegram supplies retry_after, every chat queued behind
+          // the same global 429 receives the SAME value and would otherwise
+          // wake at the exact same instant, repeating the storm. Add up to
+          // 25% jitter (never less than what Telegram asked for).
+          // getRetryDelay already adds its own jitter for the fallback path.
+          const tgRetryAfter = error.response.parameters?.retry_after;
           const retryAfter =
-            error.response.parameters?.retry_after ||
-            getRetryDelay(message.retries) / 1000;
+            tgRetryAfter !== undefined
+              ? jitterRetryAfter(tgRetryAfter)
+              : getRetryDelay(message.retries) / 1000;
 
           const queueStats = getQueueStats();
           logger.warn(
@@ -442,6 +471,18 @@ async function processAllQueues(): Promise<void> {
     logger.debug(
       `[QUEUE] Processing ${chatsToProcess.length} user queues (batch size: ${CONCURRENT_SENDS})`
     );
+
+    // Cross-chat priority: a chat whose queue holds an URGENT message must
+    // run before a chat whose queue is BULK-only, otherwise priority only
+    // reorders messages inside a single chat and reaction sweeps (BULK,
+    // fanned out across hundreds of distinct recipient chats) still drain
+    // the global rate budget ahead of user-visible relays. Sort descending
+    // by the highest priority currently pending in each chat's queue.
+    chatsToProcess.sort((a, b) => {
+      const maxA = maxPriorityInQueue(userQueues.get(a));
+      const maxB = maxPriorityInQueue(userQueues.get(b));
+      return maxB - maxA;
+    });
 
     // Process up to CONCURRENT_SENDS users in parallel
     const batch = chatsToProcess.slice(0, CONCURRENT_SENDS);

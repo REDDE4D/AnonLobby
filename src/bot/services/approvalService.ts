@@ -1,6 +1,8 @@
 import { query, queryOne, queryMany, transaction } from "../../db";
 import { PendingApproval, ApprovalStatus } from "../../types/database";
 import { CreateApprovalEnhancedParams } from "../../types/approvalConfig";
+import { getUserById, invalidateRecipientCache } from "./user";
+import { unarchiveUser } from "./userArchiveService";
 
 // Re-export for convenience
 export type { ApprovalStatus };
@@ -171,6 +173,14 @@ export async function updateApprovalStatus(
     [status, id, reviewedByAdminId ?? null]
   );
 
+  // On rejection, free any invite slot the user is holding so it doesn't
+  // count toward the inviter's max_uses. Decrements uses_count if the
+  // reservation had already been confirmed.
+  if (approval && status === "rejected") {
+    const { releaseInviteReservation } = await import("./invitationService");
+    await releaseInviteReservation(approval.user_id);
+  }
+
   // Returns null if no rows were updated (already processed)
   return approval;
 }
@@ -198,6 +208,145 @@ export async function deletePendingApproval(id: number): Promise<boolean> {
   ]);
 
   return (result.rowCount || 0) > 0;
+}
+
+/**
+ * Reset a user's onboarding state after their approval is rejected, so that
+ * their next /start is treated as a fresh re-application instead of replaying
+ * the same submission.
+ *
+ * Mirrors the cleanup the bot's reject callback flow performs
+ * (src/bot/handlers/callbacks/approval/rejectFlow.ts). Without this, the
+ * /start handler sees `initial_media_count` still at the requirement and
+ * fires `sendApprovalRequest()` with the now-rejected media.
+ *
+ * Does NOT archive the user, delete admin-side preview media, or create a
+ * cooldown removal record — those are bot-side-only concerns that depend on
+ * the bot Context. Telegram-side cleanup stays with the callers that have it.
+ */
+export async function resetUserStateAfterRejection(userId: number): Promise<void> {
+  await query(
+    `UPDATE users SET initial_media_count = 0, is_approved = FALSE,
+     needs_reapproval = TRUE, has_submitted_intro = FALSE,
+     intro_submitted_at = NULL, initial_window_expires_at = NULL
+     WHERE id = $1`,
+    [userId]
+  );
+
+  const { softDeleteUserInitialMedia } = await import("./mediaService");
+  await softDeleteUserInitialMedia(userId);
+}
+
+/**
+ * Persist the rejection reason onto the approval row so the dashboard history
+ * shows it reliably (instead of joining user_removals by telegram_id).
+ * Best-effort: never throws into the caller's critical path.
+ */
+export async function setApprovalRejectionReason(
+  approvalId: number,
+  reasonId: number | null,
+  reasonText: string | null
+): Promise<void> {
+  await query(
+    `UPDATE pending_approvals
+        SET rejection_reason_id = $2, rejection_reason_text = $3
+      WHERE id = $1`,
+    [approvalId, reasonId, reasonText]
+  );
+}
+
+/**
+ * Reverse a previously-rejected approval: restore the archived user to the lobby
+ * and flip the approval back to 'approved'. Blocked if the applicant already came
+ * back (no longer archived) or filed a newer application, to avoid inconsistent state.
+ * Does NOT re-relay the original media to the lobby.
+ */
+export async function reverseRejection(
+  approvalId: number,
+  adminId: number
+): Promise<{ ok: boolean; error?: string; alias?: string | null; telegramId?: number }> {
+  const approval = await queryOne<any>(
+    "SELECT id, user_id, status, created_at FROM pending_approvals WHERE id = $1",
+    [approvalId]
+  );
+  if (!approval) return { ok: false, error: "not_found" };
+  if (approval.status !== "rejected") return { ok: false, error: "not_rejected" };
+
+  const user = await getUserById(approval.user_id);
+  if (!user) return { ok: false, error: "user_not_found" };
+  if (!user.is_archived) return { ok: false, error: "already_active" };
+
+  const newer = await queryOne<{ id: number }>(
+    `SELECT id FROM pending_approvals
+      WHERE user_id = $1 AND id <> $2 AND created_at > $3 LIMIT 1`,
+    [approval.user_id, approvalId, approval.created_at]
+  );
+  if (newer) return { ok: false, error: "newer_application" };
+
+  const restored = await unarchiveUser(approval.user_id); // default: is_approved = TRUE
+  if (!restored) return { ok: false, error: "restore_failed" };
+
+  // Un-soft-delete the user's initial submission so it's visible again
+  await query(
+    `UPDATE messages SET is_deleted = FALSE, deleted_at = NULL
+      WHERE sender_user_id = $1 AND type IN ('photo','video') AND is_deleted = TRUE`,
+    [approval.user_id]
+  );
+
+  // Flip the approval to approved (rejected -> approved; updateApprovalStatus only
+  // transitions from 'pending', so update directly here)
+  await query(
+    `UPDATE pending_approvals
+        SET status = 'approved', updated_at = NOW(), reviewed_by_admin_id = $2
+      WHERE id = $1`,
+    [approvalId, adminId]
+  );
+
+  // Clear any rejection cooldown so a future /start isn't blocked
+  await query(
+    `UPDATE user_removals SET can_reapply_at = NOW(), acknowledged_at = NOW()
+      WHERE telegram_id = $1 AND reason = 'rejected' AND acknowledged_at IS NULL`,
+    [user.telegram_id]
+  );
+
+  invalidateRecipientCache();
+  return { ok: true, alias: restored.alias, telegramId: user.telegram_id };
+}
+
+/**
+ * Reverse a previously-approved approval: remove the (now active) user from the
+ * lobby and flip the approval to 'rejected'. Thin wrapper over the existing
+ * removal/reset machinery — overlaps with normal user moderation.
+ */
+export async function reverseApproval(
+  approvalId: number,
+  adminId: number,
+  reason: string
+): Promise<{ ok: boolean; error?: string }> {
+  const approval = await queryOne<any>(
+    "SELECT id, user_id, status FROM pending_approvals WHERE id = $1",
+    [approvalId]
+  );
+  if (!approval) return { ok: false, error: "not_found" };
+  if (approval.status !== "approved") return { ok: false, error: "not_approved" };
+
+  const user = await getUserById(approval.user_id);
+  if (!user) return { ok: false, error: "user_not_found" };
+
+  await query(
+    `UPDATE pending_approvals
+        SET status = 'rejected', updated_at = NOW(), reviewed_by_admin_id = $2,
+            rejection_reason_text = $3
+      WHERE id = $1`,
+    [approvalId, adminId, reason || null]
+  );
+
+  await resetUserStateAfterRejection(approval.user_id);
+  const { deleteUserWithReason } = await import("./user/userCrud");
+  await deleteUserWithReason(approval.user_id, "admin_manual", adminId);
+
+  invalidateRecipientCache();
+  return { ok: true };
 }
 
 /**
@@ -422,4 +571,106 @@ export async function markUserForReapproval(userId: number): Promise<void> {
       [userId]
     );
   });
+}
+
+export interface ApprovalHistoryRow {
+  id: number;
+  userId: number;
+  telegramId: number | null;
+  alias: string | null;
+  status: ApprovalStatus;
+  approvalMode: string | null;
+  introductionText: string | null;
+  mediaCount: number;
+  rejectionReasonText: string | null;
+  reviewerAlias: string | null;
+  isArchived: boolean;
+  noteCount: number;
+  createdAt: Date;
+  updatedAt: Date | null;
+}
+
+export interface ApprovalHistoryQuery {
+  status?: "approved" | "rejected" | "all";
+  search?: string;
+  limit: number;
+  offset: number;
+}
+
+/**
+ * List resolved approvals (approved + rejected) for the dashboard history view.
+ * Never returns pending approvals. Returns rows plus the total matching count
+ * (for pagination). message_ids length is computed in JS to tolerate non-JSON.
+ */
+export async function getApprovalHistory(
+  opts: ApprovalHistoryQuery
+): Promise<{ rows: ApprovalHistoryRow[]; total: number }> {
+  const statuses =
+    opts.status === "approved"
+      ? ["approved"]
+      : opts.status === "rejected"
+      ? ["rejected"]
+      : ["approved", "rejected"];
+
+  const params: unknown[] = [statuses];
+  let whereSearch = "";
+  if (opts.search && opts.search.trim()) {
+    params.push(`%${opts.search.trim()}%`);
+    whereSearch = ` AND (u.alias ILIKE $${params.length} OR CAST(u.telegram_id AS TEXT) ILIKE $${params.length})`;
+  }
+
+  const countRow = await queryOne<{ count: string }>(
+    `SELECT COUNT(*) AS count
+       FROM pending_approvals pa
+       LEFT JOIN users u ON u.id = pa.user_id
+      WHERE pa.status = ANY($1::text[])${whereSearch}`,
+    params
+  );
+
+  const limitIdx = params.length + 1;
+  const offsetIdx = params.length + 2;
+  params.push(opts.limit, opts.offset);
+
+  const rows = await queryMany<any>(
+    `SELECT pa.id, pa.user_id, pa.status, pa.approval_mode, pa.introduction_text,
+            pa.message_ids, pa.created_at, pa.updated_at, pa.rejection_reason_text,
+            u.alias, u.telegram_id, u.is_archived,
+            r.alias AS reviewer_alias,
+            (SELECT COUNT(*) FROM approval_review_notes n WHERE n.approval_id = pa.id) AS note_count
+       FROM pending_approvals pa
+       LEFT JOIN users u ON u.id = pa.user_id
+       LEFT JOIN users r ON r.id = pa.reviewed_by_admin_id
+      WHERE pa.status = ANY($1::text[])${whereSearch}
+      ORDER BY pa.updated_at DESC NULLS LAST, pa.created_at DESC
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+    params
+  );
+
+  const mapped: ApprovalHistoryRow[] = rows.map((row) => {
+    let mediaCount = 0;
+    try {
+      const ids = JSON.parse(row.message_ids || "[]");
+      mediaCount = Array.isArray(ids) ? ids.length : 0;
+    } catch {
+      mediaCount = 0;
+    }
+    return {
+      id: row.id,
+      userId: row.user_id,
+      telegramId: row.telegram_id ?? null,
+      alias: row.alias ?? null,
+      status: row.status,
+      approvalMode: row.approval_mode ?? null,
+      introductionText: row.introduction_text ?? null,
+      mediaCount,
+      rejectionReasonText: row.rejection_reason_text ?? null,
+      reviewerAlias: row.reviewer_alias ?? null,
+      isArchived: !!row.is_archived,
+      noteCount: parseInt(row.note_count || "0", 10),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at ?? null,
+    };
+  });
+
+  return { rows: mapped, total: parseInt(countRow?.count || "0", 10) };
 }

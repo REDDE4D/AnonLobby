@@ -14,12 +14,26 @@ import {
  banByIdentifier,
  prebanUser,
  getRejectionReasons,
+ getDisputes,
+ getDisputeCount,
+ confirmDispute,
+ whitelistDispute,
+ dismissDispute,
 } from '../api/client';
+import {
+ materializeDisputePreview,
+ cleanupDisputePreview,
+ disputePreviewMediaUrl,
+ mediaTypeFromMime,
+ type MaterializeManifest,
+} from '../api/disputePreviewApi';
 import { useBot } from '../context/BotContext';
-import { UserCheckIcon, FlagIcon, ClockIcon, NoSymbolIcon, ShieldCheckIcon } from '../components/moderation/icons';
+import { UserCheckIcon, FlagIcon, ClockIcon, NoSymbolIcon, ShieldCheckIcon, InboxIcon } from '../components/moderation/icons';
 import ApprovalsTab from '../components/moderation/ApprovalsTab';
 import FlagsTab from '../components/moderation/FlagsTab';
 import ActionsTab from '../components/moderation/ActionsTab';
+import DisputesTab from '../components/moderation/DisputesTab';
+import ApprovalHistoryTab from '../components/moderation/ApprovalHistoryTab';
 import { PageHeader, Button, Badge } from '../components/ui';
 import {
  RejectModal,
@@ -31,7 +45,7 @@ import {
  PrebanModal,
 } from '../components/moderation/ModerationModals';
 
-type Tab = 'approvals' | 'flags' | 'actions';
+type Tab = 'approvals' | 'flags' | 'disputes' | 'actions' | 'history';
 
 export default function ModerationPage() {
  const [activeTab, setActiveTab] = useState<Tab>('approvals');
@@ -75,6 +89,19 @@ export default function ModerationPage() {
  queryKey: ['flags', 'open', currentBot?.id],
  queryFn: () => getFlags('open'),
  enabled: !!currentBot?.id,
+ });
+
+ const { data: disputes, isLoading: disputesLoading } = useQuery({
+ queryKey: ['disputes', currentBot?.id],
+ queryFn: getDisputes,
+ enabled: !!currentBot?.id,
+ });
+
+ const { data: disputeCount } = useQuery({
+ queryKey: ['disputeCount', currentBot?.id],
+ queryFn: getDisputeCount,
+ enabled: !!currentBot?.id,
+ refetchInterval: 30_000,
  });
 
  // Fetch rejection reasons when any reason-selection modal is open
@@ -157,6 +184,69 @@ export default function ModerationPage() {
  },
  });
 
+ // disputeId -> manifest (loaded previews)
+ const [previews, setPreviews] = useState<Record<number, MaterializeManifest>>({});
+ const [materializingId, setMaterializingId] = useState<number | null>(null);
+ const [previewError, setPreviewError] = useState<Record<number, string>>({});
+
+ const botId = currentBot?.id ?? '';
+
+ const cleanupPreviewIfAny = (disputeId: number) => {
+ if (botId && previews[disputeId]) {
+ cleanupDisputePreview(disputeId, botId).catch(() => { /* sweeper will catch */ });
+ setPreviews((p) => { const n = { ...p }; delete n[disputeId]; return n; });
+ }
+ };
+
+ const viewDisputeCase = async (d: any) => {
+ if (!botId) return;
+ setMaterializingId(d.id);
+ setPreviewError((e) => ({ ...e, [d.id]: '' }));
+ try {
+ const sides: { side: 'previous' | 'new'; fileId: string; mediaType: ReturnType<typeof mediaTypeFromMime> }[] = [];
+ const samePair = d.previous_file_id != null && d.previous_file_id === d.new_file_id;
+ if (d.previous_telegram_file_id) {
+ sides.push({ side: 'previous', fileId: d.previous_telegram_file_id, mediaType: mediaTypeFromMime(d.previous_mime_type) });
+ }
+ if (!samePair && d.new_telegram_file_id) {
+ sides.push({ side: 'new', fileId: d.new_telegram_file_id, mediaType: mediaTypeFromMime(d.new_mime_type) });
+ }
+ const manifest = await materializeDisputePreview(d.id, botId, sides);
+ setPreviews((p) => ({ ...p, [d.id]: manifest }));
+ } catch (err: any) {
+ setPreviewError((e) => ({ ...e, [d.id]: err?.response?.data?.error || 'Could not load media' }));
+ } finally {
+ setMaterializingId(null);
+ }
+ };
+
+ const confirmDisputeMut = useMutation({
+ mutationFn: (id: number) => confirmDispute(id),
+ onSuccess: (_data, id) => {
+ cleanupPreviewIfAny(id);
+ queryClient.invalidateQueries({ queryKey: ['disputes'] });
+ queryClient.invalidateQueries({ queryKey: ['disputeCount'] });
+ },
+ });
+
+ const whitelistDisputeMut = useMutation({
+ mutationFn: (id: number) => whitelistDispute(id),
+ onSuccess: (_data, id) => {
+ cleanupPreviewIfAny(id);
+ queryClient.invalidateQueries({ queryKey: ['disputes'] });
+ queryClient.invalidateQueries({ queryKey: ['disputeCount'] });
+ },
+ });
+
+ const dismissDisputeMut = useMutation({
+ mutationFn: (id: number) => dismissDispute(id),
+ onSuccess: (_data, id) => {
+ cleanupPreviewIfAny(id);
+ queryClient.invalidateQueries({ queryKey: ['disputes'] });
+ queryClient.invalidateQueries({ queryKey: ['disputeCount'] });
+ },
+ });
+
  const quickBanMutation = useMutation({
  mutationFn: ({ identifier, reason, durationHours }: { identifier: string; reason?: string; durationHours?: number }) =>
  banByIdentifier(identifier, reason, durationHours),
@@ -203,8 +293,20 @@ export default function ModerationPage() {
  count: flags?.flags?.length ?? 0,
  },
  {
+ id: 'disputes' as Tab,
+ label: 'Disputes',
+ icon: <InboxIcon />,
+ count: disputeCount?.count ?? 0,
+ },
+ {
  id: 'actions' as Tab,
  label: 'Recent Actions',
+ icon: <ClockIcon />,
+ count: null,
+ },
+ {
+ id: 'history' as Tab,
+ label: 'History',
  icon: <ClockIcon />,
  count: null,
  },
@@ -288,7 +390,29 @@ export default function ModerationPage() {
  />
  )}
 
+ {activeTab === 'disputes' && (
+ <DisputesTab
+ disputes={disputes?.disputes ?? []}
+ isLoading={disputesLoading}
+ onConfirm={(id) => confirmDisputeMut.mutate(id)}
+ onWhitelist={(id) => whitelistDisputeMut.mutate(id)}
+ onDismiss={(id) => dismissDisputeMut.mutate(id)}
+ isPending={
+ confirmDisputeMut.isPending ||
+ whitelistDisputeMut.isPending ||
+ dismissDisputeMut.isPending
+ }
+ onViewCase={viewDisputeCase}
+ materializingId={materializingId}
+ previews={previews}
+ previewError={previewError}
+ previewUrl={(disputeId, side) => disputePreviewMediaUrl(disputeId, side, botId)}
+ />
+ )}
+
  {activeTab === 'actions' && <ActionsTab botId={currentBot?.id} />}
+
+ {activeTab === 'history' && <ApprovalHistoryTab botId={currentBot?.id} />}
 
  {/* Modals */}
  {showRejectModal !== null && (

@@ -9,6 +9,7 @@ import { queryMany, queryOne, query } from "../../../db";
 import { getUserById } from "../../../bot/services/user";
 import { getDashboardBot } from "../../index";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import {
   issueWarning,
   issueBan,
@@ -162,10 +163,11 @@ router.post("/:id/resolve", async (req: Request, res: Response) => {
       `<b>Resolved by:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-    if (bot && config.adminGroupChatId && flag.notification_message_id) {
+    const adminGroupChatIdForResolve = dynamicSettings.getAdminGroupChatId();
+    if (bot && adminGroupChatIdForResolve && flag.notification_message_id) {
       try {
         await bot.api.editMessageText(
-          config.adminGroupChatId,
+          adminGroupChatIdForResolve,
           flag.notification_message_id,
           resolvedMessage,
           { parse_mode: "HTML" }
@@ -182,18 +184,18 @@ router.post("/:id/resolve", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
+          await bot.api.sendMessage(adminGroupChatIdForResolve, resolvedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
           logger.error("[API] Failed to send fallback flag resolution message", { sendError });
         }
       }
-    } else if (bot && config.adminGroupChatId) {
+    } else if (bot && adminGroupChatIdForResolve) {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.api.sendMessage(config.adminGroupChatId, resolvedMessage, {
+        await bot.api.sendMessage(adminGroupChatIdForResolve, resolvedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -284,10 +286,11 @@ router.post("/:id/dismiss", async (req: Request, res: Response) => {
       `<b>Dismissed by:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-    if (bot && config.adminGroupChatId && flag.notification_message_id) {
+    const adminGroupChatIdForDismiss = dynamicSettings.getAdminGroupChatId();
+    if (bot && adminGroupChatIdForDismiss && flag.notification_message_id) {
       try {
         await bot.api.editMessageText(
-          config.adminGroupChatId,
+          adminGroupChatIdForDismiss,
           flag.notification_message_id,
           dismissedMessage,
           { parse_mode: "HTML" }
@@ -304,18 +307,18 @@ router.post("/:id/dismiss", async (req: Request, res: Response) => {
         });
         // Fallback: Send a new message if edit fails
         try {
-          await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
+          await bot.api.sendMessage(adminGroupChatIdForDismiss, dismissedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {
           logger.error("[API] Failed to send fallback flag dismissal message", { sendError });
         }
       }
-    } else if (bot && config.adminGroupChatId) {
+    } else if (bot && adminGroupChatIdForDismiss) {
       // No notification_message_id stored, send a new message
       logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
       try {
-        await bot.api.sendMessage(config.adminGroupChatId, dismissedMessage, {
+        await bot.api.sendMessage(adminGroupChatIdForDismiss, dismissedMessage, {
           parse_mode: "HTML",
         });
       } catch (sendError) {
@@ -466,10 +469,11 @@ router.post("/:id/warn", async (req: Request, res: Response) => {
         `<b>Date:</b> ${new Date().toLocaleString()}` +
         (autoBanned ? `\n\n\ud83d\udeab <b>User was permanently banned for accumulating 3 warnings</b>` : ``);
 
-      if (config.adminGroupChatId && flag.notification_message_id) {
+      const adminGroupChatIdForWarn = dynamicSettings.getAdminGroupChatId();
+      if (adminGroupChatIdForWarn && flag.notification_message_id) {
         try {
           await bot.api.editMessageText(
-            config.adminGroupChatId,
+            adminGroupChatIdForWarn,
             flag.notification_message_id,
             resolvedMessage,
             { parse_mode: "HTML" }
@@ -491,11 +495,11 @@ router.post("/:id/warn", async (req: Request, res: Response) => {
           // Fallback: Send a new message if edit fails (message too old or deleted)
           try {
             await bot.api.sendMessage(
-              config.adminGroupChatId,
+              adminGroupChatIdForWarn,
               resolvedMessage,
               {
                 parse_mode: "HTML",
-                message_thread_id: config.flagTopicId ? config.flagTopicId : undefined,
+                message_thread_id: dynamicSettings.getFlagTopicId() ? parseInt(dynamicSettings.getFlagTopicId()!, 10) : undefined,
               }
             );
           } catch (sendError) {
@@ -505,16 +509,16 @@ router.post("/:id/warn", async (req: Request, res: Response) => {
             });
           }
         }
-      } else if (config.adminGroupChatId) {
+      } else if (adminGroupChatIdForWarn) {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
           await bot.api.sendMessage(
-            config.adminGroupChatId,
+            adminGroupChatIdForWarn,
             resolvedMessage,
             {
               parse_mode: "HTML",
-              message_thread_id: config.flagTopicId ? config.flagTopicId : undefined,
+              message_thread_id: dynamicSettings.getFlagTopicId() ? parseInt(dynamicSettings.getFlagTopicId()!, 10) : undefined,
             }
           );
         } catch (sendError) {
@@ -682,10 +686,11 @@ router.post("/:id/ban", async (req: Request, res: Response) => {
         `<b>Moderator:</b> Dashboard (${escapeHtml(adminAlias)})\n` +
         `<b>Date:</b> ${new Date().toLocaleString()}`;
 
-      if (config.adminGroupChatId && flag.notification_message_id) {
+      const adminGroupChatIdForBan = dynamicSettings.getAdminGroupChatId();
+      if (adminGroupChatIdForBan && flag.notification_message_id) {
         try {
           await bot.api.editMessageText(
-            config.adminGroupChatId,
+            adminGroupChatIdForBan,
             flag.notification_message_id,
             bannedMessage,
             { parse_mode: "HTML" }
@@ -702,18 +707,18 @@ router.post("/:id/ban", async (req: Request, res: Response) => {
           });
           // Fallback: Send a new message if edit fails
           try {
-            await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
+            await bot.api.sendMessage(adminGroupChatIdForBan, bannedMessage, {
               parse_mode: "HTML",
             });
           } catch (sendError) {
             logger.error("[API] Failed to send fallback flag ban message", { sendError });
           }
         }
-      } else if (config.adminGroupChatId) {
+      } else if (adminGroupChatIdForBan) {
         // No notification_message_id stored, send a new message
         logger.info("[API] No notification_message_id for flag, sending new message", { flagId });
         try {
-          await bot.api.sendMessage(config.adminGroupChatId, bannedMessage, {
+          await bot.api.sendMessage(adminGroupChatIdForBan, bannedMessage, {
             parse_mode: "HTML",
           });
         } catch (sendError) {

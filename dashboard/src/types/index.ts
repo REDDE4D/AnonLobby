@@ -217,9 +217,14 @@ export interface Setting {
   value: any;
   type: 'string' | 'number' | 'boolean' | 'json';
   description: string;
+  category?: string;
   minValue?: number;
   maxValue?: number;
   updatedAt?: string;
+  is_secret?: boolean;
+  is_masked?: boolean;
+  requires_restart?: boolean;
+  scope?: 'bot' | 'federation';
 }
 
 export interface SystemHealth {

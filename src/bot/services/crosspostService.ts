@@ -93,8 +93,12 @@ function failModeResult(): CrosspostCheckResult {
 export async function checkCrosspost(
   fileUniqueId: string,
   messageType: string,
-  senderTelegramId: number
+  senderTelegramId: number,
+  isFederated = false,
 ): Promise<CrosspostCheckResult> {
+  // Federated incoming messages are already validated by the origin bot — skip crosspost check.
+  if (isFederated) return { safe: true };
+
   // Fast exit if crosspost checking is not applicable
   if (!isCrosspostEnabled()) {
     return { safe: true };

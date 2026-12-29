@@ -135,6 +135,9 @@ paymentHandlers.on("message", async (ctx, next) => {
     chargeId: payment.telegram_payment_charge_id,
   });
 
+  // Hoisted so the catch block can mark the purchase failed for refund triage.
+  let purchaseRef: { id: number } | null = null;
+
   try {
     // Parse invoice payload
     const payload = JSON.parse(payment.invoice_payload);
@@ -153,6 +156,15 @@ paymentHandlers.on("message", async (ctx, next) => {
       );
       return;
     }
+    purchaseRef = purchase;
+
+    // Persist the Telegram charge ID FIRST — before any Telegram send that
+    // could throw — so a refund handle is always recorded once we know the
+    // purchase row. completePurchase later re-writes this column as a no-op.
+    await query(
+      `UPDATE archive_purchases SET telegram_payment_charge_id = $2 WHERE id = $1`,
+      [purchase.id, payment.telegram_payment_charge_id]
+    );
 
     // Send confirmation message
     await ctx.reply(
@@ -183,14 +195,6 @@ paymentHandlers.on("message", async (ctx, next) => {
       const categoryLabel = categoryLabels[payload.category] || payload.category;
       purchaseTypeLabel = `${categoryLabel} Only`;
     }
-
-    // Persist the Telegram charge ID immediately so it's available for refunds
-    // even while delivery is still in progress (completePurchase is called again
-    // at the end of delivery, which is a no-op for the charge ID column)
-    await query(
-      `UPDATE archive_purchases SET telegram_payment_charge_id = $2 WHERE id = $1`,
-      [purchase.id, payment.telegram_payment_charge_id]
-    );
 
     // Enqueue archive delivery job (processed by background worker)
     const enqueueResult = await enqueueArchiveDeliveryJob({
@@ -237,6 +241,28 @@ paymentHandlers.on("message", async (ctx, next) => {
       userId: user.id,
       chargeId: payment.telegram_payment_charge_id,
     });
+
+    // Mark the purchase failed so it surfaces in refund triage. The charge ID
+    // was already persisted above (and is in the success log), so support has a
+    // refund handle. Best-effort — never let this throw over the user reply.
+    if (purchaseRef) {
+      await updatePurchaseStatus(
+        purchaseRef.id,
+        "failed",
+        error instanceof Error ? error.message : "Payment processing error"
+      ).catch((e) =>
+        logger.error("Failed to mark purchase failed after payment error", {
+          purchaseId: purchaseRef?.id,
+          error: e,
+        })
+      );
+      await logPurchaseFailure(
+        user.alias || "Unknown",
+        user.id,
+        "Unknown",
+        error instanceof Error ? error.message : "Payment processing error"
+      ).catch(() => {});
+    }
 
     await ctx.reply(
       "❌ An error occurred while delivering your files. Your payment was successful. Please contact support.",

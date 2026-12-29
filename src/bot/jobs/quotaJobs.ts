@@ -15,7 +15,6 @@ import { delay } from "../../utils/time";
 import {
   getUsersFailingWeeklyQuota,
   getUsersFailingInitialQuota,
-  resetWeeklyQuota,
   needsWeeklyReset,
   hasMetWeeklyQuota,
 } from "../services/quotaService";
@@ -193,26 +192,41 @@ export function setupQuotaJobs(getBotInstance: () => Bot<BotContext> | null): vo
     logger.info("Running Weekly Activity Reset check (hourly)");
 
     try {
-      const { queryMany } = await import("../../db");
-      const users = await queryMany<User>("SELECT * FROM users WHERE weekly_period_start IS NOT NULL AND is_archived = FALSE");
+      const { queryMany, query } = await import("../../db");
+      // Only the columns the JS predicates (needsWeeklyReset / hasMetWeeklyQuota
+      // → getWeeklyQuotaForUser) actually read — avoids SELECT * over all users.
+      const users = await queryMany<User>(
+        `SELECT id, alias, weekly_period_start, weekly_media_count, reputation,
+                is_whitelisted, role_id
+         FROM users
+         WHERE weekly_period_start IS NOT NULL AND is_archived = FALSE`
+      );
 
-      let resetCount = 0;
+      // The reset requirement is rank-based (computed in JS), so decide
+      // eligibility here, then apply all resets in one batched UPDATE rather
+      // than one indexed UPDATE + 50ms sleep per user (which serialized the
+      // job to ~50s for 1000 users).
+      const idsToReset: number[] = [];
       let skippedForQuota = 0;
       for (const user of users) {
-        try {
-          if (needsWeeklyReset(user)) {
-            if (!hasMetWeeklyQuota(user)) {
-              skippedForQuota++;
-              logger.debug(`Skipping quota reset for user ${user.alias} (${user.id}) - hasn't met quota (${user.weekly_media_count} media)`);
-              continue;
-            }
-            await resetWeeklyQuota(user.id);
-            resetCount++;
-            await delay(50);
-          }
-        } catch (error) {
-          logger.error(`Failed to reset quota for user ${user.id}`, { error });
+        if (!needsWeeklyReset(user)) continue;
+        if (!hasMetWeeklyQuota(user)) {
+          skippedForQuota++;
+          logger.debug(`Skipping quota reset for user ${user.alias} (${user.id}) - hasn't met quota (${user.weekly_media_count} media)`);
+          continue;
         }
+        idsToReset.push(user.id);
+      }
+
+      let resetCount = 0;
+      if (idsToReset.length > 0) {
+        const result = await query(
+          `UPDATE users
+           SET weekly_media_count = 0, weekly_period_start = NOW()
+           WHERE id = ANY($1)`,
+          [idsToReset]
+        );
+        resetCount = result.rowCount ?? idsToReset.length;
       }
 
       if (skippedForQuota > 0) {

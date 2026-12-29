@@ -14,6 +14,7 @@ import { settingsManager } from "../utils/settingsManager";
 import { closeLockClient } from "../utils/redisLock";
 import { closeBlockedCacheClient } from "../utils/blockedUsersCache";
 import { closeMappingCacheClient } from "../utils/messageMappingCache";
+import { closeGlobalTelegramRateLimit } from "./services/rateLimit/globalTelegramRateLimit";
 
 /**
  * Register graceful shutdown handlers for process signals
@@ -30,11 +31,14 @@ export function registerShutdownHandlers(bot: Bot<BotContext>): void {
       await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("Manual restart or Ctrl+C");
-      bot.stop();
+      // Await stop so in-flight update handlers (relay middleware) finish
+      // before we tear down Redis clients and the DB pool below.
+      await bot.stop();
       // Close Redis clients before database pool
       await closeLockClient();
       await closeBlockedCacheClient();
       await closeMappingCacheClient();
+      await closeGlobalTelegramRateLimit();
       const { shutdownRecipientCacheBus } = await import(
         "./services/user/recipientCacheBus"
       );
@@ -56,11 +60,14 @@ export function registerShutdownHandlers(bot: Bot<BotContext>): void {
       await stopDashboardServer();
       await stopBullBoard();
       await logBotShutdown("System shutdown or deployment");
-      bot.stop();
+      // Await stop so in-flight update handlers (relay middleware) finish
+      // before we tear down Redis clients and the DB pool below.
+      await bot.stop();
       // Close Redis clients before database pool
       await closeLockClient();
       await closeBlockedCacheClient();
       await closeMappingCacheClient();
+      await closeGlobalTelegramRateLimit();
       const { shutdownRecipientCacheBus } = await import(
         "./services/user/recipientCacheBus"
       );

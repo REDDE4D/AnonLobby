@@ -241,7 +241,7 @@ router.post('/:id/run-migrations', requirePermission('system.manage'), requireMa
 /**
  * POST /api/bots/:id/replace-token
  *
- * Two modes:
+ * Three modes:
  *   mode = "revoke" (default) — talk to @BotFather as the saved Telegram
  *      account, /revoke the current token, persist the new one. Use when the
  *      account still owns the bot.
@@ -250,6 +250,10 @@ router.post('/:id/run-migrations', requirePermission('system.manage'), requireMa
  *      under a new username. Use when the original bot is deleted, frozen,
  *      or owned by a different account. The bot's lobby data (DB, settings)
  *      stays intact — only the Telegram identity changes.
+ *
+ *   mode = "manual" — accept a pasted token (no BotFather call), verify it
+ *      with getMe, then persist it. Use to resync .env/Mongo when the stored
+ *      token has drifted but the operator already has a working token in hand.
  *
  * Request body (revoke mode):
  *   { mode?: "revoke", telegramAccountId: string, restart?: boolean }
@@ -263,14 +267,13 @@ router.post('/:id/run-migrations', requirePermission('system.manage'), requireMa
  *     profileId?: string,               // optional — bumps usernameNextNumber
  *     restart?: boolean
  *   }
+ *
+ * Request body (manual mode):
+ *   { mode: "manual", token: string, restart?: boolean }
  */
-router.post(
-  '/:id/replace-token',
-  requireAdmin,
-  requireManagedBot,
-  async (req: Request, res: Response) => {
-    try {
-      const botId = req.params.id;
+export async function replaceBotTokenHandler(req: Request, res: Response) {
+  try {
+    const botId = req.params.id;
       const {
         telegramAccountId,
         restart = true,
@@ -278,14 +281,17 @@ router.post(
         newBotName,
         newBotUsername,
         profileId,
+        token: pastedToken,
+        allowIdentityChange = false,
       } = req.body || {};
 
-      if (!telegramAccountId || typeof telegramAccountId !== 'string') {
-        res.status(400).json({ error: 'telegramAccountId is required' });
+      if (mode !== 'revoke' && mode !== 'newbot' && mode !== 'manual') {
+        res.status(400).json({ error: 'mode must be "revoke", "newbot", or "manual"' });
         return;
       }
-      if (mode !== 'revoke' && mode !== 'newbot') {
-        res.status(400).json({ error: 'mode must be "revoke" or "newbot"' });
+      // BotFather modes need a Telegram account to act as. Manual paste does not.
+      if (mode !== 'manual' && (!telegramAccountId || typeof telegramAccountId !== 'string')) {
+        res.status(400).json({ error: 'telegramAccountId is required' });
         return;
       }
 
@@ -298,8 +304,57 @@ router.post(
       let newToken: string;
       let newUsername: string;
       const oldUsername = bot.telegramBotUsername;
+      let identityChanged = false;
 
-      if (mode === 'revoke') {
+      if (mode === 'manual') {
+        if (typeof pastedToken !== 'string' || !/^\d+:[A-Za-z0-9_-]{20,}$/.test(pastedToken.trim())) {
+          res.status(400).json({ error: 'token must be a valid Telegram bot token (e.g. 123456789:ABC-...)' });
+          return;
+        }
+        const trimmed = pastedToken.trim();
+        // Verify the pasted token works against Telegram before persisting it,
+        // so we never overwrite a working DB record with a broken token.
+        let getMeData: any;
+        try {
+          const r = await fetch(`https://api.telegram.org/bot${trimmed}/getMe`, {
+            signal: AbortSignal.timeout(10000),
+          });
+          getMeData = await r.json();
+          if (!getMeData?.ok) {
+            res.status(400).json({
+              error: `Telegram rejected the pasted token: ${getMeData?.description || 'unknown error'} (HTTP ${r.status})`,
+              code: 'token_invalid',
+            });
+            return;
+          }
+        } catch (err: any) {
+          res.status(502).json({
+            error: `Could not reach Telegram to validate token: ${err?.message || err}`,
+            code: 'telegram_unreachable',
+          });
+          return;
+        }
+        const pastedUsername = String(getMeData.result?.username || '');
+        const isMismatch = !!(oldUsername && pastedUsername && pastedUsername.toLowerCase() !== oldUsername.toLowerCase());
+        if (isMismatch && !allowIdentityChange) {
+          res.status(400).json({
+            error: `Pasted token belongs to @${pastedUsername} but this bot is @${oldUsername}. Confirm to repoint this bot to the new identity.`,
+            code: 'username_mismatch',
+            pastedUsername,
+            oldUsername,
+            newBotId: getMeData.result?.id,
+          });
+          return;
+        }
+        if (isMismatch) {
+          identityChanged = true;
+          console.log(`[Bots] replace-token mode=manual REPOINT bot=${botId} @${oldUsername} -> @${pastedUsername}`);
+        } else {
+          console.log(`[Bots] replace-token mode=manual bot=${botId} username=@${pastedUsername}`);
+        }
+        newToken = trimmed;
+        newUsername = pastedUsername || oldUsername || '';
+      } else if (mode === 'revoke') {
         if (!oldUsername) {
           res.status(400).json({
             error: 'Bot has no telegramBotUsername on record. Use mode="newbot" instead.',
@@ -370,8 +425,9 @@ router.post(
         await updateBotEnvConfig(botId, { BOT_TOKEN: newToken });
       } catch (err: any) {
         console.error('[Bots] updateBotEnvConfig failed:', err);
+        const captureSource = mode === 'manual' ? 'Pasted token validated' : 'Token captured from BotFather';
         res.status(500).json({
-          error: `Token captured from BotFather, but writing it to .env failed: ${err.message || err}`,
+          error: `${captureSource}, but writing it to .env failed: ${err.message || err}`,
           code: 'env_write_failed',
           tokenCaptured: true,
         });
@@ -401,7 +457,10 @@ router.post(
       }
 
       await logAuditEvent({
-        event: mode === 'newbot' ? 'bot.identity_replaced' : 'bot.token_replaced',
+        event:
+          mode === 'newbot' ? 'bot.identity_replaced'
+          : mode === 'manual' ? 'bot.token_replaced_manual'
+          : 'bot.token_replaced',
         resourceType: 'bot',
         resourceId: botId,
         userTelegramId: req.dashboardUser?.telegramId,
@@ -412,6 +471,7 @@ router.post(
           mode,
           oldUsername,
           newUsername,
+          identityChanged,
           restarted: !!restart,
         },
       });
@@ -431,8 +491,9 @@ router.post(
         code: 'unexpected_exception',
       });
     }
-  },
-);
+  }
+
+router.post('/:id/replace-token', requireAdmin, requireManagedBot, replaceBotTokenHandler);
 
 /**
  * DELETE /api/bots/:id/full-delete

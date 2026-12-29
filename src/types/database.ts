@@ -210,6 +210,7 @@ export interface User {
   archived_at?: Date | null; // When the user was archived: exists after migration 102
   archived_reason?: string | null; // Reason for archival: exists after migration 102
   federation_transferred_to?: string | null; // Bot username user was transferred to: exists after migration 119
+  hub_verified_at?: Date | null; // Optional: only exists after migration 129 (hub group gating)
 }
 
 export interface Message {
@@ -454,7 +455,15 @@ export type SettingCategory =
   | "rate_limits"
   | "approval"
   | "system"
-  | "archive";
+  | "archive"
+  | "groups"
+  | "topics"
+  | "cache"
+  | "queue"
+  | "lifecycle"
+  | "dashboard"
+  | "hub"
+  | "appeals";
 
 export type SettingType = "number" | "string" | "boolean" | "json";
 
@@ -468,6 +477,10 @@ export interface BotSetting {
   max_value: number | null;
   updated_at: Date;
   updated_by: number | null;
+  // Added in migration 127 (Phase 1 env-to-DB move)
+  requires_restart?: boolean;
+  is_secret?: boolean;
+  scope?: "bot" | "federation";
 }
 
 /**
@@ -517,6 +530,15 @@ export interface Invitation {
   expires_at: Date;
   created_at: Date;
   updated_at: Date;
+  max_uses: number;
+  uses_count: number;
+}
+
+export interface InvitationUse {
+  id: number;
+  invitation_id: number;
+  used_by_user_id: number;
+  used_at: Date;
 }
 
 export interface InvitationStrike {

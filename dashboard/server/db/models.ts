@@ -915,3 +915,76 @@ botProfileSchema.index({ label: 1 });
 botProfileSchema.index({ createdAt: -1 });
 
 export const BotProfileModel = mongoose.model<IBotProfile>('BotProfile', botProfileSchema);
+
+// ============================================================================
+// DisputeMaterialization (big-file dispute preview media tracking)
+// ============================================================================
+
+export interface IDisputeMaterializationSide {
+  side: 'previous' | 'new';
+  botDmMessageId: number;
+  tempPath: string;
+  contentType: string;
+  size: number;
+}
+
+export interface IDisputeMaterialization {
+  _id: string;        // `${botId}:${disputeId}`
+  botId: string;
+  disputeId: number;
+  accountId: string;
+  botUserId: number;
+  botUsername: string; // bot @username — used to resolve the peer for delete
+  sides: IDisputeMaterializationSide[];
+  createdAt: number;  // ms epoch
+}
+
+const disputeMaterializationSideSchema = new Schema<IDisputeMaterializationSide>({
+  side: { type: String, enum: ['previous', 'new'], required: true },
+  botDmMessageId: { type: Number, required: true },
+  tempPath: { type: String, required: true },
+  contentType: { type: String, required: true },
+  size: { type: Number, required: true },
+}, { _id: false });
+
+const disputeMaterializationSchema = new Schema<IDisputeMaterialization>({
+  _id: { type: String, required: true },
+  botId: { type: String, required: true },
+  disputeId: { type: Number, required: true },
+  accountId: { type: String, required: true },
+  botUserId: { type: Number, required: true },
+  botUsername: { type: String, required: true },
+  sides: { type: [disputeMaterializationSideSchema], default: [] },
+  createdAt: { type: Number, required: true },
+}, { _id: false, collection: 'dispute_materializations' });
+
+disputeMaterializationSchema.index({ createdAt: 1 });
+
+export const DisputeMaterializationModel = mongoose.model<IDisputeMaterialization>(
+  'DisputeMaterialization',
+  disputeMaterializationSchema,
+);
+
+// ============================ DashboardSettings ============================
+// Global singleton (_id: 'global') for dashboard-wide settings that don't
+// belong to any one bot or account.
+export interface IDashboardSettings {
+  _id: string; // 'global'
+  /** Telegram account (telegram_accounts._id) to use for dispute media previews.
+   *  Null/absent => auto-pick the first active account. */
+  disputePreviewAccountId?: string | null;
+  updatedAt: number; // ms
+  updatedByTelegramId?: number;
+}
+
+const dashboardSettingsSchema = new Schema<IDashboardSettings>({
+  _id: { type: String, required: true },
+  disputePreviewAccountId: { type: String, default: null },
+  updatedAt: { type: Number, required: true },
+  updatedByTelegramId: { type: Number },
+}, { _id: false, collection: 'dashboard_settings' });
+
+export const DashboardSettingsModel = mongoose.model<IDashboardSettings>(
+  'DashboardSettings',
+  dashboardSettingsSchema,
+);

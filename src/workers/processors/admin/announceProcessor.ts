@@ -17,7 +17,7 @@ import {
   createProgressBar,
   shouldUpdateProgress,
 } from "../../../utils/progressBar";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import {
   formatNotificationHeader,
   formatFooter,
@@ -111,7 +111,7 @@ export async function processAnnounceOperation(
     const safeAnnouncement = sanitizeTelegramHtml(announcement);
     const formattedAnnouncement =
       `${formatNotificationHeader(NotificationTypes.ANNOUNCEMENT.emoji, NotificationTypes.ANNOUNCEMENT.title)}\n\n` +
-      `${FieldEmojis.announcement_from} <b>From:</b> ${config.lobbyName}\n\n` +
+      `${FieldEmojis.announcement_from} <b>From:</b> ${dynamicSettings.getLobbyName()}\n\n` +
       `${safeAnnouncement}\n\n` +
       `${FieldEmojis.timestamp} <b>Time:</b> ${timestamp}\n\n` +
       `${formatFooter(FieldEmojis.pinned, 'This message has been pinned for your attention.')}`;

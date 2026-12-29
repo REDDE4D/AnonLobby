@@ -16,6 +16,7 @@ import { logger, logError } from "../../utils/logger";
 import { logCriticalError } from "../../utils/auditLog";
 import { escapeHtml } from "../../utils/telegram";
 import { config } from "../../utils/config";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 import {
   formatNotificationHeader,
   formatFooter,
@@ -213,19 +214,21 @@ async function processSendApprovalNotificationOperation(
       : "admin_group";
 
     // Send notification to admin group unless routing is private_topics only
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const approvalTopicId = dynamicSettings.getApprovalTopicId();
     if (approvalRouting === "admin_group" || approvalRouting === "both") {
-      if (config.adminGroupChatId) {
+      if (adminGroupChatId) {
         const sendOptions: any = {
           parse_mode: "HTML",
           reply_markup: keyboard,
         };
 
-        if (config.approvalTopicId) {
-          sendOptions.message_thread_id = config.approvalTopicId;
+        if (approvalTopicId) {
+          sendOptions.message_thread_id = parseInt(approvalTopicId, 10);
         }
 
         const result = await telegram.sendMessage(
-          Number(config.adminGroupChatId),
+          Number(adminGroupChatId),
           notificationMessage,
           sendOptions
         );
@@ -237,12 +240,12 @@ async function processSendApprovalNotificationOperation(
         await updateApprovalNotificationMessageId(approval.id, result.message_id);
 
         // Track in topic messages if applicable
-        if (config.approvalTopicId) {
+        if (approvalTopicId) {
           const { saveTopicMessage } = await import("../../db");
           await saveTopicMessage(
             result.message_id,
-            Number(config.adminGroupChatId),
-            config.approvalTopicId,
+            Number(adminGroupChatId),
+            parseInt(approvalTopicId, 10),
             "approval"
           );
         }

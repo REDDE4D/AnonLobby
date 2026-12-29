@@ -5,10 +5,6 @@ dotenv.config();
 interface Config {
   botToken: string;
   databaseUrl: string;
-  adminGroupChatId?: string;
-  backupGroupChatId?: string;
-  backupGroupReputationThreshold: number;
-  lobbyName: string;
   nodeEnv: string;
   initialAdminTelegramId?: string;
   // Database connection pool settings
@@ -18,27 +14,12 @@ interface Config {
   dbRetryInitialDelayMs: number;
   dbRetryMaxDelayMs: number;
   dbRetryBackoffMultiplier: number;
-  // Topic IDs for forum groups (optional)
-  approvalTopicId?: number;
-  auditLogTopicId?: number;
-  botLogTopicId?: number;
-  flagTopicId?: number;
-  purchaseTopicId?: number;
-  // Telegram API configuration
-  telegramApiRoot: string;
-  // Telegram files server URL (for local mode with nginx)
-  // When using TELEGRAM_LOCAL=1, files are served via nginx instead of Bot API
-  telegramFilesRoot?: string;
   // Database transaction timeout
   dbTransactionTimeoutMs: number;
   // Media group size limit to prevent queue flooding
   maxMediaGroupSize: number;
   // Health check HTTP server port
   healthCheckPort: number;
-  // Skip pending updates on restart
-  skipPendingUpdatesOnRestart: boolean;
-  // Clear queues on restart
-  clearQueuesOnRestart: boolean;
   // Message relay timeout (in milliseconds)
   // Self-hosted Bot API needs longer timeout due to media file downloads
   messageRelayTimeoutMs: number;
@@ -51,9 +32,7 @@ interface Config {
   redisDb: number;
   queuePrefix: string;
   // Queue worker configuration
-  queueWorkerConcurrency: number;
   queueMaxJobsPerSecond: number;
-  queueJobTimeout: number;
   // Bull Board dashboard (legacy - per-instance)
   bullBoardEnabled: boolean;
   bullBoardPort: number;
@@ -64,20 +43,13 @@ interface Config {
   bullBoardRefreshInterval: number;
   bullBoardUsername?: string;
   bullBoardPassword?: string;
-  // Queue feature flag (for gradual rollout)
-  queueEnabled: boolean;
   // Archive payments feature flag (Telegram Stars)
   archivePaymentsEnabled: boolean;
-  // Message mapping retention period (in days)
-  // Determines how long relayed_messages records are kept before cleanup
-  // Longer retention = reactions work on older messages but larger DB
-  messageMappingRetentionDays: number;
   // User account check configuration
   userCheckEnabled: boolean;
   userCheckBatchSize: number;
   userCheckDelayMs: number;
   // Dashboard configuration
-  dashboardEnabled: boolean;
   dashboardJwtSecret: string;
   dashboardSecureCookies: boolean;
   // Dashboard API key for multi-bot dashboard authentication
@@ -89,9 +61,6 @@ interface Config {
   allowedOrigins: string[];
   // Message mapping Redis cache configuration
   mappingCacheTtlHours: number;
-  // LRU cache configuration for different deployment sizes
-  cacheDefaultMaxSize: number;
-  cacheSmallMaxSize: number;
 }
 
 /**
@@ -102,7 +71,6 @@ function parseConfig(): Config {
   const requiredVars = [
     "BOT_TOKEN",
     "DATABASE_URL",
-    "LOBBY_NAME",
   ];
 
   const missing = requiredVars.filter((varName) => !process.env[varName]);
@@ -187,14 +155,6 @@ function parseConfig(): Config {
   const configObj: Config = {
     botToken: process.env.BOT_TOKEN!,
     databaseUrl,
-    adminGroupChatId: process.env.ADMIN_GROUP_CHAT_ID || undefined,
-    backupGroupChatId: process.env.BACKUP_GROUP_CHAT_ID,
-    backupGroupReputationThreshold: parseIntWithValidation(
-      process.env.BACKUP_GROUP_REPUTATION_THRESHOLD,
-      "250",
-      "BACKUP_GROUP_REPUTATION_THRESHOLD"
-    ),
-    lobbyName: process.env.LOBBY_NAME!,
     nodeEnv: process.env.NODE_ENV || "development",
     initialAdminTelegramId: process.env.INITIAL_ADMIN_TELEGRAM_ID,
     // Database connection pool configuration
@@ -220,32 +180,6 @@ function parseConfig(): Config {
       "2",
       "DB_RETRY_BACKOFF_MULTIPLIER"
     ),
-    // Parse optional topic IDs for forum groups
-    approvalTopicId: parseOptionalInt(
-      process.env.APPROVAL_TOPIC_ID,
-      "APPROVAL_TOPIC_ID"
-    ),
-    auditLogTopicId: parseOptionalInt(
-      process.env.AUDIT_LOG_TOPIC_ID,
-      "AUDIT_LOG_TOPIC_ID"
-    ),
-    botLogTopicId: parseOptionalInt(
-      process.env.BOT_LOG_TOPIC_ID,
-      "BOT_LOG_TOPIC_ID"
-    ),
-    flagTopicId: parseOptionalInt(process.env.FLAG_TOPIC_ID, "FLAG_TOPIC_ID"),
-    purchaseTopicId: parseOptionalInt(
-      process.env.PURCHASE_TOPIC_ID,
-      "PURCHASE_TOPIC_ID"
-    ),
-    // Telegram API root - defaults to official API, can override with self-hosted
-    telegramApiRoot:
-      process.env.TELEGRAM_API_ROOT || "https://api.telegram.org",
-    // Telegram files server URL (for local mode with nginx)
-    // When using TELEGRAM_LOCAL=1 with self-hosted Bot API, the /file/ endpoint is disabled.
-    // Set this to the nginx URL that serves files from the Bot API data directory.
-    // Example: http://10.25.25.159:8083 (nginx serves /var/lib/telegram-bot-api/...)
-    telegramFilesRoot: process.env.TELEGRAM_FILES_ROOT || undefined,
     // Database transaction timeout - configurable for different operations
     dbTransactionTimeoutMs: parseIntWithValidation(
       process.env.DB_TRANSACTION_TIMEOUT_MS,
@@ -264,11 +198,6 @@ function parseConfig(): Config {
       "3000",
       "HEALTH_CHECK_PORT"
     ),
-    // Skip pending updates on restart - prevents processing old messages
-    skipPendingUpdatesOnRestart:
-      process.env.SKIP_PENDING_UPDATES_ON_RESTART === "true",
-    // Clear queues on restart - resets bot state for recovery
-    clearQueuesOnRestart: process.env.CLEAR_QUEUES_ON_RESTART === "true",
     // Message relay timeout - longer for self-hosted Bot API
     // Self-hosted: 7 minutes (needs to download/upload media files)
     // Official API: 3.5 minutes (uses file_id references, faster)
@@ -298,20 +227,10 @@ function parseConfig(): Config {
     redisDb: parseIntWithValidation(process.env.REDIS_DB, "0", "REDIS_DB"),
     queuePrefix: process.env.QUEUE_PREFIX || "",
     // Queue worker configuration
-    queueWorkerConcurrency: parseIntWithValidation(
-      process.env.QUEUE_WORKER_CONCURRENCY,
-      "3", // Reduced from 5 to prevent job pile-up and reduce rate limiting
-      "QUEUE_WORKER_CONCURRENCY"
-    ),
     queueMaxJobsPerSecond: parseIntWithValidation(
       process.env.QUEUE_MAX_JOBS_PER_SECOND,
       "5", // Reduced from 10 to stay under Telegram rate limits
       "QUEUE_MAX_JOBS_PER_SECOND"
-    ),
-    queueJobTimeout: parseIntWithValidation(
-      process.env.QUEUE_JOB_TIMEOUT,
-      "900000", // 15 minutes (increased from 5 min for large-scale relay with 1000+ users)
-      "QUEUE_JOB_TIMEOUT"
     ),
     // Bull Board dashboard (legacy - per-instance)
     bullBoardEnabled: process.env.BULL_BOARD_ENABLED === "true",
@@ -335,18 +254,8 @@ function parseConfig(): Config {
     ),
     bullBoardUsername: process.env.BULL_BOARD_USERNAME,
     bullBoardPassword: process.env.BULL_BOARD_PASSWORD,
-    // Queue feature flag (for gradual rollout)
-    queueEnabled: process.env.QUEUE_ENABLED === "true",
     // Archive payments feature flag (defaults to true for backward compatibility)
     archivePaymentsEnabled: process.env.ARCHIVE_PAYMENTS_ENABLED !== "false",
-    // Message mapping retention period in days
-    // Default: 30 days (balances DB size with reaction functionality)
-    // Note: Longer periods allow reactions on older messages but increase DB size
-    messageMappingRetentionDays: parseIntWithValidation(
-      process.env.MESSAGE_MAPPING_RETENTION_DAYS,
-      "30",
-      "MESSAGE_MAPPING_RETENTION_DAYS"
-    ),
     // User account check configuration
     userCheckEnabled: process.env.USER_CHECK_ENABLED === "true",
     userCheckBatchSize: parseIntWithValidation(
@@ -360,7 +269,6 @@ function parseConfig(): Config {
       "USER_CHECK_DELAY_MS"
     ),
     // Dashboard configuration
-    dashboardEnabled: process.env.DASHBOARD_ENABLED === "true",
     dashboardJwtSecret: process.env.DASHBOARD_JWT_SECRET || "",
     dashboardSecureCookies: process.env.DASHBOARD_SECURE_COOKIES === "true", // Set to true for HTTPS
     // Dashboard API key for multi-bot dashboard authentication
@@ -381,24 +289,12 @@ function parseConfig(): Config {
       "4",
       "MAPPING_CACHE_TTL_HOURS"
     ),
-    // LRU cache sizes - configurable for different deployment sizes
-    // Default size handles typical lobbies (~500 users)
-    cacheDefaultMaxSize: parseIntWithValidation(
-      process.env.CACHE_DEFAULT_MAX_SIZE,
-      "1000",
-      "CACHE_DEFAULT_MAX_SIZE"
-    ),
-    // Small cache size for less critical caches
-    cacheSmallMaxSize: parseIntWithValidation(
-      process.env.CACHE_SMALL_MAX_SIZE,
-      "100",
-      "CACHE_SMALL_MAX_SIZE"
-    ),
   };
 
   // Validate dashboard configuration
   // If dashboard is enabled, JWT secret MUST be configured for security
-  if (configObj.dashboardEnabled && !configObj.dashboardJwtSecret) {
+  const dashboardEnabledInEnv = process.env.DASHBOARD_ENABLED === "true";
+  if (dashboardEnabledInEnv && !configObj.dashboardJwtSecret) {
     throw new Error(
       "DASHBOARD_JWT_SECRET is required when DASHBOARD_ENABLED=true. " +
         "Please set a secure, randomly generated secret in your .env file."
@@ -407,7 +303,7 @@ function parseConfig(): Config {
 
   // Warn if JWT secret looks insecure (too short or contains placeholder text)
   if (
-    configObj.dashboardEnabled &&
+    dashboardEnabledInEnv &&
     configObj.dashboardJwtSecret &&
     (configObj.dashboardJwtSecret.length < 32 ||
       configObj.dashboardJwtSecret.includes("change") ||

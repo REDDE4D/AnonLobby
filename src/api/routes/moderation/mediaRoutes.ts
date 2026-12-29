@@ -12,6 +12,7 @@ import { getPendingApproval } from "../../../bot/services/approvalService";
 import { getDashboardBot } from "../../index";
 import { getMessagesByIds, getFileDataForMessage } from "../../../bot/services/mediaService";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import {
   getBlockedMedia,
   blockMedia,
@@ -20,6 +21,16 @@ import {
 import { LRUCache } from "lru-cache";
 import https from "https";
 import http from "http";
+import type { FileFetchResult } from './approvalDownloadService';
+import archiver from 'archiver';
+import {
+  buildApprovalArchive,
+  ApprovalBundle,
+  ApprovalFile,
+  sanitizeAlias,
+  TWENTY_MB,
+} from './approvalDownloadService';
+import { sendAuditLog } from '../../../utils/auditLog';
 
 // Cache for Telegram file paths (10 min TTL)
 // Shorter TTL reduces likelihood of serving stale paths that have expired at Telegram
@@ -65,7 +76,281 @@ async function getFilePathFromTelegram(
   return filePath;
 }
 
+/**
+ * Fetch a Telegram file's full bytes into a Buffer.
+ * Returns one of the FileFetchResult shapes — never throws.
+ * Handles Bot API 20MB download limit and transient failures.
+ */
+async function fetchTelegramFileBuffer(
+  bot: ReturnType<typeof getDashboardBot>,
+  fileId: string
+): Promise<FileFetchResult> {
+  if (!bot) {
+    return { kind: 'error', message: 'Bot service unavailable' };
+  }
+
+  let filePath: string;
+  let fileSize: number | undefined;
+  try {
+    const file = await bot.api.getFile(fileId);
+    filePath = file.file_path ?? '';
+    fileSize = file.file_size;
+    if (!filePath) return { kind: 'missing' };
+    if (fileSize != null && fileSize > TWENTY_MB) {
+      return { kind: 'skipped', reason: 'oversize', size: fileSize };
+    }
+  } catch (err: any) {
+    const code = err?.response?.error_code;
+    const desc = String(err?.response?.description ?? err?.message ?? '');
+    if (code === 400 && /too big/i.test(desc)) {
+      return { kind: 'skipped', reason: 'oversize', size: 0 };
+    }
+    if (code === 400 || code === 404) {
+      return { kind: 'missing' };
+    }
+    return { kind: 'error', message: desc || 'getFile failed' };
+  }
+
+  const telegramApiRoot = dynamicSettings.getTelegramApiRoot() || 'https://api.telegram.org';
+  const telegramFilesRoot = dynamicSettings.getTelegramFilesRoot();
+  const isOfficialApi = telegramApiRoot === 'https://api.telegram.org';
+  let telegramFileUrl: string;
+  if (isOfficialApi) {
+    telegramFileUrl = `${telegramApiRoot}/file/bot${config.botToken}/${filePath}`;
+  } else if (telegramFilesRoot && filePath.startsWith('/')) {
+    telegramFileUrl = `${telegramFilesRoot}${filePath}`;
+  } else if (filePath.startsWith('/')) {
+    telegramFileUrl = `${telegramApiRoot}${filePath}`;
+  } else {
+    telegramFileUrl = `${telegramApiRoot}/file/bot${config.botToken}/${filePath}`;
+  }
+
+  async function attempt(): Promise<FileFetchResult> {
+    return new Promise((resolve) => {
+      const lib = telegramFileUrl.startsWith('https') ? https : http;
+      const req = lib.get(telegramFileUrl, (resp) => {
+        if (!resp.statusCode || resp.statusCode >= 400) {
+          if (resp.statusCode === 404 || resp.statusCode === 410) {
+            resolve({ kind: 'missing' });
+          } else {
+            resolve({ kind: 'error', message: `HTTP ${resp.statusCode}` });
+          }
+          resp.resume();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        resp.on('data', (c) => chunks.push(c));
+        resp.on('end', () => resolve({
+          kind: 'ok',
+          buffer: Buffer.concat(chunks),
+          mimeType: resp.headers['content-type'] as string | undefined,
+        }));
+        resp.on('error', (e) => resolve({ kind: 'error', message: e.message }));
+      });
+      req.on('error', (e) => resolve({ kind: 'error', message: e.message }));
+    });
+  }
+
+  let result = await attempt();
+  if (result.kind === 'error') {
+    await new Promise((r) => setTimeout(r, 1000));
+    result = await attempt();
+  }
+  return result;
+}
+
 const router = Router({ mergeParams: true });
+
+/**
+ * Build the ApprovalBundle for a single approval id by reading DB + messages.
+ * Returns null when the approval does not exist.
+ */
+async function loadApprovalBundle(approvalId: number): Promise<ApprovalBundle | null> {
+  const approval = await getPendingApproval(approvalId);
+  if (!approval) return null;
+
+  const user = await queryOne<{ alias: string | null; telegram_id: string }>(
+    'SELECT alias, telegram_id FROM users WHERE id = $1',
+    [approval.user_id]
+  );
+  const alias = user?.alias ?? null;
+  const telegramId = user?.telegram_id ?? approval.user_id;
+
+  let messageIds: number[] = [];
+  try {
+    messageIds = JSON.parse(approval.message_ids || '[]');
+  } catch {
+    messageIds = [];
+  }
+
+  const files: ApprovalFile[] = [];
+
+  if (messageIds.length > 0) {
+    // Admin audit/download: include soft-deleted media so rejected submissions are visible
+    const messages = await getMessagesByIds(messageIds, true);
+    for (const message of messages) {
+      const data = await getFileDataForMessage(message);
+      if (!data || !data.file_id) continue;
+      files.push({
+        fileId: data.file_id,
+        type: message.type,
+        fileSize: data.file_size ?? null,
+        mimeType: data.mime_type ?? null,
+        fileName: data.file_name ?? null,
+      });
+    }
+  } else {
+    const transferred = (approval as any).transferred_media;
+    if (transferred && Array.isArray(transferred.media)) {
+      for (const item of transferred.media) {
+        if (!item?.fileId) continue;
+        files.push({
+          fileId: item.fileId,
+          type: item.type ?? 'document',
+          fileSize: item.fileSize ?? null,
+          mimeType: item.mimeType ?? null,
+          fileName: item.fileName ?? null,
+        });
+      }
+    }
+  }
+
+  return {
+    id: approval.id,
+    alias,
+    telegramId,
+    createdAt: approval.created_at,
+    files,
+  };
+}
+
+export async function handleApprovalDownload(req: Request, res: Response): Promise<void> {
+  const approvalId = parseInt(req.params.id, 10);
+  if (isNaN(approvalId)) {
+    res.status(400).json({ error: 'Invalid approval ID' });
+    return;
+  }
+
+  const bundle = await loadApprovalBundle(approvalId);
+  if (!bundle) {
+    res.status(404).json({ error: 'Approval not found' });
+    return;
+  }
+
+  const allOversize =
+    bundle.files.length > 0 &&
+    bundle.files.every((f) => f.fileSize != null && f.fileSize > TWENTY_MB);
+  if (allOversize) {
+    res.status(410).json({ error: 'All files exceed Bot API 20MB limit' });
+    return;
+  }
+
+  const bot = getDashboardBot();
+  const aliasSafe = sanitizeAlias(bundle.alias, bundle.telegramId);
+  const filename = `approval-${bundle.id}-${aliasSafe}.zip`;
+
+  res.status(200);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+
+  const archive = archiver('zip', { zlib: { level: 1 } });
+  archive.on('error', (err) => {
+    logger.error('[API] Approval download archive error', { err, approvalId });
+    try {
+      archive.append(`Stream error: ${err.message}\n`, { name: 'STREAM-ERROR.txt' });
+    } catch {/* ignore */}
+  });
+  archive.pipe(res);
+
+  const summary = await buildApprovalArchive(
+    archive,
+    [bundle],
+    (fileId) => fetchTelegramFileBuffer(bot, fileId),
+    { useFolders: false }
+  );
+
+  await archive.finalize();
+
+  void sendAuditLog(
+    `Approval media downloaded — approval #${approvalId} ` +
+    `(${summary.included} files, ${summary.skipped} skipped)`,
+    {
+      action: 'approval_media_download',
+      admin_id: (req as any).user?.id ?? null,
+      approval_ids: [approvalId],
+      files_included: summary.included,
+      files_skipped: summary.skipped,
+    }
+  ).catch((e) => logger.warn('[API] audit log send failed', { e }));
+}
+
+router.get('/approvals/:id/download', handleApprovalDownload);
+
+export async function handleBulkApprovalDownload(req: Request, res: Response): Promise<void> {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids : null;
+  if (!ids || ids.length === 0) {
+    res.status(400).json({ error: 'ids required' });
+    return;
+  }
+  if (ids.length > 50) {
+    res.status(400).json({ error: 'Maximum 50 approvals per bulk download' });
+    return;
+  }
+  const numericIds = ids.map((v: any) => Number(v)).filter((n: number) => Number.isFinite(n));
+
+  const bundles: ApprovalBundle[] = [];
+  const missingIds: number[] = [];
+  for (const id of numericIds) {
+    const b = await loadApprovalBundle(id);
+    if (!b) missingIds.push(id);
+    else bundles.push(b);
+  }
+  if (missingIds.length > 0) {
+    res.status(404).json({ error: 'Approvals not found', missingIds });
+    return;
+  }
+
+  const bot = getDashboardBot();
+  const ts = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const filename = `approvals-${ts}.zip`;
+
+  res.status(200);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+
+  const archive = archiver('zip', { zlib: { level: 1 } });
+  archive.on('error', (err) => {
+    logger.error('[API] Bulk approval download archive error', { err, ids: numericIds });
+    try {
+      archive.append(`Stream error: ${err.message}\n`, { name: 'STREAM-ERROR.txt' });
+    } catch {/* ignore */}
+  });
+  archive.pipe(res);
+
+  const summary = await buildApprovalArchive(
+    archive,
+    bundles,
+    (fileId) => fetchTelegramFileBuffer(bot, fileId),
+    { useFolders: true }
+  );
+  await archive.finalize();
+
+  void sendAuditLog(
+    `Approval media bulk download — ${bundles.length} approvals ` +
+    `(${summary.included} files, ${summary.skipped} skipped)`,
+    {
+      action: 'approval_media_download',
+      admin_id: (req as any).user?.id ?? null,
+      approval_ids: numericIds,
+      files_included: summary.included,
+      files_skipped: summary.skipped,
+    }
+  ).catch((e) => logger.warn('[API] audit log send failed', { e }));
+}
+
+router.post('/approvals/download', handleBulkApprovalDownload);
 
 /**
  * GET /api/moderation/approvals/:id/media
@@ -110,8 +395,8 @@ router.get("/approvals/:id/media", async (req: Request, res: Response) => {
       return;
     }
 
-    // Fetch messages
-    const messages = await getMessagesByIds(messageIds);
+    // Fetch messages — include soft-deleted so rejected approvals' media is viewable (audit view)
+    const messages = await getMessagesByIds(messageIds, true);
 
     // Get file data for each message
     const mediaItems = await Promise.all(
@@ -199,7 +484,8 @@ router.get("/media/:fileId", async (req: Request, res: Response) => {
     }
 
     // Construct file URL based on configuration
-    const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
+    const telegramApiRoot = dynamicSettings.getTelegramApiRoot() || "https://api.telegram.org";
+    const telegramFilesRoot = dynamicSettings.getTelegramFilesRoot();
     const isOfficialApi = telegramApiRoot === "https://api.telegram.org";
 
     // Self-hosted Bot API with TELEGRAM_LOCAL=1 returns absolute file paths
@@ -209,10 +495,10 @@ router.get("/media/:fileId", async (req: Request, res: Response) => {
     if (isOfficialApi) {
       // Official API: https://api.telegram.org/file/bot<token>/<file_path>
       telegramFileUrl = `${telegramApiRoot}/file/bot${config.botToken}/${filePath}`;
-    } else if (config.telegramFilesRoot && filePath.startsWith('/')) {
+    } else if (telegramFilesRoot && filePath.startsWith('/')) {
       // Self-hosted local mode with nginx: files served from telegramFilesRoot
       // nginx expects the full path including /var/lib/telegram-bot-api prefix
-      telegramFileUrl = `${config.telegramFilesRoot}${filePath}`;
+      telegramFileUrl = `${telegramFilesRoot}${filePath}`;
     } else if (filePath.startsWith('/')) {
       // Self-hosted API with absolute path (non-local mode): http://host:port/<absolute_path>
       telegramFileUrl = `${telegramApiRoot}${filePath}`;
@@ -249,7 +535,16 @@ router.get("/media/:fileId", async (req: Request, res: Response) => {
     const protocol = telegramFileUrl.startsWith("https") ? https : http;
     logger.debug("[API] Proxying media file", { fileId, url: telegramFileUrl.replace(config.botToken, "***") });
 
-    const proxyReq = protocol.get(telegramFileUrl, (proxyRes) => {
+    // Forward the client's Range header so <video> elements can seek and load
+    // metadata. Without this the proxy always returns 200 + the full body, which
+    // browsers reject for video playback (they need 206 Partial Content) — the
+    // dominant reason disputed videos never render in the dashboard.
+    const rangeHeader = req.headers.range;
+    const proxyOptions = rangeHeader
+      ? { headers: { Range: rangeHeader } }
+      : {};
+
+    const proxyReq = protocol.get(telegramFileUrl, proxyOptions, (proxyRes) => {
       // Check for non-200 status from Telegram
       if (proxyRes.statusCode && proxyRes.statusCode >= 400) {
         logger.warn("[API] Telegram file fetch failed", {
@@ -281,6 +576,14 @@ router.get("/media/:fileId", async (req: Request, res: Response) => {
       }
       if (proxyRes.headers["content-type"] && !res.getHeader("Content-Type")) {
         res.setHeader("Content-Type", proxyRes.headers["content-type"]);
+      }
+
+      // Advertise range support and pass through partial-content metadata so the
+      // browser can seek. Telegram's file endpoint honors Range and replies 206
+      // with Content-Range; relay that status (not a hardcoded 200) verbatim.
+      res.setHeader("Accept-Ranges", "bytes");
+      if (proxyRes.headers["content-range"]) {
+        res.setHeader("Content-Range", proxyRes.headers["content-range"]);
       }
 
       res.status(proxyRes.statusCode || 200);
@@ -330,7 +633,8 @@ router.get("/media/:fileId/debug", async (req: Request, res: Response) => {
 
     try {
       const file = await bot.api.getFile(fileId);
-      const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
+      const telegramApiRoot = dynamicSettings.getTelegramApiRoot() || "https://api.telegram.org";
+      const telegramFilesRoot = dynamicSettings.getTelegramFilesRoot();
       const isOfficialApi = telegramApiRoot === "https://api.telegram.org";
       const filePath = file.file_path || "";
 
@@ -338,8 +642,8 @@ router.get("/media/:fileId/debug", async (req: Request, res: Response) => {
       let telegramFileUrl: string;
       if (isOfficialApi) {
         telegramFileUrl = `${telegramApiRoot}/file/bot***/${filePath}`;
-      } else if (config.telegramFilesRoot && filePath.startsWith('/')) {
-        telegramFileUrl = `${config.telegramFilesRoot}${filePath}`;
+      } else if (telegramFilesRoot && filePath.startsWith('/')) {
+        telegramFileUrl = `${telegramFilesRoot}${filePath}`;
       } else if (filePath.startsWith('/')) {
         telegramFileUrl = `${telegramApiRoot}${filePath}`;
       } else {
@@ -352,7 +656,7 @@ router.get("/media/:fileId/debug", async (req: Request, res: Response) => {
         filePath: file.file_path,
         fileSize: file.file_size,
         telegramApiRoot,
-        telegramFilesRoot: config.telegramFilesRoot,
+        telegramFilesRoot,
         isOfficialApi,
         constructedUrl: telegramFileUrl,
         success: true,

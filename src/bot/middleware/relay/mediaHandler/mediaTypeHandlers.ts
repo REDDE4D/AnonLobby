@@ -21,7 +21,7 @@ import {
   sendStickerRateLimited,
 } from "../../../services/rateLimit";
 import { settingsManager } from "../../../../utils/settingsManager";
-import { getRatingCounts, buildRatingKeyboard } from "../../../services/ratingService";
+import { buildRatingKeyboard, EMPTY_RATING_COUNTS } from "../../../services/ratingService";
 import { logger } from "../../../../utils/logger";
 
 /**
@@ -126,8 +126,7 @@ export async function sendPhotoToRecipient(
 
   if (messageId) {
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
       logger.debug("[RATING] Added rating keyboard to photo", {
         messageId,
         recipientTelegramId,
@@ -203,8 +202,7 @@ export async function sendVideoToRecipient(
     const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
 
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
     }
   }
 
@@ -281,8 +279,7 @@ export async function sendDocumentToRecipient(
     const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
 
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
     }
   }
 
@@ -350,8 +347,7 @@ export async function sendAudioToRecipient(
     const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
 
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
     }
   }
 
@@ -418,8 +414,7 @@ export async function sendVoiceToRecipient(
     const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
 
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
     }
   }
 
@@ -486,8 +481,7 @@ export async function sendAnimationToRecipient(
     const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
 
     if (ratingsEnabled) {
-      const counts = await getRatingCounts(messageId);
-      reply_markup = buildRatingKeyboard(messageId, counts);
+      reply_markup = buildRatingKeyboard(messageId, EMPTY_RATING_COUNTS);
     }
   }
 

@@ -9,7 +9,7 @@ import {
   createArchivePurchase,
 } from "../../services/paymentService";
 import { getArchiveFileCounts } from "../../services/archiveService";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import { logPurchaseInvoice } from "../../../utils/auditLog";
 
 export const paymentCallbacks = new Composer<BotContext>();
@@ -63,7 +63,7 @@ paymentCallbacks.callbackQuery("buy_archive:full", async (ctx) => {
     // Provider token: empty string for Telegram Stars
     await ctx.api.sendInvoice(
       user.telegram_id,
-      `${config.lobbyName} - Full Archive`,
+      `${dynamicSettings.getLobbyName()} - Full Archive`,
       `Download all ${totalFiles} files from the lobby archive.\n\nBreakdown: ${priceLines}`,
       invoicePayload,
       "XTR", // Telegram Stars currency code
@@ -166,7 +166,7 @@ paymentCallbacks.callbackQuery("buy_archive:incremental", async (ctx) => {
     // Send invoice
     await ctx.api.sendInvoice(
       user.telegram_id,
-      `${config.lobbyName} - Incremental Archive`,
+      `${dynamicSettings.getLobbyName()} - Incremental Archive`,
       `Download ${totalFiles} new files added since ${cutoffTimestamp.toLocaleDateString()}.\n\nBreakdown: ${priceLines}`,
       invoicePayload,
       "XTR",
@@ -272,7 +272,7 @@ paymentCallbacks.callbackQuery(/^buy_archive:category:(.+)$/, async (ctx) => {
     // Send invoice
     await ctx.api.sendInvoice(
       user.telegram_id,
-      `${config.lobbyName} - ${categoryLabel}`,
+      `${dynamicSettings.getLobbyName()} - ${categoryLabel}`,
       `Download ${categoryCount} ${categoryLabel.toLowerCase()} from the lobby archive.\n\nPrice: ${total} ⭐`,
       invoicePayload,
       "XTR",

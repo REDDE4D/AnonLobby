@@ -9,7 +9,7 @@ import { getWorkerBotClient } from "../../shared/botClient";
 import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
 import { escapeHtml, createApprovalKeyboard } from "../../../utils/telegram";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { sendMessageRateLimited } from "../../../bot/services/rateLimit";
 import {
   getAllPendingApprovals,
@@ -63,7 +63,21 @@ export async function processRecreateApprovalsOperation(
     let failedCount = 0;
     const failedApprovals: string[] = [];
 
+    // Per-iteration delay keeps the burst under Telegram's per-group send limit
+    // (~20 msg/min). Without this, we'd flood the rate limiter, exhaust its
+    // retries, and the resulting rejections would be misreported as routing failures.
+    const PER_APPROVAL_DELAY_MS = 3000;
+    let iterationIndex = 0;
+
     for (const approval of pendingApprovals) {
+      if (iterationIndex > 0) {
+        await new Promise((resolve) => setTimeout(resolve, PER_APPROVAL_DELAY_MS));
+      }
+      iterationIndex++;
+
+      // Tracks the most recent failure reason for this approval so we can
+      // surface it to the admin (instead of always saying "no valid routing target").
+      let lastSendError: string | null = null;
       try {
         const approvalUser = await getUserById(approval.user_id);
         if (!approvalUser) {
@@ -103,8 +117,10 @@ export async function processRecreateApprovalsOperation(
         let sent = false;
 
         // Send to admin group unless routing is private_topics only
+        const dynamicAdminGroupChatId = dynamicSettings.getAdminGroupChatId();
+        const dynamicApprovalTopicId = dynamicSettings.getApprovalTopicId();
         if (approvalRouting === "admin_group" || approvalRouting === "both") {
-          const adminGroupChatId = data.data?.adminGroupChatId || config.adminGroupChatId;
+          const adminGroupChatId = data.data?.adminGroupChatId || dynamicAdminGroupChatId;
           if (adminGroupChatId) {
             try {
               const sendOptions: any = {
@@ -112,8 +128,8 @@ export async function processRecreateApprovalsOperation(
                 reply_markup: keyboard,
               };
 
-              if (config.approvalTopicId) {
-                sendOptions.message_thread_id = config.approvalTopicId;
+              if (dynamicApprovalTopicId) {
+                sendOptions.message_thread_id = parseInt(dynamicApprovalTopicId, 10);
               }
 
               const targetAdminGroupId = Number(adminGroupChatId);
@@ -128,18 +144,22 @@ export async function processRecreateApprovalsOperation(
               await updateApprovalNotificationMessageId(approval.id, result.message_id);
 
               // Track in topic messages
-              if (config.approvalTopicId && config.adminGroupChatId) {
+              if (dynamicApprovalTopicId && dynamicAdminGroupChatId) {
                 await saveTopicMessage(
                   result.message_id,
-                  Number(config.adminGroupChatId),
-                  config.approvalTopicId,
+                  Number(dynamicAdminGroupChatId),
+                  parseInt(dynamicApprovalTopicId, 10),
                   "approval"
                 );
               }
               sent = true;
             } catch (adminGroupError) {
+              lastSendError =
+                adminGroupError instanceof Error
+                  ? adminGroupError.message
+                  : String(adminGroupError);
               logger.error(`Failed to send approval #${approval.id} to admin group`, {
-                error: adminGroupError instanceof Error ? adminGroupError.message : adminGroupError,
+                error: lastSendError,
               });
             }
           } else {
@@ -160,11 +180,14 @@ export async function processRecreateApprovalsOperation(
         }
 
         if (!sent) {
+          const reason = lastSendError
+            ? `send failed: ${lastSendError}`
+            : "no valid routing target";
           logger.warn(
-            `Approval #${approval.id} not sent anywhere - routing=${approvalRouting}, no admin group configured`
+            `Approval #${approval.id} not sent anywhere - routing=${approvalRouting}, reason=${reason}`
           );
           failedCount++;
-          failedApprovals.push(`Approval #${approval.id} (no valid routing target)`);
+          failedApprovals.push(`Approval #${approval.id} (${reason})`);
           continue;
         }
 

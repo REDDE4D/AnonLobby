@@ -60,6 +60,8 @@ const SECTIONS: Section[] = [
     items: [
       { to: '/moderation', label: 'Queue', permission: 'moderation.view' },
       { to: '/cases', label: 'Cases', permission: 'moderation.view' },
+      { to: '/invitations', label: 'Invitations', permission: 'moderation.view' },
+      { to: '/appeals', label: 'Appeals', permission: 'moderation.view' },
       { to: '/blocked-media', label: 'Blocked Media', adminOnly: true, permission: 'blocked_media.manage' },
       { to: '/crosspost-protection', label: 'Crosspost Protection', adminOnly: true, permission: 'crosspost.manage', featureFlag: 'multiBot' },
     ],
@@ -116,7 +118,7 @@ const SECTIONS: Section[] = [
 function deriveSection(pathname: string): string {
   if (pathname === '/dashboard' || pathname === '/') return 'overview';
   if (pathname.startsWith('/users') || pathname === '/multiban' || pathname === '/network/users') return 'users';
-  if (pathname === '/moderation' || pathname === '/cases' || pathname === '/blocked-media' || pathname === '/crosspost-protection') return 'moderation';
+  if (pathname === '/moderation' || pathname === '/cases' || pathname === '/invitations' || pathname === '/appeals' || pathname === '/blocked-media' || pathname === '/crosspost-protection') return 'moderation';
   if (pathname === '/stats' || pathname === '/network') return 'analytics';
   if (
     pathname === '/rules' ||

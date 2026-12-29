@@ -142,7 +142,13 @@ export async function validateAdminGroupAccess(
     const botInfoData = (await botInfoResponse.json()) as TelegramApiResponse;
 
     if (!botInfoData.ok) {
-      return { valid: false, error: 'Failed to get bot information' };
+      const desc = botInfoData.description || 'unknown error';
+      const status = botInfoResponse.status;
+      console.error('[telegramValidation] getMe failed', { status, description: desc });
+      const hint = status === 401
+        ? ' — the stored bot token is invalid or revoked. Rotate the token from the dashboard.'
+        : '';
+      return { valid: false, error: `Failed to get bot information: ${desc} (HTTP ${status})${hint}` };
     }
 
     const botUserId = botInfoData.result.id;

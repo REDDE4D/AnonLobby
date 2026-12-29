@@ -13,8 +13,20 @@ import { config } from "./config";
 import { roleCache } from "../bot/services/roleService";
 import { MessageType } from "../types/database";
 
+/**
+ * Metadata for a bot setting — used by the dashboard and API to render
+ * the restart-required pill, the secret badge, and the federation scope badge.
+ */
+export interface SettingMeta {
+  requiresRestart: boolean;
+  isSecret: boolean;
+  scope: "bot" | "federation";
+  category: string;
+}
+
 class SettingsManager {
   private cache: Map<string, any> = new Map();
+  private metaCache: Map<string, SettingMeta> = new Map();
   private lastRefresh: Date | null = null;
   private refreshInterval: NodeJS.Timeout | null = null;
   private isInitializing: boolean = false; // Guard against concurrent initialization
@@ -79,13 +91,20 @@ class SettingsManager {
         );
       }
 
-      // Clear existing cache
+      // Clear existing caches
       this.cache.clear();
+      this.metaCache.clear();
 
       // Populate cache with parsed values (with safety limit)
       let parsedCount = 0;
       for (const setting of settings.slice(0, MAX_SETTINGS)) {
         this.cache.set(setting.key, parseSettingValue(setting));
+        this.metaCache.set(setting.key, {
+          requiresRestart: setting.requires_restart ?? false,
+          isSecret: setting.is_secret ?? false,
+          scope: setting.scope ?? "bot",
+          category: setting.category,
+        });
         parsedCount++;
       }
 
@@ -258,6 +277,20 @@ class SettingsManager {
     return value !== undefined ? value : defaultValue;
   }
 
+  /**
+   * Get metadata for a setting key.
+   * Returns undefined if the key is unknown (not in DB) or if the manager
+   * was initialised from loadDefaults() (no DB row, so no metadata).
+   *
+   * Consumers (dashboard, API) use this to render:
+   *   - "requires restart" yellow pill
+   *   - "secret" badge (mask value in UI)
+   *   - "federation" scope badge
+   */
+  getMeta(key: string): SettingMeta | undefined {
+    return this.metaCache.get(key);
+  }
+
   // ==================== Typed Getters for Common Settings ====================
   // These provide type-safe access to settings
 
@@ -324,6 +357,46 @@ class SettingsManager {
 
   getDuplicateDetectionWindowDays(): number {
     return this.getOrDefault("duplicate_detection_window_days", 7);
+  }
+
+  getCrossUserDuplicateEnabled(): boolean {
+    return this.getOrDefault("cross_user_duplicate_enabled", true);
+  }
+
+  getCrossUserDuplicateWindowDays(): number {
+    return this.getOrDefault("cross_user_duplicate_window_days", 30);
+  }
+
+  getCrossUserDuplicateAction(): "silent_block" | "block_no_quota" | "block_and_flag" {
+    const raw = this.getOrDefault<string>("cross_user_duplicate_action", "silent_block");
+    if (raw === "block_no_quota" || raw === "block_and_flag" || raw === "silent_block") {
+      return raw;
+    }
+    return "silent_block";
+  }
+
+  getPerceptualDedupeEnabled(): boolean {
+    return this.getOrDefault("perceptual_dedupe_enabled", true);
+  }
+
+  getPerceptualDedupeWindowDays(): number {
+    return this.getOrDefault("perceptual_dedupe_window_days", 30);
+  }
+
+  getPerceptualDedupeHammingThresholdImages(): number {
+    return this.getOrDefault("perceptual_dedupe_hamming_threshold_images", 6);
+  }
+
+  getPerceptualDedupeHammingThresholdVideos(): number {
+    return this.getOrDefault("perceptual_dedupe_hamming_threshold_videos", 8);
+  }
+
+  getPerceptualDedupeVideoFrameCount(): number {
+    return this.getOrDefault("perceptual_dedupe_video_frame_count", 5);
+  }
+
+  getPerceptualDedupeMaxFileMb(): number {
+    return this.getOrDefault("perceptual_dedupe_max_file_mb", 19);
   }
 
   getSpamDetectionEnabled(): boolean {

@@ -1,4 +1,4 @@
-import { queryOne, queryMany } from "../../db";
+import { queryOne, queryMany, transaction } from "../../db";
 import { BotSetting, SettingCategory } from "../../types/database";
 import { logger } from "../../utils/logger";
 import { auditSystemEvent } from "../../utils/auditLog";
@@ -35,6 +35,88 @@ export async function getAllSettings(): Promise<BotSetting[]> {
 }
 
 /**
+ * Validate a value against a setting's type constraints and return the
+ * JSONB-serialized form ready for UPDATE. Throws Error on failure.
+ *
+ * Used by both updateSetting() (single-key path) and updateSettingsBatch()
+ * (multi-key transactional path).
+ */
+function validateAndSerializeSettingValue(
+  setting: BotSetting,
+  value: any
+): string {
+  // Numeric constraints
+  if (setting.type === "number") {
+    const numValue = parseFloat(value);
+    if (isNaN(numValue)) {
+      throw new Error(`Value must be a number for setting '${setting.key}'`);
+    }
+    if (setting.min_value !== null && numValue < setting.min_value) {
+      throw new Error(
+        `Value must be at least ${setting.min_value} for setting '${setting.key}'`
+      );
+    }
+    if (setting.max_value !== null && numValue > setting.max_value) {
+      throw new Error(
+        `Value must be at most ${setting.max_value} for setting '${setting.key}'`
+      );
+    }
+  }
+
+  // Boolean coercion
+  if (setting.type === "boolean") {
+    if (typeof value !== "boolean" && value !== "true" && value !== "false") {
+      throw new Error(`Value must be true or false for setting '${setting.key}'`);
+    }
+  }
+
+  // log_level enum
+  if (setting.key === "log_level") {
+    const validLevels = ["error", "warn", "info", "debug"];
+    if (!validLevels.includes(value)) {
+      throw new Error(
+        `Invalid log level '${value}'. Valid levels: ${validLevels.join(", ")}`
+      );
+    }
+  }
+
+  // approval_mode enum
+  if (setting.key === "approval_mode") {
+    const validModes = ["media", "text", "instant", "hybrid"];
+    if (!validModes.includes(value)) {
+      throw new Error(
+        `Invalid approval mode '${value}'. Valid modes: ${validModes.join(", ")}`
+      );
+    }
+  }
+
+  // JSON: validate against schema, return original string or JSON.stringify-d
+  if (setting.type === "json") {
+    try {
+      let parsedValue: any;
+      let jsonbValue: string;
+      if (typeof value === "string") {
+        parsedValue = JSON.parse(value);
+        jsonbValue = value;
+      } else {
+        parsedValue = value;
+        jsonbValue = JSON.stringify(value);
+      }
+      validateJsonSetting(setting.key, parsedValue);
+      return jsonbValue;
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new Error(`Invalid value for setting '${setting.key}': ${error.message}`);
+      }
+      throw new Error(`Invalid JSON value for setting '${setting.key}'`);
+    }
+  }
+
+  // Default: wrap in quotes for JSONB
+  return JSON.stringify(value);
+}
+
+/**
  * Update a setting value
  * @param key - Setting key
  * @param value - New value (will be converted to JSONB)
@@ -53,80 +135,10 @@ export async function updateSetting(
     throw new Error(`Setting '${key}' not found`);
   }
 
-  // Validate numeric constraints
-  if (setting.type === "number") {
-    const numValue = parseFloat(value);
+  // Capture old parsed value for side-effect detection (e.g. hub_enabled flip)
+  const oldParsedValue = parseSettingValue(setting);
 
-    if (isNaN(numValue)) {
-      throw new Error(`Value must be a number for setting '${key}'`);
-    }
-
-    if (setting.min_value !== null && numValue < setting.min_value) {
-      throw new Error(
-        `Value must be at least ${setting.min_value} for setting '${key}'`
-      );
-    }
-
-    if (setting.max_value !== null && numValue > setting.max_value) {
-      throw new Error(
-        `Value must be at most ${setting.max_value} for setting '${key}'`
-      );
-    }
-  }
-
-  // Validate boolean type
-  if (setting.type === "boolean") {
-    if (typeof value !== "boolean" && value !== "true" && value !== "false") {
-      throw new Error(`Value must be true or false for setting '${key}'`);
-    }
-  }
-
-  // Validate log_level setting
-  if (key === "log_level") {
-    const validLevels = ["error", "warn", "info", "debug"];
-    if (!validLevels.includes(value)) {
-      throw new Error(
-        `Invalid log level '${value}'. Valid levels: ${validLevels.join(", ")}`
-      );
-    }
-  }
-
-  // Validate approval_mode setting
-  if (key === "approval_mode") {
-    const validModes = ["media", "text", "instant", "hybrid"];
-    if (!validModes.includes(value)) {
-      throw new Error(
-        `Invalid approval mode '${value}'. Valid modes: ${validModes.join(", ")}`
-      );
-    }
-  }
-
-  // Convert value to JSONB-compatible format
-  let jsonbValue: string;
-  if (setting.type === "json") {
-    // For JSON type, validate it's valid JSON and matches schema
-    try {
-      let parsedValue: any;
-      if (typeof value === "string") {
-        parsedValue = JSON.parse(value);
-        jsonbValue = value;
-      } else {
-        parsedValue = value;
-        jsonbValue = JSON.stringify(value);
-      }
-
-      // Validate against schema (throws error with descriptive message if invalid)
-      validateJsonSetting(key, parsedValue);
-    } catch (error) {
-      if (error instanceof Error) {
-        throw new Error(`Invalid value for setting '${key}': ${error.message}`);
-      }
-      throw new Error(`Invalid JSON value for setting '${key}'`);
-    }
-  } else {
-    // For other types, wrap in quotes for JSONB
-    jsonbValue = JSON.stringify(value);
-  }
+  const jsonbValue = validateAndSerializeSettingValue(setting, value);
 
   const updated = await queryOne<BotSetting>(
     `UPDATE bot_settings
@@ -185,6 +197,16 @@ export async function updateSetting(
     await auditSystemEvent(
       `🛡️ Spam detection ${action}`,
       `An admin has ${action} spam detection for user messages.`
+    );
+  }
+
+  // Log audit event for appeal_enabled toggle (Phase 4)
+  if (key === "appeal_enabled") {
+    const isEnabled = parseSettingValue(updated) === true;
+    const action = isEnabled ? "enabled" : "disabled";
+    await auditSystemEvent(
+      `📢 Ban appeals ${action}`,
+      `An admin has ${action} the /appeal command for permanently-banned users.`
     );
   }
 
@@ -279,6 +301,34 @@ export async function updateSetting(
     }
   }
 
+  // Hub group settings: clear all hub_verified_at on enable or chat_id change
+  // so existing users are re-gated on their next interaction.
+  if (
+    (key === "hub_enabled" && oldParsedValue === false && parseSettingValue(updated) === true) ||
+    (key === "hub_group_chat_id" && oldParsedValue !== parseSettingValue(updated))
+  ) {
+    try {
+      const { clearAllHubVerification } = await import("./hubGroupService");
+      const cleared = await clearAllHubVerification();
+      if (key === "hub_enabled") {
+        await auditSystemEvent(
+          "🔐 Hub Gate Enabled",
+          `Cleared hub_verified_at for ${cleared} users; they will re-verify on next interaction.`
+        );
+      } else {
+        await auditSystemEvent(
+          "🔐 Hub Group Chat ID Changed",
+          `Old: ${oldParsedValue || "(empty)"}, New: ${parseSettingValue(updated) || "(empty)"}. Cleared hub_verified_at for ${cleared} users.`
+        );
+      }
+    } catch (hubErr) {
+      logger.error("Failed to clear hub verification after settings change", {
+        error: hubErr,
+        key,
+      });
+    }
+  }
+
   return updated;
 }
 
@@ -306,6 +356,84 @@ export async function updateMultipleSettings(
   }
 
   return results;
+}
+
+/**
+ * Batch update settings inside a single Postgres transaction.
+ * On any failure, the transaction rolls back and no rows are written.
+ *
+ * Post-commit side-effects: one settingsManager.refresh() call, and
+ * per-key audit-log entries for keys that have side-effect logic
+ * (currently: admin_group_chat_id only — others fire via the per-key
+ * updateSetting() block, which this path bypasses for atomicity).
+ */
+export async function updateSettingsBatch(
+  updates: Array<{ key: string; value: any }>,
+  adminTelegramId: number
+): Promise<BotSetting[]> {
+  if (updates.length === 0) {
+    throw new Error("Batch update requires at least one update");
+  }
+
+  const oldValues: Record<string, any> = {};
+  const newRows: BotSetting[] = [];
+
+  await transaction(async (client) => {
+    for (const u of updates) {
+      const oldRes = await client.query<BotSetting>(
+        "SELECT * FROM bot_settings WHERE key = $1",
+        [u.key]
+      );
+      if (oldRes.rows.length === 0) {
+        throw new Error(`Setting '${u.key}' not found`);
+      }
+      const oldRow = oldRes.rows[0];
+      oldValues[u.key] = parseSettingValue(oldRow);
+
+      const jsonbValue = validateAndSerializeSettingValue(oldRow, u.value);
+
+      const updRes = await client.query<BotSetting>(
+        `UPDATE bot_settings
+           SET value = $1::jsonb, updated_by = $2
+         WHERE key = $3
+         RETURNING *`,
+        [jsonbValue, adminTelegramId, u.key]
+      );
+      if (updRes.rows.length === 0) {
+        throw new Error(`Failed to update setting '${u.key}'`);
+      }
+      newRows.push(updRes.rows[0]);
+    }
+  });
+
+  // Post-commit: refresh cache once
+  try {
+    const { settingsManager } = await import("../../utils/settingsManager");
+    await settingsManager.refresh();
+  } catch (refreshErr) {
+    logger.warn("[SETTINGS] Failed to refresh settingsManager cache after batch update", {
+      error: (refreshErr as Error).message,
+    });
+  }
+
+  // Post-commit: per-key audit events
+  for (const row of newRows) {
+    const oldVal = oldValues[row.key];
+    const newVal = parseSettingValue(row);
+
+    if (row.key === "admin_group_chat_id" && oldVal !== newVal) {
+      await auditSystemEvent(
+        "🏢 Admin Group Changed",
+        `Old: ${oldVal || "(empty)"}, New: ${newVal || "(empty)"}`
+      );
+    }
+  }
+
+  logger.info(`Batch updated ${newRows.length} settings by ${adminTelegramId}`, {
+    keys: newRows.map((r) => r.key),
+  });
+
+  return newRows;
 }
 
 /**
@@ -360,6 +488,10 @@ export function parseSettingValue(setting: BotSetting): any {
  * Format setting value for display in admin menu
  */
 export function formatSettingValueForDisplay(setting: BotSetting): string {
+  if (setting.is_secret) {
+    return '••••••';
+  }
+
   const value = parseSettingValue(setting);
 
   if (setting.type === "json") {

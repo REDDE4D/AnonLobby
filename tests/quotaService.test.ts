@@ -225,14 +225,14 @@ describe('Quota Service', () => {
   });
 
   describe('Whitelisted Users', () => {
-    it('should still calculate quota progress for whitelisted users', () => {
+    it('should show quota-exempt progress for whitelisted users', () => {
       const user = createMockUser({
         is_whitelisted: true,
         weekly_media_count: 0,
         initial_media_count: 0,
       });
-      // Quota functions don't check whitelist status - that's done elsewhere
-      expect(getQuotaProgress(user)).toBe('Weekly: 0/25');
+      // Whitelisted users are quota-exempt (weeklyQuota === 0), so progress shows exempt status
+      expect(getQuotaProgress(user)).toBe('Weekly: 0 (quota exempt)');
     });
   });
 

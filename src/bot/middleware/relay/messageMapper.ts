@@ -17,6 +17,18 @@ import {
 } from "../../../utils/messageMappingCache";
 
 /**
+ * Identifies the peer bot and message ID for a federated (bot-to-bot synced-relay) message.
+ * Both fields are persisted as `origin_bot_id` and `origin_message_id` in `relayed_messages`.
+ * Introduced in migration 125_synced_relay.sql (columns are nullable; NULL = non-federated).
+ */
+export interface FederatedOriginRef {
+  /** Telegram bot username or stable bot ID string for the originating peer bot. */
+  originBotId: string;
+  /** Telegram message_id on the originating peer bot's side (BIGINT-safe). */
+  originMessageId: number;
+}
+
+/**
  * Store for mapping relayed messages back to original messages
  * Key: `${recipientTelegramId}:${relayedMessageId}` -> originalMessageDbId
  * TTL increased to 4h to handle slow replies better
@@ -37,7 +49,8 @@ async function storeRelayedMessage(
   messageId: number,
   recipientUserId: number,
   telegramMessageId: number,
-  retries: number = RELAY_CONFIG.MAX_RETRIES
+  retries: number = RELAY_CONFIG.MAX_RETRIES,
+  federated?: FederatedOriginRef
 ): Promise<boolean> {
   const maxRetries = retries;
   let lastError: unknown;
@@ -45,10 +58,10 @@ async function storeRelayedMessage(
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       await query(
-        `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
-         VALUES ($1, $2, $3)
+        `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id, origin_bot_id, origin_message_id)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
-        [messageId, recipientUserId, telegramMessageId]
+        [messageId, recipientUserId, telegramMessageId, federated?.originBotId ?? null, federated?.originMessageId ?? null]
       );
 
       // Success - log on retry attempts
@@ -109,7 +122,8 @@ async function storeRelayedMessageBatch(
     recipientUserId: number;
     telegramMessageId: number;
   }>,
-  retries: number = RELAY_CONFIG.MAX_RETRIES
+  retries: number = RELAY_CONFIG.MAX_RETRIES,
+  federated?: FederatedOriginRef
 ): Promise<boolean> {
   if (mappings.length === 0) {
     return true;
@@ -137,22 +151,24 @@ async function storeRelayedMessageBatch(
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       try {
-        // Build VALUES clause for bulk insert: ($1,$2,$3), ($4,$5,$6), ...
+        // Build VALUES clause for bulk insert: ($1,$2,$3,$4,$5), ($6,$7,$8,$9,$10), ...
         const valuesClauses: string[] = [];
-        const params: (number | string)[] = [];
+        const params: (number | string | null)[] = [];
 
         for (let i = 0; i < chunk.length; i++) {
-          const offset = i * 3;
-          valuesClauses.push(`($${offset + 1}, $${offset + 2}, $${offset + 3})`);
+          const offset = i * 5;
+          valuesClauses.push(`($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5})`);
           params.push(
             chunk[i].messageId,
             chunk[i].recipientUserId,
-            chunk[i].telegramMessageId
+            chunk[i].telegramMessageId,
+            federated?.originBotId ?? null,
+            federated?.originMessageId ?? null
           );
         }
 
         await query(
-          `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id)
+          `INSERT INTO relayed_messages (message_id, recipient_user_id, telegram_message_id, origin_bot_id, origin_message_id)
            VALUES ${valuesClauses.join(", ")}
            ON CONFLICT (recipient_user_id, telegram_message_id) DO NOTHING`,
           params
@@ -216,12 +232,17 @@ async function storeRelayedMessageBatch(
  * 1. Delete from cache first to prevent stale reads during DB write
  * 2. Write to database
  * 3. Only update cache if DB succeeds
+ *
+ * @param federated - Optional federation origin reference. When provided, persists
+ *   `origin_bot_id` and `origin_message_id` so the mapping can be traced back to the
+ *   originating peer bot. Pass only from callers that have access to `ctx.state.federated`.
  */
 export async function storeMessageMapping(
   recipientTelegramId: number,
   relayedMessageId: number,
   originalMessageDbId: number,
-  recipientUserId: number
+  recipientUserId: number,
+  federated?: FederatedOriginRef
 ): Promise<boolean> {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
 
@@ -232,7 +253,9 @@ export async function storeMessageMapping(
   const dbSuccess = await storeRelayedMessage(
     originalMessageDbId,
     recipientUserId,
-    relayedMessageId
+    relayedMessageId,
+    undefined, // retries: use default
+    federated
   );
 
   if (!dbSuccess) {
@@ -258,6 +281,10 @@ export async function storeMessageMapping(
  * 1. Delete all keys from cache first
  * 2. Write batch to database
  * 3. Only update cache if DB succeeds
+ *
+ * @param federated - Optional federation origin reference. When provided, persists
+ *   `origin_bot_id` and `origin_message_id` for all rows in this batch. Pass only
+ *   from callers that have access to `ctx.state.federated`.
  */
 export async function storeMessageMappingBatch(
   mappings: Array<{
@@ -265,7 +292,8 @@ export async function storeMessageMappingBatch(
     relayedMessageId: number;
     originalMessageDbId: number;
     recipientUserId: number;
-  }>
+  }>,
+  federated?: FederatedOriginRef
 ): Promise<boolean> {
   if (mappings.length === 0) {
     return true;
@@ -285,7 +313,7 @@ export async function storeMessageMappingBatch(
   }));
 
   // Store in database with retry logic
-  const dbSuccess = await storeRelayedMessageBatch(dbMappings);
+  const dbSuccess = await storeRelayedMessageBatch(dbMappings, undefined /* retries: use default */, federated);
 
   if (!dbSuccess) {
     logger.error("Failed to batch store message mappings in database", {
@@ -393,18 +421,6 @@ export async function getOriginalMessageId(
 ): Promise<number | undefined> {
   const key = `${recipientTelegramId}:${relayedMessageId}`;
 
-  // === START DIAGNOSTIC LOGGING ===
-  logger.debug(`[MAPPER] === LOOKUP CALLED ===`, {
-    recipientTelegramId,
-    recipientTelegramIdType: typeof recipientTelegramId,
-    relayedMessageId,
-    relayedMessageIdType: typeof relayedMessageId,
-    recipientUserId,
-    recipientUserIdType: typeof recipientUserId,
-    cacheKey: key,
-  });
-  // === END DIAGNOSTIC LOGGING ===
-
   // Layer 1: Check Redis cache first (shared across all processes)
   const redisResult = await getRedisMapping(recipientTelegramId, relayedMessageId);
   if (redisResult !== null) {
@@ -426,89 +442,28 @@ export async function getOriginalMessageId(
   // Fallback to database query if not in cache
   if (recipientUserId !== undefined) {
     try {
-      // === BEFORE QUERY LOGGING ===
-      logger.info(`[MAPPER] → Database query parameters:`, {
-        recipientUserId,
-        recipientUserIdType: typeof recipientUserId,
-        relayedMessageId,
-        relayedMessageIdType: typeof relayedMessageId
-      });
-
       const result = await query(
-        `SELECT message_id, recipient_user_id, telegram_message_id FROM relayed_messages
+        `SELECT message_id FROM relayed_messages
          WHERE recipient_user_id = $1 AND telegram_message_id = $2
          LIMIT 1`,
         [recipientUserId, relayedMessageId]
       );
 
-      // === AFTER QUERY LOGGING ===
-      logger.info(`[MAPPER] ← Database returned ${result.rows.length} rows`);
-
       if (result.rows.length > 0) {
-        const row = result.rows[0];
-        logger.debug(`[MAPPER] ✓ Found mapping in DB:`, {
-          message_id: row.message_id,
-          recipient_user_id: row.recipient_user_id,
-          telegram_message_id: row.telegram_message_id,
-          matched_params: {
-            recipientUserId_match: row.recipient_user_id === recipientUserId,
-            telegram_message_id_match: row.telegram_message_id === relayedMessageId,
-          },
-        });
-
+        const messageId = result.rows[0].message_id;
         // Cache the result for future lookups (both Redis and LRU)
-        await setRedisMapping(recipientTelegramId, relayedMessageId, row.message_id);
-        messageMapping.set(key, row.message_id);
-        return row.message_id;
-      } else {
-        // === DIAGNOSTIC: Show what's actually in DB for this user ===
-        logger.warn(`[MAPPER] ✗ No mapping found!`);
-
-        const sampleResult = await query(
-          `SELECT message_id, recipient_user_id, telegram_message_id, created_at
-           FROM relayed_messages
-           WHERE recipient_user_id = $1
-           ORDER BY created_at DESC LIMIT 5`,
-          [recipientUserId]
-        );
-
-        // Check Redis connectivity to help diagnose cache misses
-        let redisStatus = "unknown";
-        try {
-          const { getCacheStats } = await import("../../../utils/messageMappingCache");
-          const stats = await getCacheStats();
-          redisStatus = stats.connected ? `connected (${stats.keyCount} keys)` : "DISCONNECTED";
-        } catch {
-          redisStatus = "ERROR checking status";
-        }
-
-        logger.warn(`[MAPPER] Sample of user's recent mappings (showing what IDs are actually stored):`, {
-          searchedFor: {
-            recipientUserId,
-            relayedMessageId,
-            recipientTelegramId,
-          },
-          redisStatus,
-          userRecentMappings: sampleResult.rows.map(r => ({
-            telegram_message_id: r.telegram_message_id,
-            telegram_message_id_type: typeof r.telegram_message_id,
-            message_id: r.message_id,
-            created_at: r.created_at,
-            matches_searched: r.telegram_message_id === relayedMessageId,
-            matches_loose: String(r.telegram_message_id) === String(relayedMessageId),
-          }))
-        });
+        await setRedisMapping(recipientTelegramId, relayedMessageId, messageId);
+        messageMapping.set(key, messageId);
+        return messageId;
       }
     } catch (error) {
-      logger.error("[MAPPER] ✗ Database query failed:", {
+      logger.error("[MAPPER] Database lookup failed", {
         error,
         recipientTelegramId,
         relayedMessageId,
         recipientUserId,
       });
     }
-  } else {
-    logger.warn(`[MAPPER] ✗ recipientUserId is undefined, cannot query database`);
   }
 
   return undefined;

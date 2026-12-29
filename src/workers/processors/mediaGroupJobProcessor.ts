@@ -14,7 +14,7 @@ import {
   getUserById,
 } from "../../bot/services/user";
 import { getRankEmoji } from "../../bot/services/rankService";
-import { getMessageById } from "../../bot/services/mediaService";
+import { getMessageById, isMessageDeleted } from "../../bot/services/mediaService";
 import {
   getRelayedMessageIdsBatch,
   storeMessageMappingBatch,
@@ -32,13 +32,14 @@ import {
   markUserAsBlockedImmediate,
 } from "../../bot/middleware/relay/deactivatedUserHandler";
 import { getBlockedUsersFromList } from "../../utils/blockedUsersCache";
-import { logger, logError } from "../../utils/logger";
+import { logger, logError, logAlbumEvent } from "../../utils/logger";
 import { logCriticalError } from "../../utils/auditLog";
 import { acquireRedisLock, releaseRedisLock } from "../../utils/redisLock";
 import { formatLockKey } from "../../bot/middleware/relay/dedupKey";
 import { settingsManager } from "../../utils/settingsManager";
 import { roleCache } from "../../bot/services/roleService";
 import * as topicService from "../../bot/services/topicService";
+import { maybeEnqueueFederationFanout } from "../../bot/services/syncedRelay/fanoutEnqueue";
 
 /**
  * Process a media group relay job
@@ -135,11 +136,24 @@ export async function processMediaGroupJob(
     }
 
     if (validMessages.length !== data.messageIds.length) {
+      const missingIds: number[] = [];
+      data.messageIds.forEach((id, idx) => {
+        if (messages[idx] === null) missingIds.push(id);
+      });
       logger.warn(
         `[WORKER] Some messages missing for media group ${data.mediaGroupId}: ` +
-          `expected ${data.messageIds.length}, got ${validMessages.length}`
+          `expected ${data.messageIds.length}, got ${validMessages.length}, missingIds=[${missingIds.join(",")}]`
       );
     }
+    logAlbumEvent("worker:received", {
+      mgid: data.mediaGroupId,
+      userId: data.userId,
+      requestedIds: data.messageIds,
+      requestedCount: data.messageIds.length,
+      validCount: validMessages.length,
+      types: validMessages.map((m: any) => m?.type),
+      topicId: data.topicId ?? null,
+    });
 
     // Get Telegram API client
     const telegram = getWorkerBotClient();
@@ -193,7 +207,11 @@ export async function processMediaGroupJob(
       return;
     }
 
-    // Calculate rank emoji from reputation
+    // Calculate rank emoji from reputation.
+    // TODO(Phase 3.x): when federated messages are enqueued, extend MediaGroupRelayJobData
+    // to carry federated alias/reputation so this worker can source them from the sentinel
+    // envelope rather than the local user row. For now, data.senderReputation / data.senderAlias
+    // always reflect the local sender and federated messages are not relayed via workers.
     const rankEmoji = getRankEmoji(data.senderReputation);
 
     logger.info(
@@ -316,6 +334,8 @@ export async function processMediaGroupJob(
 
             if (senderMappings.length > 0) {
               await addMappingsToCacheBatch(senderMappings);
+              // TODO(syncedRelay/Phase3): pass federated origin ref once FederationFanoutJobData
+              // carries origin_bot_id / origin_message_id through the job schema (Task 3.x).
               await storeMessageMappingBatch(senderMappings);
             }
           }
@@ -467,8 +487,7 @@ export async function processMediaGroupJob(
       PARALLEL_BATCHES,
       // Check if any message in the group was deleted mid-relay (admin used /delete)
       async () => {
-        const firstMsg = await getMessageById(data.messageIds[0]);
-        if (firstMsg?.is_deleted) {
+        if (await isMessageDeleted(data.messageIds[0])) {
           logger.info(
             `[WORKER] Media group ${data.mediaGroupId} was deleted mid-relay, stopping remaining batches`
           );
@@ -492,6 +511,8 @@ export async function processMediaGroupJob(
           }
         }
         if (batchMappings.length > 0) {
+          // TODO(syncedRelay/Phase3): pass federated origin ref once FederationFanoutJobData
+          // carries origin_bot_id / origin_message_id through the job schema (Task 3.x).
           await storeMessageMappingBatch(batchMappings);
         }
       }
@@ -523,7 +544,56 @@ export async function processMediaGroupJob(
         `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
     );
 
+    // Delete the user-facing "✅ … PROCESSING please wait" progress message
+    // now that delivery is complete. Silently ignore "message not found" — the
+    // user may have cleared their chat or another worker already deleted it.
+    if (data.progressMessageId) {
+      try {
+        await telegram.deleteMessage(data.chatId, data.progressMessageId);
+      } catch (err: any) {
+        const description = err?.description ?? err?.response?.description ?? "";
+        if (!description.includes("message to delete not found") && !description.includes("message not found")) {
+          logger.debug("[WORKER] Failed to delete media group progress message", {
+            chatId: data.chatId,
+            progressMessageId: data.progressMessageId,
+            error: err?.message ?? err,
+          });
+        }
+      }
+    }
+
     // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
+
+    // Task 3.3 — federation fanout for media groups (worker queue path).
+    // Enqueue ONE fanout job per group item. The peer receives items as
+    // individual messages (split-on-receive, v1 limitation).
+    //
+    // Loop-break: MediaGroupRelayJobData does not yet carry an originBotId
+    // field (media-group jobs are never enqueued by the federationGate path —
+    // federated messages arrive as single messages). For safety, only fanout
+    // when the job was not created with a federation origin. Since the field
+    // doesn't exist on the schema yet, this is always false (safe default).
+    //
+    // TODO(Phase 3.x): extend MediaGroupRelayJobData with originBotId and
+    // wire it through when/if federated media groups are supported.
+    const receivedFederated = false; // safe default until schema extended
+    for (const msgId of data.messageIds) {
+      // Retrieve the DB message to get caption/body for the first item
+      const dbMsg = await getMessageById(msgId).catch(() => null);
+      await maybeEnqueueFederationFanout(
+        {
+          originMessageId: msgId,
+          originAlias: data.senderAlias,
+          originReputation: data.senderReputation,
+          messageType: (dbMsg?.type ?? messageType) as any,
+          body: dbMsg?.caption ?? undefined,
+          fileData: undefined, // fanout processor fetches file_id from DB via messages table
+        },
+        receivedFederated,
+      ).catch((err) => {
+        logger.error("[WORKER] maybeEnqueueFederationFanout threw unexpectedly", { err, msgId });
+      });
+    }
   } catch (error) {
     logError(error as Error, {
       jobId: job.id,

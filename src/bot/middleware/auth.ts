@@ -9,6 +9,7 @@ import {
 } from "../services/user";
 import { logger } from "../../utils/logger";
 import { safeSendMessage } from "../../utils/telegram";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 import {
   getPendingModerationAction,
   getPendingRejectionAction,
@@ -38,9 +39,9 @@ export const authMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
     // Skip user creation and removal checks for admin group interactions
     // (e.g., callback queries from approval buttons). These are admins managing
     // users, not users who need to acknowledge removals or complete onboarding.
-    const { config } = await import("../../utils/config");
     const chatId = ctx.chat?.id.toString();
-    const isAdminGroup = config.adminGroupChatId && chatId === config.adminGroupChatId;
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const isAdminGroup = adminGroupChatId && chatId === adminGroupChatId;
 
     let user = await getUserByTelegramId(ctx.from.id);
 
@@ -198,6 +199,22 @@ export const checkBannedMiddleware: MiddlewareFn<BotContext> = async (
     return next();
   }
 
+  // /appeal bypass: only for permanently-banned users (banned_until IS NULL).
+  // Lets the appeal command reach the command handler so eligibility is checked there.
+  // Match `/appeal`, `/appeal@bot`, and `/appeal <reason>` — but only when the user
+  // is currently perma-banned. Temp-banned and unbanned users still get the
+  // standard ban / pass-through flow below.
+  if (
+    ctx.message &&
+    "text" in ctx.message &&
+    typeof ctx.message.text === "string" &&
+    /^\/appeal(@\w+)?(\s|$)/i.test(ctx.message.text) &&
+    ctx.dbUser.is_banned === true &&
+    ctx.dbUser.banned_until == null
+  ) {
+    return next();
+  }
+
   // Check and unban expired temporary bans
   try {
     const unbannedUserIds = await checkAndUnbanExpiredBans();
@@ -259,6 +276,13 @@ export const requireAliasMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
+  // Federated messages are relayed from a peer bot that has no local alias.
+  // The federation gate (registered before this middleware) already validated
+  // the sentinel and set ctx.state.federated — let these pass straight through.
+  if ((ctx as any).state?.federated) {
+    return next();
+  }
+
   // Skip for /start command
   if (ctx.message && "text" in ctx.message) {
     const text = ctx.message.text;
@@ -370,8 +394,8 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
-  const { config } = await import("../../utils/config");
   const chatId = ctx.chat?.id.toString();
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
 
   // Allow payment-related updates (pre_checkout_query, successful_payment)
   if ("pre_checkout_query" in ctx.update) {
@@ -382,7 +406,7 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   // Allow callback queries from admin group (for approval buttons, etc.)
   if (ctx.callbackQuery) {
     if (
-      config.adminGroupChatId && chatId === config.adminGroupChatId
+      adminGroupChatId && chatId === adminGroupChatId
     ) {
       logger.debug(`Allowing callback query from admin group: ${chatId}`);
       return next();
@@ -392,8 +416,8 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   // Allow messages from admin group forum topics
   if (
     ctx.message &&
-    config.adminGroupChatId &&
-    chatId === config.adminGroupChatId &&
+    adminGroupChatId &&
+    chatId === adminGroupChatId &&
     "message_thread_id" in ctx.message &&
     ctx.message.message_thread_id
   ) {
@@ -405,7 +429,7 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   if (
     ctx.message &&
     "text" in ctx.message &&
-    config.adminGroupChatId && chatId === config.adminGroupChatId
+    adminGroupChatId && chatId === adminGroupChatId
   ) {
     const userId = ctx.from?.id;
     if (userId) {
@@ -414,16 +438,20 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
       const hasPendingRejection = getPendingRejectionAction(userId);
       const hasFlagWarningSession = flagWarningSessionsMap.has(userId);
       const hasFlagBanSession = flagBanSessionsMap.has(userId);
+      // Lazy import to avoid circular deps with handlers/textInput.
+      const { hasPendingAppealRejectSession } = require("../handlers/textInput/appealRejectTextInput") as typeof import("../handlers/textInput/appealRejectTextInput");
+      const hasAppealRejectSession = hasPendingAppealRejectSession(userId);
 
       logger.info(
         `[ADMIN TEXT CHECK] User ${userId} text in admin group - ` +
         `PendingMod: ${!!hasPendingModAction}, ` +
         `PendingReject: ${!!hasPendingRejection} (data: ${JSON.stringify(hasPendingRejection)}), ` +
         `FlagWarn: ${hasFlagWarningSession}, ` +
-        `FlagBan: ${hasFlagBanSession}`
+        `FlagBan: ${hasFlagBanSession}, ` +
+        `AppealReject: ${hasAppealRejectSession}`
       );
 
-      if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession || hasFlagBanSession) {
+      if (hasPendingModAction || hasPendingRejection || hasFlagWarningSession || hasFlagBanSession || hasAppealRejectSession) {
         logger.info(
           `[ALLOWED] Allowing text message from admin group for user ${userId}`
         );

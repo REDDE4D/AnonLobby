@@ -14,6 +14,9 @@ import casesRoutes from "./casesRoutes";
 import rejectionReasonRoutes from "./rejectionReasonRoutes";
 import mediaRoutes from "./mediaRoutes";
 import autoModRoutes from "./autoModRoutes";
+import disputeRoutes from "./disputeRoutes";
+import dedupeRoutes from "./dedupeRoutes";
+import approvalHistoryRoutes from "./approvalHistoryRoutes";
 
 const router = Router();
 
@@ -37,5 +40,14 @@ router.use(mediaRoutes);
 
 // Auto-moderation routes: /ban-by-identifier, /preban
 router.use(autoModRoutes);
+
+// Dispute routes: /disputes, /disputes/count, /disputes/:id/{confirm|whitelist|dismiss}
+router.use("/disputes", disputeRoutes);
+
+// Dedupe admin routes: /dedupe/clear (admin-only clean slate)
+router.use("/dedupe", dedupeRoutes);
+
+// Approval history routes: /approval-history (read) + Phase 2 actions
+router.use(approvalHistoryRoutes);
 
 export default router;

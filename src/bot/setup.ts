@@ -5,6 +5,7 @@
 
 import { Bot, BotError } from "grammy";
 import { config } from "../utils/config";
+import * as dynamicSettings from "../utils/dynamicSettings";
 import { logger } from "../utils/logger";
 import { isBlockedByUserError } from "../utils/telegram";
 import { logCriticalError } from "../utils/auditLog";
@@ -19,6 +20,8 @@ import {
 } from "./middleware/auth";
 import { autoThreadMiddleware } from "./middleware/autoThread";
 import { relayMiddleware } from "./middleware/relay";
+import { federationGate } from "./middleware/relay/federationGate";
+import { isSyncedRelayEnabled } from "./services/federationService";
 
 // Handlers
 import { commandsHandler } from "./handlers/commands";
@@ -31,6 +34,8 @@ import { moderationTextHandler } from "./handlers/textInput";
 import { introductionHandler } from "./handlers/introductionHandler";
 import { pollCreationTextHandler } from "./handlers/pollCreationTextHandler";
 import { reactionHandler } from "./handlers/reactionHandler";
+import { hubGateMiddleware } from "./middleware/hubGate";
+import { registerHubChatMemberHandler } from "./handlers/hubChatMemberHandler";
 
 /**
  * Create and configure the bot with all middleware and handlers
@@ -40,7 +45,7 @@ import { reactionHandler } from "./handlers/reactionHandler";
 export function createBot(): Bot<BotContext> {
   const bot = new Bot<BotContext>(config.botToken, {
     client: {
-      apiRoot: config.telegramApiRoot,
+      apiRoot: dynamicSettings.getTelegramApiRoot(),
     },
   });
 
@@ -73,6 +78,28 @@ export function createBot(): Bot<BotContext> {
   bot.use(autoThreadMiddleware);
   bot.use(authMiddleware);
   bot.use(checkBannedMiddleware);
+  bot.use(hubGateMiddleware);
+
+  // Federation gate — runs BEFORE requireAliasMiddleware so peer-bot messages
+  // (which have no local alias) are validated and ctx.state.federated is set
+  // before any alias check can drop them.
+  // Guard: only invoked when synced-relay is enabled and the message is from a
+  // bot with a username (i.e. a potential peer), keeping overhead zero for
+  // normal user messages.
+  bot.use(async (ctx, next) => {
+    if (
+      isSyncedRelayEnabled() &&
+      ctx.message?.from?.is_bot &&
+      ctx.message?.from?.username
+    ) {
+      let gatePassed = false;
+      await federationGate(ctx, async () => {
+        gatePassed = true;
+      });
+      if (!gatePassed) return; // gate dropped or routed to controlBus
+    }
+    return next();
+  });
 
   // Commands (general users) - no role restrictions
   // PRIORITY: These run BEFORE relay, ensuring instant command response
@@ -120,6 +147,10 @@ export function createBot(): Bot<BotContext> {
   // This ensures message relaying never blocks command processing
   bot.use(requireAliasMiddleware);
   bot.use(relayMiddleware);
+
+  // Hub-group chat_member event handler — revokes verification when users leave
+  // the hub. Requires 'chat_member' in allowed_updates (configured in launchBot).
+  registerHubChatMemberHandler(bot);
 
   // Error handling
   bot.catch((botError: BotError<BotContext>) => {

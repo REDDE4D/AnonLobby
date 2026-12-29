@@ -11,6 +11,11 @@ export interface ValidationResult {
   reason?: string;
   /** Severity of the issue (for logging) */
   severity?: "warning" | "error";
+  /**
+   * True only when this rejection is due to spam scoring — callers can use this
+   * to distinguish spam from other content-policy rejections (e.g. length, file type).
+   */
+  isSpam?: boolean;
 }
 
 /**
@@ -377,6 +382,7 @@ export function validateTextContent(
 
       return {
         isValid: false,
+        isSpam: true,
         reason:
           `⚠️ <b>Spam Detection</b>\n\n` +
           `Your message was flagged as potential spam (score: ${spamAnalysis.score}/100).\n\n` +

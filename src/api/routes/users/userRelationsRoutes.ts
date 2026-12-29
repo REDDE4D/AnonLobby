@@ -11,6 +11,7 @@ import { getUserById } from "../../../bot/services/user";
 import { queryOne, queryMany } from "../../../db";
 import { getDashboardBot } from "../../index";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 
 const router = Router({ mergeParams: true });
 
@@ -233,9 +234,10 @@ router.get("/:id/telegram-info", async (req: Request, res: Response) => {
         const fileId = photos.photos[0][photos.photos[0].length - 1].file_id;
         const file = await bot.api.getFile(fileId);
         if (file.file_path) {
-          const telegramApiRoot = config.telegramApiRoot || "https://api.telegram.org";
-          if (config.telegramFilesRoot && file.file_path.startsWith('/')) {
-            result.profilePhotoUrl = `${config.telegramFilesRoot}${file.file_path}`;
+          const telegramApiRoot = dynamicSettings.getTelegramApiRoot() || "https://api.telegram.org";
+          const telegramFilesRoot = dynamicSettings.getTelegramFilesRoot();
+          if (telegramFilesRoot && file.file_path.startsWith('/')) {
+            result.profilePhotoUrl = `${telegramFilesRoot}${file.file_path}`;
           } else if (file.file_path.startsWith('/')) {
             result.profilePhotoUrl = `${telegramApiRoot}${file.file_path}`;
           } else {

@@ -35,6 +35,8 @@ export interface WizardState {
   maintenanceMode: boolean;
   healthCheckPort: number;
   federationId: string;
+  templateBotId: string;
+  settingsCategories: string[];
 
   // Saved bot profile to apply after deploy
   profileId: string | null;
@@ -77,6 +79,8 @@ export const initialWizardState: WizardState = {
   maintenanceMode: false,
   healthCheckPort: 3100,
   federationId: '',
+  templateBotId: '',
+  settingsCategories: ['quotas', 'moderation', 'relay', 'aliases', 'rate_limits', 'appeals'],
   profileId: null,
   mintedByAccountId: null,
   isDeploying: false,

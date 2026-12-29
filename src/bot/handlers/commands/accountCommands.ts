@@ -1,6 +1,6 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 
 export const accountCommands = new Composer<BotContext>();
 
@@ -20,7 +20,7 @@ accountCommands.command("leave", async (ctx) => {
 
   // Send confirmation message with inline buttons
   await ctx.reply(
-    `⚠️ <b>Leave ${config.lobbyName}</b>\n\n` +
+    `⚠️ <b>Leave ${dynamicSettings.getLobbyName()}</b>\n\n` +
       `Are you sure you want to permanently leave the lobby?\n\n` +
       `<b>This action will:</b>\n` +
       `• Delete your account and all your data\n` +

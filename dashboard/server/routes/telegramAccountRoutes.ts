@@ -21,10 +21,12 @@ import {
   discardPendingLogin,
   getAccount,
   getApiCredentialsView,
+  getDisputePreviewAccountId,
   importFromTdata,
   listAccounts,
   refreshAccountStatus,
   setApiCredentials,
+  setDisputePreviewAccountId,
   startPhoneLogin,
   updateAccountLabel,
 } from '../services/telegramAccountService.js';
@@ -71,6 +73,45 @@ router.put('/api-credentials', csrfProtection, async (req: Request, res: Respons
     res.json({ ok: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Failed to save credentials' });
+  }
+});
+
+// Which Telegram account is used for dispute media previews (null = auto-pick).
+router.get('/dispute-preview-account', async (_req: Request, res: Response) => {
+  try {
+    const accountId = await getDisputePreviewAccountId();
+    res.json({ accountId });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to load setting' });
+  }
+});
+
+router.put('/dispute-preview-account', csrfProtection, async (req: Request, res: Response) => {
+  try {
+    const { accountId } = req.body as { accountId?: string | null };
+    if (accountId !== null && accountId !== undefined && typeof accountId !== 'string') {
+      res.status(400).json({ error: 'accountId must be a string or null' });
+      return;
+    }
+    // A non-null id must reference an existing account.
+    if (accountId) {
+      const account = await getAccount(accountId);
+      if (!account) {
+        res.status(400).json({ error: 'No such Telegram account' });
+        return;
+      }
+    }
+    const telegramId = (req as any).dashboardUser.telegramId;
+    await setDisputePreviewAccountId(accountId ?? null, telegramId);
+    await logAuditEvent({
+      event: 'dispute_preview_account_updated',
+      userTelegramId: telegramId,
+      data: { accountId: accountId ?? null },
+      severity: 'info',
+    });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Failed to save setting' });
   }
 });
 

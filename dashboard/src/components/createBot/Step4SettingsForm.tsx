@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import * as federationApi from '../../api/federationApi';
+import { getBots } from '../../api/botClient';
 import type { WizardState } from './types';
 
 interface Step4Props {
@@ -12,6 +13,21 @@ export default function Step4SettingsForm({ state, onChange }: Step4Props) {
    queryKey: ['federations'],
    queryFn: federationApi.getFederationGroups,
  });
+
+ const { data: botList } = useQuery({
+   queryKey: ['bots'],
+   queryFn: getBots,
+ });
+
+ const COPY_SAFE_CATEGORIES = ['quotas', 'moderation', 'relay', 'aliases', 'rate_limits', 'appeals'];
+
+ const toggleCategory = (cat: string) => {
+   const next = state.settingsCategories.includes(cat)
+     ? state.settingsCategories.filter((c) => c !== cat)
+     : [...state.settingsCategories, cat];
+   onChange({ settingsCategories: next });
+ };
+
  return (
  <div className="space-y-6">
  <div>
@@ -104,6 +120,43 @@ export default function Step4SettingsForm({ state, onChange }: Step4Props) {
  <p className="text-xs text-[var(--color-text-secondary)] mt-1">
  Automatically add this bot to an existing federation after deployment
  </p>
+ </div>
+ )}
+
+ {botList && botList.bots.length > 0 && (
+ <div>
+ <label className="block text-sm font-medium text-[var(--color-text-primary)] mb-1">
+ Copy Settings From Bot
+ </label>
+ <select
+ value={state.templateBotId}
+ onChange={(e) => onChange({ templateBotId: e.target.value })}
+ className="w-full px-4 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+ >
+ <option value="">None (use defaults)</option>
+ {botList.bots.map((b) => (
+   <option key={b.id} value={b.id}>{b.lobbyName || b.name}</option>
+ ))}
+ </select>
+ <p className="text-xs text-[var(--color-text-secondary)] mt-1">
+ Copy tuned settings from an existing bot. Group/topic IDs, tokens, and other identity settings are never copied.
+ </p>
+
+ {state.templateBotId && (
+ <div className="mt-3 grid grid-cols-2 gap-2">
+ {COPY_SAFE_CATEGORIES.map((cat) => (
+   <label key={cat} className="flex items-center gap-2">
+     <input
+       type="checkbox"
+       checked={state.settingsCategories.includes(cat)}
+       onChange={() => toggleCategory(cat)}
+       className="rounded border-[var(--color-border-strong)]"
+     />
+     <span className="text-sm text-[var(--color-text-primary)] capitalize">{cat.replace('_', ' ')}</span>
+   </label>
+ ))}
+ </div>
+ )}
  </div>
  )}
 

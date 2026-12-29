@@ -3,6 +3,7 @@ import { Message, MessageType, FileData } from "../../types/database";
 import { BotContext } from "../middleware/auth";
 import { Message as TelegramMessage } from "grammy/types";
 import { getOrCreateFile, getFileById, fileToFileData } from "./fileService";
+import { hammingDistance } from "./perceptualHashService";
 
 // Re-export for backward compatibility
 export type { Message, MessageType, FileData };
@@ -115,6 +116,21 @@ export async function getMessageById(
 }
 
 /**
+ * Lightweight check of a message's soft-delete flag.
+ *
+ * Used by the relay fan-out to poll for mid-relay cancellation (admin /delete)
+ * between batches without fetching the entire row (which includes the file_data
+ * JSONB and caption). Returns true only when the message exists and is deleted.
+ */
+export async function isMessageDeleted(messageId: number): Promise<boolean> {
+  const row = await queryOne<{ is_deleted: boolean | null }>(
+    "SELECT is_deleted FROM messages WHERE id = $1",
+    [messageId]
+  );
+  return row?.is_deleted === true;
+}
+
+/**
  * Get message by ID including deleted messages
  * Use this for admin operations that need to access deleted messages (e.g., deletion worker)
  */
@@ -128,12 +144,21 @@ export async function getMessageByIdIncludingDeleted(
  * Get multiple messages by IDs
  */
 export async function getMessagesByIds(
-  messageIds: number[]
+  messageIds: number[],
+  includeDeleted = false
 ): Promise<Message[]> {
   if (messageIds.length === 0) return [];
 
+  // By default soft-deleted rows are excluded so callers that relay media to the
+  // lobby never replay deleted submissions. Admin audit views (e.g. Approval
+  // History) pass includeDeleted=true to surface a rejected user's media, which
+  // is soft-deleted on rejection but intentionally retained.
+  const deletedFilter = includeDeleted
+    ? ""
+    : " AND (is_deleted IS NULL OR is_deleted = FALSE)";
+
   return queryMany<Message>(
-    "SELECT * FROM messages WHERE id = ANY($1) AND (is_deleted IS NULL OR is_deleted = FALSE) ORDER BY created_at ASC",
+    `SELECT * FROM messages WHERE id = ANY($1)${deletedFilter} ORDER BY created_at ASC`,
     [messageIds]
   );
 }
@@ -457,6 +482,47 @@ export async function checkDuplicateFile(
   );
 }
 
+// Federation note: federated incoming messages pass through storeMessage (singleMessageProcessor.ts:140)
+// before the federated-skip gate, so they always populate both `messages` and `files` with the
+// Telegram-global file_unique_id — meaning this query catches cross-peer duplicates automatically.
+/**
+ * Check whether any user has sent the same file (matched by file_unique_id)
+ * within the given lookback window. Unlike checkDuplicateFile, this is NOT
+ * filtered by sender_user_id, so it catches cross-user re-uploads.
+ *
+ * @param fileUniqueId - Telegram's permanent file identifier
+ * @param windowDays - Lookback window in days. 0 = unlimited.
+ * @returns The most recent matched message row, or null if none.
+ */
+export async function checkCrossUserDuplicateFile(
+  fileUniqueId: string,
+  windowDays: number
+): Promise<Message | null> {
+  if (windowDays === 0) {
+    return queryOne<Message>(
+      `SELECT m.* FROM messages m
+       JOIN files f ON m.file_id = f.id
+       WHERE f.file_unique_id = $1
+         AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
+       ORDER BY m.created_at DESC
+       LIMIT 1`,
+      [fileUniqueId]
+    );
+  }
+
+  const timeThreshold = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+  return queryOne<Message>(
+    `SELECT m.* FROM messages m
+     JOIN files f ON m.file_id = f.id
+     WHERE f.file_unique_id = $1
+       AND m.created_at >= $2
+       AND (m.is_deleted IS NULL OR m.is_deleted = FALSE)
+     ORDER BY m.created_at DESC
+     LIMIT 1`,
+    [fileUniqueId, timeThreshold]
+  );
+}
+
 /**
  * Check if a file was previously submitted by this user and soft-deleted (e.g., after rejection).
  * Unlike checkDuplicateFile, this INCLUDES soft-deleted messages to prevent
@@ -480,6 +546,206 @@ export async function checkPreviouslyRejectedMedia(
      LIMIT 1`,
     [userId, fileUniqueId]
   );
+}
+
+/** Lightweight row shape for tier 2 candidate scanning. */
+export interface FilePhashRow {
+  id: number;
+  phash: Buffer;
+  first_seen_at: Date;
+}
+
+/**
+ * Find the first `files` row whose `phash` is within `threshold` Hamming
+ * distance of the supplied hash, scoped to the window and excluding the
+ * file we're checking (and excluding pairs in `dedupe_whitelist` — handled
+ * by the caller via separate lookup, NOT in this SQL).
+ *
+ * Returns the closest match if one exists within the threshold, else null.
+ * "First match" is currently "any within threshold" — for v1 we don't pick
+ * the minimum-distance row, just the first; a brute-force ordering pass
+ * over a few hundred candidates would be ~1ms but adds no detection value.
+ *
+ * @param hash - The new file's 8-byte pHash.
+ * @param windowDays - Lookback in days. 0 = unlimited.
+ * @param threshold - Max Hamming distance for a hit (0-64).
+ * @param excludeFileId - The new file's own id (skip self-match).
+ */
+export async function findSimilarByPerceptualHash(
+  hash: Buffer,
+  windowDays: number,
+  threshold: number,
+  excludeFileId: number
+): Promise<FilePhashRow | null> {
+  // Cap on candidates streamed into Node memory per lookup. The hot path
+  // currently never hits this (Phase 2 tier2Ctx is never passed), but Phase 3
+  // inline hashing will call this on every image upload. 10k rows ≈ 80 KB of
+  // phash bytes + a few hundred KB of date objects — fine for one lookup,
+  // unbounded would scale with lobby age.
+  const MAX_CANDIDATES = 10000;
+  let sql: string;
+  let params: unknown[];
+  if (windowDays === 0) {
+    sql = `SELECT id, phash, first_seen_at
+           FROM files
+           WHERE phash_status = 'computed'
+           ORDER BY first_seen_at DESC
+           LIMIT ${MAX_CANDIDATES}`;
+    params = [];
+  } else {
+    const cutoff = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+    sql = `SELECT id, phash, first_seen_at
+           FROM files
+           WHERE phash_status = 'computed'
+             AND first_seen_at >= $1
+           ORDER BY first_seen_at DESC
+           LIMIT ${MAX_CANDIDATES}`;
+    params = [cutoff];
+  }
+
+  const candidates = await queryMany<FilePhashRow>(sql, params);
+  for (const candidate of candidates) {
+    if (candidate.id === excludeFileId) continue;
+    if (!candidate.phash || candidate.phash.length !== 8) continue;
+    if (hammingDistance(hash, candidate.phash) <= threshold) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Mark a `files` row as successfully hashed.
+ */
+export async function setFilePhash(
+  fileId: number,
+  phash: Buffer
+): Promise<void> {
+  const { query } = await import("../../db");
+  await query(
+    `UPDATE files
+     SET phash = $1,
+         phash_status = 'computed',
+         phash_computed_at = NOW()
+     WHERE id = $2`,
+    [phash, fileId]
+  );
+}
+
+/**
+ * Mark a `files` row as ineligible for perceptual hashing
+ * (oversized, wrong media type, or download failed terminally).
+ */
+export async function markFilePhashStatus(
+  fileId: number,
+  status: "pending" | "skipped" | "failed"
+): Promise<void> {
+  const { query } = await import("../../db");
+  // Only record phash_computed_at for terminal states; 'pending' means the job
+  // is in the queue and hasn't been processed yet.
+  if (status === "pending") {
+    // Race-safe: only claim NULL rows. If the worker has already finished
+    // (status is 'computed', 'failed', or 'skipped'), this no-ops instead of
+    // overwriting the terminal state. The fire-and-forget pending write at
+    // the enqueue callsite would otherwise race with a fast worker.
+    await query(
+      `UPDATE files SET phash_status = $1 WHERE id = $2 AND phash_status IS NULL`,
+      [status, fileId]
+    );
+  } else {
+    await query(
+      `UPDATE files
+       SET phash_status = $1,
+           phash_computed_at = NOW()
+       WHERE id = $2`,
+      [status, fileId]
+    );
+  }
+}
+
+/** Lightweight row shape for tier 2 video candidate scanning. */
+export interface FileFrameHashesRow {
+  id: number;
+  frame_hashes: Buffer[] | null;
+  first_seen_at: Date;
+}
+
+/**
+ * Write computed per-frame perceptual hashes for a video file. Mirrors
+ * `setFilePhash` but writes the `frame_hashes BYTEA[]` column instead of
+ * `phash BYTEA`. Status transitions to `'computed'`.
+ */
+export async function setFileFrameHashes(
+  fileId: number,
+  frameHashes: Buffer[]
+): Promise<void> {
+  const { query } = await import("../../db");
+  await query(
+    `UPDATE files
+     SET frame_hashes = $1,
+         phash_status = 'computed',
+         phash_computed_at = NOW()
+     WHERE id = $2`,
+    [frameHashes, fileId]
+  );
+}
+
+/**
+ * Find the first `files` row whose `frame_hashes` contains at least one
+ * frame within `threshold` Hamming distance of at least one of the
+ * supplied new-frame hashes. Same window + exclude-self semantics as
+ * `findSimilarByPerceptualHash`.
+ *
+ * "First match" is any-within-threshold, not minimum-distance — same v1
+ * choice as the image variant.
+ *
+ * Whitelist filtering is the caller's responsibility (kept out of SQL so
+ * we don't bloat the join).
+ */
+export async function findSimilarByFrameHashes(
+  newFrames: Buffer[],
+  windowDays: number,
+  threshold: number,
+  excludeFileId: number
+): Promise<FileFrameHashesRow | null> {
+  const MAX_CANDIDATES = 10000;
+  let sql: string;
+  let params: unknown[];
+  if (windowDays === 0) {
+    sql = `SELECT id, frame_hashes, first_seen_at
+           FROM files
+           WHERE phash_status = 'computed'
+             AND frame_hashes IS NOT NULL
+           ORDER BY first_seen_at DESC
+           LIMIT ${MAX_CANDIDATES}`;
+    params = [];
+  } else {
+    const cutoff = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+    sql = `SELECT id, frame_hashes, first_seen_at
+           FROM files
+           WHERE phash_status = 'computed'
+             AND frame_hashes IS NOT NULL
+             AND first_seen_at >= $1
+           ORDER BY first_seen_at DESC
+           LIMIT ${MAX_CANDIDATES}`;
+    params = [cutoff];
+  }
+
+  const candidates = await queryMany<FileFrameHashesRow>(sql, params);
+  for (const candidate of candidates) {
+    if (candidate.id === excludeFileId) continue;
+    if (!candidate.frame_hashes || candidate.frame_hashes.length === 0) continue;
+    for (const newFrame of newFrames) {
+      if (newFrame.length !== 8) continue;
+      for (const storedFrame of candidate.frame_hashes) {
+        if (!storedFrame || storedFrame.length !== 8) continue;
+        if (hammingDistance(newFrame, storedFrame) <= threshold) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /**

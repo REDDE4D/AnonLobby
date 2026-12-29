@@ -14,7 +14,7 @@ import {
   getDashboardStatus,
   getBotVersion,
 } from "../../../services/dashboardService";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from "../../../../utils/dynamicSettings";
 
 export const dashboardCommandsHandler = new Composer<BotContext>();
 
@@ -147,7 +147,7 @@ dashboardCommandsHandler.command("dashboardstatus", async (ctx) => {
           `<b>Dashboard URL:</b> ${escapeHtml(status.dashboardUrl || "Unknown")}\n` +
           `<b>Bot ID:</b> <code>${status.botId || "Unknown"}</code>\n` +
           `<b>Bot Version:</b> ${getBotVersion()}\n` +
-          `<b>Lobby Name:</b> ${escapeHtml(config.lobbyName)}\n\n` +
+          `<b>Lobby Name:</b> ${escapeHtml(dynamicSettings.getLobbyName())}\n\n` +
           `Use /disconnectdashboard to disconnect from the dashboard.`,
         { parse_mode: "HTML" }
       );

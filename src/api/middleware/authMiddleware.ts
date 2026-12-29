@@ -12,6 +12,22 @@ import { getUserByTelegramId } from "../../bot/services/user";
 import { settingsManager } from "../../utils/settingsManager";
 import { User } from "../../types/database";
 
+/**
+ * Constant-time string comparison for secrets (API keys).
+ * Avoids leaking length/prefix information through early-exit timing in `===`.
+ * Returns false on length mismatch without short-circuiting on content.
+ */
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) {
+    // Compare against itself to keep timing roughly constant, then fail.
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 // JWT payload interface
 export interface JwtPayload {
   telegramId: number;
@@ -244,16 +260,6 @@ export function verifyDashboardApiKey(
   const dbApiKey = settingsManager.getDashboardApiKey();
   const validApiKey = dbApiKey || config.dashboardApiKey;
 
-  // Log key info for debugging (show first 8 chars only for security)
-  const keyPreview = (key: string | null | undefined) => key ? `${key.substring(0, 8)}...` : 'null';
-  logger.info("[Auth] Dashboard API key check", {
-    providedKeyPreview: keyPreview(apiKey),
-    dbKeyPreview: keyPreview(dbApiKey),
-    envKeyPreview: keyPreview(config.dashboardApiKey),
-    usingSource: dbApiKey ? 'database' : (config.dashboardApiKey ? 'env' : 'none'),
-    keysMatch: apiKey === validApiKey,
-  });
-
   if (!validApiKey) {
     logger.warn("[Auth] No dashboard API key configured (neither DB nor env)");
     res.status(503).json({ error: "Dashboard API key not configured on this bot" });
@@ -266,11 +272,9 @@ export function verifyDashboardApiKey(
     return;
   }
 
-  if (apiKey !== validApiKey) {
-    logger.warn("[Auth] Dashboard API key mismatch", {
-      providedKeyPreview: keyPreview(apiKey),
-      expectedKeyPreview: keyPreview(validApiKey),
-    });
+  if (!timingSafeEqualStr(apiKey, validApiKey)) {
+    // Never log key material (not even a preview) — these are secrets.
+    logger.warn("[Auth] Dashboard API key mismatch");
     res.status(403).json({ error: "Invalid dashboard API key" });
     return;
   }
@@ -296,7 +300,7 @@ export async function requireAuthOrApiKey(
   const dbApiKey = settingsManager.getDashboardApiKey();
   const validApiKey = dbApiKey || config.dashboardApiKey;
 
-  if (apiKey && validApiKey && apiKey === validApiKey) {
+  if (apiKey && validApiKey && timingSafeEqualStr(apiKey, validApiKey)) {
     // API key is valid, set flag to bypass role checks
     (req as any).dashboardApiKeyAuth = true;
 

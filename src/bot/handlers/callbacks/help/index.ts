@@ -11,7 +11,7 @@ import {
   hasModerationPermission,
   hasAdminPermission,
 } from "../shared/helpers";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 
 export const helpCallbacks = new Composer<BotContext>();
@@ -89,7 +89,7 @@ helpCallbacks.callbackQuery("help:main", async (ctx) => {
   const user = ctx.dbUser!;
 
   const mainText =
-    `📚 <b>${config.lobbyName} Help</b>\n` +
+    `📚 <b>${dynamicSettings.getLobbyName()} Help</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `💬 <b>HOW IT WORKS</b>\n` +
     `• Messages are relayed anonymously to all members\n` +

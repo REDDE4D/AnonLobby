@@ -2,7 +2,7 @@ import { Api } from "grammy";
 import { Message, InputFile, InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo } from "grammy/types";
 
 type MediaGroup = ReadonlyArray<InputMediaAudio | InputMediaDocument | InputMediaPhoto | InputMediaVideo>;
-import { queueMessage } from "./telegramRateLimit";
+import { queueMessage, MessagePriority } from "./telegramRateLimit";
 
 /**
  * Rate-Limited Send Functions
@@ -142,10 +142,13 @@ export async function editMessageTextRateLimited(
   chatId: number,
   messageId: number,
   text: string,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  priority: MessagePriority = MessagePriority.URGENT
 ): Promise<true | (Message.TextMessage & Message.CommonMessage)> {
-  return queueMessage(chatId, () =>
-    telegram.editMessageText(chatId, messageId, text, extra)
+  return queueMessage(
+    chatId,
+    () => telegram.editMessageText(chatId, messageId, text, extra),
+    priority
   );
 }
 
@@ -157,10 +160,13 @@ export async function editMessageCaptionRateLimited(
   chatId: number,
   messageId: number,
   caption: string | undefined,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  priority: MessagePriority = MessagePriority.URGENT
 ): Promise<true | (Message.CaptionableMessage & Message.CommonMessage)> {
-  return queueMessage(chatId, () =>
-    telegram.editMessageCaption(chatId, messageId, { caption, ...extra })
+  return queueMessage(
+    chatId,
+    () => telegram.editMessageCaption(chatId, messageId, { caption, ...extra }),
+    priority
   );
 }
 

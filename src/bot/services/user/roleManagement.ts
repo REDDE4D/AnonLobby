@@ -1,6 +1,7 @@
 import { queryOne } from "../../../db";
 import { User, UserRole } from "../../../types/database";
 import { roleCache } from "../roleService";
+import { invalidateRecipientCache } from "./recipientFilter";
 
 /**
  * Set user role by role name (legacy enum string)
@@ -80,6 +81,9 @@ export async function setUserRoleById(
     throw new Error("User not found");
   }
 
+  // Role changes affect admin-only topic eligibility, relay priority, and the
+  // protect_content_exempt flag cached in recipient rows.
+  invalidateRecipientCache();
   return user;
 }
 
@@ -105,5 +109,7 @@ export async function setWhitelist(
     throw new Error("User not found");
   }
 
+  // Whitelist status affects admin-only / allow_whitelisted topic eligibility.
+  invalidateRecipientCache();
   return user;
 }

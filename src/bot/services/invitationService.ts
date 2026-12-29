@@ -1,4 +1,5 @@
 import { query, queryOne, queryMany, queryCount } from "../../db";
+import { transaction } from "../../db/transactions";
 import { Invitation, InvitationStrike } from "../../types/database";
 import { settingsManager } from "../../utils/settingsManager";
 import { logger } from "../../utils/logger";
@@ -89,6 +90,60 @@ export async function createInvitation(
       return createInvitation(recommenderUserId, reason);
     }
     logger.error("Failed to create invitation", { error, recommenderUserId });
+    return { success: false, error: "An error occurred creating the invitation." };
+  }
+}
+
+/**
+ * Admin-only direct creation. Creates an already-approved invitation with a
+ * configurable usage cap. Bypasses canUserInvite (admins are minting links on
+ * behalf of the lobby, not as personal recommendations) and bypasses the
+ * pending-invite quota.
+ *
+ * Caller MUST verify the user is an admin before invoking.
+ */
+export async function createAdminInvitation(
+  adminUserId: number,
+  reason: string | null,
+  maxUses: number
+): Promise<{ success: boolean; invitation?: Invitation; error?: string }> {
+  if (!Number.isInteger(maxUses) || maxUses < 1) {
+    return { success: false, error: "max_uses must be a positive integer." };
+  }
+
+  const inviteCode = generateInviteCode();
+  const expiryHours = settingsManager.getInviteLinkExpiryHours();
+
+  try {
+    const invitation = await queryOne<Invitation>(
+      `INSERT INTO invitations
+         (recommender_user_id, reason, invite_code, status, expires_at,
+          reviewed_by_user_id, reviewed_at, max_uses)
+       VALUES ($1, $2, $3, 'approved',
+               NOW() + INTERVAL '1 hour' * $4,
+               $1, NOW(), $5)
+       RETURNING *`,
+      [adminUserId, reason, inviteCode, expiryHours, maxUses]
+    );
+
+    if (!invitation) {
+      return { success: false, error: "Failed to create invitation." };
+    }
+
+    logger.info("Admin invitation created", {
+      invitationId: invitation.id,
+      adminUserId,
+      maxUses,
+      inviteCode,
+    });
+
+    return { success: true, invitation };
+  } catch (error: any) {
+    if (error?.code === "23505") {
+      logger.warn("Invite code collision, retrying", { inviteCode });
+      return createAdminInvitation(adminUserId, reason, maxUses);
+    }
+    logger.error("Failed to create admin invitation", { error, adminUserId });
     return { success: false, error: "An error occurred creating the invitation." };
   }
 }
@@ -185,56 +240,234 @@ export async function rejectInvitation(
 }
 
 /**
- * Validate and consume an invite code atomically
- * Checks: exists, status is 'approved', not expired
- * Uses optimistic locking to prevent double-use
+ * Reserve a slot on an invite code. Called when a user clicks an invite
+ * link (before they complete onboarding). The slot is held against the
+ * invite's max_uses but does NOT increment uses_count — that only happens
+ * on confirmInviteReservation. If the user is rejected before completing,
+ * releaseInviteReservation frees the slot. Idempotent for (code, user).
  */
-export async function consumeInviteCode(
+export async function reserveInviteSlot(
   code: string,
   usedByUserId: number
 ): Promise<{ success: boolean; invitation?: Invitation; error?: string }> {
-  const invitation = await queryOne<Invitation>(
-    `UPDATE invitations
-     SET status = 'used',
-         used_by_user_id = $2,
-         used_at = NOW(),
-         updated_at = NOW()
-     WHERE invite_code = $1
-       AND status = 'approved'
-       AND expires_at > NOW()
-     RETURNING *`,
-    [code, usedByUserId]
-  );
+  let outcome: { success: boolean; invitation?: Invitation; error?: string };
 
-  if (!invitation) {
-    // Check why it failed
-    const existing = await getInvitationByCode(code);
-    if (!existing) {
-      return { success: false, error: "Invalid invite code." };
-    }
-    if (existing.status === "used") {
-      return { success: false, error: "This invite link has already been used." };
-    }
-    if (existing.status === "expired" || new Date(existing.expires_at) < new Date()) {
-      return { success: false, error: "This invite link has expired." };
-    }
-    return { success: false, error: "This invite link is no longer valid." };
+  try {
+    outcome = await transaction(async (client) => {
+      const sel = await client.query<Invitation>(
+        `SELECT * FROM invitations WHERE invite_code = $1 FOR UPDATE`,
+        [code]
+      );
+      const inv = sel.rows[0];
+
+      if (!inv) return { success: false, error: "Invalid invite code." };
+      if (inv.status === "rejected" || inv.status === "cancelled") {
+        return { success: false, error: "This invite link is no longer valid." };
+      }
+      if (inv.status === "expired" || new Date(inv.expires_at) < new Date()) {
+        return { success: false, error: "This invite link has expired." };
+      }
+      if (inv.status !== "approved" && inv.status !== "used") {
+        return { success: false, error: "This invite link is not approved." };
+      }
+
+      // Capacity: count active (non-released) slots — both reserved and
+      // confirmed — against max_uses.
+      const cap = await client.query<{ active: string }>(
+        `SELECT COUNT(*)::text AS active FROM invitation_uses
+          WHERE invitation_id = $1 AND released_at IS NULL`,
+        [inv.id]
+      );
+      if (parseInt(cap.rows[0].active, 10) >= inv.max_uses) {
+        return { success: false, error: "This invite link has reached its usage limit." };
+      }
+
+      // Idempotency: same user re-claiming the same link returns the
+      // existing reservation/confirmation rather than erroring out.
+      const dup = await client.query<{ id: number; confirmed_at: Date | null; released_at: Date | null }>(
+        `SELECT id, confirmed_at, released_at FROM invitation_uses
+          WHERE invitation_id = $1 AND used_by_user_id = $2`,
+        [inv.id, usedByUserId]
+      );
+      if (dup.rows.length > 0) {
+        const row = dup.rows[0];
+        if (row.released_at) {
+          return { success: false, error: "Your previous use of this invite link was released and cannot be re-used." };
+        }
+        // reserved or confirmed — treat as success (no double-insert)
+        return { success: true, invitation: inv };
+      }
+
+      await client.query(
+        `INSERT INTO invitation_uses (invitation_id, used_by_user_id)
+         VALUES ($1, $2)`,
+        [inv.id, usedByUserId]
+      );
+
+      return { success: true, invitation: inv };
+    });
+  } catch (error: any) {
+    logger.error("reserveInviteSlot transaction failed", { error, code, usedByUserId });
+    return { success: false, error: "An error occurred reserving the invite slot." };
   }
 
-  // Set invited_by on the user record
-  await query(
-    `UPDATE users SET invited_by_user_id = $2 WHERE id = $1`,
-    [usedByUserId, invitation.recommender_user_id]
-  );
+  if (outcome.success && outcome.invitation) {
+    logger.info("Invite slot reserved", {
+      invitationId: outcome.invitation.id,
+      inviteCode: code,
+      usedByUserId,
+      maxUses: outcome.invitation.max_uses,
+    });
+  }
 
-  logger.info(`Invite code consumed`, {
-    invitationId: invitation.id,
-    inviteCode: code,
-    usedByUserId,
-    recommenderUserId: invitation.recommender_user_id,
-  });
+  return outcome;
+}
 
-  return { success: true, invitation };
+/**
+ * Promote a reservation to confirmed. Called when the user has completed
+ * onboarding (alias set + initial media quota met). Only this transition
+ * increments uses_count and may flip the invitation to status='used'.
+ * No-op if the user has no active reservation. Idempotent.
+ */
+export async function confirmInviteReservation(
+  usedByUserId: number
+): Promise<{ confirmed: boolean; invitation?: Invitation }> {
+  try {
+    const result = await transaction(async (client) => {
+      // Find this user's active (non-released, non-confirmed) reservation
+      const res = await client.query<{ id: number; invitation_id: number }>(
+        `SELECT id, invitation_id FROM invitation_uses
+          WHERE used_by_user_id = $1
+            AND confirmed_at IS NULL
+            AND released_at  IS NULL
+          ORDER BY used_at DESC
+          LIMIT 1
+          FOR UPDATE`,
+        [usedByUserId]
+      );
+      if (res.rows.length === 0) {
+        return { confirmed: false as const };
+      }
+      const useRow = res.rows[0];
+
+      await client.query(
+        `UPDATE invitation_uses SET confirmed_at = NOW() WHERE id = $1`,
+        [useRow.id]
+      );
+
+      const upd = await client.query<Invitation>(
+        `UPDATE invitations
+            SET uses_count       = uses_count + 1,
+                used_by_user_id  = COALESCE(used_by_user_id, $2),
+                used_at          = COALESCE(used_at, NOW()),
+                status           = CASE WHEN uses_count + 1 >= max_uses
+                                        THEN 'used' ELSE status END,
+                updated_at       = NOW()
+          WHERE id = $1
+          RETURNING *`,
+        [useRow.invitation_id, usedByUserId]
+      );
+
+      return { confirmed: true as const, invitation: upd.rows[0] };
+    });
+
+    if (result.confirmed && result.invitation) {
+      // Outside the txn: link new user to recommender (existing behavior).
+      await query(
+        `UPDATE users SET invited_by_user_id = $2 WHERE id = $1`,
+        [usedByUserId, result.invitation.recommender_user_id]
+      );
+      logger.info("Invite reservation confirmed", {
+        invitationId: result.invitation.id,
+        usedByUserId,
+        recommenderUserId: result.invitation.recommender_user_id,
+        usesCount: result.invitation.uses_count,
+        maxUses: result.invitation.max_uses,
+        status: result.invitation.status,
+      });
+    }
+
+    return result;
+  } catch (error: any) {
+    logger.error("confirmInviteReservation transaction failed", { error, usedByUserId });
+    return { confirmed: false };
+  }
+}
+
+/**
+ * Release the user's invite slot, freeing capacity. Handles both lifecycle
+ * stages:
+ *   - reserved → released: no uses_count change (slot was never counted).
+ *   - confirmed → released: decrement uses_count (and reopen invitation
+ *     status if it was flipped to 'used' by this reservation).
+ * Called when a user is rejected; idempotent (no-op for already-released
+ * rows or users without any reservation).
+ */
+export async function releaseInviteReservation(
+  usedByUserId: number
+): Promise<{ released: boolean }> {
+  try {
+    const result = await transaction(async (client) => {
+      const sel = await client.query<{
+        id: number;
+        invitation_id: number;
+        confirmed_at: Date | null;
+      }>(
+        `SELECT id, invitation_id, confirmed_at FROM invitation_uses
+          WHERE used_by_user_id = $1 AND released_at IS NULL
+          ORDER BY used_at DESC
+          FOR UPDATE`,
+        [usedByUserId]
+      );
+      if (sel.rows.length === 0) return { released: false as const };
+
+      let totalReleased = 0;
+      let confirmedDecrements = new Map<number, number>();
+
+      for (const row of sel.rows) {
+        await client.query(
+          `UPDATE invitation_uses SET released_at = NOW() WHERE id = $1`,
+          [row.id]
+        );
+        totalReleased++;
+        if (row.confirmed_at) {
+          confirmedDecrements.set(
+            row.invitation_id,
+            (confirmedDecrements.get(row.invitation_id) ?? 0) + 1
+          );
+        }
+      }
+
+      // Decrement uses_count and reopen any invitation whose status was
+      // flipped to 'used' by a now-released confirmation.
+      for (const [invitationId, dec] of confirmedDecrements) {
+        await client.query(
+          `UPDATE invitations
+              SET uses_count = GREATEST(uses_count - $2, 0),
+                  status     = CASE WHEN status = 'used'
+                                         AND uses_count - $2 < max_uses
+                                         AND expires_at > NOW()
+                                    THEN 'approved' ELSE status END,
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [invitationId, dec]
+        );
+      }
+
+      return { released: true as const, count: totalReleased };
+    });
+
+    if (result.released) {
+      logger.info("Invite reservation released", {
+        usedByUserId,
+        count: result.count,
+      });
+    }
+    return { released: result.released };
+  } catch (error: any) {
+    logger.error("releaseInviteReservation failed", { error, usedByUserId });
+    return { released: false };
+  }
 }
 
 /**
@@ -265,6 +498,36 @@ export async function expireOverdueInvitations(): Promise<number> {
        AND expires_at <= NOW()`
   );
   return result.rowCount || 0;
+}
+
+/**
+ * Revoke an approved-unused invitation. Idempotent.
+ * Returns the updated row, or null if it was already used/expired/cancelled.
+ */
+export async function revokeInvitation(
+  invitationId: number,
+  reviewerUserId: number
+): Promise<Invitation | null> {
+  const invitation = await queryOne<Invitation>(
+    `UPDATE invitations
+     SET status = 'cancelled',
+         reviewed_by_user_id = $2,
+         reviewed_at = NOW(),
+         updated_at = NOW()
+     WHERE id = $1 AND status = 'approved'
+     RETURNING *`,
+    [invitationId, reviewerUserId]
+  );
+
+  if (invitation) {
+    logger.info(`Invitation revoked`, {
+      invitationId,
+      reviewerUserId,
+      inviteCode: invitation.invite_code,
+    });
+  }
+
+  return invitation;
 }
 
 /**
@@ -308,13 +571,15 @@ export async function checkAndIssueStrike(
 
   const inviterUserId = user.invited_by_user_id;
 
-  // Find the invitation that links these users
+  // Find the invitation that links these users. Joins through invitation_uses
+  // so multi-use links match every joiner, not just the first.
   const invitation = await queryOne<Invitation>(
-    `SELECT * FROM invitations
-     WHERE recommender_user_id = $1
-       AND used_by_user_id = $2
-       AND status = 'used'
-     LIMIT 1`,
+    `SELECT i.*
+       FROM invitations i
+       JOIN invitation_uses u ON u.invitation_id = i.id
+      WHERE i.recommender_user_id = $1
+        AND u.used_by_user_id    = $2
+      LIMIT 1`,
     [inviterUserId, warnedUserId]
   );
 

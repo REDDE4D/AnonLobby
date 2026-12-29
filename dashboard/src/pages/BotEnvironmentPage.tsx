@@ -1,818 +1,99 @@
-/**
- * Bot Environment Page
- * Manage environment variables for managed bots with smart hot-reload detection
- */
-
-import { useState, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+// dashboard/src/pages/BotEnvironmentPage.tsx
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useBot } from '../context/BotContext';
-import {
- getEnvSchema,
- getEnvValues,
- updateEnvValues,
- getEnvChangesHistory,
- type EnvVarMetadata,
-} from '../api/envClient';
-import { validateAdminGroupAccess, createForumTopics } from '../api/telegramClient';
-import { AdminGroupValidationCard } from '../components/telegram/AdminGroupValidationCard';
-import { TopicCreationModal } from '../components/telegram/TopicCreationModal';
-import { TopicMappingReviewModal } from '../components/telegram/TopicMappingReviewModal';
-import type { AdminGroupValidationResult } from '../types/telegram';
-import ChangeAdminGroupModal from '../components/ChangeAdminGroupModal';
-import { PageHeader } from '../components/ui';
+import { getEnvValues } from '../api/envClient';
+import { Button, PageHeader, Badge } from '../components/ui';
+import RotateBotTokenModal from '../components/RotateBotTokenModal';
 
-// Category metadata
-const CATEGORIES = [
- { id: 'Required', icon: '⚠️', color: 'red' },
- { id: 'Database', icon: '💾', color: 'blue' },
- { id: 'Telegram', icon: '📱', color: 'cyan' },
- { id: 'Queue/Redis', icon: '📦', color: 'purple' },
- { id: 'Group Chat IDs', icon: '💬', color: 'green' },
- { id: 'Operational', icon: '⚙️', color: 'gray' },
- { id: 'Dashboard', icon: '📊', color: 'indigo' },
- { id: 'Optional Features', icon: '🔧', color: 'yellow' },
+interface BootstrapKey {
+  key: string;
+  description: string;
+  secret?: boolean;
+}
+
+const BOOTSTRAP_KEYS: BootstrapKey[] = [
+  { key: 'BOT_TOKEN',                 description: 'Telegram bot token from @BotFather.', secret: true },
+  { key: 'DATABASE_URL',              description: 'PostgreSQL connection string.', secret: true },
+  { key: 'REDIS_HOST',                description: 'Redis hostname for BullMQ.' },
+  { key: 'REDIS_PORT',                description: 'Redis port.' },
+  { key: 'REDIS_PASSWORD',            description: 'Redis password.', secret: true },
+  { key: 'REDIS_DB',                  description: 'Redis database index.' },
+  { key: 'NODE_ENV',                  description: '"development" or "production".' },
+  { key: 'DASHBOARD_JWT_SECRET',      description: 'JWT signing secret for dashboard sessions.', secret: true },
+  { key: 'DASHBOARD_API_KEY',         description: 'API key for bot↔dashboard auth.', secret: true },
+  { key: 'INITIAL_ADMIN_TELEGRAM_ID', description: 'Auto-promote first admin (one-shot bootstrap).' },
 ];
 
 export default function BotEnvironmentPage() {
- const { isAdmin } = useAuth();
- const { currentBot } = useBot();
- const queryClient = useQueryClient();
- const [activeCategory, setActiveCategory] = useState('Required');
- const [changes, setChanges] = useState<Record<string, string>>({});
- const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
- const [showReviewModal, setShowReviewModal] = useState(false);
- const [showHistoryModal, setShowHistoryModal] = useState(false);
- const [adminGroupValidation, setAdminGroupValidation] = useState<AdminGroupValidationResult | null>(null);
- const [showTopicModal, setShowTopicModal] = useState(false);
- const [showMappingReviewModal, setShowMappingReviewModal] = useState(false);
- const [showChangeAdminGroupModal, setShowChangeAdminGroupModal] = useState(false);
-
- // Fetch schema and current values
- const { data: schema = [] } = useQuery({
- queryKey: ['env-schema', currentBot?.id],
- queryFn: () => getEnvSchema(currentBot!.id),
- enabled: !!currentBot?.id,
- });
-
- const { data: values = {}, isLoading } = useQuery({
- queryKey: ['env-values', currentBot?.id],
- queryFn: () => getEnvValues(currentBot!.id),
- enabled: !!currentBot?.id,
- });
-
- const { data: history = [] } = useQuery({
- queryKey: ['env-history', currentBot?.id],
- queryFn: () => getEnvChangesHistory(currentBot!.id, 50),
- enabled: !!currentBot?.id && showHistoryModal,
- });
-
- const updateMutation = useMutation({
- mutationFn: ({ updates, performRestart }: { updates: Record<string, string>; performRestart: boolean }) =>
- updateEnvValues(currentBot!.id, updates, performRestart),
- onSuccess: (result: any) => {
- if (result.success) {
- queryClient.invalidateQueries({ queryKey: ['env-values'] });
- setChanges({});
- setValidationErrors({});
- setShowReviewModal(false);
- alert(
- `✅ Environment updated successfully!\n\n` +
- `• Hot-reloadable: ${result.hotReloadable.length} variables\n` +
- `• Requires restart: ${result.requiresRestart.length} variables\n` +
- `• Bot ${result.restarted ? 'was' : 'was not'} restarted`
- );
- } else {
- const errors: Record<string, string> = {};
- result.errors?.forEach((err: any) => {
- errors[err.key] = err.error;
- });
- setValidationErrors(errors);
- alert(`❌ Validation failed. Please fix the errors and try again.`);
- }
- },
- onError: (error: any) => {
- alert(`❌ Failed to update environment: ${error.response?.data?.error || error.message}`);
- },
- });
-
- // Filter schema by category
- const categoryVars = useMemo(() => {
- return schema.filter((v: EnvVarMetadata) => v.category === activeCategory);
- }, [schema, activeCategory]);
-
- // Detect hot-reload vs restart required
- const changedVars = useMemo(() => {
- const hotReloadable: string[] = [];
- const requiresRestart: string[] = [];
-
- Object.keys(changes).forEach(key => {
- const meta = schema.find((s: EnvVarMetadata) => s.key === key);
- if (meta?.hotReloadable) {
- hotReloadable.push(key);
- } else {
- requiresRestart.push(key);
- }
- });
-
- return { hotReloadable, requiresRestart };
- }, [changes, schema]);
-
- const changeCount = Object.keys(changes).length;
-
- const handleChange = (key: string, value: string) => {
- setChanges(prev => ({
- ...prev,
- [key]: value,
- }));
-
- // Clear validation error for this field
- setValidationErrors(prev => {
- const newErrors = { ...prev };
- delete newErrors[key];
- return newErrors;
- });
- };
-
- const handleResetField = (key: string) => {
- const newChanges = { ...changes };
- delete newChanges[key];
- setChanges(newChanges);
- };
-
- const handleResetAll = () => {
- if (confirm('Discard all changes?')) {
- setChanges({});
- setValidationErrors({});
- }
- };
-
- const handleReview = () => {
- setShowReviewModal(true);
- };
-
- const handleApply = async (performRestart: boolean) => {
- await updateMutation.mutateAsync({
- updates: changes,
- performRestart,
- });
- };
-
- // Admin group validation handlers
- const handleValidateAdminGroup = async () => {
- const adminGroupChatId = changes['ADMIN_GROUP_CHAT_ID'] || values['ADMIN_GROUP_CHAT_ID'];
-
- if (!adminGroupChatId) {
- alert('ADMIN_GROUP_CHAT_ID must be set to validate admin group');
- return;
- }
-
- if (!currentBot?.id) {
- alert('Bot ID not found. Please select a bot.');
- return;
- }
-
- try {
- const result = await validateAdminGroupAccess(currentBot.id, adminGroupChatId);
- setAdminGroupValidation(result);
-
- // Show review modal if topics were detected
- if (result.valid && result.existingTopics) {
- const hasDetectedTopics = Object.values(result.existingTopics).some(topic => topic.found);
- if (hasDetectedTopics) {
- setShowMappingReviewModal(true);
- }
- }
- } catch (error: any) {
- alert(`Failed to validate admin group: ${error.message}`);
- }
- };
-
- const handleCreateTopics = async (topicKeys: string[]) => {
- const adminGroupChatId = changes['ADMIN_GROUP_CHAT_ID'] || values['ADMIN_GROUP_CHAT_ID'];
-
- if (!currentBot?.id) {
- throw new Error('Bot ID not found. Please select a bot.');
- }
-
- const result = await createForumTopics(currentBot.id, adminGroupChatId, topicKeys);
-
- if (result.success && result.topicIds) {
- // Auto-fill the created topic IDs
- const updates: Record<string, string> = {};
-
- if (result.topicIds.approval) {
- updates['APPROVAL_TOPIC_ID'] = String(result.topicIds.approval);
- }
- if (result.topicIds.auditLog) {
- updates['AUDIT_LOG_TOPIC_ID'] = String(result.topicIds.auditLog);
- }
- if (result.topicIds.botLog) {
- updates['BOT_LOG_TOPIC_ID'] = String(result.topicIds.botLog);
- }
- if (result.topicIds.flag) {
- updates['FLAG_TOPIC_ID'] = String(result.topicIds.flag);
- }
-
- if (Object.keys(updates).length > 0) {
- setChanges(prev => ({ ...prev, ...updates }));
- }
-
- // Re-validate to update the card
- await handleValidateAdminGroup();
- }
-
- return result.topicIds || {};
- };
-
- const handleConfirmMappings = (mappings: Record<string, string>) => {
- // Apply the confirmed mappings to changes
- setChanges(prev => ({ ...prev, ...mappings }));
- };
-
- if (!isAdmin) {
- return <Navigate to="/dashboard" replace />;
- }
-
- if (!currentBot) {
- return (
- <div className="p-12 text-center">
- <div className="w-16 h-16 mx-auto mb-4 bg-[var(--color-surface-tertiary)] rounded-full flex items-center justify-center">
- <svg className="w-8 h-8 text-[var(--color-text-tertiary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
- <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
- </svg>
- </div>
- <p className="text-[var(--color-text-secondary)]">Select a bot to manage environment variables</p>
- </div>
- );
- }
-
- // Check if bot is managed
- const botData = currentBot as any;
- if (!botData.managed) {
- return (
- <div className="p-8">
- <div className="max-w-2xl mx-auto">
- <div className="glass-panel rounded-2xl p-6">
- <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl">
- <div className="flex items-start gap-3">
- <svg className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
- <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
- </svg>
- <div>
- <h3 className="text-base font-semibold text-yellow-400 mb-1">Bot Not Managed</h3>
- <p className="text-sm text-[var(--color-text-primary)] mb-2">
- Environment variable management is only available for managed bots with full lifecycle control.
- </p>
- <p className="text-xs text-[var(--color-text-secondary)]">
- Convert this bot to managed status to enable environment editing, PM2 control, and lifecycle management.
- </p>
- </div>
- </div>
- </div>
- </div>
- </div>
- </div>
- );
- }
-
- if (isLoading) {
- return (
- <div className="flex items-center justify-center py-12">
- <div className="text-center">
- <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
- <p className="text-[var(--color-text-secondary)] mt-4">Loading environment...</p>
- </div>
- </div>
- );
- }
-
- return (
- <div className="space-y-6">
- <PageHeader
- title="Environment Variables"
- description={`${schema.length} variables across ${CATEGORIES.length} categories`}
- accentColor="var(--color-section-admin)"
- actions={
- changeCount > 0 ? (
- <div className="flex gap-2">
- <button
- onClick={handleResetAll}
- className="px-4 py-2 border border-[var(--color-border-strong)] text-[var(--color-text-primary)] hover:bg-white/[0.02] rounded-xl text-sm font-medium transition-colors"
- >
- Reset All
- </button>
- <button
- onClick={handleReview}
- className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-sm font-medium transition-colors flex items-center gap-2 shadow-[var(--shadow-sm)]"
- >
- Review {changeCount} Change{changeCount !== 1 ? 's' : ''} →
- </button>
- </div>
- ) : undefined
- }
- />
-
- {/* Category Navigation Card */}
- <div className="glass-panel rounded-2xl p-4 sm:p-6">
- <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-3">
- {CATEGORIES.map(cat => {
- const count = schema.filter((v: EnvVarMetadata) => v.category === cat.id).length;
- const hasChanges = Object.keys(changes).some(key =>
- schema.find((s: EnvVarMetadata) => s.key === key && s.category === cat.id)
- );
-
- return (
- <button
- key={cat.id}
- onClick={() => setActiveCategory(cat.id)}
- className={`p-3 sm:p-4 rounded-xl border transition-all ${
- activeCategory === cat.id
- ? 'bg-blue-500/15 border-blue-500/30 text-blue-400 shadow-[var(--shadow-sm)]'
- : 'bg-white/[0.02] border-white/[0.04] text-slate-300 hover:bg-white/[0.04]'
- }`}
- >
- <div className="text-2xl mb-1">{cat.icon}</div>
- <div className="text-sm font-medium">{cat.id}</div>
- <div className="text-xs opacity-70 mt-1">{count} vars</div>
- {hasChanges && (
- <span className="inline-flex items-center gap-1 px-2 py-0.5 mt-2 rounded-full text-[10px] font-medium bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">
- • Changes
- </span>
- )}
- </button>
- );
- })}
- </div>
-
- {/* History button */}
- <div className="mt-4 pt-4 border-t border-[var(--color-border-default)]">
- <button
- onClick={() => setShowHistoryModal(true)}
- className="w-full px-3 py-2 border border-[var(--color-border-strong)] text-[var(--color-text-primary)] hover:bg-white/[0.02] rounded-xl text-sm font-medium transition-colors flex items-center justify-center gap-2"
- >
- <span>📜</span> View Change History
- </button>
- </div>
- </div>
-
- {/* Variables Card */}
- <div className="glass-panel rounded-2xl p-6">
- <div className="flex items-center justify-between mb-6">
- <div>
- <h2 className="text-lg font-semibold text-[var(--color-text-primary)]">{activeCategory}</h2>
- <p className="text-sm text-[var(--color-text-secondary)] mt-1">
- {categoryVars.length} environment variables
- </p>
- </div>
- </div>
-
- <div className="space-y-4">
- {categoryVars.map((varMeta: EnvVarMetadata) => {
- const currentValue = values[varMeta.key] || '';
- const changedValue = changes[varMeta.key];
- const displayValue = changedValue !== undefined ? changedValue : currentValue;
- const hasChange = changedValue !== undefined;
- const error = validationErrors[varMeta.key];
-
- const isAdminGroupField = varMeta.key === 'ADMIN_GROUP_CHAT_ID';
-
- return (
- <div key={varMeta.key}>
- <VariableInput
- meta={varMeta}
- value={displayValue}
- onChange={(val) => handleChange(varMeta.key, val)}
- onReset={hasChange ? () => handleResetField(varMeta.key) : undefined}
- hasChange={hasChange}
- error={error}
- />
-
- {/* Admin Group Validation UI */}
- {isAdminGroupField && displayValue && (
- <div className="mt-3 space-y-3">
- <div className="flex gap-2">
- <button
- onClick={handleValidateAdminGroup}
- className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-[14px] font-medium rounded-xl transition-colors"
- >
- Validate & Check Topics
- </button>
- <button
- onClick={() => setShowChangeAdminGroupModal(true)}
- className="px-4 py-2 border border-blue-500/30 text-blue-400 hover:bg-blue-500/10 text-[14px] font-medium rounded-xl transition-colors"
- >
- Change Admin Group
- </button>
- </div>
-
- {/* Validation Result Card */}
- {adminGroupValidation && (
- <AdminGroupValidationCard
- validation={adminGroupValidation}
- onCreateTopics={() => setShowTopicModal(true)}
- />
- )}
- </div>
- )}
- </div>
- );
- })}
- </div>
- </div>
-
- {/* Review Modal */}
- {showReviewModal && (
- <ChangeReviewModal
- changes={changes}
- schema={schema}
- values={values}
- hotReloadable={changedVars.hotReloadable}
- requiresRestart={changedVars.requiresRestart}
- onClose={() => setShowReviewModal(false)}
- onApply={handleApply}
- isApplying={updateMutation.isPending}
- />
- )}
-
- {/* History Modal */}
- {showHistoryModal && (
- <HistoryModal
- history={history}
- onClose={() => setShowHistoryModal(false)}
- />
- )}
-
- {/* Topic Creation Modal */}
- {adminGroupValidation && adminGroupValidation.isForum && adminGroupValidation.existingTopics && (
- <TopicCreationModal
- isOpen={showTopicModal}
- missingTopics={
- Object.entries(adminGroupValidation.existingTopics)
- .filter(([_, result]) => !result.found)
- .map(([key]) => key)
- }
- onClose={() => setShowTopicModal(false)}
- onCreateTopics={handleCreateTopics}
- />
- )}
-
- {/* Topic Mapping Review Modal */}
- {adminGroupValidation && (
- <TopicMappingReviewModal
- isOpen={showMappingReviewModal}
- validation={adminGroupValidation}
- onClose={() => setShowMappingReviewModal(false)}
- onConfirm={handleConfirmMappings}
- />
- )}
-
- {/* Change Admin Group Wizard */}
- <ChangeAdminGroupModal
- isOpen={showChangeAdminGroupModal}
- botId={currentBot.id}
- currentAdminGroupId={values['ADMIN_GROUP_CHAT_ID'] || ''}
- currentTopicIds={{
- APPROVAL_TOPIC_ID: values['APPROVAL_TOPIC_ID'] || '',
- AUDIT_LOG_TOPIC_ID: values['AUDIT_LOG_TOPIC_ID'] || '',
- BOT_LOG_TOPIC_ID: values['BOT_LOG_TOPIC_ID'] || '',
- FLAG_TOPIC_ID: values['FLAG_TOPIC_ID'] || '',
- PURCHASE_TOPIC_ID: values['PURCHASE_TOPIC_ID'] || '',
- }}
- onClose={() => setShowChangeAdminGroupModal(false)}
- onSaved={() => {
- queryClient.invalidateQueries({ queryKey: ['env-values'] });
- alert('Admin group updated! A bot restart is required for changes to take effect.');
- }}
- />
- </div>
- );
-}
-
-// Variable Input Component
-function VariableInput({
- meta,
- value,
- onChange,
- onReset,
- hasChange,
- error,
-}: {
- meta: EnvVarMetadata;
- value: string;
- onChange: (value: string) => void;
- onReset?: () => void;
- hasChange: boolean;
- error?: string;
-}) {
- const renderInput = () => {
- switch (meta.type) {
- case 'boolean':
- return (
- <select
- value={value || 'false'}
- onChange={(e) => onChange(e.target.value)}
- className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-colors"
- >
- <option value="true">true</option>
- <option value="false">false</option>
- </select>
- );
-
- case 'number':
- case 'port':
- return (
- <input
- type="number"
- value={value}
- onChange={(e) => onChange(e.target.value)}
- min={meta.min}
- max={meta.max}
- placeholder={meta.default || ''}
- className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)]  focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-colors"
- />
- );
-
- case 'password':
- return (
- <input
- type="password"
- value={value}
- onChange={(e) => onChange(e.target.value)}
- placeholder={meta.default || ''}
- className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)]  focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-colors font-mono"
- />
- );
-
- default:
- return (
- <input
- type={meta.sensitive ? 'password' : 'text'}
- value={value}
- onChange={(e) => onChange(e.target.value)}
- placeholder={meta.default || ''}
- className={`w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)]  focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-colors${meta.sensitive ? ' font-mono' : ''}`}
- />
- );
- }
- };
-
- return (
- <div className={`p-4 rounded-xl border transition-all ${
- hasChange
- ? 'border-yellow-500/50 bg-yellow-500/10 shadow-[var(--shadow-sm)] shadow-yellow-500/20'
- : 'border-white/[0.06] bg-white/[0.04]'
- }`}>
- <div className="flex items-start justify-between gap-4 mb-2">
- <div className="flex-1">
- <div className="flex items-center gap-2 flex-wrap">
- <code className="text-sm font-mono text-blue-400">{meta.key}</code>
- {meta.required && (
- <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-500/10 bg-red-500/15 text-red-400 border border-red-500/20">
- Required
- </span>
- )}
- {meta.hotReloadable && (
- <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-green-500/10 bg-green-500/15 text-green-400 border border-green-500/20">
- ⚡ Hot Reload
- </span>
- )}
- {meta.sensitive && (
- <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-yellow-500/10 bg-yellow-500/15 text-yellow-400 border border-yellow-500/20">
- 🔒 Sensitive
- </span>
- )}
- </div>
- <p className="text-sm text-[var(--color-text-secondary)] mt-1">{meta.description}</p>
- {(meta.min !== undefined || meta.max !== undefined) && (
- <p className="text-xs text-[var(--color-text-secondary)] text-slate-400 mt-1">
- Range: {meta.min !== undefined ? meta.min : '∞'} - {meta.max !== undefined ? meta.max : '∞'}
- </p>
- )}
- {meta.default && (
- <p className="text-xs text-[var(--color-text-secondary)] text-slate-400 mt-1">Default: {meta.default}</p>
- )}
- </div>
- {onReset && (
- <button
- onClick={onReset}
- className="p-1.5 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-surface-tertiary)] rounded-lg transition-colors"
- title="Reset to original value"
- >
- ↺
- </button>
- )}
- </div>
- {renderInput()}
- {error && (
- <div className="mt-2 p-2 rounded-lg bg-red-500/10 border border-red-200">
- <p className="text-sm text-red-400 flex items-center gap-1">
- <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
- <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
- </svg>
- {error}
- </p>
- </div>
- )}
- </div>
- );
-}
-
-// Change Review Modal
-function ChangeReviewModal({
- changes,
- schema,
- values,
- hotReloadable,
- requiresRestart,
- onClose,
- onApply,
- isApplying,
-}: {
- changes: Record<string, string>;
- schema: EnvVarMetadata[];
- values: Record<string, string>;
- hotReloadable: string[];
- requiresRestart: string[];
- onClose: () => void;
- onApply: (performRestart: boolean) => void;
- isApplying: boolean;
-}) {
- const [performRestart, setPerformRestart] = useState(requiresRestart.length > 0);
-
- return (
- <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
- <div className="glass-panel rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-[var(--shadow-xl)]">
- <div className="p-6 border-b border-[var(--color-border-default)]">
- <h2 className="text-xl font-bold text-[var(--color-text-primary)]">Review Changes</h2>
- <p className="text-sm text-[var(--color-text-secondary)] mt-1">
- {Object.keys(changes).length} environment variable{Object.keys(changes).length !== 1 ? 's' : ''} will be updated
- </p>
- </div>
-
- <div className="flex-1 overflow-y-auto p-6">
- {/* Hot Reload Info */}
- {hotReloadable.length > 0 && (
- <div className="mb-4 p-4 bg-green-500/10 border border-green-500/30 rounded-xl">
- <h3 className="text-sm font-semibold text-green-400 mb-2">
- ✓ Hot Reload ({hotReloadable.length})
- </h3>
- <p className="text-sm text-[var(--color-text-primary)]">
- These changes will apply immediately without restart
- </p>
- </div>
- )}
-
- {/* Restart Required Info */}
- {requiresRestart.length > 0 && (
- <div className="mb-4 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-xl">
- <h3 className="text-sm font-semibold text-yellow-400 mb-2">
- ⚠️ Restart Required ({requiresRestart.length})
- </h3>
- <p className="text-sm text-[var(--color-text-primary)]">
- These changes require a bot restart to take effect
- </p>
- </div>
- )}
-
- {/* Changes Table */}
- <div className="space-y-3">
- {Object.entries(changes).map(([key, newValue]) => {
- const meta = schema.find(s => s.key === key);
- const oldValue = values[key] || '';
-
- return (
- <div key={key} className="p-4 bg-white/[0.02] rounded-xl border border-[var(--color-border-default)]">
- <div className="flex items-center gap-2 mb-2">
- <code className="text-sm font-mono text-blue-400">{key}</code>
- {meta?.hotReloadable && (
- <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-green-500/10 bg-green-500/15 text-green-400 border border-green-500/20">
- ⚡ Hot Reload
- </span>
- )}
- </div>
- <div className="grid grid-cols-2 gap-4 text-sm">
- <div>
- <div className="text-[var(--color-text-secondary)] mb-1 font-medium">Old Value</div>
- <code className="text-[var(--color-text-secondary)]">{oldValue || '(empty)'}</code>
- </div>
- <div>
- <div className="text-[var(--color-text-secondary)] mb-1 font-medium">New Value</div>
- <code className="text-[var(--color-text-primary)] font-medium">{newValue || '(empty)'}</code>
- </div>
- </div>
- </div>
- );
- })}
- </div>
- </div>
-
- <div className="p-6 border-t border-[var(--color-border-default)] bg-[var(--color-surface-secondary)]">
- {requiresRestart.length > 0 && (
- <label className="flex items-center gap-2 mb-4 text-sm text-[var(--color-text-primary)]">
- <input
- type="checkbox"
- checked={performRestart}
- onChange={(e) => setPerformRestart(e.target.checked)}
- className="rounded border-[var(--color-border-strong)] text-blue-600 focus:ring-indigo-500"
- />
- Restart bot now (recommended for variables requiring restart)
- </label>
- )}
-
- <div className="flex gap-3">
- <button
- onClick={onClose}
- disabled={isApplying}
- className="flex-1 px-4 py-2 border border-[var(--color-border-strong)] text-[var(--color-text-primary)] hover:bg-white/[0.02] rounded-xl font-medium transition-colors disabled:opacity-50"
- >
- Cancel
- </button>
- <button
- onClick={() => onApply(performRestart)}
- disabled={isApplying}
- className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-xl font-medium transition-colors disabled:opacity-50 shadow-[var(--shadow-sm)]"
- >
- {isApplying ? 'Applying...' : `Apply Changes${performRestart ? ' & Restart' : ''}`}
- </button>
- </div>
- </div>
- </div>
- </div>
- );
-}
-
-// History Modal
-function HistoryModal({
- history,
- onClose,
-}: {
- history: any[];
- onClose: () => void;
-}) {
- return (
- <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
- <div className="glass-panel rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-[var(--shadow-xl)]">
- <div className="p-6 border-b border-[var(--color-border-default)]">
- <h2 className="text-xl font-bold text-[var(--color-text-primary)]">Change History</h2>
- <p className="text-sm text-[var(--color-text-secondary)] mt-1">{history.length} recent changes</p>
- </div>
-
- <div className="flex-1 overflow-y-auto p-6">
- {history.length === 0 ? (
- <p className="text-center text-[var(--color-text-secondary)] py-8">No changes yet</p>
- ) : (
- <div className="space-y-4">
- {history.map(record => (
- <div key={record.id} className="p-4 bg-white/[0.02] rounded-xl border border-[var(--color-border-default)]">
- <div className="flex items-center justify-between mb-3">
- <div className="text-sm text-[var(--color-text-secondary)] font-medium">
- {new Date(record.created_at * 1000).toLocaleString()}
- </div>
- <div className="flex gap-2 text-xs">
- {record.hot_reloadable_count > 0 && (
- <span className="inline-flex items-center px-2 py-1 rounded-full bg-green-500/10 bg-green-500/15 text-green-400 border border-green-500/20">
- {record.hot_reloadable_count} hot reload
- </span>
- )}
- {record.restart_required_count > 0 && (
- <span className="inline-flex items-center px-2 py-1 rounded-full bg-yellow-500/10 bg-yellow-500/15 text-yellow-400 border border-yellow-500/20">
- {record.restart_required_count} restart
- </span>
- )}
- {record.restart_performed && (
- <span className="inline-flex items-center px-2 py-1 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/20">
- ↻ Restarted
- </span>
- )}
- </div>
- </div>
- <div className="space-y-2">
- {Object.entries(record.changes).map(([key, change]: [string, any]) => (
- <div key={key} className="text-sm">
- <code className="text-blue-400 font-medium">{key}</code>:{' '}
- <span className="text-[var(--color-text-secondary)]">{change.old || '(empty)'}</span>
- {' → '}
- <span className="text-[var(--color-text-primary)] font-medium">{change.new || '(empty)'}</span>
- </div>
- ))}
- </div>
- </div>
- ))}
- </div>
- )}
- </div>
-
- <div className="p-6 border-t border-[var(--color-border-default)]">
- <button
- onClick={onClose}
- className="w-full px-4 py-2 border border-[var(--color-border-strong)] text-[var(--color-text-primary)] hover:bg-white/[0.02] rounded-xl font-medium transition-colors"
- >
- Close
- </button>
- </div>
- </div>
- </div>
- );
+  const { isAdmin } = useAuth();
+  const { currentBot } = useBot();
+  const queryClient = useQueryClient();
+  const [showRotate, setShowRotate] = useState(false);
+
+  const { data: env = {}, isLoading, error } = useQuery({
+    queryKey: ['env-values', currentBot?.id],
+    queryFn: () => getEnvValues(currentBot!.id),
+    enabled: !!currentBot?.id,
+  });
+
+  if (!isAdmin) return <Navigate to="/" replace />;
+  if (!currentBot) return <div className="p-8 text-slate-400">No bot selected.</div>;
+
+  return (
+    <div className="p-8">
+      <PageHeader
+        title="Bootstrap secrets"
+        description="The only env vars still required at the bootstrap layer. Edit them on the host in .env. Other operator settings live under Settings."
+      />
+
+      {isLoading && <p className="text-slate-400">Loading…</p>}
+      {error && (
+        <p className="text-red-400" role="alert">
+          Failed to load environment.
+        </p>
+      )}
+
+      {!isLoading && !error && (
+        <ul className="divide-y divide-slate-800 border border-slate-800 rounded-md mb-6">
+          {BOOTSTRAP_KEYS.map(({ key, description, secret }) => {
+            const value = (env as Record<string, string>)[key];
+            const present = value !== undefined && value !== '';
+            return (
+              <li key={key} className="p-4 flex items-start justify-between gap-4">
+                <div className="flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-medium text-slate-200">{key}</span>
+                    {secret && <Badge variant="danger">secret</Badge>}
+                  </div>
+                  <p className="text-sm text-slate-500 mt-1">{description}</p>
+                </div>
+                <Badge variant={present ? 'success' : 'neutral'}>
+                  {present ? 'set' : 'unset'}
+                </Badge>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <Button onClick={() => setShowRotate(true)}>Rotate BOT_TOKEN</Button>
+
+      <RotateBotTokenModal
+        isOpen={showRotate}
+        botId={currentBot.id}
+        onClose={() => setShowRotate(false)}
+        onSuccess={({ restarted }) => {
+          queryClient.invalidateQueries({ queryKey: ['env-values', currentBot.id] });
+          alert(
+            restarted
+              ? 'BOT_TOKEN rotated and bot restarted.'
+              : 'BOT_TOKEN rotated, but the restart did not complete — check bot status.'
+          );
+        }}
+      />
+    </div>
+  );
 }

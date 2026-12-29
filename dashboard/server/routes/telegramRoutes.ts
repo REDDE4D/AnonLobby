@@ -4,8 +4,6 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { readFileSync, existsSync } from 'fs';
-import { join } from 'path';
 import { requireAuth } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/permissions.js';
 import { csrfProtection } from '../middleware/csrf.js';
@@ -13,43 +11,9 @@ import {
   validateAdminGroupAccess,
   createMissingTopics,
 } from '../services/telegramValidationService.js';
-import { BotModel } from '../db/models.js';
-import { decryptFromString, isEncryptionConfigured } from '../services/encryptionService.js';
+import { getBotTokenById } from '../services/botTokenResolver.js';
 
 const router = Router();
-
-/**
- * Resolve bot token server-side from DB or .env file — never trust client-provided tokens
- */
-async function getBotTokenById(botId: string): Promise<string | null> {
-  const bot = await BotModel.findById(botId, {
-    botTokenEncrypted: 1,
-    installDir: 1,
-  }).lean();
-  if (!bot) return null;
-
-  // Try encrypted token from database
-  if (bot.botTokenEncrypted) {
-    if (isEncryptionConfigured()) {
-      return decryptFromString(bot.botTokenEncrypted);
-    }
-    return bot.botTokenEncrypted;
-  }
-
-  // Fallback: read BOT_TOKEN from the bot's .env file
-  if (bot.installDir) {
-    const envPath = join(bot.installDir, '.env');
-    if (existsSync(envPath)) {
-      try {
-        const envContent = readFileSync(envPath, 'utf8');
-        const match = envContent.match(/^BOT_TOKEN=(.+)$/m);
-        if (match) return match[1].trim();
-      } catch { /* ignore */ }
-    }
-  }
-
-  return null;
-}
 
 // All routes require auth + CSRF + topics.manage permission
 router.use(requireAuth);

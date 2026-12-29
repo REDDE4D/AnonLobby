@@ -45,7 +45,7 @@ banCommandHandler.command("ban", async (ctx) => {
     targetAlias = replyResult.alias;
     const replyReason = parts.slice(1).join(" ").trim();
     if (!replyReason) {
-      await ctx.reply("❌ A ban reason is required. Usage: reply to a message with `/ban <reason>`", { parse_mode: "HTML" });
+      await ctx.reply("❌ A ban reason is required. Usage: reply to a message with `/ban &lt;reason&gt;`", { parse_mode: "HTML" });
       return;
     }
     reason = replyReason;
@@ -58,7 +58,7 @@ banCommandHandler.command("ban", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Ban User</b>\n\n" +
-          "Usage: `/ban <alias|@username|telegram_id> [reason]` or reply to a message with `/ban [reason]`\n\n" +
+          "Usage: `/ban &lt;alias|@username|telegram_id&gt; [reason]` or reply to a message with `/ban [reason]`\n\n" +
           "Permanently bans a user from the lobby.\n\n" +
           "You can ban by:\n" +
           "• Alias: `/ban JohnDoe spamming`\n" +
@@ -76,7 +76,7 @@ banCommandHandler.command("ban", async (ctx) => {
       const telegramId = parseInt(identifier);
       reason = parts.slice(2).join(" ").trim();
       if (!reason) {
-        await ctx.reply("❌ A ban reason is required. Usage: `/ban <telegram_id> <reason>`", { parse_mode: "HTML" });
+        await ctx.reply("❌ A ban reason is required. Usage: `/ban &lt;telegram_id&gt; &lt;reason&gt;`", { parse_mode: "HTML" });
         return;
       }
 
@@ -280,7 +280,7 @@ banCommandHandler.command("unban", async (ctx) => {
   if (parts.length < 2) {
     await ctx.reply(
       "❓ <b>Unban User</b>\n\n" +
-        "Usage: `/unban <alias|@username|telegram_id>`\n\n" +
+        "Usage: `/unban &lt;alias|@username|telegram_id&gt;`\n\n" +
         "Removes a ban from a user.\n" +
         "Use a Telegram ID to unban preemptively banned users.",
       { parse_mode: "HTML" }
@@ -323,7 +323,13 @@ banCommandHandler.command("unban", async (ctx) => {
     }
 
     // Check for preban in archive
-    const { findActivePreban, markArchiveAsRestored } = await import("../../../services/userArchiveService");
+    const {
+      findActivePreban,
+      markArchiveAsRestored,
+      findArchivedUser,
+      isBanArchiveReason,
+      restoreArchivedBan,
+    } = await import("../../../services/userArchiveService");
     const preban = await findActivePreban(telegramId);
 
     if (preban) {
@@ -344,6 +350,41 @@ banCommandHandler.command("unban", async (ctx) => {
       return;
     }
 
+    // Fall back to ban-archived users (executeBan archives with reason='admin_manual',
+    // which the active users-table lookups above miss).
+    const archived = await findArchivedUser(telegramId);
+    if (archived && isBanArchiveReason(archived.deletionReason)) {
+      try {
+        const restored = await restoreArchivedBan(archived, user.id);
+        if (!restored) {
+          await ctx.reply("❌ Failed to restore archived user.");
+          return;
+        }
+        const displayAlias = restored.alias || `TelegramID_${telegramId}`;
+        await ctx.reply(`✅ ${displayAlias} has been unbanned and restored.`);
+        logModAction(user.telegram_id, telegramId, "unban");
+        await auditModAction(
+          user.alias || "Moderator",
+          displayAlias,
+          "Unbanned (archive restored)",
+          undefined,
+          restored.id
+        );
+        try {
+          await ctx.api.sendMessage(
+            telegramId,
+            `✅ You have been unbanned. Send /start to rejoin the lobby.`
+          );
+        } catch {
+          // User may have blocked the bot — not critical
+        }
+      } catch (error) {
+        logger.error("Error restoring archived banned user", { error, telegramId });
+        await ctx.reply("❌ An error occurred.");
+      }
+      return;
+    }
+
     await ctx.reply(`❌ No banned user found with Telegram ID ${telegramId}.`, { parse_mode: "HTML" });
     return;
   }
@@ -355,6 +396,49 @@ banCommandHandler.command("unban", async (ctx) => {
     const targetUser = await getUserByUsername(username);
 
     if (!targetUser) {
+      // Fall back to archive — covers users blocked-during-approval whose
+      // executeBan archived them with reason='admin_manual'.
+      const {
+        findArchivedUserByUsername,
+        isBanArchiveReason,
+        restoreArchivedBan,
+      } = await import("../../../services/userArchiveService");
+      const archived = await findArchivedUserByUsername(username);
+      if (archived && isBanArchiveReason(archived.deletionReason)) {
+        try {
+          const restored = await restoreArchivedBan(archived, user.id);
+          if (!restored) {
+            await ctx.reply("❌ Failed to restore archived user.");
+            return;
+          }
+          const displayAlias = restored.alias || `@${username}`;
+          await ctx.reply(`✅ ${displayAlias} has been unbanned and restored.`);
+          logModAction(user.telegram_id, restored.telegram_id, "unban");
+          await auditModAction(
+            user.alias || "Moderator",
+            displayAlias,
+            "Unbanned (archive restored)",
+            undefined,
+            restored.id
+          );
+          try {
+            await ctx.api.sendMessage(
+              restored.telegram_id,
+              `✅ You have been unbanned. Send /start to rejoin the lobby.`
+            );
+          } catch {
+            // User may have blocked the bot — not critical
+          }
+        } catch (error) {
+          logger.error("Error restoring archived banned user by username", {
+            error,
+            username,
+          });
+          await ctx.reply("❌ An error occurred.");
+        }
+        return;
+      }
+
       await ctx.reply(
         `❌ No user with username @${escapeHtml(username)} found.`,
         { parse_mode: "HTML" }
@@ -388,6 +472,48 @@ banCommandHandler.command("unban", async (ctx) => {
   const targetAlias = identifier;
   const targetUser = await getUserByAlias(targetAlias);
   if (!targetUser) {
+    // Try archive before falling back to did-you-mean suggestions —
+    // covers users blocked-during-approval (executeBan → admin_manual archive).
+    const {
+      findArchivedUserByAlias,
+      isBanArchiveReason,
+      restoreArchivedBan,
+    } = await import("../../../services/userArchiveService");
+    const archived = await findArchivedUserByAlias(targetAlias);
+    if (archived && isBanArchiveReason(archived.deletionReason)) {
+      try {
+        const restored = await restoreArchivedBan(archived, user.id);
+        if (!restored) {
+          await ctx.reply("❌ Failed to restore archived user.");
+          return;
+        }
+        await ctx.reply(`✅ ${targetAlias} has been unbanned and restored.`);
+        logModAction(user.telegram_id, restored.telegram_id, "unban");
+        await auditModAction(
+          user.alias || "Moderator",
+          targetAlias,
+          "Unbanned (archive restored)",
+          undefined,
+          restored.id
+        );
+        try {
+          await ctx.api.sendMessage(
+            restored.telegram_id,
+            `✅ You have been unbanned. Send /start to rejoin the lobby.`
+          );
+        } catch {
+          // User may have blocked the bot — not critical
+        }
+      } catch (error) {
+        logger.error("Error restoring archived banned user by alias", {
+          error,
+          alias: targetAlias,
+        });
+        await ctx.reply("❌ An error occurred.");
+      }
+      return;
+    }
+
     const suggestions = await findSimilarAliases(targetAlias);
     let message = `❌ User with alias "${escapeHtml(targetAlias)}" not found.`;
 

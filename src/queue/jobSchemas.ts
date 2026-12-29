@@ -70,6 +70,13 @@ export interface RelayJobData {
   createdAt: number;
 
   /**
+   * Telegram message_id of the user-facing "✅ … PROCESSING please wait"
+   * progress message. The worker deletes it after relay succeeds so the
+   * notification doesn't linger in the user's chat.
+   */
+  progressMessageId?: number;
+
+  /**
    * Deduplication key for this relay job
    *
    * Used for:
@@ -81,6 +88,20 @@ export interface RelayJobData {
    * - Text: message_id:user_id (message-level dedup)
    */
   dedupKey: string;
+
+  /**
+   * Federation: origin bot dashboard ID.
+   *
+   * Present only when this RelayJob was enqueued as part of processing a
+   * message received via the synced-relay federation gate. When set, the
+   * worker MUST NOT enqueue a federation-fanout job (loop-break).
+   *
+   * Undefined for all locally-originated messages (the common case).
+   *
+   * TODO(Phase 3.x): wire through the federated alias/reputation from the
+   * sentinel envelope so workers can use them instead of the local user row.
+   */
+  originBotId?: string;
 }
 
 /**
@@ -120,6 +141,13 @@ export interface MediaGroupRelayJobData {
 
   /** Job creation timestamp (ms since epoch) */
   createdAt: number;
+
+  /**
+   * Telegram message_id of the user-facing "✅ N Media received - PROCESSING
+   * please wait" progress message. The worker deletes it after relay succeeds
+   * so the notification doesn't linger in the user's chat.
+   */
+  progressMessageId?: number;
 
   /**
    * Deduplication key for this media group relay job
@@ -405,3 +433,83 @@ export type JobData =
   | BackupInviteJobData
   | MessageMappingPersistJobData
   | ArchiveDeliveryJobData;
+
+/**
+ * One federation-fanout job per (peer, originMessage). Produced by
+ * singleMessageProcessor after local relay completes.
+ */
+export interface FederationFanoutJobData {
+  /** Peer bot id (dashboard botId) we're sending to. */
+  peerBotId: string;
+  /** Peer bot username (without @) — chat target for bot-to-bot send. */
+  peerBotUsername: string;
+  /** Origin (this bot's) dashboard botId. */
+  originBotId: string;
+  /** Origin messages.id — used as sentinel `m`. */
+  originMessageId: number;
+  /** Origin alias snapshot. */
+  originAlias: string;
+  /** Origin reputation snapshot. */
+  originReputation: number;
+  /** Message kind. */
+  messageType: MessageType;
+  /** Caption / text body (without sentinel). */
+  body?: string;
+  /** Media file metadata when applicable. */
+  fileData?: FileData;
+  /** Job creation time, ms since epoch — used for TTL drop. */
+  createdAt: number;
+
+  /**
+   * Task 5.3 — cross-bot reply resolution.
+   *
+   * When the locally-relayed message is itself a reply to a federated message,
+   * this field carries the `origin_message_id` of the parent message on its
+   * originating bot. Receiving peers use this to look up their local copy of
+   * the parent in `relayed_messages` (matched by `origin_bot_id` + this value)
+   * so they can render the reply pointing at their local mirror.
+   *
+   * Undefined when:
+   *   - The message is not a reply.
+   *   - The parent message is locally originated (not from a peer) — in that
+   *     case peers cannot resolve the parent and fall back to a quoted prefix.
+   */
+  replyToOriginMessageId?: number;
+
+  /**
+   * The `origin_bot_id` of the bot that originated the parent message being
+   * replied to. Paired with `replyToOriginMessageId` so the receiving peer can
+   * execute: SELECT … FROM relayed_messages WHERE origin_bot_id = $replyToOriginBotId
+   * AND origin_message_id = $replyToOriginMessageId LIMIT 1.
+   *
+   * Undefined when `replyToOriginMessageId` is undefined.
+   */
+  replyToOriginBotId?: string;
+}
+
+/**
+ * Data for a perceptual-hash compute job.
+ *
+ * One job per `files` row that we want to hash. The worker downloads the
+ * file via Bot API `getFile`, computes the pHash, and updates the row.
+ *
+ * Phase 3 onward: photo/video/animation/video_note are all enqueued.
+ * The worker branches on `mediaType`.
+ */
+export interface PerceptualHashJobData {
+  /** Database id of the row in the `files` table. */
+  fileId: number;
+
+  /** Telegram file_id used for the Bot API getFile call. */
+  telegramFileId: string;
+
+  /** Reported file size in bytes, if Telegram gave us one. */
+  fileSizeBytes?: number;
+
+  /**
+   * What kind of media this is. The worker branches on this:
+   *   - 'photo'                          → hashImage  → files.phash
+   *   - 'video' | 'animation' | 'video_note' → hashVideo → files.frame_hashes
+   */
+  mediaType: "photo" | "video" | "animation" | "video_note";
+}

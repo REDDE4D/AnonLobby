@@ -18,6 +18,9 @@ export const pollCreationTextHandler = new Composer<BotContext>();
  * Handle text input for poll creation
  */
 pollCreationTextHandler.on("message:text", async (ctx, next) => {
+  // Federated messages carry relayed lobby content — not poll creation input.
+  if ((ctx as any).state?.federated) return next();
+
   const user = ctx.dbUser!;
 
   // Only handle if user is admin

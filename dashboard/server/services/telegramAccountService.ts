@@ -14,6 +14,7 @@ import { randomUUID } from 'crypto';
 import {
   TelegramAccountModel,
   TelegramApiCredentialsModel,
+  DashboardSettingsModel,
   type ITelegramAccount,
   type TelegramAccountStatus,
 } from '../db/models.js';
@@ -77,6 +78,26 @@ export async function setApiCredentials(
         updatedByTelegramId,
       },
     },
+    { upsert: true },
+  );
+}
+
+/**
+ * The Telegram account designated for dispute media previews. Returns null when
+ * unset (callers should fall back to auto-picking an active account).
+ */
+export async function getDisputePreviewAccountId(): Promise<string | null> {
+  const doc = await DashboardSettingsModel.findById('global').lean();
+  return doc?.disputePreviewAccountId ?? null;
+}
+
+export async function setDisputePreviewAccountId(
+  accountId: string | null,
+  updatedByTelegramId: number,
+): Promise<void> {
+  await DashboardSettingsModel.updateOne(
+    { _id: 'global' },
+    { $set: { disputePreviewAccountId: accountId, updatedAt: Date.now(), updatedByTelegramId } },
     { upsert: true },
   );
 }
@@ -321,7 +342,28 @@ export async function importFromTdata(args: {
     passcode: args.passcode,
   }, { timeoutMs: 120_000 });
 
-  if (!result.ok) return result;
+  if (!result.ok) {
+    // opentele's exception machinery has bugs that can mask a wrong-passcode
+    // failure with `TypeError: issubclass() arg 1 must be a class` during
+    // exception matching, before any Python handler can run. Recognize the
+    // signature in stderr/message and translate to a clean passcode error.
+    const haystack = `${(result as any).message ?? ''}\n${(result as any).stderr ?? ''}`;
+    const openteleHit = /TDataBadDecryptedDataSize|TDataWrongPasscode|TDataBadDecryptKey|TDataReadMapDataIncorrectPasscode/i.test(haystack);
+    const issubclassHit = /issubclass\(\) arg 1 must be a class/i.test(haystack);
+    if (openteleHit || issubclassHit) {
+      return {
+        ok: false,
+        error: 'tdata_passcode_invalid',
+        message:
+          'Could not decrypt tdata. The local Telegram Desktop passcode is ' +
+          'wrong, missing, or set when the tdata has none. Disable the local ' +
+          'passcode in Telegram Desktop (Settings → Privacy and Security → ' +
+          'Local Passcode) and re-export the tdata, or provide the correct ' +
+          'passcode.',
+      };
+    }
+    return result;
+  }
 
   const account = await persistAccount({
     label: args.label,

@@ -5,11 +5,15 @@
  * Manages reaction storage, aggregation, and propagation to all relayed message copies.
  */
 
-import { query, queryMany } from "../../db/queries";
+import { query, queryMany, queryOne } from "../../db/queries";
 import { logger } from "../../utils/logger";
 import { BotContext } from "../middleware/auth";
 import { getOriginalMessageId } from "../middleware/relay/messageMapper";
 import { updateAllRelayedMessagesWithReactions } from "./reactionUpdateService";
+import { queueReactionToOrigin } from "./syncedRelay/controlBus";
+import { getPeerByBotId } from "./syncedRelay/peerAllowlist";
+import { isSyncedRelayEnabled } from "./federationService";
+import { settingsManager } from "../../utils/settingsManager";
 
 /**
  * Normalize emoji by removing Unicode variation selectors
@@ -88,6 +92,14 @@ export async function handleMessageReaction(
       await addReaction(originalMessageId, userId, emoji);
     }
 
+    // Emit reaction events to origin if this message came from a federated peer
+    for (const emoji of removedReactions) {
+      await emitFederatedReactionEvent(originalMessageId, emoji, -1);
+    }
+    for (const emoji of addedReactions) {
+      await emitFederatedReactionEvent(originalMessageId, emoji, 1);
+    }
+
     // Get aggregated reaction counts
     const reactionCounts = await getReactionCounts(originalMessageId);
 
@@ -132,6 +144,75 @@ export function containsOnlyPaidReactions(reactions: any[]): boolean {
     return false;
   }
   return reactions.every((r) => r.type === "paid");
+}
+
+/**
+ * Emit a reaction delta event to the origin peer bot if this message is federated.
+ *
+ * The origin_bot_id / origin_message_id are stored on the relayed_messages row, not on
+ * messages itself. We use DISTINCT to fetch the unique peer reference for this message
+ * (all relayed copies of a federated message share the same origin fields).
+ *
+ * countDelta must be +1 (add) or -1 (remove).
+ */
+async function emitFederatedReactionEvent(
+  localMessageId: number,
+  emoji: string,
+  countDelta: 1 | -1,
+): Promise<void> {
+  if (!isSyncedRelayEnabled()) return;
+
+  try {
+    const row = await queryOne<{
+      origin_bot_id: string | null;
+      origin_message_id: number | null;
+    }>(
+      `SELECT DISTINCT origin_bot_id, origin_message_id
+         FROM relayed_messages
+        WHERE message_id = $1
+          AND origin_bot_id IS NOT NULL
+        LIMIT 1`,
+      [localMessageId],
+    );
+
+    if (!row?.origin_bot_id || row.origin_message_id == null) {
+      // Non-federated message — nothing to emit
+      return;
+    }
+
+    const peer = getPeerByBotId(row.origin_bot_id);
+    if (!peer) {
+      logger.debug("[REACTION] origin peer not in allowlist, skipping emit", {
+        origin_bot_id: row.origin_bot_id,
+        localMessageId,
+      });
+      return;
+    }
+
+    queueReactionToOrigin(row.origin_message_id, peer.username, {
+      kind: countDelta > 0 ? "reaction.set" : "reaction.clear",
+      originMessageId: row.origin_message_id,
+      emoji,
+      countDelta,
+      fromBotId: settingsManager.getDashboardBotId() ?? "",
+    });
+
+    logger.debug("[REACTION] Queued federated reaction event", {
+      localMessageId,
+      originMessageId: row.origin_message_id,
+      peerUsername: peer.username,
+      emoji,
+      countDelta,
+    });
+  } catch (error) {
+    // Non-critical — local reaction DB change already succeeded
+    logger.warn("[REACTION] Failed to emit federated reaction event", {
+      error,
+      localMessageId,
+      emoji,
+      countDelta,
+    });
+  }
 }
 
 /**

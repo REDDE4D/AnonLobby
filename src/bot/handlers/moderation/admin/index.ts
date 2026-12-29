@@ -10,6 +10,8 @@ import { mediaManagementHandler } from "./mediaManagement";
 import { dashboardCommandsHandler } from "./dashboardCommands";
 import { topicManagementHandler } from "./topicManagement";
 import { federationCommandsHandler } from "./federationCommands";
+import { invitesCommandHandler } from "./invitesCommand";
+import { createInviteCommandHandler } from "./createInviteCommand";
 
 // Create main admin commands composer
 export const adminCommandsHandler = new Composer<BotContext>();
@@ -25,3 +27,5 @@ adminCommandsHandler.use(mediaManagementHandler);
 adminCommandsHandler.use(dashboardCommandsHandler);
 adminCommandsHandler.use(topicManagementHandler);
 adminCommandsHandler.use(federationCommandsHandler);
+adminCommandsHandler.use(invitesCommandHandler);
+adminCommandsHandler.use(createInviteCommandHandler);

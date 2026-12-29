@@ -7,7 +7,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger, logModAction } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import { getUserById } from "../../../services/user";
 import { issueWarning, getUserWarnings } from "../../../services/moderationService";
 import {
@@ -162,7 +162,8 @@ flagWarnActions.callbackQuery(/^flag_warn_auto:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const chatId = adminGroupChatId ? parseInt(adminGroupChatId, 10) : null;
 
     // Load flag data first to get message_id for evidence capture
     const { updateFlagStatus, enqueueFlaggedMessageDeletion, getFlagById } = await import("../../../services/flagService");
@@ -386,7 +387,8 @@ flagWarnActions.callbackQuery(/^warn_from_flag:(\d+):(\d+)$/, async (ctx) => {
   await safeAnswerCallback(ctx, "⏳ Processing...");
 
   try {
-    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    const adminGroupChatId2 = dynamicSettings.getAdminGroupChatId();
+    const chatId = adminGroupChatId2 ? parseInt(adminGroupChatId2, 10) : null;
 
     // Load flag data first to get message_id for evidence capture
     const { updateFlagStatus, enqueueFlaggedMessageDeletion, getFlagById } = await import("../../../services/flagService");

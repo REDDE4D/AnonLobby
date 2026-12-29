@@ -230,4 +230,54 @@ router.get("/daily", async (req: Request, res: Response) => {
   }
 });
 
+interface PhashDistributionRow {
+  status: string;
+  count: string;
+}
+
+/**
+ * Handler for GET /api/stats/phash.
+ *
+ * Returns the count of `files` rows grouped by `phash_status`, with NULL
+ * folded under the key "null" (string). All keys are always present in the
+ * response, even if 0.
+ *
+ * Indexes: the partial `idx_files_phash_status_first_seen` covers
+ * `phash_status='computed'`; other statuses fall back to a small seq scan,
+ * which is acceptable for a low-cardinality dashboard query.
+ */
+export async function handleGetPhashDistribution(
+  _req: Request,
+  res: Response
+): Promise<void> {
+  try {
+    const rows = await queryMany<PhashDistributionRow>(
+      `SELECT COALESCE(phash_status, 'null') AS status, COUNT(*) AS count
+       FROM files
+       GROUP BY COALESCE(phash_status, 'null')`,
+      []
+    );
+    const result: Record<string, number> = {
+      computed: 0,
+      pending: 0,
+      failed: 0,
+      skipped: 0,
+      null: 0,
+    };
+    let total = 0;
+    for (const row of rows) {
+      const n = parseInt(row.count, 10);
+      if (Number.isFinite(n)) {
+        result[row.status] = n;
+        total += n;
+      }
+    }
+    res.json({ ...result, total });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch phash distribution" });
+  }
+}
+
+router.get("/phash", handleGetPhashDistribution);
+
 export default router;

@@ -1,6 +1,6 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import { logger } from "../../../utils/logger";
 import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
 
@@ -41,7 +41,7 @@ userCallbacks.callbackQuery("confirm_leave", async (ctx) => {
     await safeEditMessageText(
       ctx,
       `👋 <b>Goodbye!</b>\n\n` +
-        `You have successfully left ${config.lobbyName}.\n\n` +
+        `You have successfully left ${dynamicSettings.getLobbyName()}.\n\n` +
         `All your data has been permanently deleted:\n` +
         `• Your account and alias\n` +
         `• All your messages\n` +
@@ -75,7 +75,7 @@ userCallbacks.callbackQuery("cancel_leave", async (ctx) => {
 
   await safeEditMessageText(
     ctx,
-    `✅ <b>Cancelled</b>\n\n` + `You're still a member of ${config.lobbyName}!`,
+    `✅ <b>Cancelled</b>\n\n` + `You're still a member of ${dynamicSettings.getLobbyName()}!`,
     { parse_mode: "HTML" }
   );
 });

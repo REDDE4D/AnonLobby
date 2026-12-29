@@ -6,7 +6,8 @@
 export interface SettingMeta {
   label: string;
   subGroup: string;
-  editorHint?: 'dropdown' | 'masked' | 'readonly' | 'tags' | 'id-list' | 'datetime';
+  description?: string;
+  editorHint?: 'dropdown' | 'masked' | 'readonly' | 'tags' | 'id-list' | 'datetime' | 'wizard';
   dropdownOptions?: { value: string; label: string }[];
 }
 
@@ -45,6 +46,11 @@ export const CATEGORY_META: Record<string, { label: string; icon: string; descri
     label: 'System',
     icon: 'system',
     description: 'Maintenance, restrictions, cache, dashboard',
+  },
+  hub: {
+    label: 'Hub Group',
+    icon: 'system',
+    description: 'Required hub-group membership gate (federation-shared)',
   },
 };
 
@@ -341,10 +347,12 @@ export const SETTING_META: Record<string, SettingMeta> = {
   cache_default_max_size: {
     label: 'Default Cache Size',
     subGroup: 'Cache',
+    description: 'Default LRU cache max size.',
   },
   cache_small_max_size: {
     label: 'Small Cache Size',
     subGroup: 'Cache',
+    description: 'Small LRU cache max size.',
   },
   log_level: {
     label: 'Log Level',
@@ -428,6 +436,147 @@ export const SETTING_META: Record<string, SettingMeta> = {
     label: 'Default Relay Topic',
     subGroup: 'Topics',
   },
+
+  // === GROUPS ===
+  admin_group_chat_id: {
+    label: 'Admin Group Chat ID',
+    subGroup: 'Group IDs',
+    description: 'Telegram chat ID for the admin group.',
+    editorHint: 'wizard',
+  },
+  backup_group_chat_id: {
+    label: 'Backup Group Chat ID',
+    subGroup: 'Group IDs',
+    description: 'Telegram chat ID for the backup (rep-reward) group.',
+  },
+  backup_group_reputation_threshold: {
+    label: 'Backup Group Reputation Threshold',
+    subGroup: 'Group IDs',
+    description: 'Reputation points required to receive a backup-group invite.',
+  },
+
+  // === TOPICS ===
+  approval_topic_id: {
+    label: 'Approval Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Topic ID for new-user approvals.',
+    editorHint: 'wizard',
+  },
+  audit_log_topic_id: {
+    label: 'Audit Log Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Topic ID for audit log messages.',
+    editorHint: 'wizard',
+  },
+  bot_log_topic_id: {
+    label: 'Bot Log Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Topic ID for bot system log messages.',
+    editorHint: 'wizard',
+  },
+  flag_topic_id: {
+    label: 'Flag Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Topic ID for flag (report) notifications.',
+    editorHint: 'wizard',
+  },
+  purchase_topic_id: {
+    label: 'Purchase Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Topic ID for archive purchase / transaction log messages.',
+  },
+  appeals_topic_id: {
+    label: 'Appeals Topic ID',
+    subGroup: 'Topic IDs',
+    description: 'Forum topic in the admin group where ban appeals are posted.',
+  },
+
+  // === SYSTEM (Phase 1) ===
+  lobby_name: {
+    label: 'Lobby Name',
+    subGroup: 'Display',
+    description: 'Display name for this lobby.',
+  },
+  telegram_api_root: {
+    label: 'Telegram API Root',
+    subGroup: 'Telegram API',
+    description: 'Custom Telegram Bot API root (blank = api.telegram.org).',
+  },
+  telegram_files_root: {
+    label: 'Telegram Files Root',
+    subGroup: 'Telegram API',
+    description: 'Custom Telegram files root (blank = api.telegram.org file).',
+  },
+
+  // === QUEUE ===
+  queue_enabled: {
+    label: 'Queue Enabled',
+    subGroup: 'Workers',
+    description: 'Enable BullMQ-based asynchronous relay processing.',
+  },
+  queue_worker_concurrency: {
+    label: 'Worker Concurrency',
+    subGroup: 'Workers',
+    description: 'Concurrent jobs per relay worker.',
+  },
+  queue_job_timeout: {
+    label: 'Job Timeout (ms)',
+    subGroup: 'Workers',
+    description: 'Per-job timeout in milliseconds.',
+  },
+
+  // === LIFECYCLE ===
+  message_mapping_retention_days: {
+    label: 'Message Mapping Retention (days)',
+    subGroup: 'Retention',
+    description: 'Days to keep relayed_messages records before cleanup.',
+  },
+  skip_pending_updates_on_restart: {
+    label: 'Skip Pending Updates on Restart',
+    subGroup: 'Restart',
+    description: 'Drop all pending Telegram updates after restart.',
+  },
+  clear_queues_on_restart: {
+    label: 'Clear Queues on Restart',
+    subGroup: 'Restart',
+    description: 'Clear all message queues on restart.',
+  },
+
+  // === DASHBOARD ===
+  dashboard_enabled: {
+    label: 'Dashboard Enabled',
+    subGroup: 'General',
+    description: 'Enable the dashboard process.',
+  },
+
+  // === HUB ===
+  hub_enabled: {
+    label: 'Hub Gate Enabled',
+    subGroup: 'Hub Group',
+    description: 'Enforce hub-group membership before users can interact with the bot.',
+  },
+  hub_group_chat_id: {
+    label: 'Hub Group Chat ID',
+    subGroup: 'Hub Group',
+    description: 'Telegram chat ID of the hub group. Bot must be a member of this group.',
+  },
+  hub_group_name: {
+    label: 'Hub Group Name',
+    subGroup: 'Hub Group',
+    description: 'Display name for the hub group (used in audit logs only; gate message is generic).',
+  },
+
+  // === APPEALS (Phase 4) ===
+  appeal_enabled: {
+    label: 'Appeals Enabled',
+    subGroup: 'Appeals',
+    description: 'Allow permanently-banned users to use /appeal.',
+  },
+  appeal_cooldown_hours: {
+    label: 'Appeal Cooldown (hours)',
+    subGroup: 'Appeals',
+    description: 'Hours users must wait between rejected appeals.',
+  },
 };
 
 /**
@@ -453,4 +602,12 @@ export function getCategoryMeta(category: string) {
     icon: 'system',
     description: '',
   };
+}
+
+/**
+ * Get the full settings metadata row for a key, or undefined if unknown.
+ * Used by Phase 2 settings components to render label + description together.
+ */
+export function getSettingMeta(key: string): SettingMeta | undefined {
+  return SETTING_META[key];
 }

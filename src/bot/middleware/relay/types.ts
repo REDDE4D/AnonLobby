@@ -2,7 +2,7 @@
  * Shared types and interfaces for the relay module
  */
 
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 
 /**
  * Album tracker for tracking media groups per user
@@ -44,14 +44,20 @@ export const RELAY_CONFIG = {
 
 /**
  * Cache configuration
- * Configurable for different deployment sizes via environment variables
+ * Configurable for different deployment sizes via environment variables.
+ *
+ * NOTE: DEFAULT_MAX_SIZE and SMALL_MAX_SIZE are read at module-load time (eager read).
+ * These settings have requires_restart: true in the DB schema, so reading them at
+ * module-load time is intentional and equivalent to the old config.cacheDefaultMaxSize
+ * behavior. The dynamicSettings getters fall back to env vars before settingsManager
+ * initializes, giving the same value as before.
  */
 export const CACHE_CONFIG = {
   /** Default max size for LRU caches - configurable via CACHE_DEFAULT_MAX_SIZE */
-  DEFAULT_MAX_SIZE: config.cacheDefaultMaxSize,
+  DEFAULT_MAX_SIZE: dynamicSettings.getCacheDefaultMaxSize(),
 
   /** Small cache max size - configurable via CACHE_SMALL_MAX_SIZE */
-  SMALL_MAX_SIZE: config.cacheSmallMaxSize,
+  SMALL_MAX_SIZE: dynamicSettings.getCacheSmallMaxSize(),
 
   /** Default TTL for caches (24 hours) */
   DEFAULT_TTL_MS: 24 * 60 * 60 * 1000,

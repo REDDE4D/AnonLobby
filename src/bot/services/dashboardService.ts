@@ -5,6 +5,7 @@
 
 import { Bot } from "grammy";
 import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import { logger } from "../../utils/logger";
 import { settingsManager } from "../../utils/settingsManager";
 import { updateSetting } from "./settingsService";
@@ -126,7 +127,7 @@ export async function registerWithDashboard(
     const registrationData = {
       inviteKey,
       apiUrl: botApiUrl,
-      lobbyName: config.lobbyName,
+      lobbyName: dynamicSettings.getLobbyName(),
       botUsername: undefined as string | undefined, // Will be filled if we can get it
       version: botVersion,
       dashboardApiKey: config.dashboardApiKey, // Send our API key so dashboard can call us back

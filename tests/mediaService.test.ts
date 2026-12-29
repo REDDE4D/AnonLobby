@@ -145,3 +145,50 @@ describe('storeMessage chain_root_id population', () => {
     expect(insertParams[insertParams.length - 1]).toBeNull();
   });
 });
+
+describe('checkCrossUserDuplicateFile', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('queries by file_unique_id without sender_user_id filter when windowDays=30', async () => {
+    const { queryOne: mockedQueryOne } = require('../src/db');
+    mockedQueryOne.mockResolvedValueOnce(null);
+    const { checkCrossUserDuplicateFile } = await import('../src/bot/services/mediaService');
+
+    await checkCrossUserDuplicateFile('abc123', 30);
+
+    expect(mockedQueryOne).toHaveBeenCalledTimes(1);
+    const [sql, params] = mockedQueryOne.mock.calls[0];
+    expect(sql).toContain('FROM messages m');
+    expect(sql).toContain('JOIN files f');
+    expect(sql).not.toMatch(/sender_user_id\s*=/i);
+    expect(sql).toMatch(/f\.file_unique_id\s*=\s*\$1/);
+    expect(sql).toMatch(/m\.created_at\s*>=\s*\$2/);
+    expect(params[0]).toBe('abc123');
+    expect(params[1]).toBeInstanceOf(Date);
+  });
+
+  it('omits the time bound when windowDays=0 (forever)', async () => {
+    const { queryOne: mockedQueryOne } = require('../src/db');
+    mockedQueryOne.mockResolvedValueOnce(null);
+    const { checkCrossUserDuplicateFile } = await import('../src/bot/services/mediaService');
+
+    await checkCrossUserDuplicateFile('abc123', 0);
+
+    const [sql, params] = mockedQueryOne.mock.calls[0];
+    expect(sql).not.toMatch(/created_at\s*>=/i);
+    expect(params).toEqual(['abc123']);
+  });
+
+  it('returns the matched message when found', async () => {
+    const { queryOne: mockedQueryOne } = require('../src/db');
+    const fakeMessage = { id: 42, sender_user_id: 7, file_id: 99 };
+    mockedQueryOne.mockResolvedValueOnce(fakeMessage as any);
+    const { checkCrossUserDuplicateFile } = await import('../src/bot/services/mediaService');
+
+    const result = await checkCrossUserDuplicateFile('abc123', 30);
+
+    expect(result).toEqual(fakeMessage);
+  });
+});

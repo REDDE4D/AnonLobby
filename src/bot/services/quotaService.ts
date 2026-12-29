@@ -4,7 +4,7 @@ import { PendingQuotaWarning } from "../../types/database";
 import { settingsManager } from "../../utils/settingsManager";
 import { isExpired, hasWeekPassed, addDays } from "../../utils/time";
 import { invalidateRankCache, getQuotaForRank } from "./rankService";
-import { config } from "../../utils/config";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 import { logger } from "../../utils/logger";
 import { getUserRole } from "./roleService";
 
@@ -72,7 +72,7 @@ export async function incrementWeeklyMediaCount(
     invalidateRankCache(result.reputation);
 
     // Check if user just crossed 250 reputation threshold for backup invite
-    if (config.backupGroupChatId) {
+    if (dynamicSettings.getBackupGroupChatId()) {
       await checkAndEnqueueBackupInvite(userId, result);
     }
   }
@@ -104,7 +104,7 @@ async function checkAndEnqueueBackupInvite(
   userData: { reputation: number; backup_invite_sent_at: Date | null; telegram_id: number; alias: string | null }
 ): Promise<void> {
   // Skip if already sent or below threshold or no alias
-  if (userData.backup_invite_sent_at !== null || userData.reputation < config.backupGroupReputationThreshold || !userData.alias) {
+  if (userData.backup_invite_sent_at !== null || userData.reputation < dynamicSettings.getBackupGroupReputationThreshold() || !userData.alias) {
     return;
   }
 

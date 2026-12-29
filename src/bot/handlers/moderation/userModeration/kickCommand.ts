@@ -51,7 +51,7 @@ kickCommandHandler.command("kick", async (ctx) => {
     if (parts.length < 2) {
       await ctx.reply(
         "❓ <b>Kick User</b>\n\n" +
-          "Usage: `/kick <alias> [reason]` or reply to a message with `/kick [reason]`\n\n" +
+          "Usage: `/kick &lt;alias&gt; [reason]` or reply to a message with `/kick [reason]`\n\n" +
           "Kicks a user from the lobby (they can rejoin).",
         { parse_mode: "HTML" }
       );

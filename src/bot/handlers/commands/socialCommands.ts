@@ -1,13 +1,13 @@
 import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { getUserByAlias, getUserById } from "../../services/user";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { toggleBlock } from "../../services/blockService";
 import { checkCommandRateLimit } from "../../services/rateLimit";
 import { escapeHtml } from "../../../utils/telegram";
-import { invalidateRecipientCacheForBlockedUser, invalidateRecipientCacheForSender } from "../../services/user/recipientFilter";
+import { invalidateRecipientCacheForBlockedUser, invalidateRecipientCache } from "../../services/user/recipientFilter";
 import { getRankEmoji } from "../../services/rankService";
 import * as topicService from "../../services/topicService";
 import { hasAnyPermission } from "../../services/roleService";
@@ -331,18 +331,23 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
 
   const invitation = result.invitation;
 
-  // Notify user
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+  const adminGroupConfigured = !!adminGroupChatId;
+
+  // Notify user (message varies by whether admin group is configured)
   await ctx.reply(
     `✅ <b>Invitation Request Submitted</b>\n\n` +
-      `Your recommendation has been sent to the admin team for review.\n` +
+      (adminGroupConfigured
+        ? `Your recommendation has been sent to the admin team for review.\n`
+        : `Your recommendation has been queued for admin review.\n`) +
       (reason ? `📝 Reason: ${escapeHtml(reason)}\n` : "") +
       `\nYou'll be notified once it's approved or rejected.\n\n` +
       `<i>Pending invitations: ${(canInviteResult.currentCount || 0) + 1}/${canInviteResult.maxAllowed}</i>`,
     { parse_mode: "HTML" }
   );
 
-  // Send notification to admin group
-  if (config.adminGroupChatId) {
+  // Send notification to admin group only if configured
+  if (adminGroupConfigured) {
     try {
       const rankEmoji = getRankEmoji(user.reputation);
       const notificationText =
@@ -358,7 +363,7 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
         .text("❌ Reject Invite", `invite_reject:${invitation.id}`);
 
       const sentMessage = await ctx.api.sendMessage(
-        config.adminGroupChatId,
+        adminGroupChatId!,
         notificationText,
         {
           parse_mode: "HTML",
@@ -366,7 +371,6 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
         }
       );
 
-      // Store notification message ID for later editing
       await updateInvitationNotificationMessageId(
         invitation.id,
         sentMessage.message_id
@@ -378,7 +382,7 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
       });
     }
   } else {
-    logger.warn("Cannot send invite notification: adminGroupChatId is not configured", {
+    logger.info("Invite recommendation queued (no admin group configured; reviewable via /invites or dashboard)", {
       invitationId: invitation.id,
     });
   }
@@ -424,14 +428,17 @@ socialCommands.command("blocktopic", async (ctx) => {
 
   if (isBlocked) {
     await topicService.unblockTopicForUser(user.id, topic.id);
-    invalidateRecipientCacheForSender(user.id);
+    // Muting/unmuting topic T changes every sender's topic-T recipient list
+    // (this user is excluded from / re-added to it), not just this user's own
+    // entry — so a full clear is required for correctness.
+    invalidateRecipientCache();
     await ctx.reply(`✅ Unmuted topic: <b>${escapeHtml(topic.name)}</b>\n\nYou will receive messages from this topic again.`, {
       parse_mode: "HTML",
       message_thread_id: msg.message_thread_id,
     });
   } else {
     await topicService.blockTopicForUser(user.id, topic.id);
-    invalidateRecipientCacheForSender(user.id);
+    invalidateRecipientCache();
     await ctx.reply(`🔇 Muted topic: <b>${escapeHtml(topic.name)}</b>\n\nYou will no longer receive messages from this topic.\nUse /blocktopic again to unmute.`, {
       parse_mode: "HTML",
       message_thread_id: msg.message_thread_id,

@@ -23,6 +23,7 @@ import {
   getActiveMembersCount,
 } from "../../../services/user";
 import { roleCache } from "../../../services/roleService";
+import { invalidateRecipientCache } from "../../../services/user/recipientFilter";
 
 export const userManagementCallbacks = new Composer<BotContext>();
 
@@ -403,6 +404,8 @@ userManagementCallbacks.callbackQuery(/^usermgmt:whitelist:confirm:(\d+)$/, asyn
 
     // Whitelist user
     await query("UPDATE users SET is_whitelisted = true WHERE id = $1", [targetUserId]);
+    // Whitelist affects admin-only / allow_whitelisted topic eligibility.
+    invalidateRecipientCache();
 
     // Audit log
     await auditAdminAction(
@@ -490,6 +493,7 @@ userManagementCallbacks.callbackQuery(/^usermgmt:unwhitelist:confirm:(\d+)$/, as
 
     // Unwhitelist user
     await query("UPDATE users SET is_whitelisted = false WHERE id = $1", [targetUserId]);
+    invalidateRecipientCache();
 
     // Audit log
     await auditAdminAction(

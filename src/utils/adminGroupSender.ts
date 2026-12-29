@@ -8,7 +8,7 @@
 
 import { Api } from "grammy";
 import type { Message } from "grammy/types";
-import { config } from "./config";
+import * as dynamicSettings from './dynamicSettings';
 import { getCachedFederationInfo } from "../bot/services/federationService";
 
 /**
@@ -22,14 +22,14 @@ export async function sendToAdminGroup(
 ): Promise<Message.TextMessage | null> {
   // Use federation's shared admin group if the bot doesn't have its own
   const federation = getCachedFederationInfo();
-  const chatId = config.adminGroupChatId
+  const chatId = dynamicSettings.getAdminGroupChatId()
     || (federation?.settings.sharedAdminGroup ? federation.adminGroupChatId : null);
 
   if (!chatId) return null;
 
   // Prefix with lobby name when in a federation with shared admin group
   const prefixedMessage = federation?.settings.sharedAdminGroup
-    ? `[${config.lobbyName}] ${message}`
+    ? `[${dynamicSettings.getLobbyName()}] ${message}`
     : message;
 
   return api.sendMessage(chatId, prefixedMessage, options);
@@ -69,7 +69,8 @@ export function getAdminGroupChatIdNum(): number | null {
  * Get the effective admin group chat ID — own config or federation shared.
  */
 function getAdminGroupChatId(): string | null {
-  if (config.adminGroupChatId) return config.adminGroupChatId;
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+  if (adminGroupChatId) return adminGroupChatId;
   const federation = getCachedFederationInfo();
   if (federation?.settings.sharedAdminGroup && federation.adminGroupChatId) {
     return federation.adminGroupChatId;

@@ -11,6 +11,7 @@ import {
 } from '../../api/client';
 import { useBot } from '../../context/BotContext';
 import { CopyRejectionReasonsModal } from './CopyRejectionReasonsModal';
+import { ImportRejectionReasonsModal } from './ImportRejectionReasonsModal';
 
 export function ManageReasonsTab() {
  const queryClient = useQueryClient();
@@ -21,6 +22,7 @@ export function ManageReasonsTab() {
  const [newText, setNewText] = useState('');
  const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null);
  const [showCopyModal, setShowCopyModal] = useState(false);
+ const [showImportModal, setShowImportModal] = useState(false);
 
  const { data, isLoading } = useQuery({
  queryKey: ['rejection-reasons-all'],
@@ -99,6 +101,17 @@ export function ManageReasonsTab() {
  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" />
  </svg>
  Copy to Bot
+ </button>
+ )}
+ {isMultiBot && (
+ <button
+ onClick={() => setShowImportModal(true)}
+ className="flex items-center gap-2 px-4 py-2.5 border border-[var(--color-border-default)] text-[var(--color-text-secondary)] rounded-xl hover:bg-[var(--color-surface-tertiary)] transition-colors text-[14px] font-medium"
+ >
+ <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+ <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+ </svg>
+ Import from Bot
  </button>
  )}
  <button
@@ -364,6 +377,16 @@ export function ManageReasonsTab() {
  reasonsCount={activeCount}
  otherBots={bots.filter(b => b.id !== currentBot.id && b.status === 'connected')}
  onClose={() => setShowCopyModal(false)}
+ />
+ )}
+
+ {/* Import Rejection Reasons Modal */}
+ {showImportModal && currentBot && (
+ <ImportRejectionReasonsModal
+ currentBotId={currentBot.id}
+ currentBotName={currentBot.lobbyName || currentBot.name}
+ otherBots={bots.filter(b => b.id !== currentBot.id)}
+ onClose={() => setShowImportModal(false)}
  />
  )}
  </>

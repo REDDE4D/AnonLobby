@@ -5,6 +5,7 @@ import { BotContext } from "../../middleware/auth";
 import { userCallbacks } from "./userCallbacks";
 import { moderationCallbacks } from "./moderation";
 import { approvalCallbacks } from "./approval";
+import { appealCallbacks } from "./appeal";
 import { memberListCallbacks } from "./memberList";
 import { leaderboardCallbacks } from "./leaderboardCallbacks";
 import { flagCallbacks } from "./flag";
@@ -34,6 +35,7 @@ import { quotaWarningCallbacks } from "./quotaWarningCallbacks";
 import { helpCallbacks } from "./help";
 import { inviteCallbacks } from "./admin/inviteCallbacks";
 import { topicManagementCallbacks } from "./admin/topicManagement";
+import { dedupeCallbacks } from "./dedupeCallbacks";
 
 /**
  * Main callbacks handler that combines all callback modules
@@ -64,8 +66,10 @@ export const callbacksHandler = new Composer<BotContext>();
 
 // Register all callback modules
 callbacksHandler.use(userCallbacks);
+callbacksHandler.use(dedupeCallbacks);
 callbacksHandler.use(moderationCallbacks);
 callbacksHandler.use(approvalCallbacks);
+callbacksHandler.use(appealCallbacks);
 callbacksHandler.use(memberListCallbacks);
 callbacksHandler.use(leaderboardCallbacks);
 callbacksHandler.use(flagCallbacks);

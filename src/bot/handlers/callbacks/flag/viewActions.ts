@@ -7,7 +7,7 @@ import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { escapeHtml } from "../../../../utils/telegram";
-import { config } from "../../../../utils/config";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import { getFileDataForMessage } from "../../../services/mediaService";
 import {
   safeAnswerCallback,
@@ -228,7 +228,8 @@ flagViewActions.callbackQuery(/^dismiss_flag:(\d+)$/, async (ctx) => {
       `<b>Date:</b> ${new Date().toLocaleString()}`;
 
     // Delete preview message if it exists
-    const chatId = config.adminGroupChatId ? parseInt(config.adminGroupChatId, 10) : null;
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    const chatId = adminGroupChatId ? parseInt(adminGroupChatId, 10) : null;
     if (chatId) {
       await deleteFlagPreviewMessage(ctx.api, chatId, flagId);
 

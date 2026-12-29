@@ -1,6 +1,7 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { logger } from "../../../utils/logger";
 import { delay } from "../../../utils/time";
 import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
@@ -28,7 +29,7 @@ topicCleanupCallbacks.callbackQuery("confirm_clear_botlog", async (ctx) => {
       adminAlias: user.alias!,
       operation: "clearTopic",
       data: {
-        topicId: config.botLogTopicId!,
+        topicId: parseInt(dynamicSettings.getBotLogTopicId()!, 10),
         topicType: "botlog",
       },
       createdAt: Date.now(),
@@ -81,7 +82,7 @@ topicCleanupCallbacks.callbackQuery("confirm_clear_approvals", async (ctx) => {
   });
 
   try {
-    const deletedCount = await clearTopicMessages(ctx, config.approvalTopicId!);
+    const deletedCount = await clearTopicMessages(ctx, parseInt(dynamicSettings.getApprovalTopicId()!, 10));
 
     await safeEditMessageText(
       ctx,
@@ -122,7 +123,7 @@ topicCleanupCallbacks.callbackQuery("confirm_clear_audit", async (ctx) => {
   });
 
   try {
-    const deletedCount = await clearTopicMessages(ctx, config.auditLogTopicId!);
+    const deletedCount = await clearTopicMessages(ctx, parseInt(dynamicSettings.getAuditLogTopicId()!, 10));
 
     await safeEditMessageText(
       ctx,
@@ -163,7 +164,7 @@ topicCleanupCallbacks.callbackQuery("confirm_clear_flag", async (ctx) => {
   });
 
   try {
-    const deletedCount = await clearTopicMessages(ctx, config.flagTopicId!);
+    const deletedCount = await clearTopicMessages(ctx, parseInt(dynamicSettings.getFlagTopicId()!, 10));
 
     await safeEditMessageText(
       ctx,
@@ -197,11 +198,12 @@ async function clearTopicMessages(
   ctx: BotContext,
   topicId: number
 ): Promise<number> {
-  if (!config.adminGroupChatId) {
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+  if (!adminGroupChatId) {
     logger.warn("Admin group not configured, cannot clear topic messages");
     return 0;
   }
-  const chatId = parseInt(config.adminGroupChatId, 10);
+  const chatId = parseInt(adminGroupChatId, 10);
   let totalDeleted = 0;
 
   try {

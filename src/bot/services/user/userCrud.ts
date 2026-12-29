@@ -189,14 +189,22 @@ export async function createUser(
 
     // Try soft-unarchive first (user row still exists from soft-delete)
     const existingUser = await getUserByTelegramIdIncludeArchived(telegramId);
+    // 'incomplete' archives mean the user never finished initial approval —
+    // they must NOT be restored as is_approved=TRUE, or they bypass the
+    // approval flow on their next /start. 'bot_migration' / 'federation_transfer'
+    // users were approved on a peer bot and stay approved.
+    const requireOnboarding = archivedUser.deletionReason === 'incomplete';
     if (existingUser?.is_archived) {
-      const user = await unarchiveUser(existingUser.id, { resetWeeklyQuota: true });
+      const user = await unarchiveUser(existingUser.id, {
+        resetWeeklyQuota: true,
+        requireOnboarding,
+      });
       if (user) {
         await markArchiveAsRestored(archivedUser.archiveId);
         await updateTelegramInfo(user.id, firstName, lastName, username, languageCode);
         logger.info(
           `Successfully unarchived user: id=${user.id}, alias=${user.alias}, ` +
-          `reputation=${user.reputation}, role=${user.role}`
+          `reputation=${user.reputation}, role=${user.role}, is_approved=${user.is_approved}`
         );
         return user;
       }
@@ -273,19 +281,25 @@ export async function createUser(
       RETURNING *`,
       [
         telegramId,
-        archivedUser.alias, // Restore their previous alias
+        // Incomplete users never finished onboarding — clear any partial alias
+        // so they're prompted again. bot_migration / federation_transfer keep theirs.
+        archivedUser.deletionReason === 'incomplete' ? null : archivedUser.alias,
         now,
         now,
-        archivedUser.joinedAt, // Restore their original joined_at timestamp
-        null, // No initial window - they already completed onboarding before
+        // Incomplete users haven't joined yet; preserve original joined_at otherwise.
+        archivedUser.deletionReason === 'incomplete' ? null : archivedUser.joinedAt,
+        // Fresh initial window for incomplete users so they re-do onboarding.
+        archivedUser.deletionReason === 'incomplete' ? initialWindowExpires : null,
         now, // Fresh weekly period start
         0, // Reset weekly count to 0
-        settingsManager.getInitialMediaRequirement(), // Already met initial requirement
+        // Incomplete users haven't met the initial requirement; reset to 0.
+        archivedUser.deletionReason === 'incomplete' ? 0 : settingsManager.getInitialMediaRequirement(),
         restoredRole,
         restoredRoleId,
         archivedUser.reputation, // Preserve reputation!
         archivedUser.isWhitelisted,
-        true, // Restored users were previously approved
+        // Incomplete users were NOT previously approved — they must complete onboarding.
+        archivedUser.deletionReason !== 'incomplete',
         archivedUser.profileBio,
         archivedUser.customReactions,
         firstName || null,

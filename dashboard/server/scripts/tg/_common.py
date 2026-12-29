@@ -77,15 +77,27 @@ def run(coro_factory: Callable[[dict[str, Any]], Awaitable[None]]) -> None:
     except UserDeactivatedBanError:
         emit_error("frozen", "This Telegram account is frozen or deactivated.")
     except Exception as exc:  # noqa: BLE001 — surface anything else as JSON
-        # AuthKeyNotFound (telethon.errors.common) is the transport-layer
-        # equivalent of AuthKeyUnregisteredError — same fix from the operator's
-        # POV: re-login. Match by class name to avoid a brittle import.
+        # Match the underlying Telegram error by class name so we don't have
+        # to import each subclass explicitly (telethon adds new ones across
+        # versions). All these mean "this session is unusable, re-login":
         cls_name = exc.__class__.__name__
-        if cls_name in ("AuthKeyNotFound", "AuthKeyError", "AuthKeyInvalidError"):
+        logged_out_classes = {
+            "AuthKeyNotFound",
+            "AuthKeyError",
+            "AuthKeyInvalidError",
+            "AuthKeyDuplicatedError",      # session used from another client
+            "SessionRevokedError",         # user terminated session in Telegram
+            "SessionExpiredError",
+            "UserDeactivatedError",
+            "UnauthorizedError",           # generic 401 from Telegram
+        }
+        if cls_name in logged_out_classes:
             emit_error(
                 "logged_out",
-                "Telegram no longer accepts this saved session. Re-login the account from the Telegram Accounts page.",
+                f"Telegram rejected the session ({cls_name}: {exc}). "
+                "Re-login the account in your exporter and export a fresh tdata.",
+                extra={"telegram_error": cls_name},
             )
             return
         traceback.print_exc(file=sys.stderr)
-        emit_error("unexpected", str(exc) or cls_name)
+        emit_error("unexpected", f"{cls_name}: {exc}" if str(exc) else cls_name)

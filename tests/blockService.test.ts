@@ -7,11 +7,13 @@
 const mockQuery = jest.fn();
 const mockQueryOne = jest.fn();
 const mockQueryMany = jest.fn();
+const mockQueryCount = jest.fn();
 
 jest.mock('../src/db', () => ({
   query: mockQuery,
   queryOne: mockQueryOne,
   queryMany: mockQueryMany,
+  queryCount: mockQueryCount,
 }));
 
 import {
@@ -21,8 +23,8 @@ import {
   getBlockedUsers,
   getUsersWhoBlocked,
   toggleBlock,
-  Block,
 } from '../src/bot/services/blockService';
+import { Block } from '../src/types/database';
 
 describe('Block Service', () => {
   beforeEach(() => {
@@ -30,7 +32,7 @@ describe('Block Service', () => {
   });
 
   describe('blockUser', () => {
-    it('should create a new block if not already blocked', async () => {
+    it('should create a new block using INSERT ON CONFLICT', async () => {
       const mockBlock: Block = {
         id: 1,
         blocker_user_id: 1,
@@ -38,17 +40,20 @@ describe('Block Service', () => {
         created_at: new Date(),
       };
 
-      mockQueryOne
-        .mockResolvedValueOnce(null) // First check: not already blocked
-        .mockResolvedValueOnce(mockBlock); // Create block
+      // blockUser uses a single INSERT...ON CONFLICT...RETURNING * via queryOne
+      mockQueryOne.mockResolvedValueOnce(mockBlock);
 
       const result = await blockUser(1, 2);
 
       expect(result).toEqual(mockBlock);
-      expect(mockQueryOne).toHaveBeenCalledTimes(2);
+      expect(mockQueryOne).toHaveBeenCalledTimes(1);
+      expect(mockQueryOne).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO blocks'),
+        [1, 2]
+      );
     });
 
-    it('should return existing block if already blocked', async () => {
+    it('should return existing block if already blocked (ON CONFLICT path)', async () => {
       const existingBlock: Block = {
         id: 1,
         blocker_user_id: 1,
@@ -56,6 +61,7 @@ describe('Block Service', () => {
         created_at: new Date(),
       };
 
+      // ON CONFLICT DO UPDATE returns the existing row
       mockQueryOne.mockResolvedValueOnce(existingBlock);
 
       const result = await blockUser(1, 2);
@@ -65,9 +71,7 @@ describe('Block Service', () => {
     });
 
     it('should throw error if block creation fails', async () => {
-      mockQueryOne
-        .mockResolvedValueOnce(null) // Not already blocked
-        .mockResolvedValueOnce(null); // Block creation failed
+      mockQueryOne.mockResolvedValueOnce(null);
 
       await expect(blockUser(1, 2)).rejects.toThrow(
         /Failed to create block/
@@ -106,8 +110,9 @@ describe('Block Service', () => {
   });
 
   describe('isBlocked', () => {
+    // isBlocked now uses queryCount (not queryOne)
     it('should return true when user is blocked', async () => {
-      mockQueryOne.mockResolvedValueOnce({ count: '1' });
+      mockQueryCount.mockResolvedValueOnce(1);
 
       const result = await isBlocked(1, 2);
 
@@ -115,23 +120,23 @@ describe('Block Service', () => {
     });
 
     it('should return false when user is not blocked', async () => {
-      mockQueryOne.mockResolvedValueOnce({ count: '0' });
+      mockQueryCount.mockResolvedValueOnce(0);
 
       const result = await isBlocked(1, 2);
 
       expect(result).toBe(false);
     });
 
-    it('should handle null result gracefully', async () => {
-      mockQueryOne.mockResolvedValueOnce(null);
+    it('should handle zero count gracefully', async () => {
+      mockQueryCount.mockResolvedValueOnce(0);
 
       const result = await isBlocked(1, 2);
 
       expect(result).toBe(false);
     });
 
-    it('should parse string count correctly', async () => {
-      mockQueryOne.mockResolvedValueOnce({ count: '5' });
+    it('should return true for count greater than 1', async () => {
+      mockQueryCount.mockResolvedValueOnce(5);
 
       const result = await isBlocked(1, 2);
 
@@ -188,30 +193,31 @@ describe('Block Service', () => {
   });
 
   describe('toggleBlock', () => {
-    it('should unblock user if already blocked', async () => {
-      mockQueryOne.mockResolvedValueOnce({ count: '1' }); // isBlocked returns true
-      mockQuery.mockResolvedValueOnce({ rowCount: 1 }); // unblockUser succeeds
+    // toggleBlock now uses a single atomic CTE queryOne returning { is_blocked: boolean }
+    it('should return false (unblocked) when block existed and was deleted', async () => {
+      mockQueryOne.mockResolvedValueOnce({ is_blocked: false });
 
       const result = await toggleBlock(1, 2);
 
-      expect(result).toBe(false); // false means now unblocked
-      expect(mockQuery).toHaveBeenCalled();
+      expect(result).toBe(false);
+      expect(mockQueryOne).toHaveBeenCalledTimes(1);
     });
 
-    it('should block user if not already blocked', async () => {
-      mockQueryOne
-        .mockResolvedValueOnce({ count: '0' }) // isBlocked returns false
-        .mockResolvedValueOnce(null) // blockUser: not already blocked
-        .mockResolvedValueOnce({ // blockUser: create block
-          id: 1,
-          blocker_user_id: 1,
-          blocked_user_id: 2,
-          created_at: new Date(),
-        });
+    it('should return true (blocked) when no block existed and one was created', async () => {
+      mockQueryOne.mockResolvedValueOnce({ is_blocked: true });
 
       const result = await toggleBlock(1, 2);
 
-      expect(result).toBe(true); // true means now blocked
+      expect(result).toBe(true);
+      expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return false when queryOne returns null', async () => {
+      mockQueryOne.mockResolvedValueOnce(null);
+
+      const result = await toggleBlock(1, 2);
+
+      expect(result).toBe(false);
     });
   });
 
@@ -224,6 +230,7 @@ describe('Block Service', () => {
         created_at: new Date(),
       };
 
+      // Both calls hit ON CONFLICT and return the same block
       mockQueryOne.mockResolvedValue(existingBlock);
 
       const result1 = await blockUser(1, 2);
@@ -243,9 +250,7 @@ describe('Block Service', () => {
     it('should not allow blocking self (database constraint should prevent this)', async () => {
       // Note: This test documents expected behavior
       // The actual constraint is enforced at the database level
-      mockQueryOne
-        .mockResolvedValueOnce(null)
-        .mockRejectedValueOnce(new Error('Check constraint violation'));
+      mockQueryOne.mockRejectedValueOnce(new Error('Check constraint violation'));
 
       await expect(blockUser(1, 1)).rejects.toThrow();
     });

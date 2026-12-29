@@ -66,6 +66,9 @@ introductionHandler.command("intro", async (ctx) => {
  * Text message handler - Captures introduction submissions
  */
 introductionHandler.on("message:text", async (ctx, next) => {
+  // Federated messages carry relayed lobby content — not introduction submissions.
+  if ((ctx as any).state?.federated) return next();
+
   const user = ctx.dbUser!;
   const text = ctx.message.text;
 

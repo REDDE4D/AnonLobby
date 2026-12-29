@@ -32,6 +32,8 @@ import {
   addMappingsToCacheBatch,
 } from "./messageMapper";
 import { enqueueMessageMappingPersistJob } from "../../../queue";
+import { maybeEnqueueFederationFanout } from "../../services/syncedRelay/fanoutEnqueue";
+import { query } from "../../../db";
 import {
   updateUserQuota,
   canSendTextMessage,
@@ -53,7 +55,7 @@ import {
   markUserAsBlockedImmediate,
 } from "./deactivatedUserHandler";
 import { getBlockedUsersFromList } from "../../../utils/blockedUsersCache";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from "../../../utils/dynamicSettings";
 import { enqueueRelayJob } from "../../../queue";
 import * as topicService from "../../services/topicService";
 import {
@@ -68,6 +70,9 @@ import {
   getChainParticipants,
 } from "../../services/chainParticipantsService";
 import { reorderForConversation } from "./conversationBoost";
+import { applyTopicGuards } from "./topicGuards";
+import { enqueuePerceptualDedupe } from "./perceptualDedupe";
+import { resyncTopicAndRetry } from "./topicResync";
 
 /**
  * Handle single message (text or single media, including media group items)
@@ -88,46 +93,14 @@ export async function handleSingleMessage(
     const replyResolution = await resolveReplyChain(msg, user.id, user.telegram_id);
     const { replyToMessageId, repliedToAlias, quotedMessagePrefix } = replyResolution;
 
-    // Resolve sender's topic (if topics are enabled and message has a thread ID)
-    let lobbyTopicId: number | null = null;
-    if (settingsManager.getTopicsEnabled() && msg.message_thread_id) {
-      const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
-      if (topic) {
-        // Reject messages to closed topics
-        if (topic.is_closed) {
-          await ctx.reply("This topic is currently closed.", {
-            message_thread_id: msg.message_thread_id,
-          });
-          return;
-        }
-        lobbyTopicId = topic.id;
-      }
+    // Resolve sender's topic and enforce topic-routing guards (closed-topic
+    // reject / General-thread block / unknown-thread reject). When a guard
+    // trips, the reply is sent inside the helper and we early-return here.
+    const topicGuard = await applyTopicGuards(ctx, msg, user.id);
+    if (topicGuard.rejected) {
+      return;
     }
-
-    // Block messages sent to "All" / General thread when topics are synced for this user
-    if (settingsManager.getTopicsEnabled() && !msg.message_thread_id) {
-      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
-      if (hasSyncedTopics) {
-        await ctx.reply(
-          "Please send your message in a specific topic, not the General thread.\n\n" +
-          "If you don't see any topics, contact an admin to resync your topics."
-        );
-        return;
-      }
-    }
-
-    // Reject when thread_id was provided but didn't match any known topic
-    if (settingsManager.getTopicsEnabled() && msg.message_thread_id && !lobbyTopicId) {
-      const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
-      if (hasSyncedTopics) {
-        await ctx.reply(
-          "This topic is not recognized. It may have been removed.\n" +
-          "Please use one of the active topics.",
-          { message_thread_id: msg.message_thread_id }
-        );
-        return;
-      }
-    }
+    const lobbyTopicId: number | null = topicGuard.lobbyTopicId;
 
     // Store message in DB with file data and reply info
     const fileData = extractFileData(msg);
@@ -147,6 +120,13 @@ export async function handleSingleMessage(
       lobbyTopicId
     );
     logger.debug(`Stored message ${dbMessage.id} for user ${user.id}`);
+
+    // Cross-user dedupe phase 2/3: enqueue async perceptual-hash compute for
+    // newly-stored image/video files. Non-hashable media (and oversized) get
+    // marked 'skipped' so tier 2 lookups never consider them as candidates.
+    if (dbMessage.file_id && fileData && settingsManager.getPerceptualDedupeEnabled()) {
+      await enqueuePerceptualDedupe(dbMessage.file_id, fileData, messageType);
+    }
 
     // Generate deduplication key (hybrid: file-level for media, message-level for text)
     // This key is used for Redis locking and BullMQ job ID to prevent duplicate processing
@@ -279,63 +259,75 @@ export async function handleSingleMessage(
       }
     }
 
-    // Update quotas and check for approval
-    const currentInitialCount = user.initial_media_count;
-    const quotaResult = await updateUserQuota(
-      ctx,
-      user.id,
-      messageType,
-      currentInitialCount
-    );
+    // Update quotas and check for approval.
+    // Federated incoming messages skip all local quota logic — the origin bot already
+    // incremented its own counters and validated the sender's approval state.
+    if (!(ctx as any).state?.federated) {
+      const currentInitialCount = user.initial_media_count;
+      const quotaResult = await updateUserQuota(
+        ctx,
+        user.id,
+        messageType,
+        currentInitialCount
+      );
 
-    // Handle initial quota collection for media
-    if (!quotaResult.shouldContinue) {
-      // Message already deleted early, no need to delete again
-      if (quotaResult.rejectionReason) {
-        // Media type was rejected during initial collection
-        await sendMessageRateLimited(
-          ctx.api,
-          ctx.chat!.id,
-          quotaResult.rejectionReason,
-          { parse_mode: "HTML" }
-        );
-        return;
-      } else if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
-        await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
-        return;
-      } else if (quotaResult.newCount !== undefined) {
-        await sendMessageRateLimited(
-          ctx.api,
-          ctx.chat!.id,
-          `📸 Media ${
-            quotaResult.newCount
-          }/${settingsManager.getInitialMediaRequirement()} collected.\n` +
-            `Send ${
-              settingsManager.getInitialMediaRequirement() -
+      // Handle initial quota collection for media
+      if (!quotaResult.shouldContinue) {
+        // Message already deleted early, no need to delete again
+        if (quotaResult.rejectionReason) {
+          // Media type was rejected during initial collection
+          await sendMessageRateLimited(
+            ctx.api,
+            ctx.chat!.id,
+            quotaResult.rejectionReason,
+            { parse_mode: "HTML" }
+          );
+          return;
+        } else if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+          // User just completed onboarding (alias + initial media quota).
+          // Confirm any pending invite reservation so it counts toward the
+          // inviter's max_uses. No-op if the user didn't arrive via invite.
+          const { confirmInviteReservation } = await import(
+            "../../services/invitationService"
+          );
+          await confirmInviteReservation(user.id);
+
+          await sendApprovalRequest(ctx, user, quotaResult.allInitialMediaIds);
+          return;
+        } else if (quotaResult.newCount !== undefined) {
+          await sendMessageRateLimited(
+            ctx.api,
+            ctx.chat!.id,
+            `📸 Media ${
               quotaResult.newCount
-            } more to complete initial requirement.`,
+            }/${settingsManager.getInitialMediaRequirement()} collected.\n` +
+              `Send ${
+                settingsManager.getInitialMediaRequirement() -
+                quotaResult.newCount
+              } more to complete initial requirement.`,
+            { parse_mode: "HTML" }
+          );
+          return;
+        }
+      }
+
+      // Check if user can send text messages (non-media only)
+      if (messageType === "text" && !canSendTextMessage(ctx)) {
+        logger.debug(
+          `User ${user.id} tried to send text before completing initial quota`
+        );
+        await sendMessageRateLimited(
+          ctx.api,
+          ctx.chat!.id,
+          `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
+            `You need to send ${settingsManager.getInitialMediaRequirement()} media items (photos, videos, etc.) before you can send text messages.\n` +
+            `Current progress: ${
+              user.initial_media_count
+            }/${settingsManager.getInitialMediaRequirement()}`,
           { parse_mode: "HTML" }
         );
         return;
       }
-    }
-
-    // Check if user can send text messages (non-media only)
-    if (messageType === "text" && !canSendTextMessage(ctx)) {
-      logger.debug(
-        `User ${user.id} tried to send text before completing initial quota`
-      );
-      await sendMessageRateLimited(
-        ctx.api,
-        ctx.chat!.id,
-        `⚠️ <b>Initial Requirement Not Met</b>\n\n` +
-          `You need to send ${settingsManager.getInitialMediaRequirement()} media items (photos, videos, etc.) before you can send text messages.\n` +
-          `Current progress: ${
-            user.initial_media_count
-          }/${settingsManager.getInitialMediaRequirement()}`,
-        { parse_mode: "HTML" }
-      );
-      return;
     }
 
     // Check if user has permission to send messages
@@ -354,7 +346,7 @@ export async function handleSingleMessage(
     }
 
     // FEATURE FLAG: Queue-based relay (if enabled)
-    if (config.queueEnabled) {
+    if (dynamicSettings.getQueueEnabled()) {
       logger.info(
         `[QUEUE] Enqueueing relay job for user ${user.id}, message ${dbMessage.id}`
       );
@@ -375,6 +367,9 @@ export async function handleSingleMessage(
           replyToMessageId,
           repliedToAlias,
           quotedMessagePrefix,
+          // TODO(Phase 3.x): extend job schema to carry federated alias/reputation so
+          // workers can source senderAlias/senderReputation from the sentinel envelope
+          // when processing federated messages. For now, workers always use local user data.
           senderAlias: user.alias!,
           dedupKey, // NEW: Add dedup key for Redis locking and job ID
           senderRoleId: user.role_id,
@@ -384,6 +379,7 @@ export async function handleSingleMessage(
           showCaptionAboveMedia: (msg as any).show_caption_above_media || undefined,
           topicId: lobbyTopicId,
           createdAt: Date.now(),
+          progressMessageId: messageType !== "text" ? confirmationMessageId : undefined,
         });
 
         if (!enqueueResult.success) {
@@ -517,7 +513,21 @@ export async function handleSingleMessage(
       }
     }
 
-    const rankEmoji = getRankEmoji(user.reputation);
+    // Task 2.2: Federated override — when ctx.state.federated is present, source
+    // alias and reputation from the sentinel envelope instead of the local user row.
+    // The local user row is used as fallback for all non-federated messages.
+    // NOTE: Worker processors (relayJobProcessor, mediaGroupJobProcessor) do NOT yet
+    // receive federated state — the job schema extension is deferred to Phase 3.x.
+    // The queue enqueue below (config.queueEnabled branch) still uses user.alias / user.reputation
+    // because workers are not yet plumbed for federated. TODO(Phase 3.x): extend job schema.
+    const fed = (ctx as any).state?.federated as
+      | { alias: string; reputation: number }
+      | undefined;
+
+    const senderAlias = fed?.alias ?? user.alias!;
+    const senderReputation = fed?.reputation ?? user.reputation;
+
+    const rankEmoji = getRankEmoji(senderReputation);
 
     // For very large audiences, send immediate acknowledgment
     let statusMessageId: number | undefined = undefined;
@@ -586,37 +596,35 @@ export async function handleSingleMessage(
         msg: msg as any,
         messageType,
         rankEmoji,
-        alias: user.alias!,
+        alias: senderAlias,
         replyToAlias: repliedToAlias,
         replyToMessageId: senderReplyToMessageId,
         roleId: user.role_id,
         isWhitelisted: user.is_whitelisted,
         quotedMessagePrefix: senderQuotedPrefix,
-        reputation: user.reputation,
+        reputation: senderReputation,
         messageId: dbMessage.id,
         protectContent: senderProtectContent,
         messageThreadId: senderThreadId ?? undefined,
       });
 
       // Self-healing: if sender's topic thread was deleted, recreate and retry once
-      if (senderMsg?.isThreadNotFound && lobbyTopicId && senderThreadId) {
-        const topic = await topicService.getTopicById(lobbyTopicId);
-        if (topic) {
-          await topicService.deleteThreadMapping(user.id, lobbyTopicId);
-          const newThreadId = await topicService.createTopicInUserChat(ctx.api, user.telegram_id, user.id, topic);
-          if (newThreadId) {
-            logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${user.id}, new thread_id=${newThreadId}`);
-            senderMsg = await relaySenderSingleMessage({
-              ctx, msg: msg as any, messageType, rankEmoji, alias: user.alias!,
-              replyToAlias: repliedToAlias, replyToMessageId: senderReplyToMessageId,
-              roleId: user.role_id, isWhitelisted: user.is_whitelisted,
-              quotedMessagePrefix: senderQuotedPrefix, reputation: user.reputation,
-              messageId: dbMessage.id, protectContent: senderProtectContent,
-              messageThreadId: newThreadId,
-            });
-          }
-        }
-      }
+      senderMsg = await resyncTopicAndRetry(ctx, {
+        relayResult: senderMsg,
+        lobbyTopicId,
+        threadId: senderThreadId,
+        chatOwner: { userId: user.id, telegramId: user.telegram_id },
+        ownerLabel: "sender",
+        retryRelay: (newThreadId) =>
+          relaySenderSingleMessage({
+            ctx, msg: msg as any, messageType, rankEmoji, alias: senderAlias,
+            replyToAlias: repliedToAlias, replyToMessageId: senderReplyToMessageId,
+            roleId: user.role_id, isWhitelisted: user.is_whitelisted,
+            quotedMessagePrefix: senderQuotedPrefix, reputation: senderReputation,
+            messageId: dbMessage.id, protectContent: senderProtectContent,
+            messageThreadId: newThreadId,
+          }),
+      });
 
       if (senderMsg && senderMsg.message && senderMsg.message.message_id) {
         await addMappingToCache(user.telegram_id, senderMsg.message.message_id, dbMessage.id);
@@ -624,7 +632,10 @@ export async function handleSingleMessage(
           user.telegram_id,
           senderMsg.message.message_id,
           dbMessage.id,
-          user.id
+          user.id,
+          (ctx as any).state?.federated
+            ? { originBotId: (ctx as any).state.federated.origin, originMessageId: (ctx as any).state.federated.originMessageId }
+            : undefined
         );
       }
 
@@ -687,16 +698,16 @@ export async function handleSingleMessage(
             messageType,
           });
 
-          // Look up recipient's thread ID for topic-scoped relay
+          // Look up recipient's thread ID for topic-scoped relay.
+          // When the recipient has no thread mapping (e.g. their chat returned
+          // BOT_FORUM_CREATE_FORBIDDEN during sync), fall back to delivering in
+          // their main chat without a message_thread_id rather than dropping
+          // the message entirely.
           const recipientThreadId = recipientThreadMap?.get(recipient.id);
-
-          // Skip recipients whose topic thread creation failed — don't send to General
-          // Self-healing: next relay or background renewal will fill the missing mapping
           if (lobbyTopicId && recipientThreadMap && recipientThreadId === undefined) {
-            logger.warn(
-              `[RELAY] Skipping recipient ${recipient.id} (${recipient.alias}) for topic ${lobbyTopicId}: no thread mapping available`
+            logger.debug(
+              `[RELAY] Recipient ${recipient.id} (${recipient.alias}) has no thread mapping for topic ${lobbyTopicId} — delivering to main chat`
             );
-            return { success: false, isDeactivated: false, mapping: null };
           }
 
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
@@ -710,13 +721,13 @@ export async function handleSingleMessage(
             msg: msg as any,
             messageType,
             rankEmoji,
-            alias: user.alias!,
+            alias: senderAlias,
             replyToAlias: repliedToAlias,
             replyToMessageId: recipientReplyToMessageId,
             roleId: user.role_id,
             isWhitelisted: user.is_whitelisted,
             quotedMessagePrefix: quotedPrefixForRecipient,
-            reputation: user.reputation,
+            reputation: senderReputation,
             messageId: dbMessage.id,
             protectContent: recipientProtectContent,
             messageThreadId: recipientThreadId,
@@ -732,25 +743,23 @@ export async function handleSingleMessage(
           }
 
           // Self-healing: if recipient's topic thread was deleted, recreate and retry once
-          if (relayResult.isThreadNotFound && lobbyTopicId && recipientThreadId) {
-            const topic = await topicService.getTopicById(lobbyTopicId);
-            if (topic) {
-              await topicService.deleteThreadMapping(recipient.id, lobbyTopicId);
-              const newThreadId = await topicService.createTopicInUserChat(ctx.api, recipient.telegram_id, recipient.id, topic);
-              if (newThreadId) {
-                logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id}, new thread_id=${newThreadId}`);
-                relayResult = await relaySingleMessageToRecipient({
-                  ctx, recipientTelegramId: recipient.telegram_id, msg: msg as any,
-                  messageType, rankEmoji, alias: user.alias!, replyToAlias: repliedToAlias,
-                  replyToMessageId: recipientReplyToMessageId, roleId: user.role_id,
-                  isWhitelisted: user.is_whitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
-                  reputation: user.reputation, messageId: dbMessage.id,
-                  protectContent: recipientProtectContent, messageThreadId: newThreadId,
-                  senderTelegramId: recipientSenderTelegramId,
-                });
-              }
-            }
-          }
+          relayResult = await resyncTopicAndRetry(ctx, {
+            relayResult,
+            lobbyTopicId,
+            threadId: recipientThreadId,
+            chatOwner: { userId: recipient.id, telegramId: recipient.telegram_id },
+            ownerLabel: "recipient",
+            retryRelay: (newThreadId) =>
+              relaySingleMessageToRecipient({
+                ctx, recipientTelegramId: recipient.telegram_id, msg: msg as any,
+                messageType, rankEmoji, alias: senderAlias, replyToAlias: repliedToAlias,
+                replyToMessageId: recipientReplyToMessageId, roleId: user.role_id,
+                isWhitelisted: user.is_whitelisted, quotedMessagePrefix: quotedPrefixForRecipient,
+                reputation: senderReputation, messageId: dbMessage.id,
+                protectContent: recipientProtectContent, messageThreadId: newThreadId,
+                senderTelegramId: recipientSenderTelegramId,
+              }),
+          });
 
           const relayedMsg = relayResult.message;
           // Return mapping data for batch insert (don't store yet)
@@ -905,6 +914,61 @@ export async function handleSingleMessage(
     }
 
     // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
+
+    // Task 3.3 — federation fanout: after local relay succeeds, enqueue one
+    // federation-fanout job per peer so federated lobbies receive the message.
+    // receivedFederated=true when this message arrived via the federation gate
+    // (loop-break: do not re-fanout messages we received from a peer).
+
+    // Task 5.3 — cross-bot reply resolution: if this message is a reply to a
+    // federated parent, look up the parent's origin_bot_id / origin_message_id
+    // from relayed_messages so peers can resolve the correct local mirror.
+    let replyToOriginMessageId: number | undefined;
+    let replyToOriginBotId: string | undefined;
+    if (replyToMessageId) {
+      try {
+        const parentOriginResult = await query(
+          `SELECT DISTINCT origin_bot_id, origin_message_id
+           FROM relayed_messages
+           WHERE message_id = $1
+             AND origin_bot_id IS NOT NULL
+           LIMIT 1`,
+          [replyToMessageId]
+        );
+        if (parentOriginResult.rows.length > 0) {
+          const row = parentOriginResult.rows[0];
+          replyToOriginBotId = row.origin_bot_id as string;
+          replyToOriginMessageId = Number(row.origin_message_id);
+          logger.debug(
+            `[syncedRelay/fanout] Reply resolves to federated parent: ` +
+            `origin_bot_id=${replyToOriginBotId}, origin_message_id=${replyToOriginMessageId}`
+          );
+        }
+      } catch (err) {
+        // Best-effort — a lookup failure must not block fanout
+        logger.warn("[syncedRelay/fanout] Failed to look up federated parent origin ref", {
+          replyToMessageId,
+          error: err,
+        });
+      }
+    }
+
+    await maybeEnqueueFederationFanout(
+      {
+        originMessageId: dbMessage.id,
+        originAlias: senderAlias,
+        originReputation: senderReputation,
+        messageType,
+        body: caption,
+        fileData: fileData ?? undefined,
+        replyToOriginMessageId,
+        replyToOriginBotId,
+      },
+      !!(ctx as any).state?.federated,
+    ).catch((err) => {
+      // Already caught inside helper, but double-guard here just in case
+      logger.error("[relay] maybeEnqueueFederationFanout threw unexpectedly", { err });
+    });
   } catch (error) {
     logError(error as Error, { userId: user.id });
 

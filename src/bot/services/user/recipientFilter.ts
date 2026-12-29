@@ -10,15 +10,26 @@ import {
 /**
  * Cache for recipient lists with 60-second TTL
  * This dramatically reduces database queries during high-volume periods
- * Cache key is the sender's user ID
+ *
+ * Cache key is a string: the base entry is `"<senderId>"`, and topic-scoped
+ * entries are `"<senderId>:<topicId>"`. String keys (rather than the previous
+ * `senderId * 100000 + topicId` arithmetic) avoid two problems:
+ *   1. Collisions between a topic-scoped key and a different sender's base key.
+ *   2. The inability to find/invalidate every topic entry for a given sender.
+ * Invalidation deletes the base key plus all `"<senderId>:*"` entries.
  */
-const recipientCache = new LRUCache<number, User[]>({
+const recipientCache = new LRUCache<string, User[]>({
   maxSize: 1000, // Cache for up to 1000 different senders
   ttlMs: 60 * 1000, // 60 second TTL (increased from 10s for better performance)
 });
 
 // Start automatic cleanup every 30 seconds
 recipientCache.startAutoCleanup(30 * 1000);
+
+/** Build the cache key for a sender, optionally scoped to a topic. */
+function recipientCacheKey(senderUserId: number, topicId?: number): string {
+  return topicId ? `${senderUserId}:${topicId}` : `${senderUserId}`;
+}
 
 /**
  * Get all users who should receive a relayed message from the sender
@@ -44,7 +55,7 @@ export async function getRecipientsForRelay(
   topicId?: number
 ): Promise<User[]> {
   // Cache key includes topicId to separate topic-scoped recipient lists
-  const cacheKey = topicId ? senderUserId * 100000 + topicId : senderUserId;
+  const cacheKey = recipientCacheKey(senderUserId, topicId);
 
   // Check cache first
   const cached = recipientCache.get(cacheKey);
@@ -138,26 +149,47 @@ export async function getRecipientsForRelay(
 // receives an invalidation from another process.
 // ---------------------------------------------------------------------------
 
+/**
+ * Delete the base entry and every topic-scoped entry (`"<id>:*"`) for the
+ * given senders. Returns the number of cache entries removed.
+ */
+function deleteAllEntriesForSenders(senderUserIds: Set<number>): number {
+  const basePrefixes = new Set<string>();
+  for (const id of senderUserIds) {
+    basePrefixes.add(`${id}`);
+  }
+
+  // Collect matching keys first to avoid mutating the cache while iterating.
+  const keysToDelete: string[] = [];
+  for (const [key] of recipientCache.entries()) {
+    const colonIdx = key.indexOf(":");
+    const senderPart = colonIdx === -1 ? key : key.slice(0, colonIdx);
+    if (basePrefixes.has(senderPart)) {
+      keysToDelete.push(key);
+    }
+  }
+
+  let removed = 0;
+  for (const key of keysToDelete) {
+    if (recipientCache.delete(key)) removed++;
+  }
+  return removed;
+}
+
 function applyInvalidateSenderLocally(senderUserId: number): void {
-  if (recipientCache.has(senderUserId)) {
-    recipientCache.delete(senderUserId);
+  const removed = deleteAllEntriesForSenders(new Set([senderUserId]));
+  if (removed > 0) {
     logger.debug(
-      `[CACHE] Invalidated recipient cache for sender ${senderUserId}`
+      `[CACHE] Invalidated ${removed} recipient cache entries for sender ${senderUserId}`
     );
   }
 }
 
 function applyInvalidateSendersLocally(senderUserIds: number[]): void {
-  let invalidatedCount = 0;
-  for (const userId of senderUserIds) {
-    if (recipientCache.has(userId)) {
-      recipientCache.delete(userId);
-      invalidatedCount++;
-    }
-  }
-  if (invalidatedCount > 0) {
+  const removed = deleteAllEntriesForSenders(new Set(senderUserIds));
+  if (removed > 0) {
     logger.debug(
-      `[CACHE] Invalidated recipient cache for ${invalidatedCount} senders`
+      `[CACHE] Invalidated ${removed} recipient cache entries for ${senderUserIds.length} senders`
     );
   }
 }

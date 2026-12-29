@@ -25,6 +25,7 @@ import { ArchiveDeliveryJobData } from "../../queue/jobSchemas";
 import { getWorkerBotClient } from "../shared/botClient";
 import { logger } from "../../utils/logger";
 import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import { getArchiveMessagesForPurchase } from "../../bot/services/archiveDeliveryService";
 import { getFileDataForMessage } from "../../bot/services/mediaService";
 import {
@@ -190,17 +191,19 @@ async function downloadFile(
     }
 
     // Relative path: download via HTTP
+    const telegramFilesRoot = dynamicSettings.getTelegramFilesRoot();
+    const telegramApiRoot = dynamicSettings.getTelegramApiRoot();
     let downloadUrl: string;
-    if (config.telegramFilesRoot) {
-      downloadUrl = `${config.telegramFilesRoot}/${filePath}`;
+    if (telegramFilesRoot) {
+      downloadUrl = `${telegramFilesRoot}/${filePath}`;
     } else {
-      downloadUrl = `${config.telegramApiRoot}/file/bot${config.botToken}/${filePath}`;
+      downloadUrl = `${telegramApiRoot}/file/bot${config.botToken}/${filePath}`;
     }
 
     const response = await fetch(downloadUrl);
     if (!response.ok) {
       // If self-hosted API HTTP download failed, try cloud fallback
-      const isUsingOfficialApi = config.telegramApiRoot === OFFICIAL_API_ROOT;
+      const isUsingOfficialApi = telegramApiRoot === OFFICIAL_API_ROOT;
       if (!isUsingOfficialApi) {
         logger.warn(`[ARCHIVE_DELIVERY] Self-hosted HTTP download failed: ${response.status} for ${filePath}, falling back to cloud`);
         return await downloadFileFromCloud(fileId);

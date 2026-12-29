@@ -32,6 +32,7 @@ export interface MockUser {
   joined_at: Date | null;
   last_active_at: Date;
   role: 'user' | 'mod' | 'admin';
+  role_id: number;
   is_banned: boolean;
   ban_reason: string | null;
   banned_until?: Date | null;
@@ -47,6 +48,7 @@ export interface MockUser {
   last_name?: string | null;
   username?: string | null;
   language_code?: string | null;
+  is_archived: boolean;
 }
 
 /**
@@ -62,6 +64,7 @@ export function createMockUser(overrides: Partial<MockUser> = {}): MockUser {
     joined_at: null,
     last_active_at: now,
     role: 'user',
+    role_id: 1,
     is_banned: false,
     ban_reason: null,
     is_whitelisted: false,
@@ -70,6 +73,7 @@ export function createMockUser(overrides: Partial<MockUser> = {}): MockUser {
     initial_window_expires_at: null,
     weekly_media_count: 0,
     weekly_period_start: null,
+    is_archived: false,
     ...overrides,
   };
 }

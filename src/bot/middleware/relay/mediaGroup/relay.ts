@@ -115,7 +115,19 @@ export async function relayMediaGroupToUsers(
     }
   }
 
-  const rankEmoji = getRankEmoji(user.reputation);
+  // Task 2.2: Federated override — when minimalCtx.state.federated is present, source
+  // alias and reputation from the sentinel envelope instead of the local user row.
+  // The local user row is used as fallback for all non-federated messages.
+  // NOTE: Worker processors (mediaGroupJobProcessor) do NOT yet receive federated state —
+  // the job schema extension is deferred to Phase 3.x. TODO(Phase 3.x): extend job schema.
+  const fed = (minimalCtx as any).state?.federated as
+    | { alias: string; reputation: number }
+    | undefined;
+
+  const senderAlias = fed?.alias ?? user.alias!;
+  const senderReputation = fed?.reputation ?? user.reputation;
+
+  const rankEmoji = getRankEmoji(senderReputation);
 
   // For very large audiences, send immediate acknowledgment
   let statusMessageId: number | undefined = undefined;
@@ -225,13 +237,13 @@ export async function relayMediaGroupToUsers(
       messages as any,
       messageType,
       rankEmoji,
-      user.alias!,
+      senderAlias,
       1,
       repliedToAlias,
       senderReplyToMessageId,
       undefined,
       user.role_id,
-      user.reputation,
+      senderReputation,
       dbMessageIds,
       senderProtectContent,
       senderThreadId ?? undefined
@@ -247,8 +259,8 @@ export async function relayMediaGroupToUsers(
           logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for sender ${user.id} (media group), new thread_id=${newThreadId}`);
           senderResult = await relayMediaGroupToRecipient(
             minimalCtx, user.telegram_id, messages as any, messageType,
-            rankEmoji, user.alias!, 1, repliedToAlias, senderReplyToMessageId,
-            undefined, user.role_id, user.reputation, dbMessageIds,
+            rankEmoji, senderAlias, 1, repliedToAlias, senderReplyToMessageId,
+            undefined, user.role_id, senderReputation, dbMessageIds,
             senderProtectContent, newThreadId
           );
         }
@@ -287,7 +299,12 @@ export async function relayMediaGroupToUsers(
       }
 
       if (senderMappings.length > 0) {
-        await storeMessageMappingBatch(senderMappings);
+        await storeMessageMappingBatch(
+          senderMappings,
+          (minimalCtx as any).state?.federated
+            ? { originBotId: (minimalCtx as any).state.federated.origin, originMessageId: (minimalCtx as any).state.federated.originMessageId }
+            : undefined
+        );
       }
     }
 
@@ -346,16 +363,15 @@ export async function relayMediaGroupToUsers(
             );
           }
 
-          // Look up recipient's thread ID for topic-scoped relay
+          // Look up recipient's thread ID for topic-scoped relay.
+          // When the recipient has no thread mapping (e.g. their chat returned
+          // BOT_FORUM_CREATE_FORBIDDEN during sync), fall back to delivering in
+          // their main chat rather than dropping the album entirely.
           const recipientThreadId = recipientThreadMap?.get(recipient.id);
-
-          // Skip recipients whose topic thread creation failed — don't send to General
-          // Self-healing: next relay or background renewal will fill the missing mapping
           if (topicId && recipientThreadMap && recipientThreadId === undefined) {
-            logger.warn(
-              `[MEDIA_GROUP] Skipping recipient ${recipient.id} (${recipient.alias}) for topic ${topicId}: no thread mapping available`
+            logger.debug(
+              `[MEDIA_GROUP] Recipient ${recipient.id} (${recipient.alias}) has no thread mapping for topic ${topicId} — delivering to main chat`
             );
-            return { success: false, isDeactivated: false };
           }
 
           const recipientProtectContent = settingsManager.shouldProtectContent(undefined, recipient.is_whitelisted, recipient.role_id);
@@ -369,13 +385,13 @@ export async function relayMediaGroupToUsers(
             messages as any,
             messageType,
             rankEmoji,
-            user.alias!,
+            senderAlias,
             1, // album number (simplified)
             repliedToAlias,
             recipientReplyToMessageId,
             undefined, // use default retries
             user.role_id,
-            user.reputation,
+            senderReputation,
             dbMessageIds, // Pass message IDs for rating buttons
             recipientProtectContent,
             recipientThreadId,
@@ -400,8 +416,8 @@ export async function relayMediaGroupToUsers(
                 logger.info(`[TOPIC_RESYNC] Recreated topic "${topic.name}" for recipient ${recipient.id} (media group), new thread_id=${newThreadId}`);
                 relayResult = await relayMediaGroupToRecipient(
                   minimalCtx, recipient.telegram_id, messages as any, messageType,
-                  rankEmoji, user.alias!, 1, repliedToAlias, recipientReplyToMessageId,
-                  undefined, user.role_id, user.reputation, dbMessageIds,
+                  rankEmoji, senderAlias, 1, repliedToAlias, recipientReplyToMessageId,
+                  undefined, user.role_id, senderReputation, dbMessageIds,
                   recipientProtectContent, newThreadId, recipientSenderTelegramId
                 );
               }

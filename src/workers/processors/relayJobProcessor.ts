@@ -23,12 +23,14 @@ import { getRankEmoji } from "../../bot/services/rankService";
 import {
   getMessageById,
   getFileDataForMessage,
+  isMessageDeleted,
 } from "../../bot/services/mediaService";
 import {
   getRelayedMessageIdsBatch,
   storeMessageMapping,
   storeMessageMappingBatch,
   addMappingToCache,
+  addMappingsToCacheBatch,
 } from "../../bot/middleware/relay/messageMapper";
 import {
   relaySingleMessageToRecipient,
@@ -54,6 +56,7 @@ import { roleCache } from "../../bot/services/roleService";
 import * as topicService from "../../bot/services/topicService";
 import { isCrosspostEnabled, isCheckedType, checkCrosspost } from "../../bot/services/crosspostService";
 import { blockMedia } from "../../bot/services/blockedMediaService";
+import { maybeEnqueueFederationFanout } from "../../bot/services/syncedRelay/fanoutEnqueue";
 
 /**
  * Process a relay job
@@ -87,8 +90,10 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
   }
 
   // Get dedup key and lock key from job data
+  // For federated incoming jobs (data.originBotId set), include the origin in the lock
+  // key to avoid false-positive collisions with the same dedupKey from a local sender.
   const dedupKey = data.dedupKey;
-  const lockKey = formatLockKey(dedupKey);
+  const lockKey = formatLockKey(dedupKey, data.originBotId ?? null);
   const workerId = job.id as string;
 
   // Track if we acquired the lock (for cleanup in finally block)
@@ -132,7 +137,8 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
     }
 
     // Crosspost detection check (only for opted-in bots with checked media types)
-    if (isCrosspostEnabled() && dbMessage.type && isCheckedType(dbMessage.type)) {
+    // Skip for federated incoming messages — the origin bot already validated them.
+    if (!data.originBotId && isCrosspostEnabled() && dbMessage.type && isCheckedType(dbMessage.type)) {
       const fileData = await getFileDataForMessage(dbMessage);
       const fileUniqueId = fileData?.file_unique_id;
 
@@ -140,7 +146,8 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
         const crosspostResult = await checkCrosspost(
           fileUniqueId,
           dbMessage.type,
-          user.telegram_id
+          user.telegram_id,
+          !!data.originBotId,
         );
 
         if (!crosspostResult.safe) {
@@ -255,7 +262,11 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
       return;
     }
 
-    // Calculate rank emoji from reputation
+    // Calculate rank emoji from reputation.
+    // TODO(Phase 3.x): when federated messages are enqueued, extend RelayJobData to carry
+    // federated alias/reputation so this worker can source them from the sentinel envelope
+    // rather than from the local user row. For now, data.senderReputation / data.senderAlias
+    // always reflect the local sender and federated messages are not relayed via workers.
     const rankEmoji = getRankEmoji(data.senderReputation);
 
     logger.info(
@@ -387,6 +398,8 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
           senderMsg.message.message_id,
           data.dbMessageId
         );
+        // TODO(syncedRelay/Phase3): pass federated origin ref once FederationFanoutJobData
+        // carries origin_bot_id / origin_message_id through the job schema (Task 3.x).
         await storeMessageMapping(
           data.chatId,
           senderMsg.message.message_id,
@@ -494,15 +507,11 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
 
           const relayedMsg = relayResult.message;
 
-          // Cache mapping IMMEDIATELY so mod commands work right away
-          // (don't wait for all batches to complete)
+          // Return the mapping; it is cached in batch (Redis pipeline) by the
+          // onBatchResolved callback below, so mod commands work as soon as the
+          // recipient's batch resolves — without one awaited Redis round trip
+          // per recipient in the fan-out loop.
           if (relayedMsg && relayedMsg.message_id) {
-            await addMappingToCache(
-              recipient.telegram_id,
-              relayedMsg.message_id,
-              data.dbMessageId
-            );
-
             return {
               success: true,
               isDeactivated: false,
@@ -559,8 +568,7 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
       PARALLEL_BATCHES,
       // Check if message was deleted mid-relay (admin used /delete)
       async () => {
-        const msg = await getMessageById(data.dbMessageId);
-        if (msg?.is_deleted) {
+        if (await isMessageDeleted(data.dbMessageId)) {
           logger.info(
             `[WORKER] Message ${data.dbMessageId} was deleted mid-relay, stopping remaining batches`
           );
@@ -584,6 +592,11 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
           }
         }
         if (batchMappings.length > 0) {
+          // Populate the shared cache (Redis pipeline + local LRU) for this
+          // batch so mod actions work immediately, then persist to Postgres.
+          await addMappingsToCacheBatch(batchMappings);
+          // TODO(syncedRelay/Phase3): pass federated origin ref once FederationFanoutJobData
+          // carries origin_bot_id / origin_message_id through the job schema (Task 3.x).
           await storeMessageMappingBatch(batchMappings);
         }
       }
@@ -623,7 +636,84 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
         `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
     );
 
+    // Delete the user-facing "✅ Media received - PROCESSING please wait"
+    // progress message now that delivery is complete. For batched single-media
+    // uploads multiple jobs share the same progressMessageId — the first
+    // worker to finish wins; subsequent deletes return "message not found"
+    // which we ignore.
+    if (data.progressMessageId) {
+      try {
+        await telegram.deleteMessage(data.chatId, data.progressMessageId);
+      } catch (err: any) {
+        const description = err?.description ?? err?.response?.description ?? "";
+        if (!description.includes("message to delete not found") && !description.includes("message not found")) {
+          logger.debug("[WORKER] Failed to delete progress message", {
+            chatId: data.chatId,
+            progressMessageId: data.progressMessageId,
+            error: err?.message ?? err,
+          });
+        }
+      }
+    }
+
     // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
+
+    // Task 3.3 — federation fanout: after local relay succeeds, enqueue one
+    // federation-fanout job per peer.
+    //
+    // Loop-break: `data.originBotId` is set when this job was enqueued while
+    // processing a federated incoming message (the legacy/gate path set it).
+    // In that case we must NOT re-fanout. When undefined, this is a local
+    // message and we should fanout.
+
+    // Task 5.3 — cross-bot reply resolution: if this message is a reply to a
+    // federated parent, look up the parent's origin_bot_id / origin_message_id
+    // from relayed_messages so peers can resolve the correct local mirror.
+    let replyToOriginMessageId: number | undefined;
+    let replyToOriginBotId: string | undefined;
+    if (data.replyToMessageId) {
+      try {
+        const parentOriginResult = await query(
+          `SELECT DISTINCT origin_bot_id, origin_message_id
+           FROM relayed_messages
+           WHERE message_id = $1
+             AND origin_bot_id IS NOT NULL
+           LIMIT 1`,
+          [data.replyToMessageId]
+        );
+        if (parentOriginResult.rows.length > 0) {
+          const row = parentOriginResult.rows[0];
+          replyToOriginBotId = row.origin_bot_id as string;
+          replyToOriginMessageId = Number(row.origin_message_id);
+          logger.debug(
+            `[WORKER/syncedRelay/fanout] Reply resolves to federated parent: ` +
+            `origin_bot_id=${replyToOriginBotId}, origin_message_id=${replyToOriginMessageId}`
+          );
+        }
+      } catch (err) {
+        // Best-effort — a lookup failure must not block fanout
+        logger.warn("[WORKER/syncedRelay/fanout] Failed to look up federated parent origin ref", {
+          replyToMessageId: data.replyToMessageId,
+          error: err,
+        });
+      }
+    }
+
+    await maybeEnqueueFederationFanout(
+      {
+        originMessageId: data.dbMessageId,
+        originAlias: data.senderAlias,
+        originReputation: data.senderReputation,
+        messageType: data.messageType,
+        body: data.caption,
+        fileData: fileData,
+        replyToOriginMessageId,
+        replyToOriginBotId,
+      },
+      /* receivedFederated */ !!data.originBotId,
+    ).catch((err) => {
+      logger.error("[WORKER] maybeEnqueueFederationFanout threw unexpectedly", { err });
+    });
 
     // Final progress update before completion (fire-and-forget)
     job.updateProgress({

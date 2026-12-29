@@ -94,43 +94,15 @@ aliasHandler.on("message:text", async (ctx, next) => {
       );
       logger.info(`User ${user.telegram_id} changed alias`);
     } else {
-      // User is setting alias for the first time
-
-      // Consume invite code if one is pending (invite-only system)
-      const { getInviteSession, clearInviteSession, consumeInviteCode } =
-        await import("../../services/invitationService");
-      const pendingInviteCode = getInviteSession(user.telegram_id);
-
-      if (pendingInviteCode) {
-        const consumeResult = await consumeInviteCode(pendingInviteCode, user.id);
-        clearInviteSession(user.telegram_id);
-
-        if (!consumeResult.success) {
-          // Invite code is no longer valid - clear alias and re-enter alias mode
-          const { query: dbQuery } = await import("../../../db");
-          await dbQuery(`UPDATE users SET alias = NULL WHERE id = $1`, [user.id]);
-          aliasInputMode.set(user.telegram_id, true);
-
-          await ctx.reply(
-            `❌ <b>Invite Link Invalid</b>\n\n` +
-              `${consumeResult.error}\n\n` +
-              `Please use a valid invite link and try again.`,
-            { parse_mode: "HTML" }
-          );
-          logger.warn(`Invite code consumption failed during alias setup`, {
-            userId: user.id,
-            inviteCode: pendingInviteCode,
-            error: consumeResult.error,
-          });
-          return;
-        }
-
-        logger.info(`Invite code consumed during alias setup`, {
-          userId: user.id,
-          inviteCode: pendingInviteCode,
-          invitationId: consumeResult.invitation?.id,
-        });
-      }
+      // User is setting alias for the first time. Invite slot was already
+      // reserved at click time (startCommand.ts /start invite_<code>) and
+      // is confirmed later, when the user meets the initial media quota.
+      // Just clear the in-memory session hint — the persistent reservation
+      // in invitation_uses is the source of truth.
+      const { clearInviteSession } = await import(
+        "../../services/invitationService"
+      );
+      clearInviteSession(user.telegram_id);
 
       const config = settingsManager.getApprovalConfiguration();
 

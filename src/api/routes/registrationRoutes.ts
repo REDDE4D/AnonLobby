@@ -6,6 +6,7 @@
 import { Router, Request, Response } from "express";
 import { verifyDashboardApiKey } from "../middleware/authMiddleware";
 import { config } from "../../utils/config";
+import * as dynamicSettings from "../../utils/dynamicSettings";
 import { getDashboardBot } from "../index";
 import { version } from "../../../package.json";
 import { isArchivePaymentsEnabled } from "../../bot/services/paymentService";
@@ -37,11 +38,11 @@ router.get("/info", verifyDashboardApiKey, async (_req: Request, res: Response) 
     res.json({
       botUsername: botInfo.username,
       botFirstName: botInfo.firstName,
-      lobbyName: config.lobbyName,
+      lobbyName: dynamicSettings.getLobbyName(),
       version: version,
       features: {
-        queueEnabled: config.queueEnabled,
-        dashboardEnabled: config.dashboardEnabled,
+        queueEnabled: dynamicSettings.getQueueEnabled(),
+        dashboardEnabled: dynamicSettings.getDashboardEnabled(),
         archivePaymentsEnabled: isArchivePaymentsEnabled(),
       },
       environment: config.nodeEnv,

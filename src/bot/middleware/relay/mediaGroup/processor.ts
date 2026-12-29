@@ -19,8 +19,9 @@ import {
   checkUserRateLimit,
   sendMessageRateLimited,
 } from "../../../services/rateLimit";
-import { logger, logError } from "../../../../utils/logger";
+import { logger, logError, logAlbumEvent } from "../../../../utils/logger";
 import { config } from "../../../../utils/config";
+import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { withTimeout, TimeoutError } from "../../../../utils/time";
 import { parseRelayedMessageHeader } from "../../../../utils/messageFormatting";
@@ -33,152 +34,116 @@ import {
   processingMediaGroups,
   mediaGroupLocks,
   lockTimestamps,
+  MediaGroupBuffer,
 } from "./buffer";
 import { relayMediaGroupToUsers } from "./relay";
+import { maybeEnqueueFederationFanout } from "../../../services/syncedRelay/fanoutEnqueue";
 import * as topicService from "../../../services/topicService";
+import { validateMessage } from "../../../services/contentValidationService";
+import { LRUCache } from "../../../../utils/lruCache";
+import { isSyncedRelayEnabled } from "../../../services/federationService";
+import { broadcastControl } from "../../../services/syncedRelay/controlBus";
+import { computeDenyKey } from "../../../services/syncedRelay/denyCache";
+import {
+  deleteMessagesWithBatchedLogging,
+  sendOrUpdateProgressMessage,
+  sendProcessingMessage,
+} from "./progressMessages";
 
 /**
- * Helper to delete messages with batched error logging
- * Reduces log spam when many deletions fail
+ * Tracks media groups that already had one item fail content validation.
+ * Used to drop all subsequent items in the same album silently so the user
+ * sees exactly one rejection message instead of one per item, and to prevent
+ * a partial album from being relayed with holes.
+ *
+ * Key: mediaGroupId, Value: rejection reason (kept for diagnostics)
+ * TTL: 10 minutes — albums never span this long; the LRU just bounds memory.
  */
-async function deleteMessagesWithBatchedLogging(
-  telegram: Api,
-  chatId: number,
-  messages: TelegramMessage[]
-): Promise<void> {
-  const results = await Promise.allSettled(
-    messages.map((msg) =>
-      telegram.deleteMessage(chatId, msg.message_id)
-    )
-  );
+const rejectedMediaGroups = new LRUCache<string, string>({
+  maxSize: 500,
+  ttlMs: 10 * 60 * 1000,
+});
+rejectedMediaGroups.startAutoCleanup(60 * 1000);
 
-  // Count and batch log failures instead of individual logging
-  const failures = results.filter((r) => r.status === "rejected");
-  if (failures.length > 0) {
-    logger.warn(
-      `[MEDIA_GROUP] Failed to delete ${failures.length}/${messages.length} messages`,
-      {
-        chatId,
-        totalMessages: messages.length,
-        failures: failures.length,
-        // Only log first few errors to avoid spam
-        sampleErrors: failures.slice(0, 3).map((r) => {
-          if (r.status === "rejected") {
-            return r.reason instanceof Error ? r.reason.message : String(r.reason);
-          }
-          return null;
-        }),
+/**
+ * Arm the album debounce timeout for a media group.
+ *
+ * Telegram delivers album items as separate updates with no "last item" signal,
+ * so each incoming item clears and re-arms this timeout; the callback fires ~3s
+ * after the LAST item arrives, letting a multi-item album relay as one group
+ * instead of N orphaned singles. The callback bails if the live buffer was
+ * cancelled (set on delete/evict) to avoid stale promise chains, then hands off
+ * to processMediaGroup with error handling + user notification on failure.
+ */
+function armMediaGroupTimeout(mediaGroupId: string): NodeJS.Timeout {
+  return setTimeout(() => {
+    // Check cancellation flag to prevent memory leak from stale promise chains
+    const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
+    if (!currentBuffer || currentBuffer.cancelled) {
+      logger.debug(
+        `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
+      );
+      return;
+    }
+
+    // Wrap in try-catch to prevent unhandled promise rejections
+    processMediaGroup(mediaGroupId).catch((error) => {
+      logger.error(
+        `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
+        { error }
+      );
+
+      // Notify user about failure
+      const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
+      if (failedBuffer && !failedBuffer.cancelled) {
+        sendMessageRateLimited(
+          failedBuffer.telegram as any,
+          failedBuffer.chatId,
+          "❌ Failed to process your media group. Please try sending again.",
+          { parse_mode: "HTML" }
+        ).catch((notifyError) =>
+          logger.error("Failed to notify user about media group failure", {
+            notifyError,
+          })
+        );
       }
-    );
-  }
+
+      // Clean up buffer and processing flag on error
+      mediaGroupBuffers.delete(mediaGroupId);
+      processingMediaGroups.delete(mediaGroupId);
+    });
+  }, 3000); // 3 second timeout to handle large batches
 }
 
 /**
- * Send or update progress message showing upload count
- * @returns message_id of the progress message, or undefined if failed
+ * Create a fresh media-group buffer entry with its debounce timeout armed.
+ *
+ * Builds the full buffer object for the first item of a new album (or the first
+ * item after a media-group-ID collision discarded the old buffer). The buffer
+ * accumulates messages/dbMessageIds; the armed timeout (see armMediaGroupTimeout)
+ * fires ~3s after the last item to process the group.
  */
-async function sendOrUpdateProgressMessage(
-  telegram: Api,
-  chatId: number,
-  itemCount: number,
-  existingMessageId?: number
-): Promise<number | undefined> {
-  const progressText = `📤 Uploading media... (${itemCount} item${
-    itemCount !== 1 ? "s" : ""
-  })`;
-
-  try {
-    if (existingMessageId) {
-      // Edit existing message
-      await telegram.editMessageText(
-        chatId,
-        existingMessageId,
-        progressText
-      );
-      return existingMessageId;
-    } else {
-      // Send new message
-      const msg = await telegram.sendMessage(chatId, progressText);
-      return msg.message_id;
-    }
-  } catch (error) {
-    const err = error as any;
-
-    // Handle "message is not modified" error (content is identical)
-    if (
-      err?.description?.includes("message is not modified") ||
-      err?.description?.includes("not modified")
-    ) {
-      return existingMessageId;
-    }
-
-    // Handle "message to edit not found" error
-    if (
-      err?.description?.includes("message to edit not found") ||
-      err?.description?.includes("message not found")
-    ) {
-      logger.warn(
-        `Progress message ${existingMessageId} not found, sending new one`
-      );
-      try {
-        const msg = await telegram.sendMessage(chatId, progressText);
-        return msg.message_id;
-      } catch (fallbackError) {
-        logger.error("Failed to send fallback progress message", {
-          fallbackError,
-        });
-        return undefined;
-      }
-    }
-
-    logger.error("Failed to update progress message", { error, existingMessageId });
-    return existingMessageId;
-  }
-}
-
-/**
- * Send final "PROCESSING" message with job ID
- */
-async function sendProcessingMessage(
-  telegram: Api,
-  chatId: number,
-  itemCount: number,
-  jobId?: string,
-  progressMessageId?: number
-): Promise<void> {
-  const queueInfo = jobId ? `\nQueue: #${jobId}` : "";
-  const mediaText = itemCount === 1 ? "Media" : `${itemCount} Media`;
-  const finalText = `✅ ${mediaText} received - PROCESSING please wait${queueInfo}`;
-
-  try {
-    if (progressMessageId) {
-      // Try to edit the existing progress message
-      await telegram.editMessageText(
-        chatId,
-        progressMessageId,
-        finalText
-      );
-    } else {
-      // Send new message if no progress message exists
-      await telegram.sendMessage(chatId, finalText);
-    }
-  } catch (error) {
-    const err = error as any;
-    // If edit fails, send a new message
-    if (
-      err?.description?.includes("message to edit not found") ||
-      err?.description?.includes("message not found")
-    ) {
-      logger.warn("Progress message not found, sending new processing message");
-      try {
-        await telegram.sendMessage(chatId, finalText);
-      } catch (fallbackError) {
-        logger.error("Failed to send processing message", { fallbackError });
-      }
-    } else {
-      logger.error("Failed to send processing message", { error });
-    }
-  }
+function createMediaGroupBuffer(
+  mediaGroupId: string,
+  ctx: BotContext,
+  messageType: MessageType,
+  userId: number,
+  topicId: number | null
+): MediaGroupBuffer {
+  return {
+    messages: [],
+    messageType,
+    userId,
+    dbMessageIds: [],
+    telegram: ctx.api as any,
+    chatId: ctx.chat!.id,
+    isProcessing: false,
+    cancelled: false,
+    itemCount: 0,
+    progressMessageId: undefined,
+    topicId,
+    timeout: armMediaGroupTimeout(mediaGroupId),
+  };
 }
 
 /**
@@ -207,6 +172,108 @@ export async function handleMediaGroupItem(
   lockTimestamps.set(mediaGroupId, Date.now()); // Track creation time for cleanup
 
   try {
+    // Atomic content validation for the album as a whole.
+    // The relay middleware skips validateMessage for media-group items because
+    // running it per-item caused partial albums: one item failed (e.g. oversize
+    // file, spam caption) while its siblings buffered and relayed without it.
+    // We validate here under the per-mediaGroupId lock and poison the whole
+    // album on first failure — subsequent items silently drop, and any items
+    // already buffered are discarded.
+    if (!(ctx as any).state?.federated) {
+      if (rejectedMediaGroups.has(mediaGroupId)) {
+        // Album already poisoned — drop the user's original silently and exit.
+        logAlbumEvent("drop:already-poisoned", {
+          mgid: mediaGroupId,
+          msgId: msg.message_id,
+          userId: user.id,
+          reason: rejectedMediaGroups.get(mediaGroupId),
+        });
+        try {
+          await ctx.api.deleteMessage(ctx.chat!.id, msg.message_id);
+        } catch {
+          // Best-effort: user may have already deleted it.
+        }
+        return;
+      }
+
+      const validationResult = validateMessage(msg as any);
+      if (!validationResult.isValid) {
+        const bufferAtRejection = mediaGroupBuffers.get(mediaGroupId);
+        logAlbumEvent("rejected", {
+          mgid: mediaGroupId,
+          msgId: msg.message_id,
+          userId: user.id,
+          alias: user.alias,
+          reason: validationResult.reason,
+          severity: validationResult.severity,
+          isSpam: validationResult.isSpam ?? false,
+          alreadyBuffered: bufferAtRejection?.messages.length ?? 0,
+          messageType,
+          hasCaption: !!("caption" in msg && (msg as any).caption),
+        });
+        logger.warn("Media group item failed content validation", {
+          userId: user.id,
+          alias: user.alias,
+          mediaGroupId,
+          reason: validationResult.reason,
+          severity: validationResult.severity,
+        });
+
+        rejectedMediaGroups.set(mediaGroupId, validationResult.reason ?? "rejected");
+
+        // Federated spam-deny broadcast — same trigger as single-message path.
+        if (validationResult.isSpam && isSyncedRelayEnabled()) {
+          const content: string =
+            (msg as any).text ?? (msg as any).caption ?? "";
+          if (content) {
+            const denyKey = computeDenyKey(user.telegram_id, content);
+            void broadcastControl({ kind: "deny.spam", denyKey, ttl: 60_000 });
+          }
+        }
+
+        // Tear down any items that already buffered for this album so we don't
+        // relay a partial group. Delete their original Telegram messages too,
+        // since we never reached the buffer's own delete pass.
+        const buffer = mediaGroupBuffers.get(mediaGroupId);
+        if (buffer && buffer.userId === user.id && !buffer.isProcessing) {
+          clearTimeout(buffer.timeout);
+          buffer.cancelled = true;
+          mediaGroupBuffers.delete(mediaGroupId);
+
+          if (buffer.messages.length > 0) {
+            await deleteMessagesWithBatchedLogging(
+              ctx.api as any,
+              ctx.chat!.id,
+              buffer.messages
+            );
+          }
+          if (buffer.progressMessageId) {
+            try {
+              await ctx.api.deleteMessage(ctx.chat!.id, buffer.progressMessageId);
+            } catch {
+              // Best-effort: progress message may already be gone.
+            }
+          }
+        }
+
+        // Delete this item's original message too.
+        try {
+          await ctx.api.deleteMessage(ctx.chat!.id, msg.message_id);
+        } catch {
+          // Best-effort.
+        }
+
+        await sendMessageRateLimited(
+          ctx.api,
+          ctx.chat!.id,
+          `⚠️ <b>Album Rejected</b>\n\n${validationResult.reason}\n\n` +
+            "Please modify your album and try again.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+    }
+
     // Check if this is a reply to another message
     let replyToMessageId: number | undefined = undefined;
     let repliedToAlias: string | undefined = undefined;
@@ -304,6 +371,20 @@ export async function handleMediaGroupItem(
       existingBufferForTopic.userId === user.id &&
       !existingBufferForTopic.isProcessing;
 
+    logAlbumEvent("item", {
+      mgid: mediaGroupId,
+      msgId: msg.message_id,
+      userId: user.id,
+      messageType,
+      threadId: (msg as any).message_thread_id ?? null,
+      bufferExists: !!existingBufferForTopic,
+      bufferOwnerMatch: existingBufferForTopic?.userId === user.id,
+      bufferProcessing: existingBufferForTopic?.isProcessing ?? false,
+      inherit: inheritFromExistingBuffer,
+      bufferTopicId: existingBufferForTopic?.topicId ?? null,
+      hasCaption: !!("caption" in msg && (msg as any).caption),
+    });
+
     if (inheritFromExistingBuffer) {
       lobbyTopicId = existingBufferForTopic!.topicId ?? null;
     } else if (settingsManager.getTopicsEnabled()) {
@@ -311,6 +392,12 @@ export async function handleMediaGroupItem(
         const topic = await topicService.getTopicByThreadId(user.id, msg.message_thread_id);
         if (topic) {
           if (topic.is_closed) {
+            logAlbumEvent("drop:topic-closed", {
+              mgid: mediaGroupId,
+              msgId: msg.message_id,
+              userId: user.id,
+              topicId: topic.id,
+            });
             await ctx.reply("This topic is currently closed.", {
               message_thread_id: msg.message_thread_id,
             });
@@ -323,6 +410,11 @@ export async function handleMediaGroupItem(
       if (!msg.message_thread_id) {
         const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
         if (hasSyncedTopics) {
+          logAlbumEvent("drop:general-thread", {
+            mgid: mediaGroupId,
+            msgId: msg.message_id,
+            userId: user.id,
+          });
           await ctx.reply(
             "Please send your message in a specific topic, not the General thread.\n\n" +
             "If you don't see any topics, contact an admin to resync your topics."
@@ -334,6 +426,12 @@ export async function handleMediaGroupItem(
       if (msg.message_thread_id && !lobbyTopicId) {
         const hasSyncedTopics = await topicService.userHasTopicMappings(user.id);
         if (hasSyncedTopics) {
+          logAlbumEvent("drop:thread-unknown", {
+            mgid: mediaGroupId,
+            msgId: msg.message_id,
+            userId: user.id,
+            threadId: msg.message_thread_id,
+          });
           await ctx.reply(
             "This topic is not recognized. It may have been removed.\n" +
             "Please use one of the active topics.",
@@ -359,64 +457,66 @@ export async function handleMediaGroupItem(
       lobbyTopicId
     );
 
-    // Get or create buffer for this media group
+    // Cross-user dedupe phase 2/3: enqueue async perceptual-hash compute for
+    // newly-stored image/video files. Non-hashable media (and oversized) get
+    // marked 'skipped' so tier 2 lookups never consider them as candidates.
+    if (dbMessage.file_id && fileData && settingsManager.getPerceptualDedupeEnabled()) {
+      const isHashable =
+        messageType === "photo" ||
+        messageType === "video" ||
+        messageType === "animation" ||
+        messageType === "video_note";
+      const maxBytes = settingsManager.getPerceptualDedupeMaxFileMb() * 1024 * 1024;
+      const tooBig =
+        typeof fileData.file_size === "number" && fileData.file_size > maxBytes;
+
+      const { markFilePhashStatus } = await import("../../../services/mediaService");
+      if (!isHashable || tooBig) {
+        markFilePhashStatus(dbMessage.file_id, "skipped").catch((err) =>
+          logger.warn(
+            `[PHASH] markFilePhashStatus(skipped) failed for fileId=${dbMessage.file_id}: ${err?.message}`
+          )
+        );
+      } else {
+        // Mark pending synchronously BEFORE enqueue so the row's state is never
+        // ambiguous (NULL = not-yet-enqueued; 'pending' = job in queue). Errors
+        // here aren't fatal — the worker writes the terminal state.
+        markFilePhashStatus(dbMessage.file_id, "pending").catch((err) =>
+          logger.warn(
+            `[PHASH] markFilePhashStatus(pending) failed for fileId=${dbMessage.file_id}: ${err?.message}`
+          )
+        );
+        const { enqueuePerceptualHashJob } = await import("../../../../queue");
+        enqueuePerceptualHashJob({
+          fileId: dbMessage.file_id,
+          telegramFileId: fileData.file_id,
+          fileSizeBytes: fileData.file_size,
+          mediaType: messageType as "photo" | "video" | "animation" | "video_note",
+        }).catch((err) =>
+          logger.warn(
+            `[PHASH] enqueue failed for fileId=${dbMessage.file_id}: ${err?.message}`
+          )
+        );
+      }
+    }
+
+    // Get or create buffer for this media group.
+    // WHY buffer: Telegram delivers album items as separate updates with no
+    // "last item" signal. We collect items under one mediaGroupId and only
+    // process once the debounce timeout below (reset on each new item) fires —
+    // that quiet window is what lets a multi-item album relay as one group
+    // instead of N orphaned singles.
     let buffer = mediaGroupBuffers.get(mediaGroupId);
 
     if (!buffer) {
       // Create new buffer with telegram instance to avoid stale context
-      buffer = {
-        messages: [],
+      buffer = createMediaGroupBuffer(
+        mediaGroupId,
+        ctx,
         messageType,
-        userId: user.id,
-        dbMessageIds: [],
-        telegram: ctx.api as any,
-        chatId: ctx.chat!.id,
-        isProcessing: false,
-        cancelled: false,
-        itemCount: 0,
-        progressMessageId: undefined,
-        topicId: lobbyTopicId,
-        timeout: setTimeout(() => {
-          // Check cancellation flag to prevent memory leak from stale promise chains
-          const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
-          if (!currentBuffer || currentBuffer.cancelled) {
-            logger.debug(
-              `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
-            );
-            return;
-          }
-
-          // Wrap in try-catch to prevent unhandled promise rejections
-          processMediaGroup(mediaGroupId).catch((error) => {
-            logger.error(
-              `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
-              { error }
-            );
-
-            // Notify user about failure
-            const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-            if (failedBuffer && !failedBuffer.cancelled) {
-              sendMessageRateLimited(
-                failedBuffer.telegram as any,
-                failedBuffer.chatId,
-                "❌ Failed to process your media group. Please try sending again.",
-                { parse_mode: "HTML" }
-              ).catch((notifyError) =>
-                logger.error(
-                  "Failed to notify user about media group failure",
-                  {
-                    notifyError,
-                  }
-                )
-              );
-            }
-
-            // Clean up buffer and processing flag on error
-            mediaGroupBuffers.delete(mediaGroupId);
-            processingMediaGroups.delete(mediaGroupId);
-          });
-        }, 3000), // 3 second timeout to handle large batches
-      };
+        user.id,
+        lobbyTopicId
+      );
       mediaGroupBuffers.set(mediaGroupId, buffer);
       logger.info(
         `[MEDIA_GROUP] Created buffer for ${mediaGroupId} (user ${user.id})`
@@ -437,55 +537,13 @@ export async function handleMediaGroupItem(
         mediaGroupBuffers.delete(mediaGroupId);
 
         // Create new buffer for current user
-        buffer = {
-          messages: [],
+        buffer = createMediaGroupBuffer(
+          mediaGroupId,
+          ctx,
           messageType,
-          userId: user.id,
-          dbMessageIds: [],
-          telegram: ctx.api as any,
-          chatId: ctx.chat!.id,
-          isProcessing: false,
-          cancelled: false,
-          itemCount: 0,
-          progressMessageId: undefined,
-          topicId: lobbyTopicId,
-          timeout: setTimeout(() => {
-            // Check cancellation flag to prevent memory leak from stale promise chains
-            const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
-            if (!currentBuffer || currentBuffer.cancelled) {
-              logger.debug(
-                `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
-              );
-              return;
-            }
-
-            processMediaGroup(mediaGroupId).catch((error) => {
-              logger.error(
-                `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
-                { error }
-              );
-
-              // Notify user about failure
-              const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-              if (failedBuffer && !failedBuffer.cancelled) {
-                sendMessageRateLimited(
-                  failedBuffer.telegram as any,
-                  failedBuffer.chatId,
-                  "❌ Failed to process your media group. Please try sending again.",
-                  { parse_mode: "HTML" }
-                ).catch((notifyError) =>
-                  logger.error(
-                    "Failed to notify user about media group failure",
-                    { notifyError }
-                  )
-                );
-              }
-
-              mediaGroupBuffers.delete(mediaGroupId);
-              processingMediaGroups.delete(mediaGroupId);
-            });
-          }, 3000),
-        };
+          user.id,
+          lobbyTopicId
+        );
         mediaGroupBuffers.set(mediaGroupId, buffer);
         logger.info(
           `[MEDIA_GROUP] Created new buffer after collision for ${mediaGroupId} (user ${user.id})`
@@ -495,44 +553,7 @@ export async function handleMediaGroupItem(
         if (!buffer.isProcessing) {
           clearTimeout(buffer.timeout);
           buffer.cancelled = false; // Reset cancellation flag for new timeout
-          buffer.timeout = setTimeout(() => {
-            // Check cancellation flag to prevent memory leak from stale promise chains
-            const currentBuffer = mediaGroupBuffers.get(mediaGroupId);
-            if (!currentBuffer || currentBuffer.cancelled) {
-              logger.debug(
-                `[MEDIA_GROUP] Timeout callback cancelled for ${mediaGroupId}`
-              );
-              return;
-            }
-
-            // Wrap in try-catch to prevent unhandled promise rejections
-            processMediaGroup(mediaGroupId).catch((error) => {
-              logger.error(
-                `[MEDIA_GROUP] Error processing media group ${mediaGroupId}`,
-                { error }
-              );
-
-              // Notify user about failure
-              const failedBuffer = mediaGroupBuffers.get(mediaGroupId);
-              if (failedBuffer && !failedBuffer.cancelled) {
-                sendMessageRateLimited(
-                  failedBuffer.telegram as any,
-                  failedBuffer.chatId,
-                  "❌ Failed to process your media group. Please try sending again.",
-                  { parse_mode: "HTML" }
-                ).catch((notifyError) =>
-                  logger.error(
-                    "Failed to notify user about media group failure",
-                    { notifyError }
-                  )
-                );
-              }
-
-              // Clean up buffer and processing flag on error
-              mediaGroupBuffers.delete(mediaGroupId);
-              processingMediaGroups.delete(mediaGroupId);
-            });
-          }, 3000); // 3 second timeout to handle large batches
+          buffer.timeout = armMediaGroupTimeout(mediaGroupId);
         } else {
           logger.debug(
             `[MEDIA_GROUP] Buffer ${mediaGroupId} is already processing, not resetting timeout`
@@ -626,9 +647,20 @@ export async function processMediaGroup(mediaGroupId: string) {
   const buffer = mediaGroupBuffers.get(mediaGroupId);
 
   if (!buffer) {
+    logAlbumEvent("process:no-buffer", { mgid: mediaGroupId });
     logger.warn(`[MEDIA_GROUP] Buffer not found for ${mediaGroupId}`);
     return;
   }
+
+  logAlbumEvent("process:start", {
+    mgid: mediaGroupId,
+    userId: buffer.userId,
+    bufferedCount: buffer.messages.length,
+    dbMessageIdCount: buffer.dbMessageIds.length,
+    topicId: buffer.topicId ?? null,
+    isProcessing: buffer.isProcessing,
+    aligned: buffer.messages.length === buffer.dbMessageIds.length,
+  });
 
   // Rate limiting is now checked per-item during buffering (see handleMediaGroupItem)
   // No need to check again here
@@ -791,6 +823,11 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
           { parse_mode: "HTML" }
         );
       } else if (quotaResult.shouldSendApproval && quotaResult.allInitialMediaIds) {
+        const { confirmInviteReservation } = await import(
+          "../../../services/invitationService"
+        );
+        await confirmInviteReservation(user.id);
+
         await sendApprovalRequest(
           minimalCtx,
           user,
@@ -830,7 +867,7 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
     await deleteMessagesWithBatchedLogging(telegram as any, chatId, messages);
 
     // FEATURE FLAG: Queue-based relay (if enabled)
-    if (config.queueEnabled) {
+    if (dynamicSettings.getQueueEnabled()) {
       logger.info(
         `[QUEUE] Enqueueing media group relay job for user ${userId}, media group ${mediaGroupId} (${messages.length} items)`
       );
@@ -856,6 +893,7 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
           senderReputation: user.reputation,
           topicId: topicId,
           createdAt: Date.now(),
+          progressMessageId,
           dedupKey, // Add dedup key for Redis locking and job ID
         });
 
@@ -936,6 +974,43 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
       topicId,
       replyToMessageId
     );
+
+    // Task 3.3 — federation fanout for media groups (legacy in-process path).
+    // We enqueue ONE fanout job per group item using the root dbMessageId so
+    // the receiving peer can relay each item individually. This is the v1
+    // split-on-receive approach: the peer receives items as separate messages.
+    // NOTE: Media groups received via the federation gate arrive as individual
+    // single messages (the group structure is not preserved cross-bot), so
+    // ctx.state.federated is the correct loop-break guard here.
+    //
+    // TODO(v2): Consider forwarding group metadata to preserve album structure
+    // across federation peers.
+    const fedState = (minimalCtx as any).state?.federated;
+    const firstDbMsgId = dbMessageIds[0];
+    if (firstDbMsgId !== undefined) {
+      // Extract body from the first message (caption of first item in group)
+      const firstMsg = messages[0];
+      const body = firstMsg
+        ? ("caption" in firstMsg ? (firstMsg as any).caption : undefined) ?? undefined
+        : undefined;
+
+      for (const dbMsgId of dbMessageIds) {
+        await maybeEnqueueFederationFanout(
+          {
+            originMessageId: dbMsgId,
+            originAlias: user.alias ?? "",
+            originReputation: user.reputation,
+            messageType,
+            // Only attach body to the first item; subsequent items carry no caption
+            body: dbMsgId === firstDbMsgId ? body : undefined,
+            fileData: undefined, // file_id not available in buffer path; fanout processor fetches from DB
+          },
+          !!fedState,
+        ).catch((err) => {
+          logger.error("[mediaGroup/legacy] maybeEnqueueFederationFanout threw unexpectedly", { err, dbMsgId });
+        });
+      }
+    }
   } catch (error) {
     logError(error as Error, { userId, mediaGroupId });
   }

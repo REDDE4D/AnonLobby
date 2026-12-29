@@ -15,6 +15,7 @@ import { Bot } from "grammy";
 import { pool } from "../db";
 import { logger } from "../utils/logger";
 import { config } from "../utils/config";
+import * as dynamicSettings from "../utils/dynamicSettings";
 import {
   initializeEventBus,
   shutdownEventBus,
@@ -38,6 +39,7 @@ import voucherRoutes from "./routes/voucherRoutes";
 import purchaseRoutes from "./routes/purchaseRoutes";
 import topicRoutes from "./routes/topicRoutes";
 import federationRoutes from "./routes/federationRoutes";
+import appealsRoutes from "./routes/appealsRoutes";
 
 interface HealthStatus {
   status: "healthy" | "unhealthy";
@@ -177,9 +179,10 @@ function createApp(): Express {
   expressApp.use("/api/purchases", purchaseRoutes);
   expressApp.use("/api/topics", topicRoutes);
   expressApp.use("/api/federation", federationRoutes);
+  expressApp.use("/api/appeals", appealsRoutes);
 
   // Serve static dashboard files in production
-  if (config.nodeEnv === "production" && config.dashboardEnabled) {
+  if (config.nodeEnv === "production" && dynamicSettings.getDashboardEnabled()) {
     // Path from dist/api/index.js to dist/dashboard/
     const dashboardPath = path.join(__dirname, "../dashboard");
 
@@ -243,7 +246,7 @@ export async function startDashboardServer(port: number = 3000): Promise<void> {
   }
 
   // Initialize WebSocket support if enabled
-  if (config.dashboardEnabled && config.websocketEnabled) {
+  if (dynamicSettings.getDashboardEnabled() && config.websocketEnabled) {
     try {
       // Initialize event bus (Redis pub/sub)
       await initializeEventBus();
@@ -263,7 +266,7 @@ export async function startDashboardServer(port: number = 3000): Promise<void> {
   httpServer.listen(port, () => {
     logger.info(`Dashboard server listening on port ${port}`);
     logger.info(`Health check endpoint: http://localhost:${port}/health`);
-    if (config.dashboardEnabled) {
+    if (dynamicSettings.getDashboardEnabled()) {
       logger.info(`Dashboard API available at: http://localhost:${port}/api`);
       if (config.websocketEnabled) {
         logger.info(`WebSocket endpoint: ws://localhost:${port}`);

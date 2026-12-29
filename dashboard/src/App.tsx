@@ -26,6 +26,7 @@ const SessionsPage = lazy(() => import('./pages/SessionsPage'));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 const RolesPage = lazy(() => import('./pages/RolesPage'));
 const RulesPage = lazy(() => import('./pages/RulesPage'));
+const InvitationsPage = lazy(() => import('./pages/InvitationsPage'));
 const RejectionReasonsPage = lazy(() => import('./pages/RejectionReasonsPage'));
 const AnnouncementsPage = lazy(() => import('./pages/AnnouncementsPage'));
 const BlockedMediaPage = lazy(() => import('./pages/BlockedMediaPage'));
@@ -44,6 +45,7 @@ const AccountSettingsPage = lazy(() => import('./pages/AccountSettingsPage'));
 const CasesPage = lazy(() => import('./pages/CasesPage'));
 const CrosspostProtectionPage = lazy(() => import('./pages/CrosspostProtectionPage'));
 const FederationPage = lazy(() => import('./pages/FederationPage'));
+const AppealsPage = lazy(() => import('./pages/AppealsPage'));
 const TelegramAccountsPage = lazy(() => import('./pages/TelegramAccountsPage'));
 const BotProfilesPage = lazy(() => import('./pages/BotProfilesPage'));
 
@@ -88,6 +90,8 @@ function App() {
  <Route path="/users/:id" element={<PermissionGuard permission="users.view"><UserDetailPage /></PermissionGuard>} />
  <Route path="/moderation" element={<PermissionGuard permission="moderation.view"><ModerationPage /></PermissionGuard>} />
               <Route path="/cases" element={<PermissionGuard permission="moderation.view"><CasesPage /></PermissionGuard>} />
+ <Route path="/invitations" element={<PermissionGuard permission="moderation.view"><InvitationsPage /></PermissionGuard>} />
+ <Route path="/appeals" element={<PermissionGuard permission="moderation.view"><AppealsPage /></PermissionGuard>} />
  <Route path="/multiban" element={<PermissionGuard permission="moderation.actions"><MultiBanPage /></PermissionGuard>} />
 
  {/* Analytics */}

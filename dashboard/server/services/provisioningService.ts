@@ -61,6 +61,10 @@ export interface ProvisioningConfig {
 
   // Federation: automatically add this bot to an existing federation after provisioning
   federationId?: string;
+
+  // Settings copy: copy copy-safe settings from an existing template bot
+  templateBotId?: string;
+  settingsCategories?: string[];
 }
 
 export interface ProvisioningContext {
@@ -312,11 +316,19 @@ const steps: ProvisioningStep[] = [
         { src: 'package-lock.json', dest: 'package-lock.json' },
       ];
 
+      const requiredItems = new Set(['package.json', 'package-lock.json']);
+
       for (const item of filesToCopy) {
         const srcPath = path.join(sourceDir, item.src);
         const destPath = path.join(ctx.installDir, item.dest);
 
         if (!fs.existsSync(srcPath)) {
+          if (requiredItems.has(item.src)) {
+            throw new Error(
+              `Required source file missing: ${srcPath}. ` +
+                `Ensure BOT_CODE_SOURCE_DIR (${sourceDir}) contains an up-to-date checkout including ${item.src}.`,
+            );
+          }
           console.warn(`[Provisioning] Source path not found, skipping: ${srcPath}`);
           continue;
         }
@@ -348,12 +360,28 @@ const steps: ProvisioningStep[] = [
   {
     name: 'Installing dependencies',
     async execute(_cfg, ctx) {
-      execSync('npm ci --omit=dev', {
-        cwd: ctx.installDir,
-        timeout: 180000, // 3 minutes
-        stdio: 'pipe',
-        env: { ...process.env, NODE_ENV: 'production' },
-      });
+      const npmEnv = { ...process.env, NODE_ENV: 'production' };
+      try {
+        execSync('npm ci --omit=dev', {
+          cwd: ctx.installDir,
+          timeout: 180000, // 3 minutes
+          stdio: 'pipe',
+          env: npmEnv,
+        });
+      } catch (err) {
+        // Fallback when the copied lockfile is out of sync with package.json
+        // (matches deploy-interactive.sh:497 behavior).
+        console.warn(
+          '[Provisioning] npm ci failed, falling back to npm install --omit=dev:',
+          (err as Error)?.message,
+        );
+        execSync('npm install --omit=dev', {
+          cwd: ctx.installDir,
+          timeout: 240000, // 4 minutes
+          stdio: 'pipe',
+          env: npmEnv,
+        });
+      }
     },
     async rollback() { /* covered by step 3 */ },
   },
@@ -363,6 +391,25 @@ const steps: ProvisioningStep[] = [
     name: 'Running database migrations',
     async execute(_cfg, ctx) {
       execSync('node -r dotenv/config scripts/migrate.js', {
+        cwd: ctx.installDir,
+        timeout: 60000,
+        stdio: 'pipe',
+        env: { ...process.env, DATABASE_URL: ctx.databaseUrl },
+      });
+    },
+    async rollback() { /* covered by step 2 (database drop) */ },
+  },
+
+  // Step 7.5: Seed bot_settings from .env values written in step 5.
+  // Without this, bot_settings rows seeded by migrations 128/130 keep their
+  // placeholder defaults (empty strings, "Anonymous Lobby", etc.) and the
+  // dashboard SettingsPage shows blanks instead of the wizard-supplied values.
+  // The script only overwrites rows that still hold the migration placeholder,
+  // so it is safe to re-run.
+  {
+    name: 'Seeding bot_settings from .env',
+    async execute(_cfg, ctx) {
+      execSync('npm run seed-settings', {
         cwd: ctx.installDir,
         timeout: 60000,
         stdio: 'pipe',
@@ -573,6 +620,33 @@ const steps: ProvisioningStep[] = [
       } catch { /* best effort */ }
     },
   },
+
+  // Step 14: Copy settings from template bot (optional, best-effort)
+  {
+    name: 'Copying settings from template',
+    async execute(cfg, ctx) {
+      if (!cfg.templateBotId || !cfg.settingsCategories?.length) return;
+      try {
+        const { copyBotSettings } = await import('./copyBotSettings.js');
+        const targetApiUrl = `http://${config.botApiHost}:${cfg.healthCheckPort}`;
+        const result = await copyBotSettings({
+          templateBotId: cfg.templateBotId,
+          targetApiUrl,
+          targetApiKey: ctx.apiKey,
+          categories: cfg.settingsCategories,
+        });
+        console.log(
+          `[Provisioning] Copied ${result.copied} settings from template ${cfg.templateBotId}`
+        );
+      } catch (err: any) {
+        // Best-effort: never fail a deploy over an optional settings copy.
+        console.warn('[Provisioning] Settings copy failed (continuing):', err?.message || err);
+      }
+    },
+    async rollback() {
+      /* no-op: settings copy is best-effort and leaves no provisioning artifacts */
+    },
+  },
 ];
 
 // ============================================================================
@@ -659,8 +733,10 @@ async function runProvisioning(
       completedSteps.push(step.name);
       await updateJobStatus(jobId, { completedSteps });
 
-      // Set bot_id after step 12 (bot registration) completes
-      if (stepNum === 12) {
+      // Set bot_id + log creation right after the bot is registered in the
+      // dashboard. Matched by step NAME (not position) so inserting/reordering
+      // steps can't silently fire this on the wrong step.
+      if (step.name === 'Registering in dashboard') {
         await updateJobStatus(jobId, { botId: context.botId });
 
         // Log bot creation to audit log

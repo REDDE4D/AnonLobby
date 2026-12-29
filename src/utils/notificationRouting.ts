@@ -8,12 +8,14 @@
 
 import { Api } from "grammy";
 import { logger } from "./logger";
+import { isThreadNotFoundError } from "./telegram";
 import { query, queryMany } from "../db";
 import { User } from "../types/database";
 import {
   getTopicByNotificationType,
   getThreadIdForUser,
   createTopicInUserChat,
+  deleteThreadMapping,
   seedNotificationTopics,
 } from "../bot/services/topicService";
 
@@ -116,6 +118,7 @@ export async function sendNotificationToStaffPrivateChats(
     let sentCount = 0;
     let failCount = 0;
     let topicCreatedCount = 0;
+    let staleMappingsHealed = 0;
     const sentMessages: { telegramId: number; messageId: number; threadId?: number }[] = [];
 
     for (const user of staffUsers) {
@@ -139,18 +142,44 @@ export async function sendNotificationToStaffPrivateChats(
               threadId = created;
               topicCreatedCount++;
             } else {
+              // Topic creation failed (e.g. BOT_FORUM_CREATE_FORBIDDEN). Fall back
+              // to delivering in the user's main chat without a thread_id so the
+              // notification still reaches them.
               logger.warn(
-                `[NOTIFY] Failed to create topic "${lobbyTopic.name}" in chat for user ${user.id} (returned null)`
+                `[NOTIFY] Could not create topic "${lobbyTopic.name}" for user ${user.id} — falling back to main chat`
               );
             }
           }
         }
 
-        const result = await api.sendMessage(user.telegram_id, message, {
-          parse_mode: options?.parse_mode ?? "HTML",
-          ...(options?.reply_markup ? { reply_markup: options.reply_markup } : {}),
-          ...(threadId ? { message_thread_id: threadId } : {}),
-        });
+        let result;
+        try {
+          result = await api.sendMessage(user.telegram_id, message, {
+            parse_mode: options?.parse_mode ?? "HTML",
+            ...(options?.reply_markup ? { reply_markup: options.reply_markup } : {}),
+            ...(threadId ? { message_thread_id: threadId } : {}),
+          });
+        } catch (sendError: any) {
+          // Self-heal stale thread mappings: if the user deleted the topic from
+          // their forum chat, the stored thread_id is dead. Drop the mapping and
+          // retry once without a thread_id so the notification still arrives.
+          if (lobbyTopic && threadId && isThreadNotFoundError(sendError)) {
+            await deleteThreadMapping(user.id, lobbyTopic.id).catch((err) =>
+              logger.warn(
+                `[NOTIFY] Failed to delete stale thread mapping for user ${user.id}, topic ${lobbyTopic.id}`,
+                { error: (err as Error).message }
+              )
+            );
+            staleMappingsHealed++;
+            result = await api.sendMessage(user.telegram_id, message, {
+              parse_mode: options?.parse_mode ?? "HTML",
+              ...(options?.reply_markup ? { reply_markup: options.reply_markup } : {}),
+            });
+            threadId = undefined;
+          } else {
+            throw sendError;
+          }
+        }
         sentCount++;
 
         // Track sent message for later editing
@@ -213,7 +242,7 @@ export async function sendNotificationToStaffPrivateChats(
     logger.info(
       `[NOTIFY] Private staff notifications: ${sentCount} sent, ${failCount} failed` +
         (lobbyTopic
-          ? ` (topic: ${lobbyTopic.name}, threads created: ${topicCreatedCount})`
+          ? ` (topic: ${lobbyTopic.name}, threads created: ${topicCreatedCount}, stale mappings healed: ${staleMappingsHealed})`
           : " (no topic thread)")
     );
   } catch (error) {

@@ -85,6 +85,19 @@ export async function saveApiCredentials(apiId: number, apiHash: string): Promis
 }
 
 // ---------------------------------------------------------------------------
+// Dispute preview account (which account fetches >20MB dispute media)
+// ---------------------------------------------------------------------------
+
+export async function getDisputePreviewAccount(): Promise<string | null> {
+  const { data } = await api.get('/dispute-preview-account');
+  return data.accountId ?? null;
+}
+
+export async function saveDisputePreviewAccount(accountId: string | null): Promise<void> {
+  await api.put('/dispute-preview-account', { accountId });
+}
+
+// ---------------------------------------------------------------------------
 // Account CRUD
 // ---------------------------------------------------------------------------
 
@@ -229,17 +242,22 @@ export async function mintBotToken(args: {
 // Token replacement (on bot detail)
 // ---------------------------------------------------------------------------
 
-export type ReplaceTokenMode = 'revoke' | 'newbot';
+export type ReplaceTokenMode = 'revoke' | 'newbot' | 'manual';
 
 export interface ReplaceTokenArgs {
   botId: string;
-  telegramAccountId: string;
+  /** Required for "revoke" and "newbot"; not used for "manual". */
+  telegramAccountId?: string;
   restart?: boolean;
   mode?: ReplaceTokenMode;
   // newbot-mode only:
   newBotName?: string;
   newBotUsername?: string;
   profileId?: string;
+  // manual-mode only:
+  token?: string;
+  /** manual-mode only: confirm a deliberate identity repoint to a different bot. */
+  allowIdentityChange?: boolean;
 }
 
 export async function replaceBotToken(args: ReplaceTokenArgs): Promise<{
@@ -252,14 +270,20 @@ export async function replaceBotToken(args: ReplaceTokenArgs): Promise<{
 }> {
   const csrf = getCsrfTokenFromCookie();
   const body: Record<string, any> = {
-    telegramAccountId: args.telegramAccountId,
     restart: args.restart ?? true,
     mode: args.mode || 'revoke',
   };
+  if (args.mode !== 'manual') {
+    body.telegramAccountId = args.telegramAccountId;
+  }
   if (args.mode === 'newbot') {
     body.newBotName = args.newBotName;
     body.newBotUsername = args.newBotUsername;
     if (args.profileId) body.profileId = args.profileId;
+  }
+  if (args.mode === 'manual') {
+    body.token = args.token;
+    if (args.allowIdentityChange) body.allowIdentityChange = true;
   }
   const { data } = await axios.post(
     `/api/bots/${args.botId}/replace-token`,

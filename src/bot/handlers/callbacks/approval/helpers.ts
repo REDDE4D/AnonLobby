@@ -2,18 +2,19 @@ import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { shouldIgnoreMessageDeleteError } from "../../../../utils/telegram";
 import { approvalMediaMessages } from "../shared/helpers";
+import * as dynamicSettings from '../../../../utils/dynamicSettings';
 
 export async function cleanupApprovalMedia(
   ctx: BotContext,
   approvalId: number
 ): Promise<void> {
-  // Get admin group chat ID from config
-  const { config } = await import("../../../../utils/config");
-  if (!config.adminGroupChatId) {
+  // Get admin group chat ID from dynamic settings
+  const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+  if (!adminGroupChatId) {
     logger.warn(`[CLEANUP] Admin group not configured, skipping cleanup for approval ${approvalId}`);
     return;
   }
-  const chatId = parseInt(config.adminGroupChatId, 10);
+  const chatId = parseInt(adminGroupChatId, 10);
 
   // Track successfully deleted messages for database cleanup
   const successfullyDeleted: number[] = [];
@@ -102,11 +103,13 @@ export async function cleanupApprovalMedia(
   }
 
   // Remove from topic_messages table if using approval topic
-  if (config.approvalTopicId && successfullyDeleted.length > 0) {
+  const approvalTopicIdStr = dynamicSettings.getApprovalTopicId();
+  if (approvalTopicIdStr && successfullyDeleted.length > 0) {
+    const approvalTopicId = parseInt(approvalTopicIdStr, 10);
     try {
       logger.debug(`[CLEANUP] Deleting ${successfullyDeleted.length} messages from topic_messages table...`);
       const { deleteTopicMessages } = await import("../../../../db/index");
-      await deleteTopicMessages(chatId, config.approvalTopicId, successfullyDeleted);
+      await deleteTopicMessages(chatId, approvalTopicId, successfullyDeleted);
       logger.info(`[CLEANUP] ✅ Deleted ${successfullyDeleted.length} messages from topic_messages database table`);
     } catch (error) {
       logger.error("[CLEANUP] ❌ Failed to delete topic messages from database", {

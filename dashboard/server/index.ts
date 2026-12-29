@@ -41,12 +41,15 @@ import crossBotUserManagementRoutes from './routes/crossBotUserManagementRoutes.
 import crossBotRulesRoutes from './routes/crossBotRulesRoutes.js';
 import provisioningRoutes from './routes/provisioningRoutes.js';
 import telegramRoutes from './routes/telegramRoutes.js';
+import adminGroupRoutes from './routes/adminGroupRoutes.js';
 import telegramAccountRoutes from './routes/telegramAccountRoutes.js';
 import botProfileRoutes from './routes/botProfileRoutes.js';
 import auditRoutes from './routes/auditRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import crosspostRoutes from './routes/crosspostRoutes.js';
 import federationRoutes from './routes/federation/index.js';
+import disputePreviewRoutes from './routes/disputePreviewRoutes.js';
+import { sweepStaleMaterializations } from './services/disputePreviewService.js';
 
 let server: http.Server | null = null;
 
@@ -195,6 +198,9 @@ function createApp(): Express {
   // Telegram validation routes (admin group validation and topic management)
   app.use('/api/telegram', apiRateLimiter, telegramRoutes);
 
+  // Admin group: validate + atomic settings batch update via bot HTTP API
+  app.use('/api/admin-group', apiRateLimiter, adminGroupRoutes);
+
   // Telegram user-account management (saved Telethon sessions used to drive @BotFather)
   app.use('/api/telegram-accounts', apiRateLimiter, telegramAccountRoutes);
 
@@ -209,6 +215,9 @@ function createApp(): Express {
 
   // Federation routes (mixed auth: bot API key + dashboard session; CSRF handled inside router)
   app.use('/api/federation', apiRateLimiter, federationRoutes);
+
+  // Dispute big-file preview (materialize/stream/cleanup; CSRF applied inside router for writes)
+  app.use('/api/dispute-preview', apiRateLimiter, disputePreviewRoutes);
 
   // Proxy routes with dynamic rate limiting based on path
   // Media endpoints get higher rate limit for dashboard moderation page
@@ -325,6 +334,12 @@ export async function startServer(): Promise<void> {
 
   // Start health monitoring
   startHealthMonitor();
+
+  // Dispute preview TTL sweeper — removes stale temp files every 30 minutes
+  const PREVIEW_TTL_MS = 6 * 60 * 60 * 1000; // 6h
+  setInterval(() => {
+    sweepStaleMaterializations(PREVIEW_TTL_MS).catch(() => { /* best-effort */ });
+  }, 30 * 60 * 1000); // every 30 min
 
   // Handle graceful shutdown
   process.on('SIGTERM', shutdown);

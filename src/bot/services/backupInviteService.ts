@@ -1,5 +1,5 @@
 import { query, queryOne, queryCount } from "../../db";
-import { config } from "../../utils/config";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 import { Api } from "grammy";
 
 /**
@@ -50,14 +50,15 @@ export async function markBackupInviteSent(userId: number): Promise<void> {
  * @throws Error if BACKUP_GROUP_CHAT_ID not configured
  */
 export async function generateBackupInviteLink(telegram: Api): Promise<string> {
-  if (!config.backupGroupChatId) {
+  const backupGroupChatId = dynamicSettings.getBackupGroupChatId();
+  if (!backupGroupChatId) {
     throw new Error("BACKUP_GROUP_CHAT_ID not configured");
   }
 
   const expireDate = Math.floor(Date.now() / 1000) + (24 * 60 * 60); // 24 hours
 
   const invite = await telegram.createChatInviteLink(
-    config.backupGroupChatId,
+    backupGroupChatId,
     {
       member_limit: 1,  // Single use
       expire_date: expireDate,

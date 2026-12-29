@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getApprovalMedia, bulkApprovalAction, deleteApproval } from '../../api/client';
+import { getApprovalMedia, bulkApprovalAction, deleteApproval, getApprovalDownloadUrl, downloadApprovalsBulk, getRejectionReasons } from '../../api/client';
 import { transferUser, getFederationGroups } from '../../api/federationApi';
 import type { FederationGroup } from '../../api/federationApi';
 import MediaPreview from '../MediaPreview';
 import MediaLightbox from '../MediaLightbox';
-import { CheckIcon, XMarkIcon, NoSymbolIcon, InboxIcon, TrashIcon } from './icons';
+import { CheckIcon, XMarkIcon, NoSymbolIcon, InboxIcon, TrashIcon, DownloadIcon } from './icons';
+import { RejectModal } from './ModerationModals';
 
 // Custom hook for intersection observer (lazy loading)
 function useInView(options?: IntersectionObserverInit) {
@@ -183,6 +184,15 @@ function ApprovalCard({
  <TrashIcon />
  Delete
  </button>
+ <a
+ href={getApprovalDownloadUrl(approval.id)}
+ download
+ className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-[14px] font-medium bg-slate-700 text-white rounded-xl hover:bg-slate-800 transition-colors flex-1 sm:flex-initial"
+ title="Download all submitted media as ZIP"
+ >
+ <DownloadIcon />
+ Download
+ </a>
  {showTransfer && (
  <button
   onClick={() => onTransfer(approval)}
@@ -232,7 +242,18 @@ export default function ApprovalsTab({
  const [transferTarget, setTransferTarget] = useState<any | null>(null);
  const [selectedTargetBot, setSelectedTargetBot] = useState('');
  const [bulkTransferModal, setBulkTransferModal] = useState(false);
+ const [bulkRejectModal, setBulkRejectModal] = useState(false);
+ const [bulkRejectReason, setBulkRejectReason] = useState('');
+ const [bulkRejectReasonId, setBulkRejectReasonId] = useState<number | null>(null);
  const queryClient = useQueryClient();
+
+ // Fetch rejection reasons when bulk reject modal opens
+ const { data: rejectionReasonsData, isLoading: rejectionReasonsLoading } = useQuery({
+  queryKey: ['rejection-reasons', botId],
+  queryFn: () => getRejectionReasons(),
+  enabled: bulkRejectModal && !!botId,
+  staleTime: 1000 * 60 * 5,
+ });
 
  // Fetch federation groups to check if transfer is available
  const { data: federations } = useQuery({
@@ -275,10 +296,13 @@ export default function ApprovalsTab({
  }, [approvals]);
 
  const bulkMutation = useMutation({
-  mutationFn: ({ action, ids, reason }: { action: 'approve' | 'reject' | 'block' | 'delete'; ids: number[]; reason?: string }) =>
-   bulkApprovalAction(action, ids, reason),
+  mutationFn: ({ action, ids, reason, reasonId }: { action: 'approve' | 'reject' | 'block' | 'delete'; ids: number[]; reason?: string; reasonId?: number }) =>
+   bulkApprovalAction(action, ids, reason, reasonId),
   onSuccess: () => {
    setSelectedIds(new Set());
+   setBulkRejectModal(false);
+   setBulkRejectReason('');
+   setBulkRejectReasonId(null);
    queryClient.refetchQueries({ queryKey: ['approvals'] });
    queryClient.invalidateQueries({ queryKey: ['stats-overview'] });
   },
@@ -322,6 +346,14 @@ export default function ApprovalsTab({
    setSelectedTargetBot('');
    queryClient.refetchQueries({ queryKey: ['approvals'] });
    queryClient.invalidateQueries({ queryKey: ['stats-overview'] });
+  },
+ });
+
+ const bulkDownloadMutation = useMutation({
+  mutationFn: (ids: number[]) => downloadApprovalsBulk(ids),
+  onError: (err: unknown) => {
+   const msg = err instanceof Error ? err.message : 'Download failed';
+   alert(`Bulk download failed: ${msg}`);
   },
  });
 
@@ -377,7 +409,11 @@ export default function ApprovalsTab({
      <CheckIcon /> Approve
     </button>
     <button
-     onClick={() => bulkMutation.mutate({ action: 'reject', ids: selectedArray })}
+     onClick={() => {
+      setBulkRejectReason('');
+      setBulkRejectReasonId(null);
+      setBulkRejectModal(true);
+     }}
      disabled={bulkMutation.isPending}
      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50 transition-colors"
     >
@@ -397,6 +433,14 @@ export default function ApprovalsTab({
     >
      <TrashIcon /> Delete
     </button>
+    <button
+     onClick={() => bulkDownloadMutation.mutate(selectedArray)}
+     disabled={bulkDownloadMutation.isPending || bulkMutation.isPending}
+     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium bg-slate-700 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors"
+     title="Download media for selected approvals as ZIP"
+    >
+     <DownloadIcon /> Download
+    </button>
     {showTransfer && (
      <button
       onClick={() => { setBulkTransferModal(true); setSelectedTargetBot(''); }}
@@ -409,8 +453,10 @@ export default function ApprovalsTab({
    </>
   )}
 
-  {bulkMutation.isPending && (
-   <span className="text-[12px] text-[var(--color-text-tertiary)] ml-auto">Processing...</span>
+  {(bulkMutation.isPending || bulkDownloadMutation.isPending) && (
+   <span className="text-[12px] text-[var(--color-text-tertiary)] ml-auto">
+    {bulkDownloadMutation.isPending ? 'Preparing ZIP...' : 'Processing...'}
+   </span>
   )}
  </div>
 
@@ -526,6 +572,42 @@ export default function ApprovalsTab({
     </div>
    </div>
   </div>
+ )}
+
+ {/* Bulk Reject Modal */}
+ {bulkRejectModal && (
+  <RejectModal
+   showRejectModal={selectedCount}
+   rejectReason={bulkRejectReason}
+   setRejectReason={setBulkRejectReason}
+   selectedReasonId={bulkRejectReasonId}
+   setSelectedReasonId={setBulkRejectReasonId}
+   rejectionReasonsLoading={rejectionReasonsLoading}
+   rejectionReasonsData={rejectionReasonsData}
+   onClose={() => {
+    setBulkRejectModal(false);
+    setBulkRejectReason('');
+    setBulkRejectReasonId(null);
+   }}
+   onRejectNoReason={() =>
+    bulkMutation.mutate({
+     action: 'reject',
+     ids: selectedArray,
+     reason: undefined,
+     reasonId: undefined,
+    })
+   }
+   onRejectWithReason={() => {
+    const selectedReason = rejectionReasonsData?.reasons.find(r => r.id === bulkRejectReasonId);
+    bulkMutation.mutate({
+     action: 'reject',
+     ids: selectedArray,
+     reason: bulkRejectReason || selectedReason?.text || undefined,
+     reasonId: bulkRejectReasonId || undefined,
+    });
+   }}
+   isPending={bulkMutation.isPending}
+  />
  )}
  </div>
  );

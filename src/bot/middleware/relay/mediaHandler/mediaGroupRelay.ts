@@ -8,11 +8,11 @@ import { InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAudio, 
 import { BotContext } from "../../auth";
 import { formatMediaCaption, isUserDeactivatedError, isThreadNotFoundError, escapeHtml } from "../../../../utils/telegram";
 import { sendMediaGroupRateLimited, sendMessageRateLimited } from "../../../services/rateLimit";
-import { logger } from "../../../../utils/logger";
+import { logger, logAlbumEvent } from "../../../../utils/logger";
 import { RELAY_CONFIG } from "../types";
 import { RelayResult, SupportedMessageTypes } from "./singleMessageRelay";
 import { settingsManager } from "../../../../utils/settingsManager";
-import { getRatingCounts, buildRatingKeyboard } from "../../../services/ratingService";
+import { buildRatingKeyboard, EMPTY_RATING_COUNTS } from "../../../services/ratingService";
 
 /**
  * Union type for input media items in a media group
@@ -184,6 +184,19 @@ export async function relayMediaGroupToRecipient(
         return { message: null, isDeactivated: false, isThreadNotFound: false };
       }
 
+      if (media.length !== messages.length) {
+        logAlbumEvent("relay:input-mismatch", {
+          inputCount: messages.length,
+          builtCount: media.length,
+          recipient: recipientTelegramId,
+          threadId: messageThreadId ?? null,
+          inputTypes: messages.map((m: any) =>
+            "photo" in m ? "photo" : "video" in m ? "video" : "document" in m ? "document" :
+            "audio" in m ? "audio" : "animation" in m ? "animation" : "?"
+          ),
+        });
+      }
+
       logger.debug(
         `[MEDIA_GROUP] Sending media group: recipientId=${recipientTelegramId}, ` +
           `count=${media.length}, album=${albumNumber}, attempt=${
@@ -223,6 +236,19 @@ export async function relayMediaGroupToRecipient(
           );
         }
 
+        // Telegram should return one message per input. If it returns fewer,
+        // some items did not get delivered even though sendMediaGroup did not
+        // throw — log it so we can correlate against user reports.
+        if (result.length !== media.length) {
+          logAlbumEvent("relay:sent-mismatch", {
+            recipient: recipientTelegramId,
+            threadId: messageThreadId ?? null,
+            sentCount: media.length,
+            returnedCount: result.length,
+            attempt: attempt + 1,
+          });
+        }
+
         // ADDED: Small delay to ensure media group processes before rating buttons
         // This prevents rate limiter from batching all media groups before button messages
         // when multiple albums are sent in rapid succession
@@ -235,10 +261,11 @@ export async function relayMediaGroupToRecipient(
           try {
             const ratingsEnabled = settingsManager.getOrDefault("media_ratings_enabled", false);
             if (ratingsEnabled) {
-              // Use first message ID for rating the entire album
+              // Use first message ID for rating the entire album. Counts are
+              // zero for a just-relayed album (votes arrive via the rating
+              // update broadcast), so skip the per-recipient query.
               const firstMessageId = messageIds[0];
-              const counts = await getRatingCounts(firstMessageId);
-              const keyboard = buildRatingKeyboard(firstMessageId, counts);
+              const keyboard = buildRatingKeyboard(firstMessageId, EMPTY_RATING_COUNTS);
 
               // Build descriptive button text with album identifier
               const albumSize = messageIds.length;
@@ -318,32 +345,36 @@ export async function relayMediaGroupToRecipient(
         };
       }
 
-      // Exponential backoff: 200ms, 400ms, 800ms
-      if (attempt < maxRetries - 1) {
-        const backoffMs =
-          Math.pow(2, attempt) * RELAY_CONFIG.RELAY_BACKOFF_BASE_MS;
-        logger.warn("Failed to relay media group, retrying", {
+      // Any other thrown error: do NOT retry. The inner rate-limit layer
+      // (telegramRateLimit.ts) already handles 429 and pre-send network
+      // failures internally with its own retry loop. If a different error
+      // reaches here — including a wrapped "Rate limit exceeded after N
+      // retries", a wrapped "Post-send network error", a raw socket abort,
+      // or a 5xx — the request may have already been transmitted to
+      // Telegram and the album delivered server-side. Retrying then risks
+      // sending the recipient the same album 2-5 times (the duplication
+      // observed during the 2026-05-12 incident). Bail out instead and
+      // let this recipient be reported as a single failed delivery.
+      logger.warn(
+        "Failed to relay media group; not retrying to avoid duplicate delivery",
+        {
           recipientTelegramId,
           messageType,
           albumNumber,
           count: messages.length,
-          attempt: attempt + 1,
-          maxRetries,
-          backoffMs,
           error,
-        });
-        await new Promise((resolve) => setTimeout(resolve, backoffMs));
-      }
+        }
+      );
+      break;
     }
   }
 
-  // All retries failed - log with full context
-  logger.error("Failed to relay media group to recipient after all retries", {
+  // Failed - log with full context (no further retries to avoid duplicates)
+  logger.error("Failed to relay media group to recipient (not retrying to avoid duplicates)", {
     recipientTelegramId,
     messageType,
     albumNumber,
     count: messages.length,
-    maxRetries,
     error: lastError,
   });
 

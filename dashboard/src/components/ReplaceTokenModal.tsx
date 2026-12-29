@@ -38,7 +38,9 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
   const [newBotName, setNewBotName] = useState('');
   const [newBotUsername, setNewBotUsername] = useState('');
   const [profileId, setProfileId] = useState('');
+  const [pastedToken, setPastedToken] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [repointConfirm, setRepointConfirm] = useState<{ pastedUsername: string; oldUsername: string } | null>(null);
 
   const accountsQuery = useQuery({ queryKey: ['telegram-accounts'], queryFn: listTelegramAccounts });
   const profilesQuery = useQuery({ queryKey: ['bot-profiles'], queryFn: listBotProfiles });
@@ -50,9 +52,9 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
   const currentUsername: string | undefined = currentBot?.telegramBotUsername;
 
   const mutation = useMutation({
-    mutationFn: () => replaceBotToken({
+    mutationFn: (vars: { allow?: boolean } = {}) => replaceBotToken({
       botId,
-      telegramAccountId: accountId,
+      telegramAccountId: mode === 'manual' ? undefined : accountId,
       restart,
       mode,
       ...(mode === 'newbot' ? {
@@ -60,12 +62,26 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
         newBotUsername: newBotUsername.trim(),
         profileId: profileId || undefined,
       } : {}),
+      ...(mode === 'manual' ? {
+        token: pastedToken.trim(),
+        allowIdentityChange: vars.allow ?? false,
+      } : {}),
     }),
     onSuccess: (res) => {
       if (res.success) onReplaced();
       else setError(res.error || 'Failed to replace token');
     },
-    onError: (err: any) => setError(err.response?.data?.error || 'Failed to replace token'),
+    onError: (err: any) => {
+      const data = err.response?.data;
+      if (data?.code === 'username_mismatch') {
+        setRepointConfirm({
+          pastedUsername: data.pastedUsername || '',
+          oldUsername: data.oldUsername || currentUsername || '',
+        });
+        return;
+      }
+      setError(data?.error || 'Failed to replace token');
+    },
   });
 
   const onPickProfile = (id: string) => {
@@ -75,9 +91,16 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
     if (p?.name) setNewBotName(p.name);
   };
 
-  const canSubmit = mode === 'revoke'
-    ? !!accountId
-    : !!accountId && !!newBotName.trim() && !!newBotUsername.trim();
+  const switchMode = (m: ReplaceTokenMode) => {
+    setMode(m);
+    setRepointConfirm(null);
+    setError(null);
+  };
+
+  const canSubmit =
+    mode === 'revoke' ? !!accountId
+    : mode === 'newbot' ? (!!accountId && !!newBotName.trim() && !!newBotUsername.trim())
+    : /* manual */ /^\d+:[A-Za-z0-9_-]{20,}$/.test(pastedToken.trim());
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -96,30 +119,39 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
           {/* Mode toggle */}
           <div className="flex gap-2 p-1 rounded-lg bg-white/[0.04] border border-white/[0.06]">
             <button
-              onClick={() => setMode('revoke')}
+              onClick={() => switchMode('revoke')}
               className={`flex-1 px-3 py-1.5 text-[13px] rounded-md font-medium transition-colors ${
                 mode === 'revoke' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Rotate token (same @{currentUsername || 'username'})
+              Rotate (BotFather)
             </button>
             <button
-              onClick={() => setMode('newbot')}
+              onClick={() => switchMode('newbot')}
               className={`flex-1 px-3 py-1.5 text-[13px] rounded-md font-medium transition-colors ${
                 mode === 'newbot' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Create new bot (new @username)
+              New bot (BotFather)
+            </button>
+            <button
+              onClick={() => switchMode('manual')}
+              className={`flex-1 px-3 py-1.5 text-[13px] rounded-md font-medium transition-colors ${
+                mode === 'manual' ? 'bg-indigo-500 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Paste token
             </button>
           </div>
 
-          {mode === 'revoke' ? (
+          {mode === 'revoke' && (
             <p className="text-[13px] text-slate-400">
               Sends <code>/revoke</code> to @BotFather as the chosen Telegram account, captures the new
               token, and writes it to the bot's <code>.env</code>. The Telegram username stays the same.
               Use this when the account still owns the bot in @BotFather.
             </p>
-          ) : (
+          )}
+          {mode === 'newbot' && (
             <p className="text-[13px] text-slate-400">
               Sends <code>/newbot</code> to @BotFather to mint a brand-new bot under a new <strong>@username</strong>.
               The bot's lobby data, database and settings all stay — only the Telegram identity changes. Use
@@ -127,33 +159,65 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
               account).
             </p>
           )}
+          {mode === 'manual' && (
+            <p className="text-[13px] text-slate-400">
+              Paste a token you already have (e.g. from the bot's <code>.env</code>). It's verified against
+              Telegram, then written to both <code>.env</code> and the dashboard's stored copy. No BotFather
+              call — the current token keeps working. Use this to resync after the dashboard's stored token
+              has drifted from the live one.
+            </p>
+          )}
 
-          {/* Telegram account picker */}
-          <div>
-            <label className="block text-[11px] font-medium text-slate-400 uppercase tracking-wide mb-1">
-              Telegram account
-            </label>
-            <select
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-            >
-              <option value="">
-                {mode === 'revoke' ? 'Account that owns this bot…' : 'Account that will own the new bot…'}
-              </option>
-              {eligibleAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label} ({a.phoneNumber})
-                  {mode === 'newbot' ? ` — ${a.botsCreatedCount}/${a.botCap} bots` : ''}
+          {/* Telegram account picker (BotFather modes only) */}
+          {mode !== 'manual' && (
+            <div>
+              <label className="block text-[11px] font-medium text-slate-400 uppercase tracking-wide mb-1">
+                Telegram account
+              </label>
+              <select
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              >
+                <option value="">
+                  {mode === 'revoke' ? 'Account that owns this bot…' : 'Account that will own the new bot…'}
                 </option>
-              ))}
-            </select>
-            {mode === 'newbot' && accountsQuery.data && eligibleAccounts.length === 0 && (
-              <p className="text-[12px] text-amber-400 mt-1">
-                No active accounts. Add one under Administration → Telegram Accounts.
+                {eligibleAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label} ({a.phoneNumber})
+                    {mode === 'newbot' ? ` — ${a.botsCreatedCount}/${a.botCap} bots` : ''}
+                  </option>
+                ))}
+              </select>
+              {mode === 'newbot' && accountsQuery.data && eligibleAccounts.length === 0 && (
+                <p className="text-[12px] text-amber-400 mt-1">
+                  No active accounts. Add one under Administration → Telegram Accounts.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Manual-mode token field */}
+          {mode === 'manual' && (
+            <div>
+              <label htmlFor="replace-bot-token" className="block text-[11px] font-medium text-slate-400 uppercase tracking-wide mb-1">
+                Bot token
+              </label>
+              <input
+                id="replace-bot-token"
+                type="password"
+                value={pastedToken}
+                onChange={(e) => { setPastedToken(e.target.value); setRepointConfirm(null); }}
+                placeholder="123456789:ABC-DEF…"
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full px-3 py-2 rounded-lg border border-white/[0.08] bg-white/[0.04] text-white placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-500 focus:border-transparent font-mono text-[13px]"
+              />
+              <p className="text-[12px] text-slate-500 mt-1">
+                Verified via <code>getMe</code> before saving. A token for a different bot will ask you to confirm a repoint.
               </p>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* New-bot fields */}
           {mode === 'newbot' && (
@@ -205,19 +269,47 @@ export default function ReplaceTokenModal({ botId, onClose, onReplaced }: Props)
             Restart PM2 process after replacing
           </label>
 
+          {repointConfirm && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-3 space-y-2">
+              <p className="text-[13px] text-amber-200">
+                This token belongs to <strong>@{repointConfirm.pastedUsername}</strong>, not{' '}
+                <strong>@{repointConfirm.oldUsername}</strong>. Repointing changes this bot's Telegram
+                identity — @{repointConfirm.oldUsername}'s lobby members won't carry over, since they
+                haven't started @{repointConfirm.pastedUsername}. The bot will restart on the new token.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  onClick={() => setRepointConfirm(null)}
+                  className="px-3 py-1.5 text-[13px] text-slate-300 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => { setRepointConfirm(null); setError(null); mutation.mutate({ allow: true }); }}
+                  disabled={mutation.isPending}
+                  className="px-3 py-1.5 bg-red-500 hover:bg-red-600 text-white text-[13px] rounded-lg font-medium disabled:opacity-50"
+                >
+                  Repoint anyway
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && <p className="text-[12px] text-red-400">{error}</p>}
         </div>
 
         <div className="px-6 py-4 border-t border-white/[0.06] flex items-center justify-end gap-3">
           <button onClick={onClose} className="px-3 py-1.5 text-[13px] text-slate-400 hover:text-white">Cancel</button>
           <button
-            onClick={() => { setError(null); mutation.mutate(); }}
-            disabled={!canSubmit || mutation.isPending}
+            onClick={() => { setError(null); mutation.mutate({}); }}
+            disabled={!canSubmit || mutation.isPending || !!repointConfirm}
             className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white text-[13px] rounded-lg font-medium disabled:opacity-50"
           >
             {mutation.isPending
-              ? 'Talking to BotFather…'
-              : mode === 'revoke' ? 'Rotate token' : 'Create new bot'}
+              ? (mode === 'manual' ? 'Verifying token…' : 'Talking to BotFather…')
+              : mode === 'revoke' ? 'Rotate token'
+              : mode === 'newbot' ? 'Create new bot'
+              : 'Save token'}
           </button>
         </div>
       </div>

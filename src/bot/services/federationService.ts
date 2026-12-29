@@ -10,6 +10,8 @@
 
 import { logger } from "../../utils/logger";
 import { settingsManager } from "../../utils/settingsManager";
+import { refreshFromFederationInfo as refreshPeerAllowlist } from "./syncedRelay/peerAllowlist";
+import { federationFanoutQueue } from "../../queue";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -23,7 +25,19 @@ export interface FederationInfo {
     globalAliases: boolean;
     autoBalance: boolean;
     sharedAdminGroup: boolean;
+    /**
+     * When true, peer bots replay each other's messages via Bot API 10.0 bot-to-bot.
+     * Optional in the type because dashboards that predate this feature omit the field
+     * entirely; missing is treated as `false` by `isSyncedRelayEnabled()`.
+     */
+    syncedRelay?: boolean;
+    /** Bounded retry TTL (ms) for federation-fanout jobs. Default 300_000. */
+    syncedRelayRetryTtlMs?: number;
   };
+  /** HMAC secret shared by all peers; required when syncedRelay is true. */
+  peerSecret?: string;
+  /** Previous secret accepted during a 5-minute rotation grace window. */
+  peerSecretPrevious?: string;
   bots: Array<{
     _id: string;
     name: string;
@@ -55,6 +69,13 @@ const REQUEST_TIMEOUT_MS = 5000;
 let cachedFederationInfo: FederationInfo | null | undefined = undefined; // undefined = never fetched
 let lastFederationFetch = 0;
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Tracks whether synced-relay was enabled on the previous successful refresh.
+ * Starts as false so that initial startup (undefined → true) never triggers a drain.
+ * Only a true → false transition drains the queue.
+ */
+let previousSyncedRelayState = false;
 
 // Redis-like known users set (in-memory for simplicity — only used to skip
 // dashboard calls for users we already know about)
@@ -123,6 +144,39 @@ export async function refreshFederationInfo(): Promise<FederationInfo | null> {
 
     const data = await response.json();
     cachedFederationInfo = data as FederationInfo | null;
+
+    // Keep peerAllowlist in sync so the federationGate has fresh data.
+    const newSyncedRelayState = !!(
+      cachedFederationInfo &&
+      cachedFederationInfo.settings.syncedRelay &&
+      cachedFederationInfo.peerSecret
+    );
+
+    if (newSyncedRelayState) {
+      const myBotId = settingsManager.getDashboardBotId();
+      refreshPeerAllowlist({
+        peers: cachedFederationInfo!.bots
+          .filter((b) => b._id !== myBotId && b.status === "active" && b.telegramBotUsername)
+          .map((b) => ({ botId: b._id, username: b.telegramBotUsername! })),
+        secret: cachedFederationInfo!.peerSecret,
+        previousSecret: cachedFederationInfo!.peerSecretPrevious,
+      });
+    } else {
+      refreshPeerAllowlist({ peers: [] });
+    }
+
+    // Kill switch: detect syncedRelay flip from on → off and drain pending jobs.
+    // Only fires on true → false transitions; initial startup (false → any) is skipped.
+    if (previousSyncedRelayState && !newSyncedRelayState) {
+      logger.warn("[syncedRelay] feature disabled — draining federation-fanout queue");
+      federationFanoutQueue
+        .drain(true)
+        .catch((err: unknown) =>
+          logger.error("[syncedRelay] queue drain failed", { err }),
+        );
+    }
+    previousSyncedRelayState = newSyncedRelayState;
+
     lastFederationFetch = Date.now();
 
     if (cachedFederationInfo) {
@@ -534,4 +588,38 @@ export function notifyBanSync(
   }, 10000).catch((error) => {
     logger.error("[Federation] ban-sync notification failed", { error, telegramId });
   });
+}
+
+// ── Synced Relay helpers ───────────────────────────────────────────────────
+
+/**
+ * Whether synced-relay mode is enabled for this bot's federation.
+ * Returns false when the bot is not in a federation, or the setting is off,
+ * or no peer secret has been issued.
+ */
+export function isSyncedRelayEnabled(): boolean {
+  const fed = getCachedFederationInfo();
+  return !!(fed && fed.settings.syncedRelay && fed.peerSecret);
+}
+
+/**
+ * Get peers (everyone in the federation except this bot) along with the
+ * shared HMAC secret. Returns null when synced relay is disabled.
+ */
+export function getSyncedRelayPeers(): {
+  peers: Array<{ botId: string; username: string }>;
+  secret: string;
+  previousSecret?: string;
+} | null {
+  const fed = getCachedFederationInfo();
+  if (!fed || !isSyncedRelayEnabled()) return null;
+  const myBotId = settingsManager.getDashboardBotId();
+  const peers = fed.bots
+    .filter((b) => b._id !== myBotId && b.status === "active" && b.telegramBotUsername)
+    .map((b) => ({ botId: b._id, username: b.telegramBotUsername! }));
+  return {
+    peers,
+    secret: fed.peerSecret!,
+    previousSecret: fed.peerSecretPrevious,
+  };
 }

@@ -7,7 +7,7 @@
 
 import { MiddlewareFn } from "grammy";
 import { BotContext } from "../auth";
-import { getMessageType } from "../../services/mediaService";
+import { getMessageType, extractFileData } from "../../services/mediaService";
 import {
   checkUserRateLimit,
   sendMessageRateLimited,
@@ -23,7 +23,10 @@ import {
   isKnownUser,
   addKnownUser,
   checkUserAssignment,
+  isSyncedRelayEnabled,
 } from "../../services/federationService";
+import { broadcastControl } from "../../services/syncedRelay/controlBus";
+import { computeDenyKey, isDenied } from "../../services/syncedRelay/denyCache";
 import { escapeHtml } from "../../../utils/telegram";
 
 // Import modular components
@@ -38,9 +41,14 @@ import {
   clearMediaGroupState,
 } from "./mediaGroup";
 import { handleSingleMessage } from "./singleMessageProcessor";
-import { isForwardedFromBot } from "./duplicateDetector";
-import { checkForDuplicateMedia, checkForBlockedMedia, checkForPreviouslyRejectedMedia } from "./duplicateDetector";
-import { hasMetInitialQuota } from "../../services/quotaService";
+import { isForwardedFromBot, evaluateDuplicate } from "./duplicateDetector";
+import { checkForBlockedMedia, checkForPreviouslyRejectedMedia } from "./duplicateDetector";
+import {
+  hasMetInitialQuota,
+  incrementInitialMediaCount,
+  incrementWeeklyMediaCount,
+} from "../../services/quotaService";
+import { LRUCache } from "../../../utils/lruCache";
 import {
   queueSenderMessage,
   shouldThrottleSender,
@@ -59,6 +67,25 @@ const MEDIA_TYPE_LABELS: Partial<Record<string, string>> = {
   sticker: "Stickers",
   animation: "GIFs",
 };
+
+/**
+ * Tracks cross-user duplicate strikes per user, for the `block_and_flag` action.
+ * Resets on restart — acceptable for a heuristic. 24h TTL via LRU eviction.
+ */
+const crossUserDuplicateStrikes = new LRUCache<number, number[]>({
+  maxSize: 10_000,
+  ttlMs: 24 * 60 * 60 * 1000,
+});
+crossUserDuplicateStrikes.startAutoCleanup();
+
+function recordCrossUserStrike(userId: number): number {
+  const now = Date.now();
+  const cutoff = now - 24 * 60 * 60 * 1000;
+  const recent = (crossUserDuplicateStrikes.get(userId) || []).filter((t) => t >= cutoff);
+  recent.push(now);
+  crossUserDuplicateStrikes.set(userId, recent);
+  return recent.length;
+}
 
 /**
  * Main relay middleware - handles all incoming messages and relays them to the lobby
@@ -83,6 +110,11 @@ const MEDIA_TYPE_LABELS: Partial<Record<string, string>> = {
  * This prevents "Promise timed out" errors when relaying to many users.
  */
 export const relayMiddleware: MiddlewareFn<BotContext> = async (ctx, next) => {
+  // federationGate runs as its own middleware step in setup.ts, registered
+  // BEFORE requireAliasMiddleware.  By the time we arrive here, peer messages
+  // either never reached this point (gate dropped them) or already have
+  // ctx.state.federated set.  No re-invocation of the gate is needed.
+
   // Skip if not authenticated or no alias set
   if (!ctx.dbUser || !ctx.dbUser.alias) {
     return next();
@@ -338,8 +370,9 @@ async function relayMessageWithHandling(
 
   // Check if sender should be throttled (has pending messages in queue)
   // Skip throttling for media groups - they have their own buffering logic
+  // Skip throttling for federated incoming — already rate-limited by the origin bot.
   const isMediaGroup = "media_group_id" in msg && msg.media_group_id;
-  if (!isMediaGroup && shouldThrottleSender(userId)) {
+  if (!isMediaGroup && !(ctx as any).state?.federated && shouldThrottleSender(userId)) {
     logger.info(`[RELAY] Sender ${userId} is being throttled, queuing message`);
 
     // Queue this message for later processing
@@ -397,134 +430,285 @@ async function relayMessageWithHandling(
     return;
   }
 
-  // Check for links in message text or caption
-  const messageText =
-    ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
-  if (containsLinks(messageText) && !canPostLinks(ctx.dbUser!)) {
-    await sendMessageRateLimited(
-      ctx.api,
-      chatId,
-      "⚠️ <b>Links Not Allowed</b>\n\n" +
-        "Only moderators and administrators can post links in the lobby.\n" +
-        "Please remove any URLs from your message.",
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
-  // Check for usernames in message text or caption (if blocking enabled)
-  if (settingsManager.getUsernameBlockingEnabled()) {
+  // The following content checks are bypassed for federated incoming messages —
+  // the origin bot already validated links, usernames, and forwarded-from-bot state.
+  if (!(ctx as any).state?.federated) {
+    // Check for links in message text or caption
     const messageText =
       ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
-    const messageEntities =
-      ("entities" in msg && msg.entities) ||
-      ("caption_entities" in msg && msg.caption_entities) ||
-      undefined;
-
-    if (
-      containsUsernames(messageText, messageEntities) &&
-      !canPostUsernames(ctx.dbUser!)
-    ) {
+    if (containsLinks(messageText) && !canPostLinks(ctx.dbUser!)) {
       await sendMessageRateLimited(
         ctx.api,
         chatId,
-        "⚠️ <b>Usernames Not Allowed</b>\n\n" +
-          "Only moderators and administrators can post Telegram usernames (@username) in the lobby.\n" +
-          "Please remove any usernames from your message.",
+        "⚠️ <b>Links Not Allowed</b>\n\n" +
+          "Only moderators and administrators can post links in the lobby.\n" +
+          "Please remove any URLs from your message.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
+
+    // Check for usernames in message text or caption (if blocking enabled)
+    if (settingsManager.getUsernameBlockingEnabled()) {
+      const messageText =
+        ("text" in msg && msg.text) || ("caption" in msg && msg.caption) || "";
+      const messageEntities =
+        ("entities" in msg && msg.entities) ||
+        ("caption_entities" in msg && msg.caption_entities) ||
+        undefined;
+
+      if (
+        containsUsernames(messageText, messageEntities) &&
+        !canPostUsernames(ctx.dbUser!)
+      ) {
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          "⚠️ <b>Usernames Not Allowed</b>\n\n" +
+            "Only moderators and administrators can post Telegram usernames (@username) in the lobby.\n" +
+            "Please remove any usernames from your message.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+    }
+
+    // Reject messages forwarded from the bot itself
+    if (isForwardedFromBot(ctx, msg)) {
+      await sendMessageRateLimited(
+        ctx.api,
+        chatId,
+        "⚠️ <b>Forwarded Message Rejected</b>\n\n" +
+          "You cannot forward messages from this bot back to the lobby.",
         { parse_mode: "HTML" }
       );
       return;
     }
   }
 
-  // Reject messages forwarded from the bot itself
-  if (isForwardedFromBot(ctx, msg)) {
-    await sendMessageRateLimited(
-      ctx.api,
-      chatId,
-      "⚠️ <b>Forwarded Message Rejected</b>\n\n" +
-        "You cannot forward messages from this bot back to the lobby.",
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
   // Check if media is globally blocked by admin
-  const isBlocked = await checkForBlockedMedia(msg, messageType);
-  if (isBlocked) {
-    await sendMessageRateLimited(
-      ctx.api,
-      chatId,
-      "❌ This media has been blocked by moderators.",
-      { parse_mode: "HTML" }
-    );
+  // Skip for federated incoming — the origin bot already performed content checks.
+  if (!(ctx as any).state?.federated) {
+    const isBlocked = await checkForBlockedMedia(msg, messageType);
+    if (isBlocked) {
+      await sendMessageRateLimited(
+        ctx.api,
+        chatId,
+        "❌ This media has been blocked by moderators.",
+        { parse_mode: "HTML" }
+      );
 
-    logger.info("User attempted to send blocked media", {
-      userId: ctx.dbUser!.id,
-      alias: ctx.dbUser!.alias,
-      messageType,
-    });
+      logger.info("User attempted to send blocked media", {
+        userId: ctx.dbUser!.id,
+        alias: ctx.dbUser!.alias,
+        messageType,
+      });
 
-    return;
-  }
+      return;
+    }
 
-  // Check for duplicate media (only for media types, not text)
-  const isDuplicate = await checkForDuplicateMedia(
-    ctx.dbUser!.id,
-    msg,
-    messageType
-  );
-  if (isDuplicate) {
-    const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
-    await sendMessageRateLimited(
-      ctx.api,
-      chatId,
-      "⚠️ <b>Duplicate Media Detected</b>\n\n" +
-        `You already sent this exact media within the last ${windowMinutes} minute${windowMinutes !== 1 ? 's' : ''}.\n` +
-        "Please wait before sending it again.",
-      { parse_mode: "HTML" }
-    );
-    return;
-  }
-
-  // Check if re-applying user is trying to re-submit previously rejected media
-  if (!hasMetInitialQuota(ctx.dbUser!)) {
-    const wasPreviouslyRejected = await checkForPreviouslyRejectedMedia(
+    // Tiered duplicate evaluator: tier 0 (self) + tier 1 (cross-user file_unique_id).
+    const dupResult = await evaluateDuplicate(
       ctx.dbUser!.id,
       msg,
       messageType
     );
-    if (wasPreviouslyRejected) {
-      await sendMessageRateLimited(
-        ctx.api,
-        chatId,
-        "⚠️ <b>Previously Submitted Media</b>\n\n" +
-          "This media was part of a previous rejected application.\n" +
-          "Please submit different photos or videos.",
-        { parse_mode: "HTML" }
-      );
+    if (dupResult) {
+      const isTier0 = dupResult.tier === 0;
+      const action = dupResult.action;
+
+      // User-facing DM. Tier 0 keeps the legacy "you already sent this"
+      // copy; tier 1+ uses a neutral message that doesn't expose which tier
+      // caught them (cheat-aiding signal).
+      if (isTier0) {
+        const windowMinutes = settingsManager.getDuplicateDetectionWindowMinutes();
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          "⚠️ <b>Duplicate Media Detected</b>\n\n" +
+            `You already sent this exact media within the last ${windowMinutes} minute${windowMinutes !== 1 ? "s" : ""}.\n` +
+            "Please wait before sending it again.",
+          { parse_mode: "HTML" }
+        );
+      } else {
+        // Build the dispute callback payload. Two shapes:
+        //   tier 2 (file already stored): inline IDs — `dedupe_dispute:t2:<prevMsg>:<newFid>:<prevFid>`
+        //   tier 1 (file not stored): persist a short-lived candidate row and pass its ID
+        const prevFid = (dupResult as { previousFileId?: number }).previousFileId;
+        const newFidInline = (dupResult as { newFileId?: number }).newFileId;
+        let disputeCallback: string;
+
+        if (dupResult.tier === 2 && prevFid && newFidInline) {
+          // Tier 2 with both IDs available — encode inline, no candidate row needed.
+          disputeCallback = `dedupe_dispute:t2:${dupResult.previousMessageId}:${newFidInline}:${prevFid}`;
+        } else {
+          // Tier 1 (or tier 2 without an inline new_file_id): persist a candidate.
+          const fileData = extractFileData(msg);
+          const { createDisputeCandidate } = await import(
+            "../../services/disputeService"
+          );
+          const candidateId = await createDisputeCandidate({
+            telegramFileId: fileData?.file_id ?? "",
+            telegramFileUniqueId: fileData?.file_unique_id ?? "",
+            mimeType: fileData?.mime_type ?? null,
+            mediaType: messageType,
+            senderUserId: ctx.dbUser!.id,
+            previousMessageId: dupResult.previousMessageId,
+            previousFileId: prevFid ?? null,
+            tier: dupResult.tier === 2 ? 2 : 1,
+          });
+          disputeCallback = `dedupe_dispute:c:${candidateId}`;
+        }
+
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          "⚠️ <b>Duplicate Media Detected</b>\n\n" +
+            "This media was already shared in the lobby recently.",
+          {
+            parse_mode: "HTML",
+            reply_markup: {
+              inline_keyboard: [[
+                { text: "This isn't a duplicate", callback_data: disputeCallback },
+              ]],
+            },
+          }
+        );
+
+        // Strike-counter + auto-flag for block_and_flag (preserved from existing code).
+        if (action === "block_and_flag") {
+          const strikeCount = recordCrossUserStrike(ctx.dbUser!.id);
+          if (strikeCount >= 3) {
+            try {
+              const { createFlag } = await import("../../services/flagService");
+              await createFlag(
+                ctx.dbUser!.id,
+                dupResult.previousMessageId,
+                `3 cross-user duplicate strikes in 24h (user_id=${ctx.dbUser!.id}, alias=${ctx.dbUser!.alias})`
+              );
+            } catch (err) {
+              logError(err as Error, { action: "flag-on-cross-user-duplicate" });
+            }
+          }
+        }
+      }
+
+      // Quota crediting:
+      //   tier 0 (self-dupe): never credit — preserves current behavior.
+      //   tier 1 + silent_block: credit (the "soft" action; user gets credit
+      //     for the attempt even though we won't relay).
+      //   tier 1 + block_no_quota / block_and_flag: do not credit.
+      if (!isTier0 && action === "silent_block") {
+        try {
+          if (!hasMetInitialQuota(ctx.dbUser!)) {
+            await incrementInitialMediaCount(ctx.dbUser!.id, 1);
+          } else {
+            await incrementWeeklyMediaCount(ctx.dbUser!.id, 1);
+          }
+        } catch (err) {
+          logError(err as Error, { action: "quota-credit-on-silent-block" });
+        }
+      }
+
+      logger.info("Duplicate media blocked", {
+        userId: ctx.dbUser!.id,
+        alias: ctx.dbUser!.alias,
+        tier: dupResult.tier,
+        action,
+        previousMessageId: dupResult.previousMessageId,
+        quotaCredited: !isTier0 && action === "silent_block",
+        messageType,
+      });
+
       return;
+    }
+
+    // Check if re-applying user is trying to re-submit previously rejected media
+    if (!hasMetInitialQuota(ctx.dbUser!)) {
+      const wasPreviouslyRejected = await checkForPreviouslyRejectedMedia(
+        ctx.dbUser!.id,
+        msg,
+        messageType
+      );
+      if (wasPreviouslyRejected) {
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          "⚠️ <b>Previously Submitted Media</b>\n\n" +
+            "This media was part of a previous rejected application.\n" +
+            "Please submit different photos or videos.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
+    }
+  }
+
+  // denyCache check — honor federated spam-deny decisions before running the local validator.
+  // Applies to non-federated messages only: if a peer already broadcast deny.spam for this
+  // (sender, content) pair, reject here with the same UX as a local spam rejection.
+  if (!(ctx as any).state?.federated) {
+    const denyContent: string =
+      (msg as any).text ?? (msg as any).caption ?? "";
+    if (denyContent) {
+      const denyKey = computeDenyKey(ctx.dbUser!.telegram_id, denyContent);
+      if (isDenied(denyKey)) {
+        logger.info("[syncedRelay] message rejected by federated denyCache", {
+          sender: ctx.dbUser!.telegram_id,
+          userId: ctx.dbUser!.id,
+        });
+        await sendMessageRateLimited(
+          ctx.api,
+          chatId,
+          `⚠️ <b>Message Rejected</b>\n\n` +
+            `⚠️ <b>Spam Detection</b>\n\nYour message was flagged as potential spam by the federation.\n\n` +
+            `<i>If you believe this is a mistake, please contact an admin.</i>\n\n` +
+            "Please modify your message and try again.",
+          { parse_mode: "HTML" }
+        );
+        return;
+      }
     }
   }
 
   // Validate message content (spam detection, length limits, file validation)
-  const validationResult = validateMessage(msg as any);
-  if (!validationResult.isValid) {
-    logger.warn("Message failed content validation", {
-      userId: ctx.dbUser!.id,
-      alias: ctx.dbUser!.alias,
-      reason: validationResult.reason,
-      severity: validationResult.severity,
-    });
+  // Skip for federated incoming — the origin bot already ran content validation.
+  // Skip for media-group items here — handleMediaGroupItem runs validation atomically
+  // for the whole album so a single failing item doesn't leave the rest as a
+  // partial album with holes (see commit history: "items vanish into the void").
+  const isMediaGroupForValidation =
+    "media_group_id" in msg && (msg as any).media_group_id;
+  if (!(ctx as any).state?.federated && !isMediaGroupForValidation) {
+    const validationResult = validateMessage(msg as any);
+    if (!validationResult.isValid) {
+      logger.warn("Message failed content validation", {
+        userId: ctx.dbUser!.id,
+        alias: ctx.dbUser!.alias,
+        reason: validationResult.reason,
+        severity: validationResult.severity,
+      });
 
-    await sendMessageRateLimited(
-      ctx.api,
-      chatId,
-      `⚠️ <b>Message Rejected</b>\n\n${validationResult.reason}\n\n` +
-        "Please modify your message and try again.",
-      { parse_mode: "HTML" }
-    );
-    return;
+      // Broadcast deny.spam to federation peers so they can reject the same content
+      // from the same sender if it arrives via the federated relay path.
+      // Only for actual spam rejections — NOT for length/file-type/repeated-chars.
+      if (validationResult.isSpam && isSyncedRelayEnabled()) {
+        const content: string =
+          (msg as any).text ?? (msg as any).caption ?? "";
+        if (content) {
+          const denyKey = computeDenyKey(ctx.dbUser!.telegram_id, content);
+          void broadcastControl({ kind: "deny.spam", denyKey, ttl: 60_000 });
+        }
+      }
+
+      await sendMessageRateLimited(
+        ctx.api,
+        chatId,
+        `⚠️ <b>Message Rejected</b>\n\n${validationResult.reason}\n\n` +
+          "Please modify your message and try again.",
+        { parse_mode: "HTML" }
+      );
+      return;
+    }
   }
 
   // Check for media groups (albums)
@@ -546,24 +730,27 @@ async function relayMessageWithHandling(
   }
 
   // Check user-level rate limiting (anti-spam) for single messages
-  const rateLimitCheck = checkUserRateLimit(ctx.dbUser!.id);
-  if (!rateLimitCheck.allowed) {
-    let message = `⚠️ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`;
+  // Skip for federated incoming — already rate-limited by the origin bot.
+  if (!(ctx as any).state?.federated) {
+    const rateLimitCheck = checkUserRateLimit(ctx.dbUser!.id);
+    if (!rateLimitCheck.allowed) {
+      let message = `⚠️ <b>Rate Limit Exceeded</b>\n\n${rateLimitCheck.reason}`;
 
-    // Add block expiry information if auto-blocked
-    if (rateLimitCheck.autoBlocked && rateLimitCheck.blockExpiresAt) {
-      const timeRemaining =
-        rateLimitCheck.blockExpiresAt.getTime() - Date.now();
-      const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
-      message += `\n\n<i>Your messages will automatically be unblocked in ${minutesRemaining} minute${
-        minutesRemaining !== 1 ? "s" : ""
-      }.</i>`;
+      // Add block expiry information if auto-blocked
+      if (rateLimitCheck.autoBlocked && rateLimitCheck.blockExpiresAt) {
+        const timeRemaining =
+          rateLimitCheck.blockExpiresAt.getTime() - Date.now();
+        const minutesRemaining = Math.ceil(timeRemaining / (60 * 1000));
+        message += `\n\n<i>Your messages will automatically be unblocked in ${minutesRemaining} minute${
+          minutesRemaining !== 1 ? "s" : ""
+        }.</i>`;
+      }
+
+      await sendMessageRateLimited(ctx.api, chatId, message, {
+        parse_mode: "HTML",
+      });
+      return;
     }
-
-    await sendMessageRateLimited(ctx.api, chatId, message, {
-      parse_mode: "HTML",
-    });
-    return;
   }
 
   // Handle single message (text or single media)

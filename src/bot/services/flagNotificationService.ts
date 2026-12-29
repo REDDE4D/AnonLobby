@@ -7,6 +7,7 @@
 import { Api, InlineKeyboard } from "grammy";
 import { logger } from "../../utils/logger";
 import { config } from "../../utils/config";
+import * as dynamicSettings from '../../utils/dynamicSettings';
 import { escapeHtml } from "../../utils/telegram";
 import { getMessageById } from "./mediaService";
 import { getUserById } from "./user";
@@ -83,7 +84,8 @@ export async function sendFlagNotification(
       : "admin_group";
 
     // Send to admin group unless routing is private_topics only
-    if ((flagRouting === "admin_group" || flagRouting === "both") && config.adminGroupChatId) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    if ((flagRouting === "admin_group" || flagRouting === "both") && adminGroupChatId) {
       interface SendOptions {
         parse_mode: "HTML";
         reply_markup: InlineKeyboard;
@@ -96,12 +98,14 @@ export async function sendFlagNotification(
       };
 
       // Use flag topic ID if configured
-      if (config.flagTopicId) {
-        sendOptions.message_thread_id = config.flagTopicId;
+      const flagTopicIdStr = dynamicSettings.getFlagTopicId();
+      const flagTopicId = flagTopicIdStr ? parseInt(flagTopicIdStr, 10) : undefined;
+      if (flagTopicId) {
+        sendOptions.message_thread_id = flagTopicId;
       }
 
       const sentMessage = await telegram.sendMessage(
-        config.adminGroupChatId,
+        adminGroupChatId,
         notificationText,
         sendOptions
       );
@@ -110,11 +114,11 @@ export async function sendFlagNotification(
       await updateFlagNotificationMessageId(flag.id, sentMessage.message_id);
 
       // Track the flag notification message for cleanup
-      if (config.flagTopicId) {
+      if (flagTopicId) {
         await saveTopicMessage(
           sentMessage.message_id,
-          parseInt(config.adminGroupChatId, 10),
-          config.flagTopicId,
+          parseInt(adminGroupChatId, 10),
+          flagTopicId,
           "flag"
         );
       }

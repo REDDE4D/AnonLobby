@@ -23,7 +23,7 @@ try {
 
 import { Worker } from "bullmq";
 import { QueueNames } from "../queue/queueNames";
-import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData } from "../queue/jobSchemas";
+import { RelayJobData, MediaGroupRelayJobData, AdminOpsJobData, ApprovalOpsJobData, RatingUpdateJobData, BackupInviteJobData, MessageMappingPersistJobData, ArchiveDeliveryJobData, FederationFanoutJobData, PerceptualHashJobData } from "../queue/jobSchemas";
 import { defaultWorkerOptions, waitForRedis } from "../queue/queueConfig";
 import { processRelayJob } from "./processors/relayJobProcessor";
 import { processMediaGroupJob } from "./processors/mediaGroupJobProcessor";
@@ -33,6 +33,8 @@ import { processRatingUpdateJob } from "./processors/ratingUpdateJobProcessor";
 import { processBackupInviteOperation } from "./processors/backupInviteProcessor";
 import { processMessageMappingPersistJob } from "./processors/messageMappingPersistProcessor";
 import { processArchiveDeliveryJob } from "./processors/archiveDeliveryProcessor";
+import { processFederationFanoutJob } from "./processors/federationFanoutJobProcessor";
+import { processPerceptualHashJob } from "./processors/perceptualHashJobProcessor";
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
@@ -53,6 +55,8 @@ let ratingUpdateWorker: Worker<RatingUpdateJobData> | null = null;
 let backupInviteWorker: Worker<BackupInviteJobData> | null = null;
 let messageMappingPersistWorker: Worker<MessageMappingPersistJobData> | null = null;
 let archiveDeliveryWorker: Worker<ArchiveDeliveryJobData> | null = null;
+let federationFanoutWorker: Worker<FederationFanoutJobData> | null = null;
+let perceptualHashWorker: Worker<PerceptualHashJobData> | null = null;
 
 /**
  * Graceful shutdown flag
@@ -196,6 +200,34 @@ async function startWorker() {
         ...defaultWorkerOptions,
         concurrency: 1,
         lockDuration: 30 * 60 * 1000, // 30 minutes
+      }
+    );
+
+    // Create BullMQ Worker for federation fanout queue (synced-relay mode)
+    // Higher concurrency (4) since jobs are independent bot-to-bot sends
+    federationFanoutWorker = new Worker<FederationFanoutJobData>(
+      QueueNames.FEDERATION_FANOUT,
+      async (job) => {
+        await processFederationFanoutJob(job);
+      },
+      {
+        ...defaultWorkerOptions,
+        concurrency: 4,
+      }
+    );
+
+    // Create BullMQ Worker for perceptual-hash compute queue
+    // Concurrency 2: image hashing is CPU-light (~100-300ms) and I/O-bound on download.
+    // lockDuration 60s: generous headroom over the ~5s p99 expected runtime.
+    perceptualHashWorker = new Worker<PerceptualHashJobData>(
+      QueueNames.PERCEPTUAL_HASH,
+      async (job) => {
+        await processPerceptualHashJob(job);
+      },
+      {
+        ...defaultWorkerOptions,
+        concurrency: 2,
+        lockDuration: 60 * 1000, // 60 seconds
       }
     );
 
@@ -455,6 +487,38 @@ async function startWorker() {
       logger.warn(`[ARCHIVE_DELIVERY_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    // Set up event handlers for federation fanout worker
+    federationFanoutWorker.on("completed", (job) => {
+      logger.debug(
+        `[FANOUT_WORKER] Job ${job.id} completed (peer: ${job.data.peerBotId}, origin: ${job.data.originMessageId})`
+      );
+    });
+
+    federationFanoutWorker.on("failed", (job, error) => {
+      if (job) {
+        logger.error(
+          `[FANOUT_WORKER] Job ${job.id} failed after ${job.attemptsMade} attempts (peer: ${job.data.peerBotId}): ${error.message}`,
+          { error, jobData: job.data }
+        );
+      } else {
+        logger.error(`[FANOUT_WORKER] Job failed: ${error.message}`, { error });
+      }
+    });
+
+    federationFanoutWorker.on("error", (error) => {
+      logger.error(`[FANOUT_WORKER] Worker error: ${error.message}`, { error });
+    });
+
+    federationFanoutWorker.on("active", (job) => {
+      logger.debug(
+        `[FANOUT_WORKER] Processing job ${job.id} (peer: ${job.data.peerBotId}, origin: ${job.data.originMessageId}, attempt ${job.attemptsMade + 1}/${job.opts.attempts})`
+      );
+    });
+
+    federationFanoutWorker.on("stalled", (jobId) => {
+      logger.warn(`[FANOUT_WORKER] Job ${jobId} stalled (timeout)`);
+    });
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -552,9 +616,26 @@ async function shutdown(signal: string) {
       logger.info("[ARCHIVE_DELIVERY_WORKER] Archive delivery worker closed");
     }
 
+    if (federationFanoutWorker) {
+      logger.info("[FANOUT_WORKER] Closing federation fanout worker (waiting for active jobs)...");
+      await federationFanoutWorker.close();
+      logger.info("[FANOUT_WORKER] Federation fanout worker closed");
+    }
+
+    if (perceptualHashWorker) {
+      logger.info("[PERCEPTUAL_HASH_WORKER] Closing perceptual hash worker (waiting for active jobs)...");
+      await perceptualHashWorker.close();
+      logger.info("[PERCEPTUAL_HASH_WORKER] Perceptual hash worker closed");
+    }
+
     // Close Redis clients
     logger.info("[RELAY_WORKER] Closing Redis lock client...");
     await closeLockClient();
+    logger.info("[RELAY_WORKER] Closing global Telegram rate limiter client...");
+    const { closeGlobalTelegramRateLimit } = await import(
+      "../bot/services/rateLimit/globalTelegramRateLimit"
+    );
+    await closeGlobalTelegramRateLimit();
     logger.info("[RELAY_WORKER] Closing blocked users cache client...");
     await closeBlockedCacheClient();
     logger.info("[RELAY_WORKER] Closing message mapping cache client...");

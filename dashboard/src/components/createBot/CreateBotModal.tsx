@@ -78,6 +78,8 @@ export default function CreateBotModal({ isOpen, onClose, onSuccess }: CreateBot
  topicsFlagRouting: isTopicsMode ? routingValue : undefined,
  topicsAuditRouting: isTopicsMode ? routingValue : undefined,
  federationId: state.federationId || undefined,
+ templateBotId: state.templateBotId || undefined,
+ settingsCategories: state.templateBotId ? state.settingsCategories : undefined,
  };
 
  deployMutation.mutate(config);

@@ -5,9 +5,27 @@ import {
   getSettingEditSession,
   clearSettingEditSession,
 } from "./callbacks/adminMenuCallbacks";
-import { updateSetting } from "../services/settingsService";
+import { updateSetting, getSetting } from "../services/settingsService";
 import { settingsManager } from "../../utils/settingsManager";
 import { auditAdminAction } from "../../utils/auditLog";
+
+/**
+ * Setting keys that are configured exclusively via the dashboard's
+ * Admin Group wizard. Editing them via /settings text input is refused
+ * because raw input bypasses the wizard's Telegram membership +
+ * topic-mapping validation.
+ */
+export const WIZARD_LOCKED_KEYS = new Set<string>([
+  "admin_group_chat_id",
+  "approval_topic_id",
+  "audit_log_topic_id",
+  "bot_log_topic_id",
+  "flag_topic_id",
+]);
+
+export function isWizardLockedKey(key: string): boolean {
+  return WIZARD_LOCKED_KEYS.has(key);
+}
 
 /**
  * Parse banned alias input - accepts JSON, comma-separated, space-separated, or add/remove operations
@@ -105,6 +123,9 @@ function parseBannedAliasInput(input: string, currentList: string[] = []): strin
 export const settingsTextHandler = new Composer<BotContext>();
 
 settingsTextHandler.on("message:text", async (ctx, next) => {
+  // Federated messages carry relayed lobby content — not admin text input.
+  if ((ctx as any).state?.federated) return next();
+
   const user = ctx.dbUser!;
 
   // Check if user has an active setting edit session
@@ -115,6 +136,18 @@ settingsTextHandler.on("message:text", async (ctx, next) => {
     return next();
   }
 
+  // Refuse text edits for keys configured via the dashboard wizard.
+  if (isWizardLockedKey(session.key)) {
+    await ctx.reply(
+      "🔒 <b>Configured via dashboard wizard</b>\n\n" +
+        "Open <b>Settings → Groups</b> in the dashboard and use 'Validate &amp; configure' " +
+        "to change the admin group and its forum topic IDs together.",
+      { parse_mode: "HTML" }
+    );
+    clearSettingEditSession(user.telegram_id);
+    return;
+  }
+
   // User has an active session, process the setting update
   try {
     const inputValue = ctx.message.text.trim();
@@ -122,7 +155,6 @@ settingsTextHandler.on("message:text", async (ctx, next) => {
     // Parse the value based on type
     let parsedValue: any;
 
-    const { getSetting } = await import("../services/settingsService");
     const setting = await getSetting(session.key);
 
     if (!setting) {
@@ -220,10 +252,17 @@ settingsTextHandler.on("message:text", async (ctx, next) => {
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(" ");
 
+    // Fetch updated setting to check restart requirement
+    const updatedSetting = await getSetting(session.key);
+    const restartNote = updatedSetting?.requires_restart
+      ? `\n\n⚠️ <b>This change requires a bot restart to take effect.</b>`
+      : "";
+
     await ctx.reply(
       `✅ <b>Setting Updated Successfully</b>\n\n` +
-        `<b>${label}:</b> ${parsedValue}\n\n` +
-        `Use /settings to return to the settings menu.`,
+        `<b>${label}:</b> ${parsedValue}` +
+        restartNote +
+        `\n\nUse /settings to return to the settings menu.`,
       { parse_mode: "HTML" }
     );
 

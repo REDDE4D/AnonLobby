@@ -7,7 +7,7 @@ import { Job } from "bullmq";
 import { AdminOpsJobData } from "../../../queue/jobSchemas";
 import { getWorkerBotClient } from "../../shared/botClient";
 import { logger } from "../../../utils/logger";
-import { config } from "../../../utils/config";
+import * as dynamicSettings from '../../../utils/dynamicSettings';
 import { getTopicMessages, deleteTopicMessages } from "../../../db";
 import { delay } from "../../../utils/time";
 
@@ -29,7 +29,8 @@ export async function processClearTopicOperation(
   const topicType = data.data.topicType;
 
   try {
-    if (!config.adminGroupChatId) {
+    const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
+    if (!adminGroupChatId) {
       await telegram.sendMessage(
         data.adminChatId,
         "❌ Cannot clear topic - admin group chat ID is not configured.",
@@ -37,7 +38,7 @@ export async function processClearTopicOperation(
       );
       return;
     }
-    const chatId = parseInt(config.adminGroupChatId, 10);
+    const chatId = parseInt(adminGroupChatId, 10);
 
     // Get chat to verify it's a forum
     const chat = await telegram.getChat(chatId);

@@ -13,6 +13,8 @@ import {
 import StatCard from '../components/StatCard';
 import { LineChart, BarChart, PieChart, AreaChart } from '../components/charts';
 import { PageHeader, Card } from '../components/ui';
+import PhashStatusWidget from '../components/PhashStatusWidget';
+import ClearDedupeCard from '../components/ClearDedupeCard';
 
 type LeaderboardType = 'reputation' | 'daily' | 'weekly' | 'monthly';
 type TabType = 'overview' | 'users' | 'messages' | 'moderation' | 'approvals';
@@ -361,6 +363,12 @@ export default function StatsPage() {
  </Card>
  )}
  </div>
+
+ {/* Phase 3: perceptual-hash coverage */}
+ <PhashStatusWidget />
+
+ {/* Admin: clear dedup data on bot switch */}
+ <ClearDedupeCard />
  </div>
  );
 

@@ -36,6 +36,45 @@ export async function getApprovalMedia(approvalId: number): Promise<{ media: Med
   return data;
 }
 
+export interface ApprovalHistoryEntry {
+  id: number;
+  userId: number;
+  telegramId: number | null;
+  alias: string | null;
+  status: "approved" | "rejected";
+  approvalMode: string | null;
+  introductionText: string | null;
+  mediaCount: number;
+  rejectionReasonText: string | null;
+  reviewerAlias: string | null;
+  isArchived: boolean;
+  noteCount: number;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface ApprovalHistoryResponse {
+  approvals: ApprovalHistoryEntry[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export async function getApprovalHistory(params: {
+  status?: "approved" | "rejected" | "all";
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<ApprovalHistoryResponse> {
+  const search = new URLSearchParams();
+  if (params.status) search.set("status", params.status);
+  if (params.q) search.set("q", params.q);
+  search.set("limit", String(params.limit ?? 25));
+  search.set("offset", String(params.offset ?? 0));
+  const { data } = await getBotApi().get(`/moderation/approval-history?${search.toString()}`);
+  return data;
+}
+
 export interface BulkResult {
   success: boolean;
   results: Array<{ id: number; success: boolean; error?: string }>;
@@ -50,6 +89,66 @@ export async function bulkApprovalAction(
 ): Promise<BulkResult> {
   const { data } = await getBotApi().post('/moderation/approvals/bulk', { action, ids, reason, reasonId });
   return data;
+}
+
+export async function reverseRejection(approvalId: number): Promise<{ success: boolean; alias?: string }> {
+  const { data } = await getBotApi().post(`/moderation/approvals/${approvalId}/reverse-rejection`);
+  return data;
+}
+
+export async function reverseApproval(approvalId: number, reason: string): Promise<{ success: boolean }> {
+  const { data } = await getBotApi().post(`/moderation/approvals/${approvalId}/reverse-approval`, { reason });
+  return data;
+}
+
+export async function getApprovalNotes(approvalId: number): Promise<{ notes: Array<{ id: number; note: string; admin_alias: string | null; created_at: string }> }> {
+  const { data } = await getBotApi().get(`/moderation/approvals/${approvalId}/notes`);
+  return data;
+}
+
+export async function addApprovalNote(approvalId: number, note: string): Promise<{ success: boolean }> {
+  const { data } = await getBotApi().post(`/moderation/approvals/${approvalId}/notes`, { note });
+  return data;
+}
+
+export async function banFromHistory(approvalId: number, reason: string): Promise<{ success: boolean }> {
+  const { data } = await getBotApi().post(`/moderation/approvals/${approvalId}/history-ban`, { reason });
+  return data;
+}
+
+/**
+ * URL for the per-approval ZIP download. Used as the href for a plain
+ * navigation so the browser handles the save dialog and streams to disk.
+ * Routes through /api/proxy with ?botId= since plain navigation can't set headers.
+ */
+export function getApprovalDownloadUrl(approvalId: number): string {
+  const botId = getBotId();
+  if (botId) {
+    return `/api/proxy/moderation/approvals/${approvalId}/download?botId=${encodeURIComponent(botId)}`;
+  }
+  return `/api/moderation/approvals/${approvalId}/download`;
+}
+
+/**
+ * Bulk download — POSTs ids and saves the returned ZIP via a Blob URL.
+ * Trade-off: buffers the ZIP in browser memory (acceptable at <=50 approvals).
+ */
+export async function downloadApprovalsBulk(ids: number[]): Promise<void> {
+  const res = await getBotApi().post('/moderation/approvals/download', { ids }, {
+    responseType: 'blob',
+  });
+  const blob = res.data as Blob;
+  const cd = (res.headers as any)?.['content-disposition'] ?? '';
+  const match = cd.match(/filename="([^"]+)"/);
+  const filename = match?.[1] ?? 'approvals.zip';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 // ---------------------------------------------------------------------------
@@ -361,4 +460,21 @@ export async function blockMediaApi(fileUniqueId: string, reason?: string): Prom
 
 export async function unblockMedia(id: number): Promise<void> {
   await getBotApi().delete(`/moderation/blocked-media/${id}`);
+}
+
+// ---------------------------------------------------------------------------
+// Dedupe admin (clean slate on bot switch)
+// ---------------------------------------------------------------------------
+
+export interface ClearDedupeResult {
+  files: number;
+  disputes: number;
+  candidates: number;
+  whitelist: number;
+}
+
+/** Wipes all duplicate-detection data (tier 0/1/2). Admin only. */
+export async function clearDedupeData(): Promise<{ cleared: ClearDedupeResult }> {
+  const { data } = await getBotApi().post('/moderation/dedupe/clear');
+  return data;
 }
