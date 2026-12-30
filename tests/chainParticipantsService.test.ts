@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Unit tests for chainParticipantsService.
  * Mirrors the mocking pattern used in tests/mediaService.test.ts.

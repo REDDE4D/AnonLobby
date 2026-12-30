@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add day-based duplicate detection for quota gaming prevention
 -- Allows configurable time windows in days (0-90 days, where 0 = unlimited/permanent)
 

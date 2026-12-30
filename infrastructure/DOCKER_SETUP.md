@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+SPDX-License-Identifier: ISC
+-->
+
 # Install AnonLobby with Docker Compose
 
 Install Docker Engine or Docker Desktop with the Compose v2 plugin. Create a
@@ -21,6 +26,7 @@ in a secure backup alongside the databases.
 
 ```sh
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml config --quiet
+export ANONLOBBY_REVISION="$(git rev-parse HEAD)"
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build --wait --wait-timeout 180
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml ps -a
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml logs -f migrate bot worker
@@ -59,10 +65,43 @@ It does not provide replication or failover.
 | Announcements, lobby text, and polls | `/announce`, `/editrules`, `/editwelcome`, `/createpoll`, `/pollhistory` |
 | Queue and rate-limit checks | `/queuestats`, `/ratelimits` |
 
-For `/adminchat`, add the bot to the group as an administrator and run
-the command in a private bot chat using an account that administers that
-group. Changing groups resets the old group's notification topic mappings.
-Approvals and appeals can also be handled from the bot's private menus.
+### Configure the admin group and topics
+
+1. Add the bot to your Telegram group as an administrator with permission
+   to delete messages. For automatic topic creation, use a forum supergroup
+   and grant the bot permission to manage topics.
+2. In your private bot chat, run `/adminchat <negative group ID>` and confirm
+   the group name. The account running the command must administer both the
+   lobby and the Telegram group.
+3. To reuse existing topics, run `/admintopic approvals`, `audit`, `botlog`,
+   `flags`, or `purchases` in the corresponding topic. Telegram's Bot API
+   can create topics, and the wizard takes existing topic IDs from your
+   commands instead of posting probes across the group.
+4. Return to `/adminchat` and tap **Create missing topics**. The bot creates
+   and saves each unmapped topic separately. Use the same command to retry
+   after a partial failure or review the saved mappings.
+
+Switching groups clears notification topic mappings tied to the previous
+group. Join requests and ban appeals can also be handled from the bot's
+private menus.
+
+### Receive GitHub update notices
+
+The bot checks GitHub `main` daily at 09:00 UTC and posts once per new
+revision to the admin group's main chat. It checks for new commits and
+never installs updates. Use `/version` to see the running build and the
+official repository.
+
+When building from Git, pass the installed revision to Compose:
+
+```sh
+export ANONLOBBY_REVISION="$(git rev-parse HEAD)"
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
+```
+
+If you deploy from a source archive, set `ANONLOBBY_REVISION` to that archive's
+full Git commit SHA before building. Update notices need both an installed
+revision and a configured admin group.
 
 Dashboard account security, host provisioning, Telegram Desktop account
 uploads, and cross-bot panel controls require the optional dashboard or
@@ -193,6 +232,7 @@ After pulling changes, stop the application services and rebuild:
 ```sh
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard stop dashboard bot worker
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml rm -f migrate
+export ANONLOBBY_REVISION="$(git rev-parse HEAD)"
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard up -d --build
 ```
 

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add username blocking setting
 -- Created: 2025-12-25
 -- Description: Adds configurable username blocking setting to bot_settings table

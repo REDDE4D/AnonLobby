@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Poll Management Callbacks
  * View poll history, results, and manage active polls

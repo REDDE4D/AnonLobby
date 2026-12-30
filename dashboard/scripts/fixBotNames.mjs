@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Fix Bot Names - Remove Quotation Marks
  * Removes surrounding quotes from bot names and lobby names

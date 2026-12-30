@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // src/bot/services/syncedRelay/controlBus.ts
 import type { BotContext } from "../../middleware/auth";
 import type { SentinelEnvelope } from "./sentinel";

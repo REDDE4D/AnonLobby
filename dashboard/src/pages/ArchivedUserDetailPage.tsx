@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';

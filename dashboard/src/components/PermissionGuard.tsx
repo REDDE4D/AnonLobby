@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Permission Guard Component
  * Prevents rendering page content when user lacks the required permission.

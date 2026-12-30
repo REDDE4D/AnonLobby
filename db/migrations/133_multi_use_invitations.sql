@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 133: multi-use admin invite links
 -- Created: 2026-05-10
 -- Description: Adds max_uses + uses_count to invitations, plus an

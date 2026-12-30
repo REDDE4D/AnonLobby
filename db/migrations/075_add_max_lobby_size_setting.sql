@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add max_lobby_size setting
 -- Created: 2026-01-19
 -- Description: Adds setting to configure maximum lobby size (prevents new approvals when full)

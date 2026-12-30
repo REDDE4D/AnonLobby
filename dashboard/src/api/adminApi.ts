@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Admin Management API Client
  * Super-admin endpoints for managing dashboard administrators

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getSystemHealth, getQueueStats, getSystemInfo, cleanQueues } from '../api/client';
 import { useAuth } from '../context/AuthContext';

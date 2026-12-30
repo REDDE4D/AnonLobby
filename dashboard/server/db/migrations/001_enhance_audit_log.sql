@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Enhance audit_log table for comprehensive audit tracking
 -- Adds columns for user tracking, resource identification, IP logging, and severity
 

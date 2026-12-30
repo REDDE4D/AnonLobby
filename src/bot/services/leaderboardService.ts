@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Leaderboard service - queries, caching, and formatting for leaderboards
  * Created: 2026-01-05

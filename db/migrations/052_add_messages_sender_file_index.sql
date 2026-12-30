@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 052: Add composite index for duplicate file detection
 -- This improves the performance of the duplicate file check query in mediaService.ts
 

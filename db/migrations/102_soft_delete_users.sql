@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 102: Soft-delete user archival
 -- Instead of hard-deleting users (which cascades to 27+ related tables),
 -- mark them as archived. This preserves topic thread mappings, messages,

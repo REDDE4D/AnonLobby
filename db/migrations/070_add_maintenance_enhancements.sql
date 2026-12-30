@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 070: Enhanced Maintenance Mode System
 -- Adds settings for comprehensive maintenance mode with user notifications and time tracking
 

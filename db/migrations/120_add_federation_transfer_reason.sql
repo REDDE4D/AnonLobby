@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 120: Add 'federation_transfer' to archived_users deletion reasons
 -- When a user is transferred between federation bots, they get archived
 -- on the source bot with this reason.

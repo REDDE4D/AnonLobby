@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 125_synced_relay.sql
 -- Adds origin tracking to relayed_messages and an inbox dedup table for
 -- bot-to-bot fanout idempotency. Both are no-ops for federations that

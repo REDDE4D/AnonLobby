@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add lobby_rules table
 -- Purpose: Store customizable lobby rules that admins can manage
 -- Idempotent: Safe to run multiple times

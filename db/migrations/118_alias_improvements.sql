@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 118: Alias improvements
 -- 1. Auto-resolve case-colliding aliases among active users
 -- 2. Case-insensitive unique index on alias for active users

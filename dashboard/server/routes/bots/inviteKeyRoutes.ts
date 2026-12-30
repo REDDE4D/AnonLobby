@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Invite key management routes for bot self-registration.
  * Admin-only; called by dashboard UI to generate/list/delete invite keys.

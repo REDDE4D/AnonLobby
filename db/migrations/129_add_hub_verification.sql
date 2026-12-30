@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 129_add_hub_verification.sql
 -- Phase 3: Hub Group required-membership gating.
 

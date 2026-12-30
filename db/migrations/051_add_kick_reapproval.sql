@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 051: Add kick re-approval tracking
 -- Adds a flag to track users who need to go through re-approval after being kicked
 

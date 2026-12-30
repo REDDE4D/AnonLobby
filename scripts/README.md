@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+SPDX-License-Identifier: ISC
+-->
+
 # Production Scripts
 
 This directory contains deployment scripts and automated fix scripts for the Lobbybot.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/ui';
 import { ManageReasonsTab } from '../components/rejectionReasons/ManageReasonsTab';

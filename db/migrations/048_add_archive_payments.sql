@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 048: Add archive payments support with Telegram Stars
 
 -- Create archive_purchases table to track all purchases

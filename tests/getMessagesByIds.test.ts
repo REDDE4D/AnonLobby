@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Unit tests for getMessagesByIds soft-delete handling.
  * Default excludes soft-deleted rows (so lobby relay never replays deleted media);

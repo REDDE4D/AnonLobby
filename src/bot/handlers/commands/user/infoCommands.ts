@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { Composer } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { getUserStats, formatStats } from "../../../services/statsService";
@@ -28,7 +31,7 @@ infoCommands.command("help", async (ctx) => {
     `• Messages are relayed anonymously to all members\n` +
     `• Your alias and rank emoji are shown instead of your name\n` +
     `• Rank-based quotas and perks reward active members\n\n` +
-    `<i>Select a category below to learn more:</i>`;
+    `<i>Select a category below to learn more. Use /version for the official source and credits.</i>`;
 
   const { InlineKeyboard } = await import("grammy");
 

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 091: Add daily_media_activity to archived_users
 -- Created: 2026-02-19
 -- Description: Stores per-day message counts as JSONB so activity history

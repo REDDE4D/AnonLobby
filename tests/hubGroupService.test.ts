@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import * as hubGroupService from '../src/bot/services/hubGroupService';
 
 // These tests require a live Postgres database. They are skipped in CI/sandbox runs.

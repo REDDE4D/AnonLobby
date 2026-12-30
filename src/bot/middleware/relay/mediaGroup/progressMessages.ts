@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Media-group progress UI helpers: batched delete-with-logging and the
  * "processing…" progress message that's edited in place as an album buffers.

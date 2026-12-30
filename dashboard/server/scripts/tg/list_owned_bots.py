@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """List bots owned by a saved Telethon account, by parsing @BotFather.
 
 Input:  {"apiId": int, "apiHash": str, "sessionString": str}

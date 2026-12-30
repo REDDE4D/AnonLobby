@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Ensure the Dashboard Account has an open chat with a bot (sends /start).
 
 Idempotent: sending /start again is harmless. Required so the bot can later DM

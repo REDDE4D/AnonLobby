@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * One-shot backfill: enqueue perceptual-hash compute jobs for image files
  * that haven't been hashed yet.

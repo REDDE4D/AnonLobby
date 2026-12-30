@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Bot CRUD routes — list, view, create, update, delete, rotate key,
  * test connection, and bot stats.

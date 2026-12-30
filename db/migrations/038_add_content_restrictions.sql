@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add content restriction settings
 -- Description: Adds global message and media restriction toggles to bot_settings table
 -- Date: 2025-12-22

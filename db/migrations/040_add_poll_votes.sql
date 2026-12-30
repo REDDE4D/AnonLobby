@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 040: Add poll votes tracking
 -- Stores user votes for custom poll system with inline keyboards
 

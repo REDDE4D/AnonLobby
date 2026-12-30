@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add bot_settings table for dynamic configuration
 -- Allows runtime changes to bot settings without restart
 

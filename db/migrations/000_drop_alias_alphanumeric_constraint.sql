@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 000: Drop alias_has_alphanumeric constraint if it exists
 -- This must run BEFORE other migrations that UPDATE users, because the constraint
 -- (created by a previous run of 118) would block updates to non-Latin aliases.

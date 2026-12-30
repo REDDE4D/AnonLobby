@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { render, screen } from '@testing-library/react';
 import { SettingsList } from './SettingsList';
 import type { Setting } from '../../types';

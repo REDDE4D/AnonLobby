@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 135_cross_user_dedupe.sql
 -- Phase 1 of cross-user/perceptual dedupe.
 -- Adds:

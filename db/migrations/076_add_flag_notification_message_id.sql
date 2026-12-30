@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add notification_message_id to flags table
 -- Purpose: Track Telegram message IDs for flag notifications so they can be updated
 --          when flags are resolved via the dashboard API

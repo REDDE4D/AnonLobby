@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { Bot } from 'grammy';
 import { query, queryOne } from '../../db';
 import { settingsManager } from '../../utils/settingsManager';

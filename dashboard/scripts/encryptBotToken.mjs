@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Script to encrypt and store a bot token in the database
  * Usage: node encryptBotToken.mjs <bot_id> <bot_token>

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Archive (write) — snapshot user rows into archived_users before deletion,
  * including batch and preban-only archival paths.

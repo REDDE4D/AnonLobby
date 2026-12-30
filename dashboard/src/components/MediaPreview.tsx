@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import React, { useState } from 'react';
 import type { MediaItem } from '../types';
 import { getMediaProxyUrl } from '../api/client';

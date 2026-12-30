@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 019: Add temporary ban support
 -- Adds banned_until column to support auto-expiring bans (e.g., 24-hour bans after 3 warnings)
 

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add indexes for quota-related columns that are frequently queried
 -- This improves performance of quota enforcement cron jobs
 -- Related to CODE_QUALITY_ANALYSIS.md Issue #15

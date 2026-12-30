@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Create centralized files table for Telegram file metadata
 -- This migration creates the new files table and adds foreign key to messages table
 -- Data migration will happen in migration 047

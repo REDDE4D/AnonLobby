@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 073: Add restored_at column to archived_users table
 -- Created: 2026-01-18
 -- Description: Tracks when an archived user was restored back to the users table

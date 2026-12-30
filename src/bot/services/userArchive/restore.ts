@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Restore (un-archive) — bring archived users back to active state via admin
  * action, /unban, or soft-unarchive, clearing bans/warnings and logging history.

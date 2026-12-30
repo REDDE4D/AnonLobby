@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 export { default as Button } from './Button';
 export { default as Card } from './Card';
 export { default as Badge } from './Badge';

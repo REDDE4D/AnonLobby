@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getPhashStatusDistribution } from '../api/statsApi';

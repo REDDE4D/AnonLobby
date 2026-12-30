@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Topic System Enhancements: close/reopen/pin/unpin + user topic blocks
 -- Adds is_closed and is_pinned flags to lobby_topics
 -- Adds user_topic_blocks table for per-user topic muting

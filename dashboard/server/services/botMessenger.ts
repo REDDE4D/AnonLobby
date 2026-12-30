@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Bot Messenger
  * Sends a Telegram message via a bot's HTTP API. Used by dashboard endpoints

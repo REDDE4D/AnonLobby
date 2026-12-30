@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Fix alias_changed_at for old users who joined before this column was added
 -- This ensures all users are subject to the 7-day cooldown on alias changes
 -- Related to CODE_QUALITY_ANALYSIS.md Issue #13

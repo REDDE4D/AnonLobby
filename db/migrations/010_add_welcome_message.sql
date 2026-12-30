@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add welcome message table for customizable welcome messages
 CREATE TABLE IF NOT EXISTS welcome_message (
   id SERIAL PRIMARY KEY,

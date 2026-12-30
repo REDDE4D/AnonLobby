@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Forum Topics Configuration
  * Defines the standard forum topics for Telegram groups with topics enabled

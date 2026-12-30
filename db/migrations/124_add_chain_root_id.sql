@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 124: Add chain_root_id to messages for conversation/reply priority
 -- See docs/superpowers/specs/2026-04-24-conversation-reply-priority-design.md
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { query, queryOne, queryMany, queryCount } from "../../db";
 import { MessageType } from "../../types/database";
 import { logger } from "../../utils/logger";

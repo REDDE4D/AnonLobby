@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 #
 # Fix file descriptor limits
 # This is the root cause of server crashes/freezes

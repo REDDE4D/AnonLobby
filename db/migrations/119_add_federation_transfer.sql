@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 119: Add federation transfer tracking
 -- Instead of using is_banned to stop relay for transferred users,
 -- use a dedicated column that records where they were transferred to.

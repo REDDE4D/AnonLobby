@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 058: Add leaderboard performance indexes
 -- Optimizes time-based queries for daily/weekly/monthly leaderboards
 -- Created: 2026-01-05

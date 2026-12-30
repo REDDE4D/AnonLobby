@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add approval category to setting_category enum
 -- Created: 2025-12-22
 -- Description: Adds 'approval' as a valid category for bot settings

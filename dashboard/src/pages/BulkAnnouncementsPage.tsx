@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState, useRef, useCallback, useMemo } from 'react';
 import { useBot } from '../context/BotContext';
 import { sendBulkAnnouncement } from '../api/crossBotApi';

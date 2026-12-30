@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Create relayed_messages table to track message relays
 -- This replaces the volatile in-memory cache for message mapping
 -- and enables reliable message deletion even after bot restarts

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 022: Prevent Duplicate Pending Approvals
 -- This migration adds a unique partial index to prevent race conditions
 -- that could create multiple pending approval requests for the same user.

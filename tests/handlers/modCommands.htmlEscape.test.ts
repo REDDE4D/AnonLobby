@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Regression test: moderation command usage messages sent with parse_mode "HTML"
  * must escape angle-bracket placeholders (e.g. `<reason>`, `<alias>`, `<duration>`).

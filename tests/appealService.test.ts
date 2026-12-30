@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // All tests below are DB-bound; skipped because the local sandbox has no Postgres.
 // TODO: re-enable in CI when DB-backed test infra lands. Pattern matches tests/hubGroupService.test.ts.
 

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 089: Add scheduled announcements
 -- Created: 2026-02-17
 -- Description: Persistent scheduled announcements for dashboard

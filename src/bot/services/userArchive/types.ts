@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * User-archive domain types. DeletionReason enumerates why a user row was
  * archived (quota, manual, federation transfer, preban, etc.); the data shapes

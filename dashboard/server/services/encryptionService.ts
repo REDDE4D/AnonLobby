@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Dashboard Encryption Service
  * AES-256-GCM encryption for sensitive data like API keys and TOTP secrets

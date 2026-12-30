@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import * as settingsService from '../../src/bot/services/settingsService';
 import { transaction } from '../../src/db';
 import { settingsManager } from '../../src/utils/settingsManager';

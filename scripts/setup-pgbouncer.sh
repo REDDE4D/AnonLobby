@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 # Setup script for PgBouncer userlist
 # This script helps generate the userlist.txt file with MD5 password hashes
 

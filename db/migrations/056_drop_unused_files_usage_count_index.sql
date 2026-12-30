@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 056: Drop unused index on files.usage_count
 -- This index was created in migration 046 but is not used by any queries
 -- The usage_count column is maintained but never queried (no ORDER BY or WHERE clauses use it)

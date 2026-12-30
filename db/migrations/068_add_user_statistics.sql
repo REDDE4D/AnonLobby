@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 068: Add daily user statistics tracking
 -- Created: 2026-01-14
 -- Description: Creates daily_user_statistics table for tracking user account status checks and analytics

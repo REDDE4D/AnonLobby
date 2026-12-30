@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Unit tests for POST /api/users/import-profile handler.
  * Verifies cross-bot copy carries NO stats (reputation / media counts).

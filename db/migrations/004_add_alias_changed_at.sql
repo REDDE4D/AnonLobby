@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add alias_changed_at column to track when users last changed their alias
 -- This enables enforcement of the 7-day cooldown period
 

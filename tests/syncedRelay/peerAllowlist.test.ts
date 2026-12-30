@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // tests/syncedRelay/peerAllowlist.test.ts
 import { __resetForTests, isPeerUsername, getPeerByUsername, refreshFromFederationInfo, getActiveSecrets }
   from "../../src/bot/services/syncedRelay/peerAllowlist";

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Admin Group Routes
  * Validate + atomically apply admin_group_chat_id and forum topic IDs

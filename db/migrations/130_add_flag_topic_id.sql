@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 130_add_flag_topic_id.sql
 -- Adds flag_topic_id to bot_settings (category 'topics', type 'string', scope 'bot').
 --

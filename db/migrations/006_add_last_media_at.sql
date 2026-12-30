@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add last_media_at column to track when user last sent media
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_media_at TIMESTAMP WITH TIME ZONE;
 

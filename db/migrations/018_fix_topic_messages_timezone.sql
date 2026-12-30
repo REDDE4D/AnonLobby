@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Fix topic_messages.created_at to use TIMESTAMP WITH TIME ZONE for consistency
 -- All other timestamp columns in the database use WITH TIME ZONE
 -- Related to CODE_QUALITY_ANALYSIS.md Issue #19

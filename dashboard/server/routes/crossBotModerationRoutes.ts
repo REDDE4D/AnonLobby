@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Cross-Bot Moderation Routes
  * Ban or preban a user across multiple connected bots simultaneously

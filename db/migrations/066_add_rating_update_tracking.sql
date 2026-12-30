@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add rating update tracking
 -- Created: 2026-01-11
 -- Description: Adds tracking for batched rating button updates (every 5 ratings)

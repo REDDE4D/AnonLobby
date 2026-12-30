@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 
 # Run `npm run seed-settings` on every production bot.
 # Phase 1 (env→DB migration) one-shot: seeds bot_settings rows from each

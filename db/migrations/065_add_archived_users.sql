@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 065: Add archived_users table for preserving deleted user records
 -- Created: 2026-01-09
 -- Description: Creates archived_users table to store complete snapshots of user data before deletion

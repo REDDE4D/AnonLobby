@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 025: Add notification_message_id to pending_approvals table
 -- This allows us to delete the approval notification message even after bot restarts
 

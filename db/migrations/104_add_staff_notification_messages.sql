@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 104: Track notification messages sent to staff private topics
 -- These records allow editing/updating notifications in all staff members'
 -- private chat topics when an approval or flag is resolved.

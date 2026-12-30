@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * ApplyProfileModal — pick a saved bot profile (and optionally a Telegram
  * account that owns the bot) and apply it. Without an account, the dashboard

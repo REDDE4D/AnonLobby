@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 087: Add invite-only system
 -- Created: 2026-02-17
 -- Description: Creates invitations table, invitation_strikes table,

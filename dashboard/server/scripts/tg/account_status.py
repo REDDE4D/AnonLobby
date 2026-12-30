@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Verify a saved Telethon session is still authorized.
 
 Input:  {"apiId": int, "apiHash": str, "sessionString": str}

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Backup Invite Processor
  * Sends one-time backup group invite to users reaching configured reputation threshold

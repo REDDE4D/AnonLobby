@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Delete (revoke) specific messages in the account's DM with a bot.
 
 Input:  {"apiId": int, "apiHash": str, "sessionString": str,

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Revoke and regenerate a bot's API token via @BotFather.
 
 Input:  {"apiId": int, "apiHash": str, "sessionString": str, "botUsername": str}

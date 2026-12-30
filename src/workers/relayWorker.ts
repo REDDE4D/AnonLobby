@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // Deactivation check — reads .env directly before dotenv loads
 import { readFileSync } from 'fs';
 import { join } from 'path';

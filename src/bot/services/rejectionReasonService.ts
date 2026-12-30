@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { query, queryOne, queryMany } from "../../db";
 import { transaction } from "../../db/transactions";
 import { RejectionReason } from "../../types/database";

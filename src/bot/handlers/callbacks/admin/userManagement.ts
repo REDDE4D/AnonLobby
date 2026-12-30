@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * User Management Callbacks
  * Interactive flows for promoting, whitelisting, and managing users

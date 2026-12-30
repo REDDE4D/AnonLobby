@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add notification_type column to lobby_topics
 -- Allows linking notification routing (flags, approvals, audit) to specific forum topics
 -- NULL = regular relay topic, non-NULL = notification topic for that type

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { modGate } from "../src/bot/handlers/callbacks/dedupeCallbacks";
 import * as helpers from "../src/bot/handlers/callbacks/shared/helpers";
 

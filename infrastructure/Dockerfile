@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
@@ -31,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p data && chown node:node data
 COPY --from=dashboard-python /opt/tdata-venv /opt/tdata-venv
+COPY LICENSE ./LICENSE
 COPY --from=dashboard-build /app/dashboard/package.json ./
 COPY --from=dashboard-build /app/dashboard/node_modules ./node_modules
 COPY --from=dashboard-build /app/dashboard/dist ./dist
@@ -40,8 +44,10 @@ CMD ["node", "dist-server/index.js"]
 
 FROM node:24-bookworm-slim AS bot
 WORKDIR /app
-ENV NODE_ENV=production
+ARG ANONLOBBY_REVISION
+ENV NODE_ENV=production ANONLOBBY_REVISION=$ANONLOBBY_REVISION
 RUN mkdir -p logs && chown node:node logs
+COPY LICENSE ./LICENSE
 COPY --from=bot-build /app/package.json ./
 COPY --from=bot-build /app/node_modules ./node_modules
 COPY --from=bot-build /app/dist ./dist

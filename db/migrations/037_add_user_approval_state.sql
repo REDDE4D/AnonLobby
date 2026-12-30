@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add user approval state tracking
 -- Created: 2025-12-22
 -- Description: Adds columns to users table to track introduction submission status

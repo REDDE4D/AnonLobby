@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 115: Backfill moderation_evidence from resolved flags
 -- Created: 2026-03-29
 -- Description:

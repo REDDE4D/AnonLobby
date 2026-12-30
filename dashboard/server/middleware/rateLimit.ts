@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Dashboard Rate Limiting Middleware
  * Sliding-window rate limiter to protect against brute force and abuse

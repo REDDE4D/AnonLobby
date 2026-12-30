@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Static metadata for bot settings.
  * Maps setting keys to human-readable labels, sub-groups, and editor hints.

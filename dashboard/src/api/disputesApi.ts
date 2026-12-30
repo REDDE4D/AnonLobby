@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Disputes API Client
  * Cross-user dedupe dispute workflow: list, count, confirm, whitelist, dismiss.

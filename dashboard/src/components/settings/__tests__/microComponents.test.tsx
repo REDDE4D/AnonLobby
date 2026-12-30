@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { render, screen, fireEvent } from '@testing-library/react';
 import { RestartPill } from '../RestartPill';
 import { FederationBadge } from '../FederationBadge';

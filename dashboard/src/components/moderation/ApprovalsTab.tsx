@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getApprovalMedia, bulkApprovalAction, deleteApproval, getApprovalDownloadUrl, downloadApprovalsBulk, getRejectionReasons } from '../../api/client';

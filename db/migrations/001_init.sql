@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Initial database schema for AnonLobby bot
 -- Create tables for users, messages, blocks, warnings, bans, kicks, and flags
 

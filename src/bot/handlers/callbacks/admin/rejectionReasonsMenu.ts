@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Rejection Reasons Menu Callbacks
  * Handles all rejection reason management actions (CRUD, stats viewing)

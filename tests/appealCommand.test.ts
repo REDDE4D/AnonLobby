@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { handleAppealCommand } from "../src/bot/handlers/commands/appealCommand";
 import * as appealService from "../src/bot/services/appealService";
 import * as dynamicSettings from "../src/utils/dynamicSettings";

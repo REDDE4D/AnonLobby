@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add pending approvals table
 CREATE TABLE IF NOT EXISTS pending_approvals (
   id SERIAL PRIMARY KEY,

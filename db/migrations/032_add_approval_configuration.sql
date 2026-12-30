@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add approval configuration settings
 -- Created: 2025-12-22
 -- Description: Adds configurable approval system settings to enable multi-mode approval workflows

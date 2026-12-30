@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 136_dedupe_disputes.sql
 -- Dedicated review surface for cross-user dedupe disputes.
 -- Replaces the "createFlag from dispute" path added in cross-user dedupe Phase 2/3.

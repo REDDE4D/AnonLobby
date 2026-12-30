@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Create blocked media table for global content moderation
 -- Allows admins to permanently block specific media files from being sent by any user
 

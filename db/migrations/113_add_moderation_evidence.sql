@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 113: Add moderation_evidence table for tracking content associated with warnings/bans
 -- This enables the Cases dashboard page where admins can review moderation actions with the original content
 

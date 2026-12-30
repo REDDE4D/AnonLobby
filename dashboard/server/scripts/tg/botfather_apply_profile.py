@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Apply a bot profile to a Telegram bot via @BotFather.
 
 One Telethon session, one connection — runs each enabled setting in sequence

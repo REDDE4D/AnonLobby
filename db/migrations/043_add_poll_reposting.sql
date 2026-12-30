@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 043: Add poll reposting functionality
 -- Adds columns to track automatic and manual poll reposts
 

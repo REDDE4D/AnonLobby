@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Cases Routes
  * Provides a unified view of warnings and bans with evidence for the Cases dashboard page

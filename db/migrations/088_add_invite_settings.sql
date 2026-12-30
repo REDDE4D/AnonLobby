@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 088: Add invite-only system settings
 -- Created: 2026-02-17
 -- Description: Seeds bot_settings with invite_only configuration

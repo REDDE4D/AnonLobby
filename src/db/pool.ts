@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { Pool, types } from "pg";
 import { config } from "../utils/config";
 import { logger } from "../utils/logger";

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Bot Admin Verification Service
  * Queries each bot's PostgreSQL database to check if a Telegram ID has admin role

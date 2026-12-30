@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // tests/syncedRelay/denyCache.test.ts
 import { computeDenyKey, addDeny, isDenied, __resetForTests } from "../../src/bot/services/syncedRelay/denyCache";
 

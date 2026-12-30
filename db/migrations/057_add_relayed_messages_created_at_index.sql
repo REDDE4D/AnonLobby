@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add index on created_at for efficient cleanup of old message mappings
 -- Messages older than 48 hours cannot be deleted via Telegram API
 -- so we can safely clean them up to prevent table bloat

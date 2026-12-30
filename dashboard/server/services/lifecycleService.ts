@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Bot Lifecycle Service
  * Manages running bot instances: start/stop/restart, logs, config, deletion

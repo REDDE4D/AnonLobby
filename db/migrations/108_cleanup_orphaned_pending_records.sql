@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 108: Clean up orphaned pending_warnings and pending_quota_warnings
 --
 -- These records can become orphaned when a user is archived (soft-deleted)

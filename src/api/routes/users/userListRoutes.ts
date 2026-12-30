@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * User List Routes
  * Routes for listing and searching users: GET /, GET /search-all, GET /inactive, POST /inactive/bulk-delete

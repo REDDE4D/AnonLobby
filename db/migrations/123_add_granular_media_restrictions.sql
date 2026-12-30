@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add granular media restriction settings
 -- Description: Adds per-type toggles for photos, videos, audio, voice, video notes, and documents
 -- Date: 2026-04-22

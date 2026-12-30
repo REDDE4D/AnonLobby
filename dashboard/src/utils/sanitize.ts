@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import DOMPurify from 'dompurify';
 
 const ALLOWED_TAGS = ['b', 'i', 'u', 's', 'code', 'pre', 'br', 'a', 'p', 'em', 'strong'];

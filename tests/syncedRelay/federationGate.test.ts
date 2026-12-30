@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // tests/syncedRelay/federationGate.test.ts
 
 // Mock the DB module so the dedup INSERT doesn't require a real database.

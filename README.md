@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+SPDX-License-Identifier: ISC
+-->
+
 # AnonLobby - Anonymous Telegram Lobby Bot
 
 A production-ready Telegram bot that creates an anonymous media-driven lobby where users interact using aliases, with quota systems, moderation tools, and reputation ranking.
@@ -53,7 +58,7 @@ From the repository root:
 cp infrastructure/.env.example infrastructure/.env
 chmod 600 infrastructure/.env
 # Fill in BOT_TOKEN, ADMIN_TELEGRAM_ID, POSTGRES_PASSWORD and REDIS_PASSWORD.
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
+ANONLOBBY_REVISION="$(git rev-parse HEAD)" docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
 ```
 
 Open your bot in Telegram, send `/start`, choose an alias, and use `/admin`
@@ -274,3 +279,9 @@ ISC
 ## Support
 
 For issues and questions, please open an issue on GitHub.
+
+## Credits
+
+AnonLobby was created by REDDE4D and its contributors. The bot's `/version` command links to the official source and credits.
+
+[GitHub contributors](https://github.com/REDDE4D/AnonLobby/graphs/contributors) · [ISC license](LICENSE)

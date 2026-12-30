@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 078: Add user_removals table for tracking removals/rejections by telegram_id
 -- Created: 2026-01-31
 -- Description: Tracks user removals (rejections, quota failures, kicks) by telegram_id

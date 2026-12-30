@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Inactive Users Callbacks
  * Handlers for removing inactive users who missed their weekly quota

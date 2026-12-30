@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 131_add_ban_appeals.sql
 -- Phase 4: ban appeals table and related settings.
 --

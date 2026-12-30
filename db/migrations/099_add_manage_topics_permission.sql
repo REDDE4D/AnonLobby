@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add manage_topics permission to admin system role
 -- Allows admins to create, edit, and delete lobby topics
 

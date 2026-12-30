@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 128_seed_phase1_settings.sql
 -- Seed default rows for keys moved from env to bot_settings in Phase 1.
 -- Split out from migration 127 because Postgres requires ALTER TYPE ADD VALUE

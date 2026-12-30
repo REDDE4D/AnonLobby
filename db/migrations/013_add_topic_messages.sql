@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 013: Add topic_messages table to track messages sent to admin topics
 -- This allows us to efficiently delete messages when clearing topics
 

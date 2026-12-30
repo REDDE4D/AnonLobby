@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'ts-jest',

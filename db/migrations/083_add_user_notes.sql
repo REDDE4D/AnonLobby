@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 083: Add user_notes table for internal mod/admin notes on users
 -- These notes are visible only on the dashboard, not to the user
 

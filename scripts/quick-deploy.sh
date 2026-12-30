@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 
 # Quick Deployment Script for AnonLobby Bot
 # This is a simplified version of deploy.sh for quick deployments

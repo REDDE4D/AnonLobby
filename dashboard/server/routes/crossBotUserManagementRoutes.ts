@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Cross-Bot User Management Routes
  * Copy a user profile between bots and permanently delete a user across multiple bots

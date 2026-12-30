@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 137_backfill_dedupe_disputes.sql
 -- One-shot backfill: convert legacy "Cross-user duplicate dispute" open flags
 -- to dedupe_disputes rows so reviewers see them in the new UI.

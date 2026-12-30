@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add protect_content relay settings
 -- Description: Adds content protection toggle and per-role exemptions
 -- When enabled, relayed messages have protect_content: true preventing forwarding/copying/saving

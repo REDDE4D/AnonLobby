@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 020: Optimize relay performance with critical indexes
 -- Created: 2025-11-21
 -- Purpose: Add missing indexes for pending_approvals to drastically improve relay query performance

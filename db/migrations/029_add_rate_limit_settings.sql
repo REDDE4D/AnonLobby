@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 029: Add configurable rate limit settings
 -- Adds all hardcoded rate limits to bot_settings for admin configurability
 --

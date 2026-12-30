@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // tests/syncedRelay/peerSender.test.ts
 import { sendToPeer, PeerSendInput } from "../../src/bot/services/syncedRelay/peerSender";
 

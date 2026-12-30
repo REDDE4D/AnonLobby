@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Native Telegram Forum Topics in Bot Private Chats
 -- Leverages Bot API 9.3/9.4 forum topics to organize relay messages into categories
 -- Each user's private chat with the bot becomes a forum with admin-managed topics

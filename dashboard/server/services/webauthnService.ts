@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * WebAuthn/Passkey Service
  * Handles passkey registration and authentication using @simplewebauthn/server

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Postinstall patch: Fix ESM/CJS interop for @peculiar/asn1-* packages
  *

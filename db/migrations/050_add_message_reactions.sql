@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add message reactions feature
 -- Created: 2025-12-27
 -- Description: Adds reactions setting and message_reactions table for tracking user reactions to messages

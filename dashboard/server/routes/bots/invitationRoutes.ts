@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Invitation routes — admin invitation management for a single bot.
  * Mounted flat under /api/bots (same as all other bot sub-routes).

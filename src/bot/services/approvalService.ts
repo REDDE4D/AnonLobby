@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { query, queryOne, queryMany, transaction } from "../../db";
 import { PendingApproval, ApprovalStatus } from "../../types/database";
 import { CreateApprovalEnhancedParams } from "../../types/approvalConfig";

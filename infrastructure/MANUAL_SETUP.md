@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+SPDX-License-Identifier: ISC
+-->
+
 # Install AnonLobby without Docker
 
 These instructions run one bot and one BullMQ relay worker on the same host, with an optional standalone dashboard. The examples use loopback addresses and Linux
@@ -174,7 +179,7 @@ curl -fsS http://127.0.0.1:5001/health
    Telegram ID, select the registered bot, and enter the one-time code in
    the panel. Finish creating your dashboard account.
 3. Set the lobby name, approvals, and quotas with `/settings`. Use
-   `/adminchat <negative group ID>` to attach an admin group or
+   `/adminchat <negative group ID>` for guided group and topic setup or
    `/pendingapprovals` to review requests from a private chat. For a relay test, have a second Telegram
    account open the bot, send `/start`, choose an alias, and complete
    approval. Send a test message in one private bot chat and verify receipt
@@ -184,6 +189,16 @@ For HTTPS, forward requests and WebSocket upgrades to the dashboard with a
 trusted reverse proxy. Set `DASHBOARD_SECURE_COOKIES=true`,
 `WEBAUTHN_ORIGIN=https://your-dashboard-hostname`, and
 `WEBAUTHN_RP_ID=your-dashboard-hostname`, then restart the dashboard.
+
+Use `/adminchat` to review notification topics. Use `/admintopic <kind>`
+inside an existing topic before choosing **Create missing topics**. See the
+[admin-group setup guide](DOCKER_SETUP.md#configure-the-admin-group-and-topics)
+for the topic names and permissions.
+
+The bot checks GitHub daily at 09:00 UTC and posts new revision notices to the
+configured admin group's main chat. A Git checkout supplies its own revision.
+When running built files from an archive, set `ANONLOBBY_REVISION` in `.env`
+to the full SHA of the installed commit. Use `/version` to verify it.
 
 ## 5. Run without the dashboard
 

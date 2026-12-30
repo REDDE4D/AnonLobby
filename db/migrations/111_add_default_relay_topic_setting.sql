@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add setting for default relay topic ID
 -- When set, initial approval media is relayed to this topic instead of auto-detecting
 

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Settings for the native Telegram forum topics feature
 -- topics_enabled: master toggle (default off)
 -- topics_*_routing: per-notification-type routing (admin_group, private_topics, or both)

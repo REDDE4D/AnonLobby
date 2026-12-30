@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Crosspost Protection Page
  * Settings for cross-bot duplicate media detection and an events log of detections.

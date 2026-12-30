@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { handleApprove, handleReject } from '../../src/api/routes/appealsRoutes';
 import * as appealService from '../../src/bot/services/appealService';
 import * as db from '../../src/db';

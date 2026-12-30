@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState, useRef, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -482,6 +485,10 @@ export default function LoginPage() {
  )}
  </div>
  )}
+  <p className="mt-6 text-center text-xs text-slate-400">
+  <a className="underline" href="https://github.com/REDDE4D/AnonLobby" target="_blank" rel="noreferrer">AnonLobby</a>
+  {' · Created by REDDE4D and contributors'}
+ </p>
  </div>
 
  {/* MFA Verification Modal */}

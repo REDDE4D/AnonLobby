@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 071: Add 'account_blocked_bot' and 'account_deactivated' to archived_users deletion reasons
 -- Created: 2026-01-14
 -- Description: Extends the deletion_reason CHECK constraint to support automated removal

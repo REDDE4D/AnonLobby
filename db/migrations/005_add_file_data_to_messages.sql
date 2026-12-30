@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add file_data column to messages table for storing Telegram file IDs
 -- This allows us to retrieve and display media files later (for admin review, etc.)
 

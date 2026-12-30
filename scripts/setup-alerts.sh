@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 #
 # Alert system setup script
 # Creates monitoring service that sends alerts to Telegram admin group

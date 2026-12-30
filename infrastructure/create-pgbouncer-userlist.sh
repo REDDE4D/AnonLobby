@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 # Create PgBouncer userlist.txt from environment
 
 if [ -f .env.postgres ]; then

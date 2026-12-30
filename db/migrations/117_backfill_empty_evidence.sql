@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 117: Backfill empty moderation_evidence records
 -- Created: 2026-04-03
 -- Description:

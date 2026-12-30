@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 112: Add refund/cancel support to archive_purchases
 -- Extends the delivery_status constraint to include 'refunded' and 'cancelled', adds refund metadata columns
 

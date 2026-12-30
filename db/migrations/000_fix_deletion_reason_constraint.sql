@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 000: Pre-flight fix for deletion_reason constraint
 -- Ensures any rows with values not yet in the CHECK constraint
 -- are normalized before later migrations try to re-add it.

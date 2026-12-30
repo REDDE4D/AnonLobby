@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 134: invitation_uses lifecycle (reserved → confirmed | released)
 -- Created: 2026-05-10
 -- Description: Splits invite consumption into a two-stage lifecycle so that

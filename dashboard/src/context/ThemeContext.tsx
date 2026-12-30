@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { type ThemeConfig, themes, DEFAULT_THEME } from '../themes/index';
 

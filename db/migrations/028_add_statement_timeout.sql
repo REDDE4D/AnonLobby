@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 028: Add statement timeout for query protection
 -- Prevents long-running queries from blocking the connection pool
 -- Set to 30 seconds to allow for complex queries but prevent runaway operations

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add backup invite tracking
 -- Created: 2026-01-13
 -- Description: Tracks one-time backup group invite delivery at configured reputation threshold

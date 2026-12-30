@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';

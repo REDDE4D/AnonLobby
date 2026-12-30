@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 #
 # Master deployment script
 # Applies all fixes: file limits, database optimizations, and alerting

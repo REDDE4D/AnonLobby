@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 030: Add Rejection Reasons System
 -- Adds predefined rejection reasons for approvals with usage tracking
 

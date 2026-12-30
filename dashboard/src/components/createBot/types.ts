@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 export interface WizardState {
   step: 1 | 2 | 3 | 4 | 5;
 

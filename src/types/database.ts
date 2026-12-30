@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Database entity type definitions
  * These interfaces match the PostgreSQL schema defined in db/migrations/

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 081: Ensure all mods and admins have is_approved = TRUE
 -- Created: 2026-02-05
 -- Description: Mods and admins must be approved to receive relayed messages

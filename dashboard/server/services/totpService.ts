@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Dashboard TOTP (Time-based One-Time Password) Service
  * Handles 2FA setup, verification, and recovery codes

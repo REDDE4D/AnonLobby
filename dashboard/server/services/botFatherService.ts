@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * BotFather automation — uses a saved Telethon user account to talk to
  * @BotFather and (a) create new bots, (b) revoke + regenerate tokens for

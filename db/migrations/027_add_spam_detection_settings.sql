@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add spam detection settings
 -- Created: 2025-12-10
 -- Description: Adds configurable spam detection settings to bot_settings table

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 026: Add reference IDs to topic_messages table
 -- This allows tracking which approval or flag a topic message belongs to
 -- Enables proper cleanup of preview messages even after bot restart or cache eviction

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 082: Add 'bot_migration' to archived_users deletion reasons
 -- Description: Extends the deletion_reason CHECK constraint to support archiving
 --              users for bot username migration. Users archived with this reason

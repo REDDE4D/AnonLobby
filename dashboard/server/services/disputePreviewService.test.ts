@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock all external deps before importing the SUT.

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add user introductions table
 -- Created: 2025-12-22
 -- Description: Creates table to store user text introductions for text and hybrid approval modes

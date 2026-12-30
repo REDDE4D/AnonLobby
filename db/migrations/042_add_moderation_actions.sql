@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add moderation_actions table
 -- Created: 2025-12-25
 -- Description: Creates moderation_actions table to track all moderation actions (mute, warn, kick, ban, etc.)

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * User-archive service barrel: archive (write), find (read), restore
  * (un-archive), predicates (classification), and shared types.

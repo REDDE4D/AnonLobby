@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Audit Logs Page
  * Comprehensive view of all audit log events with filtering, statistics, and export

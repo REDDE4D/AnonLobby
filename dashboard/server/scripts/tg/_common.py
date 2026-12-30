@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 """Shared helpers for the Telethon CLI bridge scripts.
 
 All scripts read a JSON input file specified via ``--input`` and write a single

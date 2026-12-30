@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Repro test: `/ban <alias>` (no reason) replies with "❌ An error occurred."
  * while `/ban <alias> <reason>` works.

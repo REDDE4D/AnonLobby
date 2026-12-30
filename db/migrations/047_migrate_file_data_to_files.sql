@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Migrate existing file_data from messages to files table with deduplication
 -- This migration populates the files table from existing messages.file_data
 -- Does NOT remove file_data column (kept for backward compatibility)

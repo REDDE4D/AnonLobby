@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * LRU (Least Recently Used) Cache with TTL (Time-To-Live) support
  * Prevents memory leaks by automatically evicting old entries

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add mutes table for temporarily silencing users
 -- Mutes prevent users from sending messages for a specified duration
 

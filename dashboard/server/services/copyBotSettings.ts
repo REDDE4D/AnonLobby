@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Copy copy-safe bot settings from a template bot to a freshly provisioned bot.
  * Reads via the template's GET /api/settings, writes via the target's

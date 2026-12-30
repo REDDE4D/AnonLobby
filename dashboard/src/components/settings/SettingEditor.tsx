@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState } from 'react';
 import type { Setting } from '../../types';
 import { SETTING_META } from '../../utils/settingsMeta';

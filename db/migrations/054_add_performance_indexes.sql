@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 054: Add performance indexes
 -- Adds missing indexes identified during codebase analysis
 -- These indexes optimize frequently-used queries for polls, messages, and votes

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Change Admin Group Modal
  * 3-step wizard: validate group → map topics (if forum) → confirm & save

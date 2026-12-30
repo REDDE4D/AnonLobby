@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 jest.mock('../src/db', () => ({
   queryOne: jest.fn(),
   queryMany: jest.fn(),

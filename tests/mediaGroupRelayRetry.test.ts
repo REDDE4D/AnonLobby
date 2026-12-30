@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Regression tests for the duplicate-album bug fixed alongside the global
  * rate-limit work in v3.27.x.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { getBots } from '../api/botClient';
 import type { Bot } from '../api/botClient';

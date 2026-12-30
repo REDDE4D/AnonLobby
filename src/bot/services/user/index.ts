@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // Re-export types for backward compatibility
 export type { User, UserRole } from "../../../types/database";
 

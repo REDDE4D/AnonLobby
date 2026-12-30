@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Quick Moderation Callbacks
  * Interactive moderation flows with user picker, duration selector, and active mutes viewer

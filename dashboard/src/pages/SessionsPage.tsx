@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState, useEffect } from 'react';
 import { getSessions, revokeSession, revokeAllOtherSessions, type SessionInfo } from '../api/client';
 import { PageHeader } from '../components/ui';

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Stable-partition recipients within each role_id group: boosted users first,
  * non-boosted second. Tier order itself (the order role_id groups appear in

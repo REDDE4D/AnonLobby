@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Performance indexes for scaling to 1000+ users
 -- These indexes optimize frequently-used queries in the relay and user lookup systems
 

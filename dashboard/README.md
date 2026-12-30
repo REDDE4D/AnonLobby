@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+SPDX-License-Identifier: ISC
+-->
+
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.

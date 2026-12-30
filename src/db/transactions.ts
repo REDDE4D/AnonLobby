@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { PoolClient } from "pg";
 import { pool, getPoolStats } from "./pool";
 import { config } from "../utils/config";

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Topic Mapping Review Modal
  * Allows manual review and adjustment of detected forum topic mappings

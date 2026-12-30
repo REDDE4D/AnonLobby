@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 055: Add missing constraints
 -- Adds database-level constraints to enforce data integrity rules
 -- These constraints prevent invalid data states and improve data quality

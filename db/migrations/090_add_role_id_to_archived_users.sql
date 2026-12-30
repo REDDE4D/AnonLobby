@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 090: Add role_id to archived_users table
 -- Created: 2026-02-19
 -- Description: Adds role_id FK column to archived_users for custom roles support.

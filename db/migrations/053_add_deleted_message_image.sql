@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 053: Add deleted message placeholder image setting
 -- Stores the Telegram file_id of the image to display when admins delete messages
 -- Default: null (not configured, falls back to deletion)

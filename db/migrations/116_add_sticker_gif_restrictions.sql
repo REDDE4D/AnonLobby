@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add sticker and GIF restriction settings
 -- Description: Adds granular toggles to block stickers and GIFs/animations in relay
 -- Date: 2026-03-30

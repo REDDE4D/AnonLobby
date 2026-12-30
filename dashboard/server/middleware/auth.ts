@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Dashboard Authentication Middleware
  * JWT-based authentication with MongoDB admin lookup

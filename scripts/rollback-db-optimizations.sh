@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 #
 # Rollback script for database optimization fixes
 # Reverts to previous configurations if issues occur

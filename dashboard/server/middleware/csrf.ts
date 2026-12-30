@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Dashboard CSRF Protection Middleware
  * Uses double-submit cookie pattern for SPA compatibility

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { handleClearDedupe } from "../dedupeRoutes";
 import * as dedupeAdminService from "../../../../bot/services/dedupeAdminService";
 import * as auditLog from "../../../../utils/auditLog";

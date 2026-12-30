@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 039: Add polls tracking table
 -- Stores metadata about polls sent to lobby members for history and analytics
 

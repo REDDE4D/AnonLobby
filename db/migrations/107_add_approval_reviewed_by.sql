@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 107: Add reviewed_by_admin_id to pending_approvals
 -- Tracks which admin approved or rejected each approval request
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // tests/syncedRelay/renderFromFederatedState.test.ts
 //
 // Verifies that the existing formatter, given primitives, produces correct

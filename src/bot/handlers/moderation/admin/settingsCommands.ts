@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
@@ -5,9 +8,10 @@ import { isAdmin, isMod } from "../shared";
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAdminGroupChatId, getLobbyName } from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
-import { updateSettingsBatch } from "../../../services/settingsService";
+import { adminGroupSetupHandler } from "./adminGroupSetup";
 
 export const settingsCommandsHandler = new Composer<BotContext>();
+settingsCommandsHandler.use(adminGroupSetupHandler);
 
 async function showLobbySetup(ctx: BotContext): Promise<void> {
   const approval = settingsManager.getApprovalConfiguration();
@@ -43,7 +47,8 @@ async function showLobbySetup(ctx: BotContext): Promise<void> {
         .text("Initial window", "edit_setting:initial_media_window_minutes").row()
         .text("Weekly quota", "edit_setting:weekly_media_requirement").row()
         .text("Registration", "edit_setting:registration_open")
-        .text("Invite only", "edit_setting:invite_only_enabled"),
+        .text("Invite only", "edit_setting:invite_only_enabled").row()
+        .text("Admin group setup", "adminchat:open"),
     }
   );
 }
@@ -140,57 +145,6 @@ settingsCommandsHandler.command("admin", async (ctx) => {
   );
 
   logger.info(`Admin command panel opened by ${ctx.dbUser!.alias}`);
-});
-
-/**
- * Configure the admin group directly in Telegram.
- */
-settingsCommandsHandler.command("adminchat", async (ctx) => {
-  if (ctx.chat.type !== "private" || !isAdmin(ctx)) {
-    await ctx.reply("Use this command in a private chat as a lobby admin.");
-    return;
-  }
-  const chatId = ctx.match.trim();
-  if (!/^-[1-9]\d+$/.test(chatId) || !Number.isSafeInteger(Number(chatId))) {
-    await ctx.reply("Usage: /adminchat <negative Telegram group ID>");
-    return;
-  }
-
-  try {
-    const group = await ctx.api.getChat(Number(chatId));
-    if (group.type !== "group" && group.type !== "supergroup") {
-      await ctx.reply("Choose a Telegram group or supergroup.");
-      return;
-    }
-    const [botMember, caller] = await Promise.all([
-      ctx.api.getChatMember(group.id, ctx.me.id),
-      ctx.api.getChatMember(group.id, ctx.from.id),
-    ]);
-    if (
-      botMember.status !== "administrator" ||
-      (caller.status !== "administrator" && caller.status !== "creator")
-    ) {
-      await ctx.reply("You and the bot both need to be administrators of that group.");
-      return;
-    }
-    if (getAdminGroupChatId() === chatId) {
-      await ctx.reply("That group is already configured.");
-      return;
-    }
-
-    // Topic IDs belong to the previous group and must not carry over.
-    await updateSettingsBatch([
-      { key: "admin_group_chat_id", value: chatId },
-      { key: "approval_topic_id", value: "" },
-      { key: "audit_log_topic_id", value: "" },
-      { key: "bot_log_topic_id", value: "" },
-      { key: "flag_topic_id", value: "" },
-    ], ctx.from.id);
-    await ctx.reply("Admin group configured. Notifications will use the default chat thread.");
-  } catch (error) {
-    logger.error("Failed to configure Telegram admin group", { error });
-    await ctx.reply("Could not configure that group. Check the ID and the bot’s group permissions.");
-  }
 });
 
 /**

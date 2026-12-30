@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- 127_extend_bot_settings.sql
 -- Phase 1 of operator-config-overhaul: schema-only changes for bot_settings.
 -- Inserts using the new enum values live in migration 128 because Postgres

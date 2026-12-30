@@ -1,4 +1,7 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+# SPDX-License-Identifier: ISC
+
 #
 # Fix kernel-level resource limits to prevent kernel panics
 # Based on kernel panic analysis from crash-img.jpeg

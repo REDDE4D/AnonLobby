@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // MIRROR of dashboard/src/utils/taxonomy.ts.
 // Update both files in lockstep when the tree changes.
 

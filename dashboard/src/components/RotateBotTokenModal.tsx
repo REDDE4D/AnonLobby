@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 // dashboard/src/components/RotateBotTokenModal.tsx
 import { useState } from 'react';
 import { Modal, Button, Input } from './ui';

@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Add updated_at column to pending_approvals for tracking when approval status changes
 -- This supports optimistic locking for race condition prevention
 

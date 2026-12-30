@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Reason predicates — classify a DeletionReason for restore/reapproval/ban
  * eligibility. Pure, no I/O.

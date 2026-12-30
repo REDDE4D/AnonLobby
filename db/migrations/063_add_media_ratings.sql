@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add media ratings system
 -- Created: 2026-01-09
 -- Description: Adds like/dislike rating system with flag integration and reputation impact

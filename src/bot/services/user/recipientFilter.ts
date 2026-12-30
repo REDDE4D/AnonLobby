@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { queryMany } from "../../../db";
 import { User } from "../../../types/database";
 import { LRUCache } from "../../../utils/lruCache";

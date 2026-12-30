@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 114: Deduplicate user_archive_history and prevent future duplicates
 -- Created: 2026-03-29
 -- Description:

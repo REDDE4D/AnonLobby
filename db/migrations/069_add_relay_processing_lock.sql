@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 069: Add relay processing lock table
 -- Purpose: Atomic deduplication for message relay to prevent duplicate delivery
 -- Related to: Message/media duplication fix with autoscaling workers

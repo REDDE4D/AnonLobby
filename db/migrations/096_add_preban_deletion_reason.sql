@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 096: Add 'preban' to archived_users deletion_reason CHECK constraint
 -- Prebanned users are now stored in archived_users instead of the active users table
 

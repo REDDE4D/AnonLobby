@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 062: Add Rank Perks System
 -- Adds database infrastructure for the new 12-tier rank system with progressive perks
 

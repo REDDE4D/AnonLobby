@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * User Detail Routes
  * Routes for individual user details: GET /:id, GET /:id/raw, PATCH /:id/raw, GET /:id/media-activity

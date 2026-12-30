@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 079: Add is_approved flag to users table
 -- Created: 2026-01-31
 -- Description: Adds explicit approval status flag to simplify approval checks

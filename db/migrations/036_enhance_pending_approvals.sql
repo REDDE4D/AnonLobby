@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Enhance pending approvals with additional context
 -- Created: 2025-12-22
 -- Description: Adds columns to pending_approvals for richer approval context including Telegram account details and approval mode

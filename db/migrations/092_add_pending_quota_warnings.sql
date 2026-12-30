@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration 092: Add pending quota warnings table
 -- 12-hour pre-removal warning system for weekly quota enforcement
 -- Users must acknowledge the warning before they can send/receive messages

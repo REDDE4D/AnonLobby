@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Migration: Add registration_open setting and allowed IDs whitelist
 -- Created: 2026-01-16
 -- Description: Adds settings to control new user registration and whitelist specific IDs

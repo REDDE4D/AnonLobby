@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 import { useState } from 'react';
 import type { AccountStatus } from '../../types';
 import type { UseMutationResult } from '@tanstack/react-query';

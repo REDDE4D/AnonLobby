@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+// SPDX-License-Identifier: ISC
+
 /**
  * Scheduled Jobs
  * Central entry point for all cron job definitions.
@@ -12,6 +15,7 @@ import { setupQuotaJobs } from "./quotaJobs";
 import { setupMaintenanceJobs } from "./maintenanceJobs";
 import { setupUserJobs } from "./userJobs";
 import { setupScheduledContentJobs } from "./scheduledJobs";
+import { setupGitHubUpdateCheck } from "./githubUpdates";
 
 // Bot instance for sending notifications
 let botInstance: Bot<BotContext> | null = null;
@@ -39,6 +43,7 @@ export function setupScheduledJobs(): void {
   setupMaintenanceJobs();
   setupUserJobs(getBotInstance);
   setupScheduledContentJobs();
+  setupGitHubUpdateCheck(() => getBotInstance()?.api);
 
   logger.info("All automated maintenance jobs scheduled successfully");
 }

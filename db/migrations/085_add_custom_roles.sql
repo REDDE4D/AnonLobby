@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
+-- SPDX-License-Identifier: ISC
+
 -- Custom Roles System
 -- Replaces hard-coded user_role ENUM with a flexible roles table
 -- System roles (user/mod/admin) are seeded to match current behavior exactly
