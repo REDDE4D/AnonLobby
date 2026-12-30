@@ -1,12 +1,69 @@
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin, isMod } from "../shared";
 import { escapeHtml } from "../../../../utils/telegram";
-import { getAdminGroupChatId } from "../../../../utils/dynamicSettings";
+import { getAdminGroupChatId, getLobbyName } from "../../../../utils/dynamicSettings";
+import { settingsManager } from "../../../../utils/settingsManager";
 import { updateSettingsBatch } from "../../../services/settingsService";
 
 export const settingsCommandsHandler = new Composer<BotContext>();
+
+async function showLobbySetup(ctx: BotContext): Promise<void> {
+  const approval = settingsManager.getApprovalConfiguration();
+  const group = getAdminGroupChatId();
+  const registrationOpen = settingsManager.getOrDefault("registration_open", true);
+  const registration = !registrationOpen
+    ? "Closed"
+    : settingsManager.getInviteOnlyEnabled() ? "Invite only" : "Open";
+  const approvalStatus = approval.enabled ? approval.mode : "disabled";
+  const approvalDetails = approval.enabled && (approval.mode === "text" || approval.mode === "hybrid")
+    ? `\n<b>Introduction:</b> ${approval.textMinLength}–${approval.textMaxLength} characters`
+    : "";
+  const weeklyQuota = settingsManager.getWeeklyMediaRequirement();
+
+  await ctx.reply(
+    `<b>Lobby setup</b>\n\n` +
+      `<b>Lobby:</b> ${escapeHtml(getLobbyName())}\n` +
+      `<b>Registration:</b> ${registration}\n` +
+      `<b>Approval mode:</b> ${approvalStatus}${approvalDetails}\n` +
+      `<b>Initial quota:</b> ${approval.mediaRequirement} media in ${approval.mediaWindowMinutes} minutes\n` +
+      `<b>Weekly quota:</b> ${weeklyQuota} media\n` +
+      `<b>Admin group:</b> ${group ? "Configured" : "Not configured"}\n\n` +
+      `Use /adminchat with your Telegram group ID to route moderation alerts, or review requests with /pendingapprovals and /appeals in this chat.\n\n` +
+      `Use /editrules and /editwelcome to set onboarding text. Return with /setup after changing a setting.`,
+    {
+      parse_mode: "HTML",
+      reply_markup: new InlineKeyboard()
+        .text("Lobby name", "edit_setting:lobby_name")
+        .text("Approval mode", "edit_setting:approval_mode").row()
+        .text("Require approval", "edit_setting:approval_enabled")
+        .text("Approval options", "settings_menu:approval").row()
+        .text("Initial quota", "edit_setting:initial_media_requirement")
+        .text("Initial window", "edit_setting:initial_media_window_minutes").row()
+        .text("Weekly quota", "edit_setting:weekly_media_requirement").row()
+        .text("Registration", "edit_setting:registration_open")
+        .text("Invite only", "edit_setting:invite_only_enabled"),
+    }
+  );
+}
+
+settingsCommandsHandler.command("setup", async (ctx) => {
+  if (ctx.chat.type !== "private" || !isAdmin(ctx)) {
+    await ctx.reply("Use /setup in a private chat as a lobby admin.");
+    return;
+  }
+  await showLobbySetup(ctx);
+});
+
+settingsCommandsHandler.callbackQuery("lobby_setup:open", async (ctx) => {
+  if (ctx.chat?.type !== "private" || !isAdmin(ctx)) {
+    await ctx.answerCallbackQuery("Lobby admins only.");
+    return;
+  }
+  await ctx.answerCallbackQuery();
+  await showLobbySetup(ctx);
+});
 
 /**
  * /settings command - comprehensive admin settings dashboard (admin only)
@@ -17,8 +74,6 @@ settingsCommandsHandler.command("settings", async (ctx) => {
     await ctx.reply("❌ This command is only available to the bot admins.");
     return;
   }
-
-  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "⚙️ <b>Settings</b>\n\n" +
@@ -57,8 +112,6 @@ settingsCommandsHandler.command("admin", async (ctx) => {
     await ctx.reply("❌ This command is only available to admins.");
     return;
   }
-
-  const { InlineKeyboard } = await import("grammy");
 
   await ctx.reply(
     "🔧 <b>Admin Panel</b>\n\n" +
@@ -156,9 +209,7 @@ settingsCommandsHandler.command("ratelimits", async (ctx) => {
   try {
     const { getAllAutoBlockedUsers } = await import("../../../services/rateLimit");
     const { getUserById } = await import("../../../services/user");
-    const { InlineKeyboard } = await import("grammy");
-
-    const blockedUsers = getAllAutoBlockedUsers();
+      const blockedUsers = getAllAutoBlockedUsers();
 
     if (blockedUsers.length === 0) {
       await ctx.reply(

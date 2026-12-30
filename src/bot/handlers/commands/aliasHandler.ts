@@ -1,4 +1,4 @@
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { setUserAlias, validateAlias, isAliasTaken, invalidateRecipientCache } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
@@ -173,9 +173,9 @@ aliasHandler.on("message:text", async (ctx, next) => {
             });
           }
 
-          nextSteps =
-            `🎉 You can now start chatting in the lobby!\n\n` +
-            `Send any message to chat with other members.`;
+          nextSteps = isInitialAdmin && !user.needs_reapproval
+            ? "Open /setup to choose the approval mode, quotas, and other lobby settings."
+            : "🎉 You can now start chatting in the lobby!\n\nSend any message to chat with other members.";
         } else if (approvalConfig.mode === "text") {
           nextSteps =
             `📝 Next, you need to submit a text introduction.\n\n` +
@@ -199,7 +199,12 @@ aliasHandler.on("message:text", async (ctx, next) => {
             `<b>Next Steps:</b>\n` +
             `${nextSteps}\n\n` +
             `Type /help for more information!`,
-          { parse_mode: "HTML" }
+          {
+            parse_mode: "HTML",
+            reply_markup: isInitialAdmin && !user.needs_reapproval
+              ? new InlineKeyboard().text("Set up the lobby", "lobby_setup:open")
+              : undefined,
+          }
         );
 
         logger.info(`User ${user.telegram_id} set alias`);

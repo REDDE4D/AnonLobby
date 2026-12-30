@@ -57,7 +57,7 @@ docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.y
 ```
 
 Open your bot in Telegram, send `/start`, choose an alias, and use `/admin`
-or `/settings` from the configured initial admin account. The optional web
+or `/settings` from the configured initial admin account. Use `/setup` to choose the approval mode, registration policy, and media quotas. The optional web
 dashboard and MongoDB use the `dashboard` profile and
 `DASHBOARD_ENABLED=true`. The installation guide describes both modes.
 

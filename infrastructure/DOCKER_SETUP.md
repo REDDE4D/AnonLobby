@@ -28,7 +28,7 @@ docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.y
 
 Send `/start` from your configured Telegram admin account and choose an alias.
 The initial admin is approved automatically. Open `/admin` and `/settings` in
-that private chat.
+that private chat. Use `/setup` to choose the approval mode, registration policy, and media quotas.
 
 The `dashboard` profile adds the dashboard and MongoDB to the bot services:
 

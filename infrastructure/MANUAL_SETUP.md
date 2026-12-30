@@ -169,7 +169,7 @@ curl -fsS http://127.0.0.1:5001/health
 ```
 
 1. Send `/start` from the configured initial admin account and choose an
-   alias. Its first alias setup grants immediate approval.
+   alias. Its first alias setup grants immediate approval. Use `/setup` to choose the approval mode, registration policy, and media quotas.
 2. If you enabled the dashboard, open [the dashboard](http://localhost:5001), enter that same numeric
    Telegram ID, select the registered bot, and enter the one-time code in
    the panel. Finish creating your dashboard account.
