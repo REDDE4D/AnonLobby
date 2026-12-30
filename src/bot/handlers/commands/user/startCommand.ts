@@ -4,6 +4,7 @@ import { getRankEmoji } from "../../../services/rankService";
 import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { logger } from "../../../../utils/logger";
+import { config } from "../../../../utils/config";
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAliasInputMode } from "../aliasHandler";
 import {
@@ -791,7 +792,11 @@ startCommand.command("start", async (ctx) => {
   // Build requirements message based on approval mode
   let requirementsText = "";
 
-  if (!approvalConfig.enabled) {
+  if (String(user.telegram_id) === config.initialAdminTelegramId && !user.needs_reapproval) {
+    requirementsText =
+      `<b>Getting Started:</b>\n` +
+      `Choose an alias to activate your initial administrator account.\n\n`;
+  } else if (!approvalConfig.enabled) {
     requirementsText =
       `<b>Getting Started:</b>\n` +
       `1️⃣ Choose an alias (display name)\n` +

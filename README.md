@@ -38,104 +38,31 @@ A production-ready Telegram bot that creates an anonymous media-driven lobby whe
 - **Language**: TypeScript
 - **Logging**: Winston
 - **Scheduling**: node-cron
-- **Process Manager**: PM2 (production)
-
-## Prerequisites
-
-- Node.js 20.x or higher
-- PostgreSQL 12.x or higher
-- A Telegram Bot Token (from [@BotFather](https://t.me/BotFather))
-- Admin and Mod group chat IDs
+- **Deployment**: Docker Compose or PM2
 
 ## Installation
 
-### 1. Clone and Install Dependencies
+The [Docker Compose installation guide](infrastructure/DOCKER_SETUP.md) starts
+the Telegram bot, relay worker, web dashboard, PostgreSQL with PgBouncer, Redis and MongoDB
+from a single Compose file. You need Docker with Compose v2, a bot token from
+[BotFather](https://t.me/BotFather), and your numeric Telegram user ID.
+
+From the repository root:
 
 ```bash
-git clone https://codeberg.org/redde4d/AnonLobby.git
-cd AnonLobby
-npm install
+cp infrastructure/.env.example infrastructure/.env
+# Fill in the token, Telegram user ID and secrets in infrastructure/.env.
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
 ```
 
-### 2. Configure Environment Variables
+Open [the dashboard](http://localhost:5001) after sending `/start` to your bot.
+For database upgrades, dashboard sign-in and HTTPS setup, see the installation guide.
 
-Copy the example environment file:
+### Manual installation
 
-```bash
-cp .env.example .env
-```
-
-Edit `.env` with your configuration:
-
-```env
-# Telegram Bot Token from @BotFather
-BOT_TOKEN=your_bot_token_here
-
-# PostgreSQL connection string
-DATABASE_URL=postgresql://username:password@localhost:5432/anonlobby
-
-# Admin and Moderation Group Chat IDs
-ADMIN_GROUP_CHAT_ID=-1001234567890
-MOD_GROUP_CHAT_ID=-1001234567890
-
-# Lobby Configuration
-LOBBY_NAME=AnonLobby
-NODE_ENV=production
-
-# Quota Settings (optional - defaults shown)
-WEEKLY_MEDIA_REQUIREMENT=25
-INITIAL_MEDIA_REQUIREMENT=5
-INITIAL_MEDIA_WINDOW_MINUTES=30
-```
-
-**Getting Chat IDs:**
-
-1. Add your bot to a group
-2. Send a message in the group
-3. Visit `https://api.telegram.org/bot<YOUR_BOT_TOKEN>/getUpdates`
-4. Look for `"chat":{"id":-1001234567890` in the response
-
-### 3. Setup Database
-
-Create a PostgreSQL database:
-
-```bash
-createdb anonlobby
-```
-
-Run migrations:
-
-```bash
-npm run migrate
-```
-
-This will create all necessary tables:
-
-- `users` - User accounts and quotas
-- `messages` - Message history
-- `blocks` - User blocking relationships
-- `warnings`, `kicks`, `bans` - Moderation records
-- `flags` - Content reports
-
-### 4. Build the Project
-
-```bash
-npm run build
-```
-
-### 5. Start the Bot
-
-For production:
-
-```bash
-npm start
-```
-
-For development (with auto-reload):
-
-```bash
-npm run dev
-```
+The [manual installation guide](infrastructure/MANUAL_SETUP.md) covers
+PostgreSQL, Redis and MongoDB setup, the two environment files, database
+migrations, and starting the bot, worker, and dashboard without containers.
 
 ## Usage
 

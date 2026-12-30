@@ -57,11 +57,11 @@ export $(grep -v '^#' .env.docker | xargs)
 
 # Pull Docker images
 echo -e "${YELLOW}Pulling Docker images...${NC}"
-docker compose pull
+docker compose -f docker-compose.data-legacy.yml pull
 
 # Start services
 echo -e "\n${YELLOW}Starting services...${NC}"
-docker compose up -d
+docker compose -f docker-compose.data-legacy.yml up -d
 
 # Wait for services to be healthy
 echo -e "\n${YELLOW}Waiting for services to become healthy...${NC}"
@@ -70,13 +70,13 @@ sleep 5
 # Check PostgreSQL
 echo -e "\n${YELLOW}Checking PostgreSQL...${NC}"
 for i in {1..30}; do
-    if docker compose exec -T postgres pg_isready -U postgres > /dev/null 2>&1; then
+    if docker compose -f docker-compose.data-legacy.yml exec -T postgres pg_isready -U postgres > /dev/null 2>&1; then
         echo -e "${GREEN}✓${NC} PostgreSQL is ready"
         break
     fi
     if [ $i -eq 30 ]; then
         echo -e "${RED}✗${NC} PostgreSQL failed to start"
-        docker compose logs postgres
+        docker compose -f docker-compose.data-legacy.yml logs postgres
         exit 1
     fi
     sleep 1
@@ -85,13 +85,13 @@ done
 # Check PgBouncer
 echo -e "${YELLOW}Checking PgBouncer...${NC}"
 for i in {1..30}; do
-    if docker compose exec -T pgbouncer psql -h localhost -U postgres -c "SELECT 1" > /dev/null 2>&1; then
+    if docker compose -f docker-compose.data-legacy.yml exec -T pgbouncer psql -h localhost -U postgres -c "SELECT 1" > /dev/null 2>&1; then
         echo -e "${GREEN}✓${NC} PgBouncer is ready"
         break
     fi
     if [ $i -eq 30 ]; then
         echo -e "${RED}✗${NC} PgBouncer failed to start"
-        docker compose logs pgbouncer
+        docker compose -f docker-compose.data-legacy.yml logs pgbouncer
         exit 1
     fi
     sleep 1
@@ -99,17 +99,17 @@ done
 
 # Check Redis
 echo -e "${YELLOW}Checking Redis...${NC}"
-if docker compose exec -T redis redis-cli -a "$REDIS_PASSWORD" ping > /dev/null 2>&1; then
+if docker compose -f docker-compose.data-legacy.yml exec -T redis redis-cli -a "$REDIS_PASSWORD" ping > /dev/null 2>&1; then
     echo -e "${GREEN}✓${NC} Redis is ready"
 else
     echo -e "${RED}✗${NC} Redis failed to start"
-    docker compose logs redis
+    docker compose -f docker-compose.data-legacy.yml logs redis
     exit 1
 fi
 
 # Display service status
 echo -e "\n${GREEN}=== Services are running ===${NC}\n"
-docker compose ps
+docker compose -f docker-compose.data-legacy.yml ps
 
 # Display connection information
 echo -e "\n${GREEN}=== Connection Information ===${NC}\n"
@@ -178,7 +178,7 @@ echo -e "  2. Start the dashboard:"
 echo -e "     ${YELLOW}cd dashboard && npm install && npm run build && npm start${NC}"
 echo -e "  3. Access the dashboard at: ${YELLOW}http://localhost:5001${NC}"
 echo -e "\nTo view logs:"
-echo -e "  ${YELLOW}docker compose logs -f${NC}"
+echo -e "  ${YELLOW}docker compose -f docker-compose.data-legacy.yml logs -f${NC}"
 echo -e "\nTo stop services:"
-echo -e "  ${YELLOW}docker compose stop${NC}"
+echo -e "  ${YELLOW}docker compose -f docker-compose.data-legacy.yml stop${NC}"
 echo -e "\nFor more information, see: ${YELLOW}DOCKER_SETUP.md${NC}\n"

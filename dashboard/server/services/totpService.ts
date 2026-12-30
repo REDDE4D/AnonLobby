@@ -4,17 +4,14 @@
  */
 
 import crypto from 'crypto';
-import { authenticator } from 'otplib';
+import { createGuardrails, generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import { AdminMfaModel } from '../db/models.js';
 import { encryptToString, decryptFromString, hash, generateSecureToken } from './encryptionService.js';
 
-// Configure TOTP settings
-authenticator.options = {
-  digits: 6,
-  step: 30, // 30-second window
-  window: 1, // Allow 1 step in either direction for clock skew
-};
+const TOTP_PERIOD = 30;
+// Existing otplib v12 enrollments may use 10-byte secrets.
+const LEGACY_TOTP_GUARDRAILS = createGuardrails({ MIN_SECRET_BYTES: 10 });
 
 const RECOVERY_CODE_COUNT = 10;
 const RECOVERY_CODE_LENGTH = 8;
@@ -23,7 +20,7 @@ const RECOVERY_CODE_LENGTH = 8;
  * Generate a new TOTP secret
  */
 export function generateTotpSecret(): string {
-  return authenticator.generateSecret();
+  return generateSecret();
 }
 
 /**
@@ -34,11 +31,12 @@ export async function generateQrCodeUrl(
   telegramId: number,
   issuer: string = 'AnonLobby Dashboard'
 ): Promise<string> {
-  const otpauth = authenticator.keyuri(
-    `user_${telegramId}`,
+  const otpauth = generateURI({
+    label: `user_${telegramId}`,
     issuer,
-    secret
-  );
+    secret,
+    period: TOTP_PERIOD,
+  });
   return QRCode.toDataURL(otpauth);
 }
 
@@ -47,7 +45,13 @@ export async function generateQrCodeUrl(
  */
 export function verifyTotp(secret: string, token: string): boolean {
   try {
-    return authenticator.verify({ token, secret });
+    return verifySync({
+      token,
+      secret,
+      period: TOTP_PERIOD,
+      epochTolerance: TOTP_PERIOD,
+      guardrails: LEGACY_TOTP_GUARDRAILS,
+    }).valid;
   } catch {
     return false;
   }

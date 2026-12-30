@@ -15,5 +15,5 @@
     "noImplicitAny": false
   },
   "include": ["server/**/*.ts"],
-  "exclude": ["node_modules", "dist", "dist-server"]
+  "exclude": ["node_modules", "dist", "dist-server", "**/*.test.ts", "**/*.test.tsx"]
 }

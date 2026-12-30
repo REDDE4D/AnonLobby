@@ -310,9 +310,8 @@ function parseConfig(): Config {
       configObj.dashboardJwtSecret.includes("secret") ||
       configObj.dashboardJwtSecret.includes("placeholder"))
   ) {
-    // Lazy load logger to avoid circular dependency
-    const { logger } = require("./logger");
-    logger.warn(
+    // The logger imports config and is unavailable until parsing finishes.
+    console.warn(
       "[CONFIG] WARNING: DASHBOARD_JWT_SECRET appears insecure. " +
         "Use a randomly generated string of at least 32 characters."
     );

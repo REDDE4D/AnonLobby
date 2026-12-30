@@ -11,12 +11,14 @@ import { getAliasCooldownHours } from "../rankService";
  *
  * @param userId - The database ID of the user
  * @param alias - The new alias to set (must pass validateAlias checks)
+ * @param approveOnFirstAlias - Approve the user atomically with initial alias setup
  * @returns Promise resolving to the updated User object
  * @throws {Error} If user is not found
  */
 export async function setUserAlias(
   userId: number,
-  alias: string
+  alias: string,
+  approveOnFirstAlias = false
 ): Promise<User> {
   // First, get the current user to check if they already have an alias
   const currentUser = await getUserById(userId);
@@ -38,11 +40,13 @@ export async function setUserAlias(
        RETURNING *`
     : `UPDATE users
        SET alias = $1,
-           joined_at = COALESCE(joined_at, NOW())
+           joined_at = COALESCE(joined_at, NOW()),
+           is_approved = is_approved OR $3
        WHERE id = $2
        RETURNING *`;
 
-  const user = await queryOne<User>(updateQuery, [alias, userId]);
+  const params = isChangingAlias ? [alias, userId] : [alias, userId, approveOnFirstAlias];
+  const user = await queryOne<User>(updateQuery, params);
 
   if (!user) {
     throw new Error("User not found");

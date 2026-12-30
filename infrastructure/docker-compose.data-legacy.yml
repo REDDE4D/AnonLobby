@@ -1,0 +1,100 @@
+version: '3.8'
+
+services:
+  # PostgreSQL - Main database server
+  postgres:
+    image: postgres:16-alpine
+    container_name: anonlobby-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-your-secure-password-here}
+      POSTGRES_DB: postgres
+      # Performance tuning for multiple bots
+      POSTGRES_MAX_CONNECTIONS: 500
+      POSTGRES_SHARED_BUFFERS: 256MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 1GB
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    networks:
+      - anonlobby
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PgBouncer - Connection pooler
+  pgbouncer:
+    image: edoburu/pgbouncer:1.21.0
+    container_name: anonlobby-pgbouncer
+    restart: unless-stopped
+    environment:
+      # Database configuration
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-your-secure-password-here}@postgres:5432/postgres
+      # Pool settings
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 25
+      MIN_POOL_SIZE: 5
+      RESERVE_POOL_SIZE: 5
+      RESERVE_POOL_TIMEOUT: 3
+      MAX_DB_CONNECTIONS: 100
+      MAX_USER_CONNECTIONS: 100
+      # Server settings
+      SERVER_IDLE_TIMEOUT: 600
+      SERVER_LIFETIME: 3600
+      SERVER_RESET_QUERY: DISCARD ALL
+      # Client settings
+      CLIENT_IDLE_TIMEOUT: 0
+      QUERY_TIMEOUT: 0
+      QUERY_WAIT_TIMEOUT: 120
+      # Logging
+      LOG_CONNECTIONS: 0
+      LOG_DISCONNECTIONS: 0
+      LOG_POOLER_ERRORS: 1
+      VERBOSE: 0
+    ports:
+      - "6432:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - anonlobby
+    healthcheck:
+      test: ["CMD-SHELL", "psql -h localhost -U postgres -c 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis - Queue system for BullMQ
+  redis:
+    image: redis:7-alpine
+    container_name: anonlobby-redis
+    restart: unless-stopped
+    command: redis-server --requirepass ${REDIS_PASSWORD:-your-redis-password-here} --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - anonlobby
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+    name: anonlobby-postgres-data
+  redis_data:
+    name: anonlobby-redis-data
+
+networks:
+  anonlobby:
+    name: anonlobby-network
+    driver: bridge

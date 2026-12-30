@@ -1,0 +1,44 @@
+CLAUDE.md
+deploy-dashboard.sh
+deploy-interactive.sh
+/docs
+NOTIFICATION_STYLE_GUIDE.md
+PRODUCTION.md
+QUICKSTART.md
+
+# Local dependencies and runtime data
+/node_modules/
+/dashboard/tdata-venv/
+logs/
+data/
+backups/
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.dump
+*.bak
+
+# Local credentials and Telegram sessions
+.env
+.env.*
+!.env.example
+!.env.*.example
+.netrc
+.npmrc
+.pypirc
+*.pem
+*.key
+*.p12
+*.pfx
+*.session
+*.session-*
+tdata/
+tdata-uploads/
+
+# Local OS and IDE metadata
+.DS_Store
+.idea/workspace.xml

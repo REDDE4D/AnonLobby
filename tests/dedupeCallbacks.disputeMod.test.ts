@@ -13,6 +13,10 @@ jest.mock('../src/bot/services/disputeNotificationService', () => ({
 jest.mock('../src/bot/services/user', () => ({
   getUserById: jest.fn(),
 }));
+jest.mock('../src/bot/services/roleService', () => ({
+  ...jest.requireActual('../src/bot/services/roleService'),
+  hasAnyPermission: jest.fn(({ role_id }) => role_id === 2),
+}));
 jest.mock('../src/utils/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
   logError: jest.fn(),
@@ -31,7 +35,7 @@ import {
 
 beforeEach(() => jest.clearAllMocks());
 
-function modCtx(disputeId: number, roleId = 50) {
+function modCtx(disputeId: number, roleId = 2) {
   return {
     match: [undefined, String(disputeId)],
     dbUser: { id: 99, alias: 'mod', role_id: roleId },
@@ -60,8 +64,8 @@ describe('dispute mod callbacks', () => {
     expect(dismissDispute).toHaveBeenCalledWith(1, 99);
   });
 
-  it('rejects users with role < 50', async () => {
-    await handleDisputeConfirmCallback(modCtx(1, 0));
+  it('rejects users without moderation permissions', async () => {
+    await handleDisputeConfirmCallback(modCtx(1, 1));
     expect(confirmDuplicate).not.toHaveBeenCalled();
   });
 

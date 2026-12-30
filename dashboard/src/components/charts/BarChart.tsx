@@ -10,7 +10,7 @@ import {
  ResponsiveContainer,
  Cell,
 } from 'recharts';
-import type { Formatter } from 'recharts/types/component/DefaultTooltipContent';
+import type { ComponentProps } from 'react';
 
 export interface BarChartSeries {
  dataKey: string;
@@ -30,7 +30,7 @@ export interface BarChartProps {
  barSize?: number;
  xAxisFormatter?: (value: any) => string;
  yAxisFormatter?: (value: any) => string;
- tooltipFormatter?: Formatter<any, string>;
+ tooltipFormatter?: ComponentProps<typeof Tooltip>['formatter'];
  // For single series with different colors per bar
  colorByData?: boolean;
  colorKey?: string;

@@ -1,4 +1,6 @@
-telethon==1.43.2
+telethon==1.46.0
 opentele==1.15.1
-tgcrypto>=1.2.5
-PyQt5>=5.15
+tgcrypto==1.2.5
+# Docker on Linux uses the distribution's Qt bindings, including on ARM64.
+PyQt5>=5.15.9; platform_system == "Linux"
+PyQt5==5.15.13; platform_system != "Linux"

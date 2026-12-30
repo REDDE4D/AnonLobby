@@ -22,7 +22,7 @@ import { LRUCache } from "lru-cache";
 import https from "https";
 import http from "http";
 import type { FileFetchResult } from './approvalDownloadService';
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import {
   buildApprovalArchive,
   ApprovalBundle,
@@ -254,7 +254,7 @@ export async function handleApprovalDownload(req: Request, res: Response): Promi
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Cache-Control', 'no-store');
 
-  const archive = archiver('zip', { zlib: { level: 1 } });
+  const archive = new ZipArchive({ zlib: { level: 1 } });
   archive.on('error', (err) => {
     logger.error('[API] Approval download archive error', { err, approvalId });
     try {
@@ -320,7 +320,7 @@ export async function handleBulkApprovalDownload(req: Request, res: Response): P
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Cache-Control', 'no-store');
 
-  const archive = archiver('zip', { zlib: { level: 1 } });
+  const archive = new ZipArchive({ zlib: { level: 1 } });
   archive.on('error', (err) => {
     logger.error('[API] Bulk approval download archive error', { err, ids: numericIds });
     try {

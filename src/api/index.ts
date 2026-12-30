@@ -190,7 +190,7 @@ function createApp(): Express {
     expressApp.use(express.static(dashboardPath));
 
     // SPA fallback - serve index.html for non-API routes
-    expressApp.get("*", (req: Request, res: Response, next: NextFunction) => {
+    expressApp.get(/^\//, (req: Request, res: Response, next: NextFunction) => {
       // Skip API routes
       if (req.path.startsWith("/api") || req.path === "/health") {
         return next();

@@ -394,6 +394,17 @@ export const privateOnlyMiddleware: MiddlewareFn<BotContext> = async (
   ctx,
   next
 ) => {
+  // Ephemeral group messages are private to the bot and one recipient.
+  // Never send them through moderation or relay middleware.
+  const callbackMessage = ctx.callbackQuery?.message;
+  if (
+    ctx.message?.ephemeral_message_id !== undefined ||
+    ctx.editedMessage?.ephemeral_message_id !== undefined ||
+    (callbackMessage && "ephemeral_message_id" in callbackMessage)
+  ) {
+    return;
+  }
+
   const chatId = ctx.chat?.id.toString();
   const adminGroupChatId = dynamicSettings.getAdminGroupChatId();
 

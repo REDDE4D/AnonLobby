@@ -16,6 +16,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 import { connectDatabase, closeDatabase } from './db/index.js';
 import { DashboardAdminModel } from './db/models.js';
+import { createBot, getBotByApiUrl, updateBot } from './services/botRegistry.js';
 import { startHealthMonitor, stopHealthMonitor } from './services/healthMonitor.js';
 import { initSocketServer } from './socketServer.js';
 
@@ -251,7 +252,7 @@ function createApp(): Express {
     }));
 
     // SPA fallback - no cache for index.html
-    app.get('*', (req: Request, res: Response, next: NextFunction) => {
+    app.get(/^\//, (req: Request, res: Response, next: NextFunction) => {
       if (req.path.startsWith('/api') || req.path === '/health') {
         return next();
       }
@@ -306,6 +307,32 @@ export async function startServer(): Promise<void> {
         botPermissions: [],
       });
       console.log(`[Server] Super-admin bootstrapped for Telegram ID ${config.superAdminId}`);
+    }
+  }
+
+  // Register the Compose-managed bot before the first dashboard OTP login.
+  const bootstrapBotUrl = process.env.DASHBOARD_BOOTSTRAP_BOT_URL;
+  if (bootstrapBotUrl) {
+    const apiUrl = new URL(bootstrapBotUrl).origin;
+    const apiKey = process.env.DASHBOARD_BOOTSTRAP_BOT_API_KEY;
+    const botToken = process.env.DASHBOARD_BOOTSTRAP_BOT_TOKEN;
+    if (!apiKey || !botToken) {
+      throw new Error('Dashboard bot bootstrap requires an API key and a Telegram bot token');
+    }
+    const existing = await getBotByApiUrl(apiUrl);
+    if (!existing) {
+      await createBot({
+        name: 'AnonLobby',
+        apiUrl,
+        apiKey,
+        botToken,
+        createdBy: config.superAdminId ?? undefined,
+      });
+    } else if (existing.apiKey !== apiKey || existing.bot_token !== botToken) {
+      await updateBot(existing.id, {
+        apiKey: existing.apiKey !== apiKey ? apiKey : undefined,
+        botToken: existing.bot_token !== botToken ? botToken : undefined,
+      });
     }
   }
 

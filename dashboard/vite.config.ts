@@ -33,12 +33,12 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     cssCodeSplit: true,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          vendor: ['react', 'react-dom', 'react-router-dom'],
-          charts: ['recharts'],
-          query: ['@tanstack/react-query'],
+        manualChunks(id) {
+          if (/node_modules\/(react|react-dom|react-router-dom|react-router|scheduler)\//.test(id)) return 'vendor'
+          if (id.includes('/node_modules/recharts/')) return 'charts'
+          if (id.includes('/node_modules/@tanstack/react-query/')) return 'query'
         },
       },
     },

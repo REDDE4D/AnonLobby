@@ -1,4 +1,4 @@
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import * as unzipper from 'unzipper';
 import { PassThrough } from 'stream';
 import {
@@ -7,7 +7,7 @@ import {
   FileFetchResult,
 } from '../../src/api/routes/moderation/approvalDownloadService';
 
-async function collectZipEntries(archive: archiver.Archiver) {
+async function collectZipEntries(archive: ZipArchive) {
   const out = new PassThrough();
   archive.pipe(out);
   const chunks: Buffer[] = [];
@@ -38,7 +38,7 @@ const photoBundle: ApprovalBundle = {
 
 describe('buildApprovalArchive', () => {
   it('writes one OK entry per fetched file plus a manifest', async () => {
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (fileId: string): Promise<FileFetchResult> => ({
       kind: 'ok',
       buffer: Buffer.from(`payload-${fileId}`),
@@ -80,7 +80,7 @@ describe('buildApprovalArchive — non-OK paths', () => {
   };
 
   it('pre-skips files with known fileSize > 20MB without calling fetcher', async () => {
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = jest.fn(async (id: string): Promise<FileFetchResult> => ({
       kind: 'ok',
       buffer: Buffer.from(`payload-${id}`),
@@ -110,7 +110,7 @@ describe('buildApprovalArchive — non-OK paths', () => {
         { fileId: 'BOOM',  type: 'video', fileSize: 500, mimeType: 'video/mp4', fileName: null },
       ],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (id: string): Promise<FileFetchResult> => {
       if (id === 'GONE') return { kind: 'missing' };
       return { kind: 'error', message: 'network blew up' };
@@ -141,7 +141,7 @@ describe('buildApprovalArchive — non-OK paths', () => {
         files: [{ fileId: 'Y', type: 'photo', fileSize: 100, mimeType: 'image/jpeg', fileName: null }],
       },
     ];
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (id: string): Promise<FileFetchResult> => ({
       kind: 'ok', buffer: Buffer.from(id),
     });
@@ -160,7 +160,7 @@ describe('buildApprovalArchive — non-OK paths', () => {
       id: 50, alias: '   🥜🥜🥜   ', telegramId: '999', createdAt: '2026-05-21T00:00:00Z',
       files: [{ fileId: 'X', type: 'photo', fileSize: 100, mimeType: 'image/jpeg', fileName: null }],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (): Promise<FileFetchResult> => ({ kind: 'ok', buffer: Buffer.from('p') });
     await buildApprovalArchive(archive, [bundle], fetcher, { useFolders: true });
     await archive.finalize();
@@ -175,7 +175,7 @@ describe('buildApprovalArchive — extension fallback chain', () => {
       id: 1, alias: 'a', telegramId: '1', createdAt: '2026-05-21T00:00:00Z',
       files: [{ fileId: 'X', type: 'photo', fileSize: 100, mimeType: null, fileName: null }],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (): Promise<FileFetchResult> => ({
       kind: 'ok',
       buffer: Buffer.from('jpeg-bytes'),
@@ -200,7 +200,7 @@ describe('buildApprovalArchive — extension fallback chain', () => {
         { fileId: 'VO', type: 'voice', fileSize: 100, mimeType: null, fileName: null },
       ],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (fileId: string): Promise<FileFetchResult> => ({
       kind: 'ok',
       buffer: Buffer.from(`payload-${fileId}`),
@@ -228,7 +228,7 @@ describe('buildApprovalArchive — extension fallback chain', () => {
         { fileId: 'D2', type: 'document', fileSize: 100, mimeType: null, fileName: 'archive.tar.gz' },
       ],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (): Promise<FileFetchResult> => ({
       kind: 'ok', buffer: Buffer.from('payload'), mimeType: 'application/octet-stream',
     });
@@ -248,7 +248,7 @@ describe('buildApprovalArchive — extension fallback chain', () => {
       id: 4, alias: 'd', telegramId: '4', createdAt: '2026-05-21T00:00:00Z',
       files: [{ fileId: 'X', type: 'document', fileSize: 100, mimeType: 'image/jpeg', fileName: 'foo.bak' }],
     };
-    const archive = archiver('zip', { zlib: { level: 0 } });
+    const archive = new ZipArchive({ zlib: { level: 0 } });
     const fetcher = async (): Promise<FileFetchResult> => ({
       kind: 'ok', buffer: Buffer.from('jpeg-bytes'), mimeType: 'image/jpeg',
     });

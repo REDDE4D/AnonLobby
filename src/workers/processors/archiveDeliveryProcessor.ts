@@ -20,7 +20,7 @@ import { InputFile } from "grammy";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-import archiver from "archiver";
+import { ZipArchive } from "archiver";
 import { ArchiveDeliveryJobData } from "../../queue/jobSchemas";
 import { getWorkerBotClient } from "../shared/botClient";
 import { logger } from "../../utils/logger";
@@ -256,7 +256,7 @@ async function createZipArchive(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const output = fs.createWriteStream(zipPath);
-    const archive = archiver("zip", {
+    const archive = new ZipArchive({
       zlib: { level: 1 }, // Fast compression (files are already compressed media)
     });
 

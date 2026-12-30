@@ -42,6 +42,7 @@ export interface Bot {
 }
 
 export interface CreateBotInput {
+  botToken?: string;
   name: string;
   apiUrl: string;
   apiKey: string;
@@ -49,6 +50,7 @@ export interface CreateBotInput {
 }
 
 export interface UpdateBotInput {
+  botToken?: string;
   name?: string;
   apiUrl?: string;
   apiKey?: string;
@@ -103,6 +105,7 @@ export async function createBot(input: CreateBotInput): Promise<Bot> {
     apiUrl: input.apiUrl,
     apiKey: apiKeyToStore,
     apiKeyEncrypted: isEncrypted,
+    botTokenEncrypted: input.botToken ? encryptToString(input.botToken) : undefined,
     apiKeyRotatedAt: now,
     createdBy: input.createdBy || undefined,
     createdAt: now,
@@ -128,6 +131,7 @@ export async function updateBot(id: string, input: UpdateBotInput): Promise<Bot 
     updates.apiKeyEncrypted = isEncryptionConfigured();
     updates.apiKeyRotatedAt = now;
   }
+  if (input.botToken !== undefined) updates.botTokenEncrypted = encryptToString(input.botToken);
   if (input.telegramBotUsername !== undefined) updates.telegramBotUsername = input.telegramBotUsername;
   if (input.lobbyName !== undefined) updates.lobbyName = input.lobbyName;
   if (input.status !== undefined) updates.status = input.status;

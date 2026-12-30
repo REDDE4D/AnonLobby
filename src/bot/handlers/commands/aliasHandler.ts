@@ -1,7 +1,8 @@
 import { Composer } from "grammy";
 import { BotContext } from "../../middleware/auth";
-import { setUserAlias, validateAlias, isAliasTaken } from "../../services/user";
+import { setUserAlias, validateAlias, isAliasTaken, invalidateRecipientCache } from "../../services/user";
 import { getRankEmoji } from "../../services/rankService";
+import { config } from "../../../utils/config";
 import { settingsManager } from "../../../utils/settingsManager";
 import { logger } from "../../../utils/logger";
 import { LRUCache } from "../../../utils/lruCache";
@@ -78,7 +79,10 @@ aliasHandler.on("message:text", async (ctx, next) => {
     // Check if user already had an alias (changing vs first-time setting)
     const isChangingAlias = user.alias !== null;
 
-    await setUserAlias(user.id, text);
+    const approvalConfig = settingsManager.getApprovalConfiguration();
+    const isInitialAdmin = String(user.telegram_id) === config.initialAdminTelegramId;
+    const autoApprove = !approvalConfig.enabled || (isInitialAdmin && !user.needs_reapproval);
+    await setUserAlias(user.id, text, autoApprove);
     aliasInputMode.delete(user.telegram_id);
 
     const rankEmoji = getRankEmoji(user.reputation);
@@ -104,10 +108,8 @@ aliasHandler.on("message:text", async (ctx, next) => {
       );
       clearInviteSession(user.telegram_id);
 
-      const config = settingsManager.getApprovalConfiguration();
-
       // Check if instant mode is enabled
-      if (config.enabled && config.mode === "instant") {
+      if (!autoApprove && approvalConfig.mode === "instant") {
         // Instant mode - trigger approval immediately
         const initialReq = settingsManager.getInitialMediaRequirement();
         const mediaNote = initialReq > 0
@@ -148,16 +150,10 @@ aliasHandler.on("message:text", async (ctx, next) => {
         // Normal mode messages based on approval configuration
         let nextSteps = "";
 
-        if (!config.enabled) {
-          // Approval disabled - auto-approve user immediately
-          const { query: dbQuery } = await import("../../../db");
-          const { invalidateRecipientCache } = await import("../../services/user");
-          await dbQuery(
-            `UPDATE users SET is_approved = TRUE, joined_at = NOW() WHERE id = $1`,
-            [user.id]
-          );
+        if (autoApprove) {
           invalidateRecipientCache();
-          logger.info(`Auto-approved user ${user.telegram_id} (approval disabled)`);
+          const reason = approvalConfig.enabled ? "initial admin" : "approval disabled";
+          logger.info(`Auto-approved user ${user.telegram_id} (${reason})`);
 
           // Sync lobby topics for the newly approved user (if topics enabled)
           try {
@@ -180,16 +176,16 @@ aliasHandler.on("message:text", async (ctx, next) => {
           nextSteps =
             `🎉 You can now start chatting in the lobby!\n\n` +
             `Send any message to chat with other members.`;
-        } else if (config.mode === "text") {
+        } else if (approvalConfig.mode === "text") {
           nextSteps =
             `📝 Next, you need to submit a text introduction.\n\n` +
-            `Use /intro to write your introduction (${config.textMinLength}-${config.textMaxLength} characters).`;
-        } else if (config.mode === "hybrid") {
+            `Use /intro to write your introduction (${approvalConfig.textMinLength}-${approvalConfig.textMaxLength} characters).`;
+        } else if (approvalConfig.mode === "hybrid") {
           nextSteps =
             `📋 Next, you need to complete:\n` +
             `• 📸 Send ${settingsManager.getInitialMediaRequirement()} media items\n` +
             `• ✍️ Submit a text introduction (/intro)\n\n` +
-            `${config.hybridRequireBoth ? "Both are required" : "Complete either one"} to trigger approval.`;
+            `${approvalConfig.hybridRequireBoth ? "Both are required" : "Complete either one"} to trigger approval.`;
         } else {
           // Media mode (default)
           nextSteps =

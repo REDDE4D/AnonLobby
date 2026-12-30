@@ -266,19 +266,6 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
 
   logger.info(`📋 Configuring allowed updates: ${allowedUpdates.join(", ")}`);
 
-  // Force Telegram to refresh allowed_updates configuration
-  try {
-    logger.info("🔄 Forcing Telegram to refresh allowed updates configuration...");
-    await bot.api.raw.getUpdates({
-      offset: -1,
-      limit: 1,
-      allowed_updates: [...allowedUpdates],
-    });
-    logger.info("✅ Telegram allowed updates refreshed successfully");
-  } catch (error) {
-    logger.warn("Failed to refresh allowed updates, continuing anyway", { error });
-  }
-
   const skipPending = dynamicSettings.getSkipPendingUpdatesOnRestart();
   bot.start({
     drop_pending_updates: skipPending,

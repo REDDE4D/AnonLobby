@@ -8,13 +8,22 @@
  *   4. Bot B tries to send that photo back to you using the file_id
  *
  * Usage:
+ *   Set BOT_A_TOKEN, BOT_B_TOKEN, TEST_CHAT_ID, and BOT_API_URL in the environment.
  *   npx ts-node scripts/testCrossBotFileAccess.ts
  */
 
-const BOT_A_TOKEN = "8786021623:AAGohPAas-z9ZkFuzdI1iSHULsoJhYDl1Kc";
-const BOT_B_TOKEN = "8260482352:AAHa2vc4UaIGtsxzWfNPO0cW3c9PVcDOA3Y";
-const TEST_CHAT_ID = "8414241065";
-const BOT_API_URL = "http://10.25.25.159:8081";
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`Missing environment variable: ${name}`);
+  }
+  return value;
+}
+
+const BOT_A_TOKEN = requiredEnv("BOT_A_TOKEN");
+const BOT_B_TOKEN = requiredEnv("BOT_B_TOKEN");
+const TEST_CHAT_ID = requiredEnv("TEST_CHAT_ID");
+const BOT_API_URL = requiredEnv("BOT_API_URL");
 
 const POLL_TIMEOUT = 60; // seconds to wait for your photo
 

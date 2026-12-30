@@ -1,100 +1,183 @@
-version: '3.8'
+x-bot-image: &bot-image
+  image: anonlobby-bot:local
+  build:
+    context: ..
+    dockerfile: infrastructure/Dockerfile
+    target: bot
+  init: true
+
+x-bot-environment: &bot-environment
+  BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN}
+  DATABASE_URL: postgresql://anonlobby:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@pgbouncer:5432/anonlobby
+  REDIS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+  INITIAL_ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:?Set ADMIN_TELEGRAM_ID}
+  DASHBOARD_ENABLED: "true"
+  DASHBOARD_JWT_SECRET: ${BOT_JWT_SECRET:?Set BOT_JWT_SECRET}
+  DASHBOARD_API_KEY: ${DASHBOARD_API_KEY:?Set DASHBOARD_API_KEY}
+  BOT_API_URL: http://bot:3000
+  HEALTH_CHECK_PORT: "3000"
 
 services:
-  # PostgreSQL - Main database server
   postgres:
-    image: postgres:16-alpine
-    container_name: anonlobby-postgres
+    image: postgres:16-bookworm
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-your-secure-password-here}
-      POSTGRES_DB: postgres
-      # Performance tuning for multiple bots
-      POSTGRES_MAX_CONNECTIONS: 500
-      POSTGRES_SHARED_BUFFERS: 256MB
-      POSTGRES_EFFECTIVE_CACHE_SIZE: 1GB
+      POSTGRES_USER: anonlobby
+      POSTGRES_DB: anonlobby
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./db/init:/docker-entrypoint-initdb.d
-    ports:
-      - "5432:5432"
-    networks:
-      - anonlobby
+      - postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "anonlobby", "-d", "anonlobby"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 20
 
-  # PgBouncer - Connection pooler
   pgbouncer:
-    image: edoburu/pgbouncer:1.21.0
-    container_name: anonlobby-pgbouncer
+    image: edoburu/pgbouncer:v1.26.2-p0
     restart: unless-stopped
     environment:
-      # Database configuration
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-your-secure-password-here}@postgres:5432/postgres
-      # Pool settings
+      DB_HOST: postgres
+      DB_NAME: anonlobby
+      DB_USER: anonlobby
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      AUTH_TYPE: scram-sha-256
       POOL_MODE: transaction
-      MAX_CLIENT_CONN: 1000
-      DEFAULT_POOL_SIZE: 25
-      MIN_POOL_SIZE: 5
-      RESERVE_POOL_SIZE: 5
-      RESERVE_POOL_TIMEOUT: 3
-      MAX_DB_CONNECTIONS: 100
-      MAX_USER_CONNECTIONS: 100
-      # Server settings
-      SERVER_IDLE_TIMEOUT: 600
-      SERVER_LIFETIME: 3600
-      SERVER_RESET_QUERY: DISCARD ALL
-      # Client settings
-      CLIENT_IDLE_TIMEOUT: 0
-      QUERY_TIMEOUT: 0
-      QUERY_WAIT_TIMEOUT: 120
-      # Logging
-      LOG_CONNECTIONS: 0
-      LOG_DISCONNECTIONS: 0
-      LOG_POOLER_ERRORS: 1
-      VERBOSE: 0
-    ports:
-      - "6432:5432"
+      DEFAULT_POOL_SIZE: "20"
+      MAX_CLIENT_CONN: "200"
     depends_on:
       postgres:
         condition: service_healthy
-    networks:
-      - anonlobby
     healthcheck:
-      test: ["CMD-SHELL", "psql -h localhost -U postgres -c 'SELECT 1' || exit 1"]
-      interval: 10s
+      test: ["CMD-SHELL", 'PGPASSWORD="$$DB_PASSWORD" psql -h 127.0.0.1 -U "$$DB_USER" -d "$$DB_NAME" -tAc "SELECT 1"']
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 20
 
-  # Redis - Queue system for BullMQ
   redis:
-    image: redis:7-alpine
-    container_name: anonlobby-redis
+    image: redis:8-bookworm
     restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD:-your-redis-password-here} --maxmemory 512mb --maxmemory-policy allkeys-lru
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["/bin/sh", "-ec", 'exec redis-server --appendonly yes --maxmemory-policy noeviction --requirepass "$$REDISCLI_AUTH"']
     volumes:
-      - redis_data:/data
-    ports:
-      - "6379:6379"
-    networks:
-      - anonlobby
+      - redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: anonlobby
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD}
+    volumes:
+      - mongo:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", 'mongosh --quiet --host 127.0.0.1 -u "$$MONGO_INITDB_ROOT_USERNAME" -p "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "db.adminCommand({ping: 1}).ok"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *bot-image
+    environment:
+      DATABASE_URL: postgresql://anonlobby:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/anonlobby
+    command: ["npm", "run", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  bot:
+    <<: *bot-image
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment: *bot-environment
+    volumes:
+      - bot-logs:/app/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *bot-image
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment: *bot-environment
+    command: ["node", "dist/workers/relayWorker.js"]
+    volumes:
+      - worker-logs:/app/logs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: ..
+      dockerfile: infrastructure/Dockerfile
+      target: dashboard
+    init: true
+    restart: unless-stopped
+    environment:
+      DASHBOARD_PORT: "5001"
+      DASHBOARD_MONGO_URI: mongodb://anonlobby:${MONGO_PASSWORD:?Set MONGO_PASSWORD}@mongo:27017/anonlobby-dashboard?authSource=admin
+      DASHBOARD_SUPER_ADMIN_ID: ${ADMIN_TELEGRAM_ID:?Set ADMIN_TELEGRAM_ID}
+      DASHBOARD_JWT_SECRET: ${DASHBOARD_JWT_SECRET:?Set DASHBOARD_JWT_SECRET}
+      DASHBOARD_ENCRYPTION_KEY: ${DASHBOARD_ENCRYPTION_KEY:?Set DASHBOARD_ENCRYPTION_KEY}
+      DASHBOARD_SECURE_COOKIES: ${DASHBOARD_SECURE_COOKIES:-true}
+      WEBAUTHN_ORIGIN: ${DASHBOARD_ORIGIN:?Set DASHBOARD_ORIGIN}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:?Set WEBAUTHN_RP_ID}
+      DASHBOARD_BOOTSTRAP_BOT_URL: http://bot:3000
+      DASHBOARD_BOOTSTRAP_BOT_API_KEY: ${DASHBOARD_API_KEY:?Set DASHBOARD_API_KEY}
+      DASHBOARD_BOOTSTRAP_BOT_TOKEN: ${BOT_TOKEN:?Set BOT_TOKEN}
+    ports:
+      - "127.0.0.1:${DASHBOARD_HOST_PORT:-5001}:5001"
+    volumes:
+      - dashboard-data:/app/dashboard/data
+    depends_on:
+      mongo:
+        condition: service_healthy
+      bot:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5001/health').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${DASHBOARD_ORIGIN:?Set DASHBOARD_ORIGIN}", "--to", "dashboard:5001"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dashboard:
+        condition: service_healthy
 
 volumes:
-  postgres_data:
-    name: anonlobby-postgres-data
-  redis_data:
-    name: anonlobby-redis-data
-
-networks:
-  anonlobby:
-    name: anonlobby-network
-    driver: bridge
+  postgres:
+  redis:
+  mongo:
+  bot-logs:
+  worker-logs:
+  dashboard-data:
+  caddy-data:
+  caddy-config:

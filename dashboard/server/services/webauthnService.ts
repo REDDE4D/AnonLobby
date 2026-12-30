@@ -12,7 +12,7 @@ import {
 import type {
   RegistrationResponseJSON,
   AuthenticationResponseJSON,
-  AuthenticatorTransportFuture,
+  AuthenticatorTransport,
 } from '@simplewebauthn/server';
 import { config } from '../config.js';
 import { WebAuthnCredentialModel, AdminMfaModel } from '../db/models.js';
@@ -79,7 +79,7 @@ export async function getRegistrationOptions(telegramId: number, username: strin
     attestationType: 'none',
     excludeCredentials: existingCredentials.map(cred => ({
       id: cred._id,
-      transports: cred.transports as AuthenticatorTransportFuture[],
+      transports: cred.transports as AuthenticatorTransport[],
     })),
     authenticatorSelection: {
       residentKey: 'preferred',
@@ -166,7 +166,7 @@ export async function getAuthenticationOptions(telegramId: number) {
     rpID: getRpId(),
     allowCredentials: userCredentials.map(cred => ({
       id: cred._id,
-      transports: cred.transports as AuthenticatorTransportFuture[],
+      transports: cred.transports as AuthenticatorTransport[],
     })),
   });
 
@@ -204,7 +204,7 @@ export async function completeAuthentication(
         id: credential._id,
         publicKey: Buffer.from(credential.publicKey, 'base64url'),
         counter: credential.counter,
-        transports: credential.transports as AuthenticatorTransportFuture[],
+        transports: credential.transports as AuthenticatorTransport[],
       },
     });
 

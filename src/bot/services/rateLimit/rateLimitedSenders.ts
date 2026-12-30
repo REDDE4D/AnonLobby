@@ -1,7 +1,5 @@
 import { Api } from "grammy";
-import { Message, InputFile, InputMediaAudio, InputMediaDocument, InputMediaPhoto, InputMediaVideo } from "grammy/types";
-
-type MediaGroup = ReadonlyArray<InputMediaAudio | InputMediaDocument | InputMediaPhoto | InputMediaVideo>;
+import { Message, InputFile } from "grammy/types";
 import { queueMessage, MessagePriority } from "./telegramRateLimit";
 
 /**
@@ -119,16 +117,9 @@ export async function sendStickerRateLimited(
 export async function sendMediaGroupRateLimited(
   telegram: Api,
   chatId: number,
-  media: MediaGroup,
-  extra?: Record<string, unknown>
-): Promise<
-  Array<
-    | Message.PhotoMessage
-    | Message.VideoMessage
-    | Message.DocumentMessage
-    | Message.AudioMessage
-  >
-> {
+  media: Parameters<Api["sendMediaGroup"]>[1],
+  extra?: Parameters<Api["sendMediaGroup"]>[2]
+): ReturnType<Api["sendMediaGroup"]> {
   return queueMessage(chatId, () =>
     telegram.sendMediaGroup(chatId, media, extra)
   );
@@ -144,7 +135,7 @@ export async function editMessageTextRateLimited(
   text: string,
   extra?: Record<string, unknown>,
   priority: MessagePriority = MessagePriority.URGENT
-): Promise<true | (Message.TextMessage & Message.CommonMessage)> {
+): ReturnType<Api["editMessageText"]> {
   return queueMessage(
     chatId,
     () => telegram.editMessageText(chatId, messageId, text, extra),

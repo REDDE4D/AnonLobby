@@ -90,7 +90,7 @@ function isBinaryContentType(contentType: string | null): boolean {
  * Proxy handler for all bot API requests
  * Routes: /api/proxy/*
  */
-router.all('/*', async (req: Request, res: Response) => {
+router.all(/^\//, async (req: Request, res: Response) => {
   const botId = getBotIdFromRequest(req);
 
   if (!botId) {
