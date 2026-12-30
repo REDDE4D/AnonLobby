@@ -1,7 +1,6 @@
 # Install AnonLobby without Docker
 
-These instructions run one bot, one BullMQ relay worker, and the standalone
-dashboard on the same host. The examples use loopback addresses and Linux
+These instructions run one bot and one BullMQ relay worker on the same host, with an optional standalone dashboard. The examples use loopback addresses and Linux
 service commands. Use the equivalent service manager on other platforms.
 
 ## 1. Install the prerequisites
@@ -13,7 +12,7 @@ service commands. Use the equivalent service manager on other platforms.
   [PostgreSQL downloads](https://www.postgresql.org/download/)
 - Redis 8. BullMQ uses it for the relay queue and job status.
   [Redis installation](https://redis.io/docs/latest/operate/oss_and_stack/install/install-redis/install-redis-on-linux/)
-- MongoDB 8 and `mongosh` for the dashboard's accounts, sessions, and bot
+- Optional: MongoDB 8 and `mongosh` for the dashboard's accounts, sessions, and bot
   registration. Select the MongoDB instructions for your OS and architecture.
   [MongoDB Community installation](https://www.mongodb.com/docs/v8.0/administration/install-community/)
 - A token from [BotFather](https://t.me/BotFather) and your numeric Telegram
@@ -52,7 +51,7 @@ Restart Redis, then run `redis-cli --askpass ping` and expect `PONG`.
 Use a dedicated instance or configure a distinct `REDIS_DB` and
 `QUEUE_PREFIX` for each lobby sharing a Redis server.
 
-**MongoDB.** Bind the server to loopback and enable authorization. Connect
+**MongoDB (dashboard only).** Bind the server to loopback and enable authorization. Connect
 with a MongoDB administrator. If this is a fresh server, create the
 administrator first using MongoDB's local user setup workflow. Create a
 separate dashboard login scoped to its database:
@@ -85,7 +84,7 @@ Clone the repository and work from its root. Install both lockfiles:
 
 ```sh
 npm ci
-npm --prefix dashboard ci
+npm --prefix dashboard ci  # Optional dashboard
 ```
 
 Create private environment files with `touch .env dashboard/.env` and
@@ -104,13 +103,13 @@ REDIS_HOST=127.0.0.1
 REDIS_PORT=6379
 REDIS_PASSWORD=REPLACE_WITH_REDIS_PASSWORD
 HEALTH_CHECK_PORT=3000
-DASHBOARD_ENABLED=true
+DASHBOARD_ENABLED=false
 DASHBOARD_JWT_SECRET=REPLACE_WITH_BOT_SIGNING_SECRET
 DASHBOARD_API_KEY=REPLACE_WITH_SHARED_API_KEY
 BOT_API_URL=http://127.0.0.1:3000
 ```
 
-`dashboard/.env`:
+To enable the dashboard, change `DASHBOARD_ENABLED` to `true` in the root file, fill in its JWT secret and API key, then configure `dashboard/.env`:
 
 ```dotenv
 NODE_ENV=production
@@ -132,7 +131,7 @@ Apply the schema and build the applications:
 ```sh
 npm run migrate
 npm run build:backend
-npm --prefix dashboard run build:all
+npm --prefix dashboard run build:all  # Optional dashboard
 ```
 
 If `.env` points through PgBouncer, supply the direct PostgreSQL URL for
@@ -160,7 +159,9 @@ worker to shut down gracefully during deployments.
 | --- | --- | --- |
 | Telegram bot and private bot API | Repository root | `npm start` |
 | BullMQ relay worker | Repository root | `npm run start:worker` |
-| Dashboard | `dashboard/` | `node dist-server/index.js` |
+| Dashboard (optional) | `dashboard/` | `node dist-server/index.js` |
+
+If you enabled the dashboard, verify both HTTP processes. In bot-only mode, verify startup and relay from the Telegram chat and worker logs.
 
 ```sh
 curl -fsS http://127.0.0.1:3000/health
@@ -169,11 +170,12 @@ curl -fsS http://127.0.0.1:5001/health
 
 1. Send `/start` from the configured initial admin account and choose an
    alias. Its first alias setup grants immediate approval.
-2. Open [the dashboard](http://localhost:5001), enter that same numeric
+2. If you enabled the dashboard, open [the dashboard](http://localhost:5001), enter that same numeric
    Telegram ID, select the registered bot, and enter the one-time code in
    the panel. Finish creating your dashboard account.
-3. Set the lobby name and configure any required Telegram groups, approvals,
-   and quotas in the dashboard. For a relay test, have a second Telegram
+3. Set the lobby name, approvals, and quotas with `/settings`. Use
+   `/adminchat <negative group ID>` to attach an admin group or
+   `/pendingapprovals` to review requests from a private chat. For a relay test, have a second Telegram
    account open the bot, send `/start`, choose an alias, and complete
    approval. Send a test message in one private bot chat and verify receipt
    in the other. Check the worker logs for relay processing.
@@ -183,7 +185,16 @@ trusted reverse proxy. Set `DASHBOARD_SECURE_COOKIES=true`,
 `WEBAUTHN_ORIGIN=https://your-dashboard-hostname`, and
 `WEBAUTHN_RP_ID=your-dashboard-hostname`, then restart the dashboard.
 
-## 5. Upgrade
+## 5. Run without the dashboard
+
+Set `DASHBOARD_ENABLED=false` in the root `.env` and restart the bot and worker.
+Skip the dashboard startup command and dashboard build. If the panel is already
+running, stop it and its reverse proxy route. MongoDB can stay stopped if no other
+application uses it. Keep PostgreSQL and Redis running for the bot and BullMQ.
+Manage the lobby with Telegram admin commands. Keep the dashboard data and
+encryption key if you plan to re-enable it.
+
+## 6. Upgrade
 
 Back up PostgreSQL, MongoDB, dashboard uploads, and both environment files.
 Keep the dashboard encryption key with the backup. Stop the bot, worker,

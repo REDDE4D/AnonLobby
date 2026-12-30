@@ -30,7 +30,6 @@ module.exports = {
       max_memory_restart: "500M",
       env: {
         NODE_ENV: "production",
-        DASHBOARD_ENABLED: "true",
       },
       error_file: "./logs/bot-error.log",
       out_file: "./logs/bot-out.log",

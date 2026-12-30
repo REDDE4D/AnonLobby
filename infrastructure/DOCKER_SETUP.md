@@ -16,19 +16,21 @@ chmod 600 infrastructure/.env
 ```
 
 Set `BOT_TOKEN` and `ADMIN_TELEGRAM_ID`. Run `openssl rand -hex 32` once for
-each blank password or secret and paste a distinct value into each field.
-Hex passwords can be embedded directly in the database connection URLs.
-Keep the environment file in a secure backup alongside the databases.
-The dashboard needs the original encryption key to read stored secrets.
+each of `POSTGRES_PASSWORD` and `REDIS_PASSWORD`. Keep the environment file
+in a secure backup alongside the databases.
 
 ```sh
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml config --quiet
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build --wait --wait-timeout 180
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml ps -a
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml logs -f migrate bot worker dashboard
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml logs -f migrate bot worker
 ```
 
-The single Compose file starts all required services:
+Send `/start` from your configured Telegram admin account and choose an alias.
+The initial admin is approved automatically. Open `/admin` and `/settings` in
+that private chat.
+
+The `dashboard` profile adds the dashboard and MongoDB to the bot services:
 
 | Service | Role |
 | --- | --- |
@@ -44,6 +46,39 @@ The single Compose file starts all required services:
 The Dockerfile builds the bot and dashboard from the repository's npm lockfiles.
 PgBouncer runs in transaction pooling mode against a single PostgreSQL primary.
 It does not provide replication or failover.
+
+## Telegram administration
+
+| Task | Telegram controls |
+| --- | --- |
+| Lobby settings, quotas, registration, and rejection reasons | `/settings`, `/allowregister`, `/denyregister` |
+| Admin group and lobby topics | `/adminchat <negative group ID>`, `/managetopics` |
+| Review join requests and ban appeals | `/pendingapprovals`, `/appeals` |
+| Members, permissions, and moderation | `/admin`, `/members`, `/user`, `/setrole`, `/warn`, `/mute`, `/kick`, `/ban`, `/flags` |
+| Invites, vouchers, and content | `/invites`, `/createinvite`, `/voucher`, `/blockmedia`, `/listblockedmedia` |
+| Announcements, lobby text, and polls | `/announce`, `/editrules`, `/editwelcome`, `/createpoll`, `/pollhistory` |
+| Queue and rate-limit checks | `/queuestats`, `/ratelimits` |
+
+For `/adminchat`, add the bot to the group as an administrator and run
+the command in a private bot chat using an account that administers that
+group. Changing groups resets the old group's notification topic mappings.
+Approvals and appeals can also be handled from the bot's private menus.
+
+Dashboard account security, host provisioning, Telegram Desktop account
+uploads, and cross-bot panel controls require the optional dashboard or
+host tooling. They do not have equivalent Telegram commands.
+
+## Enable the web dashboard
+
+Set `DASHBOARD_ENABLED=true` in `infrastructure/.env`. Fill in
+`MONGO_PASSWORD`, `BOT_JWT_SECRET`, `DASHBOARD_API_KEY`,
+`DASHBOARD_JWT_SECRET`, and `DASHBOARD_ENCRYPTION_KEY` with distinct
+`openssl rand -hex 32` values. Keep the encryption key with your MongoDB
+backup so the dashboard can read stored credentials. Then start the profile:
+
+```sh
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard up -d --build --wait --wait-timeout 180
+```
 
 ## Sign in and configure Telegram
 
@@ -70,12 +105,12 @@ additional PM2 bot installations require the separate host provisioning setup.
 
 ## Verify the services and relay
 
-Use the host port from `DASHBOARD_HOST_PORT` if you changed it from 5001.
+For the dashboard health check, use the host port from `DASHBOARD_HOST_PORT` if you changed it from 5001. Skip that HTTP check in bot-only mode.
 
 ```sh
 curl -fsS http://127.0.0.1:5001/health
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml exec redis redis-cli ping
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml exec pgbouncer \
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard exec redis redis-cli ping
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard exec pgbouncer \
   sh -c 'PGPASSWORD="$DB_PASSWORD" psql -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -c "SELECT current_database();"'
 ```
 
@@ -101,7 +136,7 @@ ports 80 and 443. Set `DASHBOARD_ORIGIN` to the public HTTPS origin,
 Start the optional Caddy reverse proxy from the same Compose file:
 
 ```sh
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile https up -d --build
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard --profile https up -d --build
 ```
 
 Caddy handles TLS certificates, dashboard routes and WebSocket upgrades.
@@ -113,6 +148,27 @@ overwrite forwarded headers with trusted values.
 PostgreSQL, PgBouncer, Redis, MongoDB and the bot API use the internal Compose network.
 The default stack uses Telegram's hosted Bot API. A self-hosted Telegram
 Bot API server is optional and requires its own setup.
+
+## Run without the dashboard
+
+Set `DASHBOARD_ENABLED=false` in `infrastructure/.env`. For a new bot-only
+install, fill in the bot token, initial admin ID, PostgreSQL password, and Redis
+password. Dashboard secrets can stay blank.
+
+If the dashboard is already running, stop it, MongoDB, and the optional proxy
+before switching. The stop command preserves their volumes:
+
+```sh
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard --profile https stop dashboard mongo caddy
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build --wait --wait-timeout 180
+```
+
+Omit both profiles in bot-only mode. Compose runs PostgreSQL, PgBouncer,
+migrations, Redis, the Telegram bot, and the BullMQ worker. The bot doesn't
+listen on its dashboard HTTP port. Manage the lobby through Telegram admin
+commands. To restore the dashboard, set `DASHBOARD_ENABLED=true`, restore any
+dashboard secrets from your environment backup, and start the `dashboard`
+profile again.
 
 ## Upgrade and maintain
 
@@ -126,9 +182,9 @@ polling process first.
 After pulling changes, stop the application services and rebuild:
 
 ```sh
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml stop dashboard bot worker
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard stop dashboard bot worker
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml rm -f migrate
-docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
+docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml --profile dashboard up -d --build
 ```
 
 Use `docker compose ... stop` to stop services while retaining their data.

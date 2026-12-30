@@ -43,20 +43,23 @@ A production-ready Telegram bot that creates an anonymous media-driven lobby whe
 ## Installation
 
 The [Docker Compose installation guide](infrastructure/DOCKER_SETUP.md) starts
-the Telegram bot, relay worker, web dashboard, PostgreSQL with PgBouncer, Redis and MongoDB
-from a single Compose file. You need Docker with Compose v2, a bot token from
+the Telegram bot, BullMQ relay worker, PostgreSQL, PgBouncer and Redis from one
+Compose file. You need Docker Compose v2, a token from
 [BotFather](https://t.me/BotFather), and your numeric Telegram user ID.
 
 From the repository root:
 
 ```bash
 cp infrastructure/.env.example infrastructure/.env
-# Fill in the token, Telegram user ID and secrets in infrastructure/.env.
+chmod 600 infrastructure/.env
+# Fill in BOT_TOKEN, ADMIN_TELEGRAM_ID, POSTGRES_PASSWORD and REDIS_PASSWORD.
 docker compose --env-file infrastructure/.env -f infrastructure/docker-compose.yml up -d --build
 ```
 
-Open [the dashboard](http://localhost:5001) after sending `/start` to your bot.
-For database upgrades, dashboard sign-in and HTTPS setup, see the installation guide.
+Open your bot in Telegram, send `/start`, choose an alias, and use `/admin`
+or `/settings` from the configured initial admin account. The optional web
+dashboard and MongoDB use the `dashboard` profile and
+`DASHBOARD_ENABLED=true`. The installation guide describes both modes.
 
 ### Manual installation
 

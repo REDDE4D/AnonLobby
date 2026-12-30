@@ -103,7 +103,8 @@ export function getClearQueuesOnRestart(): boolean {
 
 // === Dashboard ===
 export function getDashboardEnabled(): boolean {
-  return getBoolean('dashboard_enabled', 'DASHBOARD_ENABLED', true);
+  return process.env.DASHBOARD_ENABLED === 'true' &&
+    settingsManager.get('dashboard_enabled') !== false;
 }
 
 // === Appeals (Phase 4) ===

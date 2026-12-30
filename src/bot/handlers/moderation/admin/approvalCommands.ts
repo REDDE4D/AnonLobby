@@ -1,7 +1,9 @@
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../../middleware/auth";
 import { logger } from "../../../../utils/logger";
 import { isAdmin } from "../shared";
+import { hasModerationPermission } from "../../callbacks/shared/helpers";
+import { listPending as listPendingAppeals } from "../../../services/appealService";
 import * as dynamicSettings from '../../../../utils/dynamicSettings';
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAllPendingApprovals } from "../../../services/approvalService";
@@ -46,35 +48,28 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
       return;
     }
 
-    const { InlineKeyboard } = await import("grammy");
-
-    // Build message with approval list
-    let message = `📋 <b>Pending Approval Requests</b>\n\n`;
-    message += `Found ${pendingApprovals.length} pending approval${
-      pendingApprovals.length > 1 ? "s" : ""
-    }:\n\n`;
-
-    // Create keyboard for each approval
+    const pageSize = 5;
+    const totalPages = Math.ceil(pendingApprovals.length / pageSize);
+    const page = Math.min(totalPages, Math.max(1, Number.parseInt(ctx.match, 10) || 1));
+    const approvals = pendingApprovals.slice((page - 1) * pageSize, page * pageSize);
+    let message = `📋 <b>Pending approvals</b> (${pendingApprovals.length}) · Page ${page}/${totalPages}\n\n`;
     const keyboard = new InlineKeyboard();
 
-    for (const approval of pendingApprovals) {
+    for (const approval of approvals) {
       const approvalUser = await getUserById(approval.user_id);
-      const userAlias = approvalUser?.alias || `User #${approval.user_id}`;
+      const alias = approvalUser?.alias || `User #${approval.user_id}`;
       const messageIds = JSON.parse(approval.message_ids);
-      const timeAgo = getTimeAgo(approval.created_at);
-
-      message += `• ${escapeHtml(userAlias)} - ${
-        messageIds.length
-      } media (${timeAgo})\n`;
-
-      // Add remove button for this approval
-      keyboard.text(
-        `🗑️ Remove ${userAlias}`,
-        `remove_approval:${approval.id}`
-      ).row();
+      message += `• #${approval.id} ${escapeHtml(alias)} · ${messageIds.length} media · ${getTimeAgo(approval.created_at)}\n`;
+      if (approval.introduction_text) {
+        message += `  ${escapeHtml(approval.introduction_text.slice(0, 250))}\n`;
+      }
+      keyboard
+        .text(`Approve #${approval.id}`, `approve:${approval.id}`)
+        .text(`Reject #${approval.id}`, `reject:${approval.id}`)
+        .text(`Remove #${approval.id}`, `remove_approval:${approval.id}`).row();
     }
 
-    // Add "Remove All" button at the bottom
+    if (totalPages > 1) message += "\nUse /pendingapprovals followed by the page number.";
     keyboard.text("🗑️ Remove All", "remove_all_approvals");
 
     await ctx.reply(message, {
@@ -86,6 +81,40 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
   } catch (error) {
     logger.error("Error listing pending approvals", { error });
     await ctx.reply("❌ An error occurred while fetching pending approvals.");
+  }
+});
+
+/**
+ * Review appeals in Telegram even when no admin group is configured.
+ */
+approvalCommandsHandler.command("appeals", async (ctx) => {
+  if (!ctx.dbUser || !hasModerationPermission(ctx.dbUser)) {
+    await ctx.reply("❌ This command is only available to moderators and admins.");
+    return;
+  }
+  try {
+    const appeals = await listPendingAppeals();
+    if (appeals.length === 0) {
+      await ctx.reply("No pending appeals.");
+      return;
+    }
+    const pageSize = 5;
+    const totalPages = Math.ceil(appeals.length / pageSize);
+    const page = Math.min(totalPages, Math.max(1, Number.parseInt(ctx.match, 10) || 1));
+    const keyboard = new InlineKeyboard();
+    const lines = [`<b>Pending appeals</b> (${appeals.length}) · Page ${page}/${totalPages}`];
+    for (const appeal of appeals.slice((page - 1) * pageSize, page * pageSize)) {
+      const user = await getUserById(appeal.user_id);
+      lines.push(`#${appeal.id} · ${escapeHtml(user?.alias || `User #${appeal.user_id}`)}\n${escapeHtml(appeal.reason.slice(0, 400))}`);
+      keyboard
+        .text(`Approve #${appeal.id}`, `appeal:approve:${appeal.id}`)
+        .text(`Reject #${appeal.id}`, `appeal:reject:${appeal.id}`).row();
+    }
+    if (totalPages > 1) lines.push("Use /appeals followed by the page number.");
+    await ctx.reply(lines.join("\n\n"), { parse_mode: "HTML", reply_markup: keyboard });
+  } catch (error) {
+    logger.error("Error listing pending appeals", { error });
+    await ctx.reply("❌ An error occurred while fetching pending appeals.");
   }
 });
 

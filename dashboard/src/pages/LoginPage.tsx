@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -9,91 +9,12 @@ import type { AdminBot } from '../api/authApi';
 
 type LoginStep = 'telegram' | 'selectBot' | 'otp' | 'register' | 'login';
 
-/**
- * Fake nginx default page - pixel-perfect replica.
- * Shown to unauthenticated visitors to disguise the dashboard.
- */
-function NginxDecoy({ onReveal }: { onReveal: () => void }) {
- useEffect(() => {
-  document.title = 'Welcome to nginx!';
- }, []);
-
- return (
-  <div
-   style={{
-    fontFamily: 'Tahoma, Verdana, Arial, sans-serif',
-    background: '#fff',
-    color: '#000',
-    margin: 0,
-    padding: 0,
-    minHeight: '100vh',
-   }}
-  >
-   <div style={{ width: '35em', margin: '0 auto', padding: '0.5em 0' }}>
-    <h1 style={{ fontSize: '1.5em', fontWeight: 'normal', margin: '0.67em 0' }}>Welcome to nginx!</h1>
-    <p style={{ margin: '1em 0' }}>
-     If you see this page, the nginx web server is successfully installed and
-     working. Further configuration is required.
-    </p>
-    <p style={{ margin: '1em 0' }}>
-     For online documentation and support please refer to{' '}
-     <a href="http://nginx.org/" style={{ color: '#0000EE' }}>nginx.org</a>.<br />
-     Commercial support is available at{' '}
-     <a href="http://nginx.com/" style={{ color: '#0000EE' }}>nginx.com</a>.
-    </p>
-    <p style={{ margin: '1em 0' }}>
-     <em>
-      Thank you for using nginx
-      <span
-       onClick={onReveal}
-       style={{ cursor: 'default' }}
-       role="button"
-       tabIndex={-1}
-      >.</span>
-     </em>
-    </p>
-   </div>
-  </div>
- );
-}
-
 export default function LoginPage() {
  const { isAuthenticated, isLoading, loginWithCredentials, mfaRequired, mfaVerified, mfaMethods, verifyMfa } = useAuth();
  const { isDark } = useTheme();
 
- // Stealth mode: show fake nginx page unless hash is #login
- const [stealthMode, setStealthMode] = useState(() => {
-  return !window.location.hash.includes('login');
- });
-
- // Listen for hash changes
  useEffect(() => {
-  const handleHashChange = () => {
-   setStealthMode(!window.location.hash.includes('login'));
-  };
-  window.addEventListener('hashchange', handleHashChange);
-  return () => window.removeEventListener('hashchange', handleHashChange);
- }, []);
-
- // Keyboard shortcut: Ctrl+Shift+L to toggle
- useEffect(() => {
-  const handleKeyDown = (e: KeyboardEvent) => {
-   if (e.ctrlKey && e.shiftKey && e.key === 'L') {
-    e.preventDefault();
-    setStealthMode((prev) => {
-     const next = !prev;
-     window.location.hash = next ? '' : 'login';
-     return next;
-    });
-   }
-  };
-  window.addEventListener('keydown', handleKeyDown);
-  return () => window.removeEventListener('keydown', handleKeyDown);
- }, []);
-
- const revealLogin = useCallback(() => {
-  window.location.hash = 'login';
-  setStealthMode(false);
+  document.title = 'Sign In · AnonLobby';
  }, []);
 
  // Step state
@@ -317,11 +238,6 @@ export default function LoginPage() {
  return <Navigate to="/dashboard" replace />;
  }
 
- // Show fake nginx page in stealth mode
- if (stealthMode && !isAuthenticated) {
- return <NginxDecoy onReveal={revealLogin} />;
- }
-
  // --- Glass login UI ---
  const formContainerStyle: React.CSSProperties = {
   minHeight: '100vh',
@@ -379,7 +295,8 @@ export default function LoginPage() {
 
  <form onSubmit={handleCheckAdmin} className="space-y-4">
  <Input
- label="ID"
+ label="Telegram ID"
+ aria-label="Telegram ID"
  value={telegramId}
  onChange={(e) => setTelegramId(e.target.value)}
  placeholder="Enter your ID"

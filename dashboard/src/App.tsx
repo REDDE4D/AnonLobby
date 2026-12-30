@@ -77,7 +77,6 @@ function App() {
  <NotificationToast />
  <Suspense fallback={<PageLoader />}>
  <Routes>
- {/* Root: stealth decoy for unauth, dashboard for auth */}
  <Route path="/" element={<LoginPage />} />
  <Route path="/login" element={<LoginPage />} />
  <Route element={<Layout />}>

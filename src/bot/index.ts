@@ -331,8 +331,11 @@ async function main(): Promise<void> {
     // Launch bot
     await launchBot(bot);
 
-    // Start dashboard/health check server
-    startDashboardServer(config.healthCheckPort);
+    if (dynamicSettings.getDashboardEnabled()) {
+      startDashboardServer(config.healthCheckPort);
+    } else {
+      logger.info("Dashboard HTTP server disabled");
+    }
 
     // Warn if legacy Bull Board is enabled
     if (config.bullBoardEnabled) {

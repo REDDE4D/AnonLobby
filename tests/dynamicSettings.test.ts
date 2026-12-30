@@ -53,10 +53,26 @@ describe('dynamicSettings', () => {
       expect(dynamicSettings.getDashboardEnabled()).toBe(false);
     });
 
-    it('parses env "true"/"false" when DB unset', () => {
-      (settingsManager as any).cache.delete('dashboard_enabled');
+    it('keeps the dashboard disabled when the environment opts out', () => {
+      (settingsManager as any).cache.set('dashboard_enabled', true);
       process.env.DASHBOARD_ENABLED = 'false';
       expect(dynamicSettings.getDashboardEnabled()).toBe(false);
+    });
+
+    it('is off by default even if the database is seeded with true', () => {
+      (settingsManager as any).cache.set('dashboard_enabled', true);
+      const previous = process.env.DASHBOARD_ENABLED;
+      try {
+        delete process.env.DASHBOARD_ENABLED;
+        expect(dynamicSettings.getDashboardEnabled()).toBe(false);
+      } finally {
+        if (previous !== undefined) process.env.DASHBOARD_ENABLED = previous;
+      }
+    });
+
+    it('allows explicit opt-in when no database setting exists', () => {
+      process.env.DASHBOARD_ENABLED = 'true';
+      expect(dynamicSettings.getDashboardEnabled()).toBe(true);
     });
   });
 
