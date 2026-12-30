@@ -170,6 +170,15 @@ commands. To restore the dashboard, set `DASHBOARD_ENABLED=true`, restore any
 dashboard secrets from your environment backup, and start the `dashboard`
 profile again.
 
+## Restart behavior
+
+The bot and relay worker use Docker's `unless-stopped` policy. Docker
+restarts them after a process exit, and a container you stop manually stays
+stopped until you start it again. The Telegram **Full Restart** action in
+`/admin` → **System** → **System Control** requests a graceful restart of
+the bot and relay worker through Docker. PostgreSQL, Redis and the optional
+dashboard stay running. The worker finishes active jobs during shutdown.
+
 ## Upgrade and maintain
 
 Back up PostgreSQL and MongoDB before upgrades. Retain the Redis volume for

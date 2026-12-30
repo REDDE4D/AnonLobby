@@ -38,6 +38,7 @@ import { processPerceptualHashJob } from "./processors/perceptualHashJobProcesso
 import { closeWorkerBotClient } from "./shared/botClient";
 import { closePool } from "../db/pool";
 import { logger } from "../utils/logger";
+import { isContainerRestartEnabled, subscribeToWorkerRestart } from "../utils/containerRestart";
 import { settingsManager } from "../utils/settingsManager";
 import { closeLockClient } from "../utils/redisLock";
 import { closeBlockedCacheClient } from "../utils/blockedUsersCache";
@@ -62,6 +63,7 @@ let perceptualHashWorker: Worker<PerceptualHashJobData> | null = null;
  * Graceful shutdown flag
  */
 let isShuttingDown = false;
+let restartSubscriber: Awaited<ReturnType<typeof subscribeToWorkerRestart>> | undefined;
 
 /**
  * Background interval handles captured so they can be cleared on shutdown.
@@ -519,6 +521,16 @@ async function startWorker() {
       logger.warn(`[FANOUT_WORKER] Job ${jobId} stalled (timeout)`);
     });
 
+    if (isContainerRestartEnabled()) {
+      try {
+        restartSubscriber = await subscribeToWorkerRestart(() => {
+          void shutdown("Telegram restart request");
+        });
+      } catch (error) {
+        logger.warn("[RELAY_WORKER] Could not listen for Telegram restart requests", { error });
+      }
+    }
+
     logger.info(
       `[RELAY_WORKER] Workers started successfully (concurrency: ${defaultWorkerOptions.concurrency})`
     );
@@ -543,6 +555,7 @@ async function shutdown(signal: string) {
   }
 
   isShuttingDown = true;
+  restartSubscriber?.disconnect();
   logger.info(`[RELAY_WORKER] Received ${signal}, starting graceful shutdown...`);
 
   try {
