@@ -120,37 +120,18 @@ export async function sendProcessingMessage(
   jobId?: string,
   progressMessageId?: number
 ): Promise<void> {
+  // The queued job already owns the original upload message ID. If this
+  // optional status is absent or was deleted by a fast worker, do not create
+  // an untracked replacement.
+  if (progressMessageId === undefined) return;
+
   const queueInfo = jobId ? `\nQueue: #${jobId}` : "";
   const mediaText = itemCount === 1 ? "Media" : `${itemCount} Media`;
   const finalText = `✅ ${mediaText} received - PROCESSING please wait${queueInfo}`;
 
   try {
-    if (progressMessageId) {
-      // Try to edit the existing progress message
-      await telegram.editMessageText(
-        chatId,
-        progressMessageId,
-        finalText
-      );
-    } else {
-      // Send new message if no progress message exists
-      await telegram.sendMessage(chatId, finalText);
-    }
+    await telegram.editMessageText(chatId, progressMessageId, finalText);
   } catch (error) {
-    const err = error as any;
-    // If edit fails, send a new message
-    if (
-      err?.description?.includes("message to edit not found") ||
-      err?.description?.includes("message not found")
-    ) {
-      logger.warn("Progress message not found, sending new processing message");
-      try {
-        await telegram.sendMessage(chatId, finalText);
-      } catch (fallbackError) {
-        logger.error("Failed to send processing message", { fallbackError });
-      }
-    } else {
-      logger.error("Failed to send processing message", { error });
-    }
+    logger.debug("Failed to edit processing message", { error, progressMessageId });
   }
 }

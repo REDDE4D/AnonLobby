@@ -47,6 +47,7 @@ import { LRUCache } from "../../../../utils/lruCache";
 import { isSyncedRelayEnabled } from "../../../services/federationService";
 import { broadcastControl } from "../../../services/syncedRelay/controlBus";
 import { computeDenyKey } from "../../../services/syncedRelay/denyCache";
+import { deleteRelayProgressMessage } from "../../../../utils/relayProgress";
 import {
   deleteMessagesWithBatchedLogging,
   sendOrUpdateProgressMessage,
@@ -620,16 +621,25 @@ export async function handleMediaGroupItem(
 
     // Update or send progress message showing item count
     buffer!.itemCount = buffer!.messages.length;
+    const previousMessageId = buffer!.progressMessageId;
     const updatedMessageId = await sendOrUpdateProgressMessage(
       ctx.api as any,
       ctx.chat!.id,
       buffer!.itemCount,
-      buffer!.progressMessageId
+      previousMessageId
     );
 
-    // Store the message ID for future updates
-    if (updatedMessageId) {
-      buffer!.progressMessageId = updatedMessageId;
+    // The debounce may have handed this buffer to the worker while the API
+    // request was in flight. A newly created ID in that case is not owned by
+    // the queued job, so clean it up rather than storing it on a retired buffer.
+    if (updatedMessageId !== undefined) {
+      if (buffer!.cancelled || buffer!.isProcessing) {
+        if (updatedMessageId !== previousMessageId) {
+          await deleteRelayProgressMessage(ctx.api, ctx.chat!.id, updatedMessageId);
+        }
+      } else {
+        buffer!.progressMessageId = updatedMessageId;
+      }
     }
 
     logger.debug(
@@ -702,20 +712,21 @@ export async function processMediaGroup(mediaGroupId: string) {
   const { messages, messageType, userId, dbMessageIds, telegram, chatId, topicId } =
     buffer;
 
-  // Fetch fresh user data from DB instead of using stale ctx
-  const user = await getUserById(userId);
-  if (!user) {
-    logger.error(
-      `[MEDIA_GROUP] User ${userId} not found when processing media group ${mediaGroupId}`
-    );
-    return;
-  }
-
-  logger.info(
-    `[MEDIA_GROUP] Processing ${messages.length} items for ${mediaGroupId}`
-  );
-
   try {
+    // Fetch fresh user data from DB instead of using stale ctx.
+    const user = await getUserById(userId);
+    if (!user) {
+      logger.error(
+        `[MEDIA_GROUP] User ${userId} not found when processing media group ${mediaGroupId}`
+      );
+      await deleteRelayProgressMessage(telegram, chatId, buffer.progressMessageId);
+      return;
+    }
+
+    logger.info(
+      `[MEDIA_GROUP] Processing ${messages.length} items for ${mediaGroupId}`
+    );
+
     // Wrap the entire processing logic with timeout protection (120 seconds)
     await withTimeout(
       processMediaGroupInternal({
@@ -735,6 +746,7 @@ export async function processMediaGroup(mediaGroupId: string) {
       `Media group processing timed out for ${mediaGroupId}`
     );
   } catch (error) {
+    await deleteRelayProgressMessage(telegram, chatId, buffer.progressMessageId);
     if (error instanceof TimeoutError) {
       logger.error(
         `[MEDIA_GROUP] Timeout processing media group ${mediaGroupId}`,
@@ -783,6 +795,7 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
     messages, messageType, userId, user, dbMessageIds,
     telegram, chatId, mediaGroupId, itemCount, progressMessageId, topicId,
   } = params;
+  let progressHandedOff = false;
   try {
     // Create minimal context object for functions that need it
     const minimalCtx = {
@@ -922,7 +935,9 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
           `[QUEUE] Successfully enqueued media group job ${enqueueResult.jobId} for user ${userId}`
         );
 
-        // Show processing message with queue ID
+        progressHandedOff = true;
+
+        // Edit only the original progress message with the queue ID
         await sendProcessingMessage(
           telegram as any,
           chatId,
@@ -1016,5 +1031,9 @@ async function processMediaGroupInternal(params: MediaGroupProcessParams) {
     }
   } catch (error) {
     logError(error as Error, { userId, mediaGroupId });
+  } finally {
+    if (!progressHandedOff) {
+      await deleteRelayProgressMessage(telegram, chatId, progressMessageId);
+    }
   }
 }

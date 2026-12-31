@@ -18,6 +18,7 @@ import { Job, DelayedError } from "bullmq";
 import { RelayJobData } from "../../queue/jobSchemas";
 import { query } from "../../db";
 import { getWorkerBotClient } from "../shared/botClient";
+import { deleteRelayProgressMessage } from "../../utils/relayProgress";
 import {
   getRecipientsForRelay,
   getUserById,
@@ -101,6 +102,8 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
 
   // Track if we acquired the lock (for cleanup in finally block)
   let lockAcquired = false;
+  let relayFailed = false;
+  let progressCleanupAttempted = false;
 
   try {
     // Get user from database (for logging/error handling)
@@ -639,25 +642,10 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
         `(${failedRelays} failed, ${deactivatedRelays} deactivated) for user ${data.userId}`
     );
 
-    // Delete the user-facing "✅ Media received - PROCESSING please wait"
-    // progress message now that delivery is complete. For batched single-media
-    // uploads multiple jobs share the same progressMessageId — the first
-    // worker to finish wins; subsequent deletes return "message not found"
-    // which we ignore.
-    if (data.progressMessageId) {
-      try {
-        await telegram.deleteMessage(data.chatId, data.progressMessageId);
-      } catch (err: any) {
-        const description = err?.description ?? err?.response?.description ?? "";
-        if (!description.includes("message to delete not found") && !description.includes("message not found")) {
-          logger.debug("[WORKER] Failed to delete progress message", {
-            chatId: data.chatId,
-            progressMessageId: data.progressMessageId,
-            error: err?.message ?? err,
-          });
-        }
-      }
-    }
+    // Local delivery is finished. Remove the status before any federation
+    // bookkeeping, which can take longer and does not need a local status.
+    await deleteRelayProgressMessage(telegram, data.chatId, data.progressMessageId);
+    progressCleanupAttempted = true;
 
     // NOTE: Sender relay already completed before recipient relay (sender-first pattern)
 
@@ -730,6 +718,7 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
       `[WORKER] Successfully completed relay job ${job.id} for user ${data.userId} (dedupKey: ${dedupKey})`
     );
   } catch (error) {
+    relayFailed = true;
     logError(error as Error, {
       jobId: job.id,
       userId: data.userId,
@@ -761,6 +750,13 @@ export async function processRelayJob(job: Job<RelayJobData>, token?: string): P
     if (lockAcquired) {
       await releaseRedisLock(lockKey, workerId);
       logger.debug(`[WORKER] Released Redis lock: ${dedupKey} (worker: ${workerId})`);
+    }
+
+    // Successful jobs (including skipped/no-recipient jobs) and exhausted
+    // retries must not leave the sender's status behind. Keep it during retries.
+    if (!progressCleanupAttempted && data.progressMessageId !== undefined &&
+        (!relayFailed || job.attemptsMade + 1 >= (job.opts.attempts || 1))) {
+      await deleteRelayProgressMessage(getWorkerBotClient(), data.chatId, data.progressMessageId);
     }
   }
 }

@@ -55,7 +55,7 @@ setInterval(() => {
       `[USER_PROGRESS] Cleaned up ${cleanedCount} stale progress trackers`
     );
   }
-}, 30000); // Check every 30 seconds
+}, 30000).unref(); // Check every 30 seconds
 
 /**
  * Finalize user progress by showing the final processing message
@@ -69,6 +69,11 @@ export async function finalizeUserProgress(
   if (!tracker) {
     return;
   }
+
+  // Retire this tracker before awaiting the API: a new upload can start a
+  // fresh tracker while this edit is in flight.
+  clearTimeout(tracker.timeout);
+  userProgressTrackers.delete(userId);
 
   // Build final message
   const itemText =
@@ -94,17 +99,9 @@ export async function finalizeUserProgress(
     );
   } catch (error) {
     logger.debug("Failed to finalize progress message", { error });
-    // If edit fails, try sending new message
-    try {
-      await telegram.sendMessage(chatId, finalText);
-    } catch (e2) {
-      logger.error("Failed to send final progress message", { e2 });
-    }
+    // A fast worker may already have deleted the progress message. Never
+    // recreate it: the queued job only knows the original message ID.
   }
-
-  // Clean up tracker
-  clearTimeout(tracker.timeout);
-  userProgressTrackers.delete(userId);
 
   logger.debug(
     `[USER_PROGRESS] Finalized progress for user ${userId}: ${tracker.itemCount} items`

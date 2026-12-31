@@ -258,13 +258,6 @@ jest.mock("../../src/bot/middleware/relay/conversationBoost", () => ({
   reorderForConversation: jest.fn((recips: any[]) => recips),
 }));
 
-jest.mock("../../src/bot/middleware/relay/userProgressTracker", () => ({
-  userProgressTrackers: new Map(),
-  SINGLE_MEDIA_BATCH_WINDOW_MS: 3000,
-  finalizeUserProgress: jest.fn().mockResolvedValue(undefined),
-  UserProgressTracker: class {},
-}));
-
 // telegram utils (dynamically imported inside the function)
 const deleteMessageWithRetryMock = jest
   .fn()
@@ -274,6 +267,10 @@ jest.mock("../../src/utils/telegram", () => ({
 }));
 
 import { handleSingleMessage } from "../../src/bot/middleware/relay/singleMessageProcessor";
+import {
+  userProgressTrackers,
+  SINGLE_MEDIA_BATCH_WINDOW_MS,
+} from "../../src/bot/middleware/relay/userProgressTracker";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -354,7 +351,93 @@ function resetAll() {
 // ──────────────────────────────────────────────────────────────────────────
 
 describe("handleSingleMessage — characterization", () => {
-  beforeEach(() => resetAll());
+  beforeEach(() => {
+    jest.useFakeTimers();
+    resetAll();
+  });
+  afterEach(() => {
+    for (const tracker of userProgressTrackers.values()) {
+      clearTimeout(tracker.timeout);
+    }
+    userProgressTrackers.clear();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  describe("media progress lifecycle", () => {
+    it.each(["photo", "sticker"] as const)(
+      "does not recreate a %s processing status after fast worker delivery",
+      async (messageType) => {
+        const ctx = makeCtx(makeUser());
+        const msg = { message_id: 42, chat: { id: 999 } };
+        await handleSingleMessage(ctx, msg as any, messageType);
+        expect(enqueueRelayJobMock.mock.calls[0][0].progressMessageId).toBe(7000);
+        expect(ctx.api.sendMessage).toHaveBeenCalledTimes(1);
+
+        // Simulate the worker completing before the 3s debounce fires.
+        await ctx.api.deleteMessage(ctx.chat.id, 7000);
+        ctx.api.editMessageText.mockRejectedValue({
+          description: "Bad Request: message to edit not found",
+        });
+        await jest.advanceTimersByTimeAsync(SINGLE_MEDIA_BATCH_WINDOW_MS);
+
+        expect(ctx.api.editMessageText).toHaveBeenCalledWith(
+          999, 7000, expect.stringContaining("PROCESSING")
+        );
+        expect(ctx.api.sendMessage).toHaveBeenCalledTimes(1);
+        expect(userProgressTrackers.has(1)).toBe(false);
+      }
+    );
+
+    it("tracks a replacement status for a new upload when the previous worker already deleted its status", async () => {
+      const ctx = makeCtx(makeUser());
+      ctx.api.sendMessage.mockResolvedValueOnce({ message_id: 7000 })
+        .mockResolvedValueOnce({ message_id: 7001 });
+      await handleSingleMessage(ctx, { message_id: 42 } as any, "photo");
+      ctx.api.editMessageText.mockRejectedValueOnce({
+        description: "Bad Request: message to edit not found",
+      });
+
+      await handleSingleMessage(ctx, { message_id: 43 } as any, "sticker");
+
+      expect(enqueueRelayJobMock.mock.calls.map(([data]) => data.progressMessageId))
+        .toEqual([7000, 7001]);
+      expect(userProgressTrackers.get(1)?.progressMessageId).toBe(7001);
+      expect(userProgressTrackers.get(1)?.jobIds).toEqual(["job-1"]);
+
+      await jest.advanceTimersByTimeAsync(SINGLE_MEDIA_BATCH_WINDOW_MS);
+      expect(ctx.api.editMessageText).toHaveBeenLastCalledWith(
+        999, 7001, expect.stringContaining("PROCESSING")
+      );
+      expect(ctx.api.sendMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it("cleans up the status when direct relay finishes", async () => {
+      getQueueEnabledMock.mockReturnValue(false);
+      const ctx = makeCtx(makeUser());
+      await handleSingleMessage(ctx, { message_id: 42 } as any, "photo");
+
+      expect(relaySenderSingleMessageMock).toHaveBeenCalled();
+      expect(deleteMessageWithRetryMock).toHaveBeenCalledWith(ctx.api, 999, 7000);
+      expect(userProgressTrackers.has(1)).toBe(false);
+      await jest.advanceTimersByTimeAsync(SINGLE_MEDIA_BATCH_WINDOW_MS);
+      expect(ctx.api.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("cleans up the status when the queue refuses a media upload", async () => {
+      enqueueRelayJobMock.mockResolvedValue({
+        success: false,
+        rateLimit: { allowed: false, reason: "Too many jobs" },
+      });
+      const ctx = makeCtx(makeUser());
+      await handleSingleMessage(ctx, { message_id: 42 } as any, "sticker");
+
+      expect(deleteMessageWithRetryMock).toHaveBeenCalledWith(ctx.api, 999, 7000);
+      expect(userProgressTrackers.has(1)).toBe(false);
+      await jest.advanceTimersByTimeAsync(SINGLE_MEDIA_BATCH_WINDOW_MS);
+      expect(ctx.api.editMessageText).not.toHaveBeenCalled();
+    });
+  });
 
   describe("happy path (queue enabled): valid text message", () => {
     it("stores the message, then enqueues a relay job with sender identity + dedup key, and does NOT fall through to direct relay", async () => {

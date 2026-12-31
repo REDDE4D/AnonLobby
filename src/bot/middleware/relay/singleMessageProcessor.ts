@@ -76,6 +76,7 @@ import { reorderForConversation } from "./conversationBoost";
 import { applyTopicGuards } from "./topicGuards";
 import { enqueuePerceptualDedupe } from "./perceptualDedupe";
 import { resyncTopicAndRetry } from "./topicResync";
+import { deleteRelayProgressMessage } from "../../../utils/relayProgress";
 
 /**
  * Handle single message (text or single media, including media group items)
@@ -86,6 +87,8 @@ export async function handleSingleMessage(
   messageType: MessageType
 ) {
   const user = ctx.dbUser!;
+  let confirmationMessageId: number | undefined;
+  let progressHandedOff = false;
 
   logger.info(
     `[HANDLE_SINGLE] START: user=${user.id}, type=${messageType}, initial_count=${user.initial_media_count}`
@@ -165,85 +168,67 @@ export async function handleSingleMessage(
       );
     }
 
-    // Send immediate confirmation or update existing progress tracker
-    let confirmationMessageId: number | undefined;
-    let existingTracker = userProgressTrackers.get(user.id);
-
+    // Send immediate confirmation or update existing progress tracker.
     if (messageType !== "text") {
-      // For media: check if we have an active progress tracker (within 3s window)
       const now = Date.now();
-      const hasActiveTracker =
-        existingTracker &&
-        now - existingTracker.lastUpdateTime < SINGLE_MEDIA_BATCH_WINDOW_MS;
+      const existingTracker = userProgressTrackers.get(user.id);
 
-      if (hasActiveTracker) {
-        // Reuse existing progress message
+      if (existingTracker && now - existingTracker.lastUpdateTime < SINGLE_MEDIA_BATCH_WINDOW_MS) {
+        clearTimeout(existingTracker.timeout);
         existingTracker.itemCount++;
         existingTracker.lastUpdateTime = now;
         confirmationMessageId = existingTracker.progressMessageId;
 
-        // Update the progress message
         try {
           await ctx.api.editMessageText(
             ctx.chat!.id,
             confirmationMessageId,
             `📤 Uploading ${existingTracker.itemCount} media items...`
           );
-        } catch (e) {
-          logger.warn(`Failed to update progress message: ${e}`);
-          // If edit fails, send new message
-          try {
-            const confirmMsg = await ctx.api.sendMessage(
-              ctx.chat!.id,
-              "📤 Uploading media..."
-            );
-            confirmationMessageId = confirmMsg.message_id;
-          } catch (e2) {
-            logger.warn(`Failed to send new progress message: ${e2}`);
+        } catch (error) {
+          const err = error as any;
+          const description = err?.description ?? err?.response?.description ?? err?.message ?? "";
+          // The previous job may have finished already. Start a fresh tracker
+          // only for this new upload, before handing its ID to the worker.
+          if (description.includes("message to edit not found") || description.includes("message not found")) {
+            userProgressTrackers.delete(user.id);
+            confirmationMessageId = undefined;
+          } else {
+            logger.debug("Failed to update progress message", { error });
           }
         }
 
-        // Clear and reset timeout
-        clearTimeout(existingTracker.timeout);
-        existingTracker.timeout = setTimeout(() => {
-          // Timeout fired - finalize the message
-          finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
-        }, SINGLE_MEDIA_BATCH_WINDOW_MS);
+        if (confirmationMessageId !== undefined) {
+          existingTracker.timeout = setTimeout(() => {
+            if (userProgressTrackers.get(user.id) === existingTracker) {
+              void finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
+            }
+          }, SINGLE_MEDIA_BATCH_WINDOW_MS);
+        }
+      } else if (existingTracker) {
+        // Finalize an expired tracker rather than cancelling its pending edit.
+        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
+      }
 
-        logger.debug(
-          `[USER_PROGRESS] Updated progress for user ${user.id}: ${existingTracker.itemCount} items`
-        );
-      } else {
-        // No active tracker - create new progress message
+      if (confirmationMessageId === undefined) {
         try {
-          const confirmMsg = await ctx.api.sendMessage(
-            ctx.chat!.id,
-            "📤 Uploading media..."
-          );
+          const confirmMsg = await ctx.api.sendMessage(ctx.chat!.id, "📤 Uploading media...");
           confirmationMessageId = confirmMsg.message_id;
 
-          // Clear any stale tracker
-          if (existingTracker) {
-            clearTimeout(existingTracker.timeout);
-          }
-
-          // Create new tracker
           const tracker: UserProgressTracker = {
             progressMessageId: confirmMsg.message_id,
             itemCount: 1,
-            lastUpdateTime: now,
+            lastUpdateTime: Date.now(),
             jobIds: [],
             timeout: setTimeout(() => {
-              finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
+              if (userProgressTrackers.get(user.id) === tracker) {
+                void finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
+              }
             }, SINGLE_MEDIA_BATCH_WINDOW_MS),
           };
           userProgressTrackers.set(user.id, tracker);
-
-          logger.debug(
-            `[USER_PROGRESS] Created new progress tracker for user ${user.id}`
-          );
-        } catch (e) {
-          logger.warn(`Failed to send media upload confirmation: ${e}`);
+        } catch (error) {
+          logger.warn("Failed to send media upload confirmation", { error });
         }
       }
     } else {
@@ -410,13 +395,16 @@ export async function handleSingleMessage(
         // Add job ID to tracker for batch display
         if (confirmationMessageId && messageType !== "text") {
           const tracker = userProgressTrackers.get(user.id);
-          if (tracker && enqueueResult.jobId) {
+          if (tracker?.progressMessageId === confirmationMessageId && enqueueResult.jobId) {
             tracker.jobIds.push(enqueueResult.jobId);
             logger.debug(
               `[USER_PROGRESS] Added job ${enqueueResult.jobId} to tracker for user ${user.id}`
             );
           }
         }
+
+        // The worker now owns cleanup of the exact status message ID.
+        progressHandedOff = true;
 
         // Done - relay will happen in background via worker
         // The timeout will finalize the progress message when no more items arrive
@@ -435,28 +423,11 @@ export async function handleSingleMessage(
       }
     }
 
-    // LEGACY: Direct relay (if queue disabled or queue failed)
-    // In legacy mode, finalize progress immediately since relay is synchronous
-    if (confirmationMessageId && messageType !== "text") {
-      const tracker = userProgressTrackers.get(user.id);
-      if (tracker) {
-        // Finalize immediately for legacy relay
-        clearTimeout(tracker.timeout);
-        await finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
-      } else {
-        // Fallback if no tracker exists
-        try {
-          await ctx.api.editMessageText(
-            ctx.chat!.id,
-            confirmationMessageId,
-            "✅ Media received - PROCESSING please wait"
-          );
-        } catch (error) {
-          logger.debug("Failed to update confirmation for legacy relay", {
-            error,
-          });
-        }
-      }
+    // LEGACY: Direct relay (if queue disabled or queue failed).
+    // We own cleanup in finally instead of handing the status to a worker.
+    if (confirmationMessageId !== undefined &&
+        userProgressTrackers.get(user.id)?.progressMessageId === confirmationMessageId) {
+      await finalizeUserProgress(user.id, ctx.chat!.id, ctx.api);
     }
 
     // Get recipients (topic filtering applied inside when lobbyTopicId is set)
@@ -1001,6 +972,16 @@ export async function handleSingleMessage(
       );
     } catch (notifyError) {
       logger.error("Failed to notify user about relay error", { notifyError });
+    }
+  } finally {
+    // Includes direct relay, onboarding/permission exits and enqueue rejection.
+    if (!progressHandedOff && confirmationMessageId !== undefined) {
+      const tracker = userProgressTrackers.get(user.id);
+      if (tracker?.progressMessageId === confirmationMessageId) {
+        clearTimeout(tracker.timeout);
+        userProgressTrackers.delete(user.id);
+      }
+      await deleteRelayProgressMessage(ctx.api, ctx.chat!.id, confirmationMessageId);
     }
   }
 }
