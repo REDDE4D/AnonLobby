@@ -105,9 +105,45 @@ function deleted(records, id) {
      method === "deleteMessages" && payload.message_ids.includes(id)));
 }
 
+async function openAdmin(command, afterId = 0) {
+  await inject({userId:sender, text:command});
+  return observe(command + " menu", records => sentTo(records.filter(record =>
+    record.result?.message_id > afterId), sender, "sendMessage", "Admin tools"));
+}
+
+async function tapMenu(menuMessage, callbackData, title) {
+  await inject({userId:sender, callbackData, menuMessage});
+  return observe(title, records => records.find(({method,payload}) =>
+    method === "editMessageText" && payload.message_id === menuMessage.message_id &&
+    payload.text.includes(title)));
+}
+
 (async () => {
+  const firstMenu = await openAdmin("/admin");
+  const shortcutMenu = await openAdmin("/settings", firstMenu.result.message_id);
+  const buttons = payload => payload.reply_markup.inline_keyboard.flat();
+  assert.deepEqual(buttons(firstMenu.payload), buttons(shortcutMenu.payload));
+  assert.deepEqual(buttons(firstMenu.payload).map(button => button.text), [
+    "Review", "Members", "Joining", "Chat & media", "Lobby", "System", "Close",
+  ]);
+  const menuMessage = firstMenu.result;
+  const join = await tapMenu(menuMessage, "admin_menu:joining", "<b>Joining</b>");
+  assert.ok(buttons(join.payload).some(button => button.text === "How members qualify"));
+  await tapMenu(menuMessage, "edit_setting:approval_mode", "How members qualify");
+  await tapMenu(menuMessage, "admin_action:back", "Admin tools");
+  await inject({userId:recipient, text:"/settings"});
+  await observe("admin shortcut permission check", records =>
+    sentTo(records, recipient, "sendMessage", "only available to lobby admins"));
+  await inject({userId:recipient, menuMessage: { ...menuMessage, chat: { ...menuMessage.chat, id: recipient } },
+    callbackData:"admin_menu:system"});
+  await observe("admin callback permission check", records =>
+    records.find(({method,payload}) => method === "answerCallbackQuery" && payload.text === "Admins only."));
+  await tapMenu(menuMessage, "admin_menu:system", "<b>System</b>");
+  await inject({userId:sender, menuMessage, callbackData:"admin_menu:health"});
+  const menuHealth = await observe("health from the admin menu", records => sentTo(records, sender, "sendMessage", "Bot health"));
+
   await inject({userId:sender, text:"/health"});
-  const health = await observe("private bot-only health report", records => sentTo(records, sender, "sendMessage", "Bot health"));
+  const health = await observe("private bot-only health report", records => sentTo(records.filter(record => record.result?.message_id > menuHealth.result.message_id), sender, "sendMessage", "Bot health"));
   assert.match(health.payload.text, /Telegram polling: last successful poll/);
   assert.equal(health.payload.text.match(/Workers: [1-9]/g)?.length, 2);
   await inject({userId:recipient, text:"/health"});
@@ -142,7 +178,7 @@ function deleted(records, id) {
   const albumDeliveries = records.filter(({method,payload}) => method === "sendMediaGroup" &&
     Number(payload.chat_id) === recipient && payload.media.some(item => item.caption?.includes("smoke album")));
   assert.equal(albumDeliveries.length, 1);
-  console.log("Verified private health, text, reply, single media, album, and progress cleanup.");
+  console.log("Verified unified admin navigation, private health, text, reply, media, album, and progress cleanup.");
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
 JS
 then

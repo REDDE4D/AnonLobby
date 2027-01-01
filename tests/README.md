@@ -160,5 +160,6 @@ worker, PostgreSQL, PgBouncer, Redis, and a simulated Telegram API. It uses
 disposable credentials and volumes, and removes its containers and volumes
 on exit.
 
-The test checks private admin access to `/health`, text and reply delivery,
-single photos, albums, and removal of upload progress messages.
+The test checks the unified admin menu and its shortcut, menu permissions,
+private access to `/health`, text and reply delivery, single photos, albums,
+and removal of upload progress messages.

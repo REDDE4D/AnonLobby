@@ -30,7 +30,13 @@ const voucherInfoSessions = new Map<number, { awaitingCode: boolean }>();
 /**
  * /voucher command - Main voucher management menu
  */
-voucherMenuHandler.command("voucher", async (ctx) => {
+voucherMenuHandler.command("voucher", showVoucherMenu);
+voucherMenuHandler.callbackQuery("admin_menu:vouchers", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showVoucherMenu(ctx);
+});
+
+async function showVoucherMenu(ctx: BotContext) {
   const user = ctx.dbUser!;
 
   if (user.role !== "admin") {
@@ -74,7 +80,7 @@ voucherMenuHandler.command("voucher", async (ctx) => {
     logger.error("Error showing voucher menu", { error, userId: user.id });
     await ctx.reply("❌ An error occurred. Please try again.");
   }
-});
+}
 
 /**
  * Handle "Close" button

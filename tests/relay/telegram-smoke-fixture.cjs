@@ -13,8 +13,18 @@ function chat(id) {
   return { id: Number(id), first_name: "Smoke Test", type: "private" };
 }
 
-function addUpdate({ userId, text, photo, caption, album, replyTo }) {
+function addUpdate({ userId, text, photo, caption, album, replyTo, callbackData, menuMessage }) {
   const updateId = ++lastUpdate;
+  if (callbackData) {
+    updates.push({
+      update_id: updateId,
+      callback_query: {
+        id: String(updateId), from: { id: userId, first_name: "Relay Tester", is_bot: false },
+        chat_instance: String(userId), message: menuMessage, data: callbackData,
+      },
+    });
+    return updateId;
+  }
   const message = {
     message_id: updateId,
     date: Math.floor(Date.now() / 1000),
@@ -66,7 +76,7 @@ createServer(async (req, res) => {
       : makeMessage(method === "sendPhoto" ? { ...data, media: data.photo } : data);
   }
 
-  if (/^(send|edit|delete)/.test(method)) deliveries.push({ method, payload: data, result });
+  if (/^(send|edit|delete|answerCallbackQuery)/.test(method)) deliveries.push({ method, payload: data, result });
   res.setHeader("content-type", "application/json");
   res.end(JSON.stringify({ ok: true, result }));
 }).listen(8081, "0.0.0.0");

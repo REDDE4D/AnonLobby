@@ -29,7 +29,13 @@ function formatQueue(label: string, queue: Awaited<ReturnType<typeof getRelayHea
   ].join("\n");
 }
 
-healthCommandHandler.command("health", async (ctx) => {
+healthCommandHandler.command("health", showHealth);
+healthCommandHandler.callbackQuery("admin_menu:health", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showHealth(ctx);
+});
+
+async function showHealth(ctx: BotContext) {
   if (ctx.chat.type !== "private" || !isAdmin(ctx)) {
     await ctx.reply("Use /health in a private chat as a lobby admin.");
     return;
@@ -52,4 +58,4 @@ healthCommandHandler.command("health", async (ctx) => {
       : "Redis relay status unavailable",
   ];
   await ctx.reply(lines.join("\n\n"), { parse_mode: "HTML" });
-});
+}

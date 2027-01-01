@@ -12,7 +12,13 @@ export const invitesCommandHandler = new Composer<BotContext>();
  * /invites — paginated list of pending-review invitations with inline approve/reject.
  * Mods + admins only.
  */
-invitesCommandHandler.command("invites", async (ctx) => {
+invitesCommandHandler.command("invites", showInvites);
+invitesCommandHandler.callbackQuery("admin_menu:invites", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showInvites(ctx);
+});
+
+async function showInvites(ctx: BotContext) {
   const user = ctx.dbUser!;
   if (!hasModerationPermission(user)) {
     await ctx.reply("❌ This command is restricted to moderators and admins.");
@@ -24,4 +30,4 @@ invitesCommandHandler.command("invites", async (ctx) => {
     parse_mode: "HTML",
     reply_markup: keyboard,
   });
-});
+}

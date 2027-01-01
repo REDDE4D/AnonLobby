@@ -8,6 +8,8 @@ import { isAdmin, isMod } from "../shared";
 import { escapeHtml } from "../../../../utils/telegram";
 import { getAdminGroupChatId, getLobbyName } from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
+import { adminHomeView } from "../../../views/adminMenu";
+import { clearSettingEditSession } from "../../callbacks/admin/settingsMenu";
 import { adminGroupSetupHandler } from "./adminGroupSetup";
 
 export const settingsCommandsHandler = new Composer<BotContext>();
@@ -70,81 +72,15 @@ settingsCommandsHandler.callbackQuery("lobby_setup:open", async (ctx) => {
   await showLobbySetup(ctx);
 });
 
-/**
- * /settings command - comprehensive admin settings dashboard (admin only)
- */
-settingsCommandsHandler.command("settings", async (ctx) => {
-  const { isAdmin } = await import("../shared");
+settingsCommandsHandler.command(["admin", "settings"], async (ctx) => {
   if (!isAdmin(ctx)) {
-    await ctx.reply("❌ This command is only available to the bot admins.");
+    await ctx.reply("Admin tools are only available to lobby admins.");
     return;
   }
 
-  await ctx.reply(
-    "⚙️ <b>Settings</b>\n\n" +
-      "Configure bot behavior:\n" +
-      "• <b>Quotas & Moderation</b> - Requirements and thresholds\n" +
-      "• <b>Relay & Aliases</b> - Message handling and display\n" +
-      "• <b>Rate Limits & Approval</b> - Limits and registration\n" +
-      "• <b>System & Rejections</b> - Cache and rejection messages",
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("⚙️ Quotas", "settings_menu:quotas").style("primary")
-        .text("🛡️ Moderation", "settings_menu:moderation").style("primary")
-        .row()
-        .text("📨 Relay", "settings_menu:relay").style("primary")
-        .text("👤 Aliases", "settings_menu:aliases").style("primary")
-        .row()
-        .text("⚡ Rate Limits", "settings_menu:rate_limits").style("primary")
-        .text("✅ Approval", "settings_menu:approval").style("primary")
-        .row()
-        .text("🔧 System", "settings_menu:system").style("primary")
-        .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary")
-        .row()
-        .text("❌ Close", "settings_menu:close").style("danger"),
-    }
-  );
-
-  logger.info(`Settings menu opened by ${ctx.dbUser!.alias}`);
-});
-
-/**
- * /admin command - comprehensive admin actions menu (admin only)
- */
-settingsCommandsHandler.command("admin", async (ctx) => {
-  if (!isAdmin(ctx)) {
-    await ctx.reply("❌ This command is only available to admins.");
-    return;
-  }
-
-  await ctx.reply(
-    "🔧 <b>Admin Panel</b>\n\n" +
-      "Manage the lobby:\n" +
-      "• <b>Users</b> - Promote, whitelist, view members\n" +
-      "• <b>Moderation</b> - Warn, mute, kick, ban, view warnings\n" +
-      "• <b>Approvals</b> - Review join requests with /pendingapprovals and ban appeals with /appeals\n" +
-      "• <b>Polls</b> - Create and manage polls\n" +
-      "• <b>Lobby</b> - Announcements, rules, welcome message\n" +
-      "• <b>System</b> - Control, stats, cleanup, rate limits\n" +
-      "• <b>Admin group</b> - Configure with /adminchat",
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("👥 Users", "admin_action:users")
-        .text("⚡ Moderation", "admin:moderation")
-        .row()
-        .text("📋 Approvals", "admin_action:pending")
-        .text("📊 Polls", "admin:polls:0")
-        .row()
-        .text("📢 Lobby", "admin_action:lobby")
-        .text("🔧 System", "admin:system")
-        .row()
-        .text("❌ Close", "admin_action:close"),
-    }
-  );
-
-  logger.info(`Admin command panel opened by ${ctx.dbUser!.alias}`);
+  clearSettingEditSession(ctx.dbUser!.telegram_id);
+  const { text, keyboard } = await adminHomeView();
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
 /**

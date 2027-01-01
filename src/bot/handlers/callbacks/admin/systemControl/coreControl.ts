@@ -31,7 +31,7 @@ coreControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
         `• Auto-refresh: ${stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"}\n\n` +
         `<b>Available Actions:</b>\n` +
         `• <b>Reload Config</b> - Refresh settings cache without downtime\n` +
-        `• <b>Full Restart</b> - Restart the bot and relay worker (brief downtime)\n` +
+        `• <b>Restart bot and worker</b> - Restart the bot and relay worker (brief downtime)\n` +
         `• <b>Toggle Maintenance</b> - Enable/disable maintenance mode\n` +
         `• <b>Content Restrictions</b> - Control who can send messages/media\n` +
         `• <b>Ratings Settings</b> - Configure media rating system\n` +
@@ -39,7 +39,7 @@ coreControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
     await helpers.safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
         reply_markup: new grammy.InlineKeyboard()
-            .text("🔄 Reload Config", "control:reload").text("⚡ Full Restart", "control:restart")
+            .text("🔄 Reload Config", "control:reload").text("Restart bot and worker", "control:restart")
             .row()
             .text("🛠️ Toggle Maintenance", "control:maintenance").text("🚫 Content Restrictions", "control:restrictions")
             .row()
@@ -87,7 +87,7 @@ coreControlCallbacks.callbackQuery("control:restart", async (ctx) => {
     const target = isContainerRestartEnabled()
         ? "Docker will restart the bot and relay worker after they shut down."
         : "PM2 will restart the application processes.";
-    await helpers.safeEditMessageText(ctx, `⚡ <b>Full Restart</b>\n\n${target}\n\nConfirm restart?`, {
+    await helpers.safeEditMessageText(ctx, `⚡ <b>Restart bot and worker</b>\n\n${target}\n\nConfirm restart?`, {
         parse_mode: "HTML",
         reply_markup: new grammy.InlineKeyboard()
             .text("✅ Yes, Restart", "control:restart:confirm").style("danger")

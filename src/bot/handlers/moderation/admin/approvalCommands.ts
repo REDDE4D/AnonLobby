@@ -90,7 +90,13 @@ approvalCommandsHandler.command("pendingapprovals", async (ctx) => {
 /**
  * Review appeals in Telegram even when no admin group is configured.
  */
-approvalCommandsHandler.command("appeals", async (ctx) => {
+approvalCommandsHandler.command("appeals", showAppeals);
+approvalCommandsHandler.callbackQuery("admin_menu:appeals", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showAppeals(ctx);
+});
+
+async function showAppeals(ctx: BotContext) {
   if (!ctx.dbUser || !hasModerationPermission(ctx.dbUser)) {
     await ctx.reply("❌ This command is only available to moderators and admins.");
     return;
@@ -103,7 +109,7 @@ approvalCommandsHandler.command("appeals", async (ctx) => {
     }
     const pageSize = 5;
     const totalPages = Math.ceil(appeals.length / pageSize);
-    const page = Math.min(totalPages, Math.max(1, Number.parseInt(ctx.match, 10) || 1));
+    const page = Math.min(totalPages, Math.max(1, Number.parseInt(typeof ctx.match === "string" ? ctx.match : "", 10) || 1));
     const keyboard = new InlineKeyboard();
     const lines = [`<b>Pending appeals</b> (${appeals.length}) · Page ${page}/${totalPages}`];
     for (const appeal of appeals.slice((page - 1) * pageSize, page * pageSize)) {
@@ -119,7 +125,7 @@ approvalCommandsHandler.command("appeals", async (ctx) => {
     logger.error("Error listing pending appeals", { error });
     await ctx.reply("❌ An error occurred while fetching pending appeals.");
   }
-});
+}
 
 /**
  * /incompleteusers command - list all users who contacted the bot but never started approval flow (admin only)

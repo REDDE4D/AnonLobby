@@ -96,7 +96,7 @@ userManagementCallbacks.callbackQuery("admin_action:users", async (ctx) => {
         .row()
         .text("👥 View Members", "admin_action:members").text("🔍 Check Blocked", "admin_action:checkblocked")
         .row()
-        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:members").text("❌ Close", "admin_action:close"),
     }
   );
 

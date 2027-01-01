@@ -5,7 +5,8 @@ import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../../middleware/auth";
 import { logger } from "../../../utils/logger";
 import { auditAdminAction } from "../../../utils/auditLog";
-import { safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
+import { hasAdminPermission, safeAnswerCallback, safeEditMessageText } from "./shared/helpers";
+import { adminHomeView, adminSectionView, type AdminSection } from "../../views/adminMenu";
 import { config } from "../../../utils/config";
 import * as dynamicSettings from '../../../utils/dynamicSettings';
 
@@ -42,7 +43,7 @@ export { getSettingEditSession, clearSettingEditSession };
 adminMenuCallbacks.callbackQuery("admin_action:close", async (ctx) => {
   const user = ctx.dbUser!;
 
-  if (user.role !== "admin") {
+  if (!user || !hasAdminPermission(user)) {
     await safeAnswerCallback(ctx, "❌ Admin only");
     return;
   }
@@ -56,63 +57,25 @@ adminMenuCallbacks.callbackQuery("admin_action:close", async (ctx) => {
   await safeAnswerCallback(ctx, "Menu closed");
 });
 
-/**
- * Approvals & Flags submenu
- */
-adminMenuCallbacks.callbackQuery("admin_action:pending", async (ctx) => {
-  const user = ctx.dbUser!;
+adminMenuCallbacks.callbackQuery(
+  /^admin_menu:(review|members|joining|chat|lobby|system)$/,
+  async (ctx) => showAdminSection(ctx, ctx.match[1] as AdminSection),
+);
+adminMenuCallbacks.callbackQuery("admin_action:pending", async (ctx) => showAdminSection(ctx, "review"));
+adminMenuCallbacks.callbackQuery("admin_action:lobby", async (ctx) => showAdminSection(ctx, "lobby"));
+adminMenuCallbacks.callbackQuery("admin:system", async (ctx) => showAdminSection(ctx, "system"));
 
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+async function showAdminSection(ctx: BotContext, section: AdminSection) {
+  if (!ctx.dbUser || !hasAdminPermission(ctx.dbUser)) {
+    await safeAnswerCallback(ctx, "Admins only.");
     return;
   }
 
-  await safeEditMessageText(
-    ctx,
-    "🔧 Admin / 📋 Approvals\n\n" +
-      "Select an item:",
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("📝 Pending Approvals", "admin_action:pendingapprovals").text("❓ Incomplete Users", "admin_action:incompleteusers")
-        .row()
-        .text("🚩 View Flags", "admin_action:flags")
-        .row()
-        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
-    }
-  );
-
+  clearSettingEditSession(ctx.dbUser.telegram_id);
+  const { text, keyboard } = adminSectionView(section);
   await safeAnswerCallback(ctx);
-});
-
-/**
- * Lobby Config submenu
- */
-adminMenuCallbacks.callbackQuery("admin_action:lobby", async (ctx) => {
-  const user = ctx.dbUser!;
-
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
-    return;
-  }
-
-  await safeEditMessageText(
-    ctx,
-    "🔧 Admin / 📢 Lobby\n\n" +
-      "Select an action:",
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("📢 Send Announcement", "admin_action:announce")
-        .row()
-        .text("📜 Edit Rules", "admin_action:editrules").text("👋 Edit Welcome", "admin_action:editwelcome")
-        .row()
-        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
-    }
-  );
-
-  await safeAnswerCallback(ctx);
-});
+  await safeEditMessageText(ctx, text, { parse_mode: "HTML", reply_markup: keyboard });
+}
 
 /**
  * Topic Cleanup submenu
@@ -170,40 +133,17 @@ adminMenuCallbacks.callbackQuery("admin_action:createpoll", async (ctx) => {
  * Back to main admin action menu
  */
 adminMenuCallbacks.callbackQuery("admin_action:back", async (ctx) => {
-  const user = ctx.dbUser!;
-
-  if (user.role !== "admin") {
-    await safeAnswerCallback(ctx, "❌ Admin only");
+  if (!ctx.dbUser || !hasAdminPermission(ctx.dbUser)) {
+    await safeAnswerCallback(ctx, "Admins only.");
     return;
   }
 
-  await safeEditMessageText(
-    ctx,
-    "🔧 <b>Admin Panel</b>\n\n" +
-      "Manage the lobby:\n" +
-      "• <b>Users</b> - Promote, whitelist, view members\n" +
-      "• <b>Moderation</b> - Warn, mute, kick, ban, view warnings\n" +
-      "• <b>Approvals</b> - Pending approvals, incomplete users, flags\n" +
-      "• <b>Polls</b> - Create and manage polls\n" +
-      "• <b>Lobby</b> - Announcements, rules, welcome message\n" +
-      "• <b>System</b> - Control, stats, cleanup, rate limits",
-    {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("👥 Users", "admin_action:users").text("⚡ Moderation", "admin:moderation")
-        .row()
-        .text("📋 Approvals", "admin_action:pending").text("📊 Polls", "admin:polls:0")
-        .row()
-        .text("📢 Lobby", "admin_action:lobby").text("🔧 System", "admin:system")
-        .row()
-        .text("❌ Close", "admin_action:close"),
-    }
-  );
-
+  clearSettingEditSession(ctx.dbUser.telegram_id);
   await safeAnswerCallback(ctx);
+  const { text, keyboard } = await adminHomeView();
+  await safeEditMessageText(ctx, text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
-// Pending approvals - directly shows the pending approvals list
 adminMenuCallbacks.callbackQuery("admin_action:announce", async (ctx) => {
   const user = ctx.dbUser!;
 

@@ -126,7 +126,7 @@ quickModerationCallbacks.callbackQuery("admin:moderation", async (ctx) => {
         .row()
         .text("👁️ Active Mutes", "quickmod:activemutes").text("📋 View Warnings", "warnings:list")
         .row()
-        .text("⬅️ Back", "admin_action:back").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:members").text("❌ Close", "admin_action:close"),
     }
   );
 

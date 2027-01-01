@@ -436,8 +436,7 @@ helpCallbacks.callbackQuery("help:admin:lobby", async (ctx) => {
     `<b>RESTRICTIONS:</b>\n` +
     `/restrict - Configure restrictions\n\n` +
     `<b>MENUS:</b>\n` +
-    `/admin - Admin control panel\n` +
-    `/settings - Full settings menu`;
+    `/admin - Admin tools (/settings opens the same menu)`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",

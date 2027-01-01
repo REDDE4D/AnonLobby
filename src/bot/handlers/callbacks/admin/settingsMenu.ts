@@ -19,6 +19,7 @@ import {
 } from "../../../services/settingsService";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { SettingCategory, BotSetting } from "../../../../types/database";
+import { adminHomeView } from "../../../views/adminMenu";
 import { auditAdminAction } from "../../../../utils/auditLog";
 import { safeAnswerCallback, safeEditMessageText, hasAdminPermission } from "../shared/helpers";
 import {
@@ -93,6 +94,17 @@ settingsMenuCallbacks.callbackQuery("settings_menu:close", async (ctx) => {
  */
 const allCategoryIds = TAXONOMY.flatMap((g) => g.categories.map((c) => c.id));
 
+const sectionForCategory: Record<string, string> = {
+  approval: "joining",
+  appeals: "joining",
+  hub: "joining",
+  aliases: "chat",
+  moderation: "chat",
+  quotas: "chat",
+  rate_limits: "chat",
+  relay: "chat",
+};
+
 for (const category of allCategoryIds) {
   settingsMenuCallbacks.callbackQuery(`settings_menu:${category}`, async (ctx) => {
     const user = ctx.dbUser!;
@@ -113,7 +125,9 @@ for (const category of allCategoryIds) {
 
     // Determine back button destination (parent grouping)
     const parentGrouping = findCategoryById(category)?.grouping;
-    const backCallback = parentGrouping ? `settings_grouping:${parentGrouping}` : "settings_menu:back";
+    const section = sectionForCategory[category];
+    const backCallback = section ? `admin_menu:${section}`
+      : parentGrouping ? `settings_grouping:${parentGrouping}` : "settings_menu:back";
 
     if (catMeta?.hasSubGroups) {
       // Show sub-group navigation buttons
@@ -252,25 +266,9 @@ settingsMenuCallbacks.callbackQuery("settings_menu:back", async (ctx) => {
   // Clear any active edit session when navigating back to main menu
   clearSettingEditSession(user.telegram_id);
 
-  const keyboard = new InlineKeyboard()
-    .text("🏛️ Lobby behavior", "settings_grouping:lobby").style("primary").row()
-    .text("⚙️ Operator / Infra", "settings_grouping:operator").style("primary").row()
-    .text("📝 Rejections", "settings_menu:rejection_reasons").style("primary").row()
-    .text("❌ Close", "settings_menu:close").style("danger");
-
-  await safeEditMessageText(
-    ctx,
-    "⚙️ <b>Settings</b>\n\n" +
-      "Choose a grouping:\n" +
-      "• <b>Lobby behavior</b> — quotas, moderation, relay, aliases, rate limits, approval, appeals, hub\n" +
-      "• <b>Operator / Infra</b> — groups, topics, cache, queue, lifecycle, archive, dashboard, system",
-    {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    }
-  );
-
   await safeAnswerCallback(ctx);
+  const { text, keyboard } = await adminHomeView();
+  await safeEditMessageText(ctx, text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
 /**
@@ -299,7 +297,7 @@ settingsMenuCallbacks.callbackQuery(/^settings_grouping:(lobby|operator)$/, asyn
     keyboard.row();
   }
   keyboard
-    .text("⬅️ Back", "settings_menu:back")
+    .text("Back", grouping === "operator" ? "admin_menu:system" : "settings_menu:back")
     .text("❌ Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(
@@ -337,7 +335,7 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
     currentValue: setting.value,
   });
 
-  const label = getSettingLabel(setting.key);
+  const label = key === "approval_mode" ? "How members qualify" : getSettingLabel(setting.key);
   const displayValue = formatSettingValueForDisplay(setting);
 
   let constraints = "";
@@ -347,8 +345,16 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
     }`;
   }
 
-  const message =
-    `<b>Edit ${label}</b>\n\n` +
+  const approvalModes = [
+    { value: "media", label: "Required media", detail: "New members send the required media to qualify." },
+    { value: "text", label: "Introduction", detail: "New members submit an introduction for review." },
+    { value: "instant", label: "Instant approval", detail: "New members qualify immediately." },
+    { value: "hybrid", label: "Introduction and media options", detail: "The introduction and media policy determines what new members must submit." },
+  ];
+  const currentMode = key === "approval_mode" ? approvalModes.find(mode => mode.value === setting.value) : undefined;
+  const message = currentMode
+    ? `<b>${label}</b>\n\nCurrent choice: <b>${currentMode.label}</b>\n\n${currentMode.detail}`
+    : `<b>Edit ${label}</b>\n\n` +
     `<b>Current value:</b> ${displayValue}\n` +
     `<b>Type:</b> ${setting.type}${constraints}\n\n` +
     `<i>${setting.description}</i>\n\n` +
@@ -366,14 +372,7 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
 
   // Add special buttons for approval_mode setting
   if (setting.key === "approval_mode") {
-    const modes = [
-      { value: "media", label: "📸 Media" },
-      { value: "text", label: "✍️ Text" },
-      { value: "instant", label: "⚡ Instant" },
-      { value: "hybrid", label: "🔀 Hybrid" },
-    ];
-
-    for (const mode of modes) {
+    for (const mode of approvalModes) {
       const isCurrent = setting.value === mode.value;
       keyboard
         .text(
@@ -386,12 +385,14 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
 
   // Add cancel button - navigate back to sub-group if applicable
   const cancelSubGroup = getSubGroupForKey(setting.category, setting.key);
-  const cancelCallback = cancelSubGroup
+  const cancelCallback = key === "approval_mode" ? "admin_menu:joining" : cancelSubGroup
     ? `settings_sub:${setting.category}:${cancelSubGroup}`
     : `settings_menu:${setting.category}`;
-  keyboard
-    .text("❌ Cancel", cancelCallback)
-    .text("🔒 Close", "settings_menu:close").style("danger");
+  if (key === "approval_mode") {
+    keyboard.text("Back", cancelCallback);
+  } else {
+    keyboard.text("Cancel", cancelCallback).text("Close", "settings_menu:close");
+  }
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -444,7 +445,7 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) =>
 
     // Navigate back to sub-group if applicable
     const backSubGroup = setting ? getSubGroupForKey(setting.category, setting.key) : null;
-    const backCallback = backSubGroup && setting
+    const backCallback = key === "approval_mode" ? "admin_menu:joining" : backSubGroup && setting
       ? `settings_sub:${setting.category}:${backSubGroup}`
       : setting
         ? `settings_menu:${setting.category}`
