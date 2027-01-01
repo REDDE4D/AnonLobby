@@ -122,11 +122,11 @@ quickModerationCallbacks.callbackQuery("admin:moderation", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⚡ Quick Mod Actions", "admin:quickmod")
+        .text("Quick actions", "admin:quickmod")
         .row()
-        .text("👁️ Active Mutes", "quickmod:activemutes").text("📋 View Warnings", "warnings:list")
+        .text("Active mutes", "quickmod:activemutes").text("Warnings", "warnings:list")
         .row()
-        .text("Back", "admin_menu:members").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:members").text("Close", "admin_action:close"),
     }
   );
 
@@ -151,13 +151,13 @@ quickModerationCallbacks.callbackQuery("admin:quickmod", async (ctx) => {
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
-      .text("⚠️ Warn User", "quickmod:warn").text("🔇 Mute User", "quickmod:mute")
+      .text("Warn", "quickmod:warn").text("Mute", "quickmod:mute")
       .row()
-      .text("👢 Kick User", "quickmod:kick").text("🚫 Ban User", "quickmod:ban")
+      .text("Kick", "quickmod:kick").text("Ban", "quickmod:ban")
       .row()
-      .text("👁️ Active Mutes", "quickmod:activemutes")
+      .text("Active mutes", "quickmod:activemutes")
       .row()
-      .text("⬅️ Back", "admin:moderation").text("❌ Close", "admin_action:close"),
+      .text("Back", "admin:moderation").text("Close", "admin_action:close"),
   });
 
   await safeAnswerCallback(ctx);
@@ -252,9 +252,9 @@ quickModerationCallbacks.callbackQuery(/^quickmod:activemutes(?::refresh)?$/, as
       }
     }
 
-    keyboard.text("🔄 Refresh", "quickmod:activemutes:refresh");
+    keyboard.text("Refresh", "quickmod:activemutes:refresh");
     keyboard.row();
-    keyboard.text("🔙 Back", "admin:quickmod").text("🔒 Close", "admin_action:close");
+    keyboard.text("Back", "admin:quickmod").text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -499,7 +499,7 @@ quickModerationCallbacks.callbackQuery(/^quickmod:select:(\d+)$/, async (ctx) =>
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("❌ Cancel", "admin:quickmod"),
+          .text("Cancel", "admin:quickmod"),
       }
     );
 
@@ -545,8 +545,8 @@ async function showDurationSelector(ctx: BotContext, targetUser: any) {
 
   // Add permanent and custom options
   keyboard.text("♾️ Permanent", "quickmod:duration:permanent").row();
-  keyboard.text("⏱️ Custom Duration", "quickmod:duration:custom").row();
-  keyboard.text("❌ Cancel", "admin:quickmod");
+  keyboard.text("Custom duration", "quickmod:duration:custom").row();
+  keyboard.text("Cancel", "admin:quickmod");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -586,7 +586,7 @@ quickModerationCallbacks.callbackQuery(/^quickmod:duration:(permanent|custom|\d+
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("❌ Cancel", "admin:quickmod"),
+          .text("Cancel", "admin:quickmod"),
       }
     );
 
@@ -626,7 +626,7 @@ quickModerationCallbacks.callbackQuery(/^quickmod:duration:(permanent|custom|\d+
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("❌ Cancel", "admin:quickmod"),
+        .text("Cancel", "admin:quickmod"),
     }
   );
 
@@ -694,16 +694,16 @@ async function showUserPicker(
 
     // Pagination buttons
     if (page > 0) {
-      keyboard.text("⬅️ Prev", `quickmod:picker:${action}:${page - 1}`);
+      keyboard.text("Previous", `quickmod:picker:${action}:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      keyboard.text("➡️ Next", `quickmod:picker:${action}:${page + 1}`);
+      keyboard.text("Next", `quickmod:picker:${action}:${page + 1}`);
     }
     if (page > 0 || page < totalPages - 1) {
       keyboard.row();
     }
 
-    keyboard.text("🔙 Back", "admin:quickmod").text("🔒 Close", "admin_action:close");
+    keyboard.text("Back", "admin:quickmod").text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",

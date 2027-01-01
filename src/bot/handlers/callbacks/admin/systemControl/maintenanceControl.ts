@@ -57,7 +57,7 @@ async function displayMaintenancePanel(ctx) {
             .row()
             .text("🛑 End Maintenance", "maintenance:end")
             .row()
-            .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+            .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
     });
 }
 /**
@@ -116,7 +116,7 @@ maintenanceControlCallbacks.callbackQuery("control:maintenance", async (ctx) => 
                     .row()
                     .text("🛑 End Maintenance", "maintenance:end")
                     .row()
-                    .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                    .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
             });
         }
         else {
@@ -134,9 +134,9 @@ maintenanceControlCallbacks.callbackQuery("control:maintenance", async (ctx) => 
                     .row()
                     .text("2 hours", "maintenance:start:120").text("4 hours", "maintenance:start:240").text("Custom...", "maintenance:custom_duration")
                     .row()
-                    .text("📝 Set Reason First", "maintenance:set_reason_first")
+                    .text("Set reason", "maintenance:set_reason_first")
                     .row()
-                    .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                    .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
             });
         }
         await helpers.safeAnswerCallback(ctx);
@@ -175,9 +175,9 @@ maintenanceControlCallbacks.callbackQuery(/^maintenance:start:(\d+)$/, async (ct
             `<b>Failed:</b> ${stats.failed}`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("🛠️ Manage Maintenance", "control:maintenance")
+                .text("Maintenance", "control:maintenance")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx, "✅ Maintenance started", false);
     }
@@ -235,7 +235,7 @@ maintenanceControlCallbacks.callbackQuery(/^maintenance:reduce:(\d+)$/, async (c
                 `Maintenance has been automatically ended.`, {
                 parse_mode: "HTML",
                 reply_markup: new grammy.InlineKeyboard()
-                    .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                    .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
             });
         }
         else {
@@ -268,7 +268,7 @@ maintenanceControlCallbacks.callbackQuery("maintenance:end", async (ctx) => {
             `<b>Users notified:</b> ${notifiedCount}`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx, "✅ Maintenance ended", false);
     }
@@ -314,7 +314,7 @@ maintenanceControlCallbacks.callbackQuery("maintenance:set_reason_first", async 
             `Maximum 500 characters.`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("❌ Cancel", "control:maintenance"),
+                .text("Cancel", "control:maintenance"),
         });
         await helpers.safeAnswerCallback(ctx);
     }
@@ -343,7 +343,7 @@ maintenanceControlCallbacks.callbackQuery("maintenance:edit_reason", async (ctx)
             `Maximum 500 characters.`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("❌ Cancel", "control:maintenance"),
+                .text("Cancel", "control:maintenance"),
         });
         await helpers.safeAnswerCallback(ctx);
     }
@@ -370,7 +370,7 @@ maintenanceControlCallbacks.callbackQuery("maintenance:custom_duration", async (
             `Enter <code>0</code> for indefinite maintenance (no auto-end).`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("❌ Cancel", "control:maintenance"),
+                .text("Cancel", "control:maintenance"),
         });
         await helpers.safeAnswerCallback(ctx);
     }
@@ -413,9 +413,9 @@ maintenanceControlCallbacks.callbackQuery(/^maintenance:start_with_reason:(\d+)$
             `<b>Failed:</b> ${stats.failed}`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("🛠️ Manage Maintenance", "control:maintenance")
+                .text("Maintenance", "control:maintenance")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx, "✅ Maintenance started", false);
     }
@@ -442,7 +442,7 @@ maintenanceControlCallbacks.callbackQuery("maintenance:custom_duration_with_reas
             `Enter <code>0</code> for indefinite maintenance (no auto-end).`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("❌ Cancel", "control:maintenance"),
+                .text("Cancel", "control:maintenance"),
         });
         await helpers.safeAnswerCallback(ctx);
     }

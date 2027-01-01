@@ -41,11 +41,11 @@ coreControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
         reply_markup: new grammy.InlineKeyboard()
             .text("🔄 Reload Config", "control:reload").text("Restart bot and worker", "control:restart")
             .row()
-            .text("🛠️ Toggle Maintenance", "control:maintenance").text("🚫 Content Restrictions", "control:restrictions")
+            .text("Maintenance", "control:maintenance").text("Restrictions", "control:restrictions")
             .row()
-            .text("📊 Ratings", "control:ratings").text("📊 Queue Stats", "control:queuestats")
+            .text("📊 Ratings", "control:ratings").text("Queue stats", "control:queuestats")
             .row()
-            .text("Back", "admin_menu:system").text("❌ Close", "settings_menu:close"),
+            .text("Back", "admin_menu:system").text("Close", "settings_menu:close"),
     });
     await helpers.safeAnswerCallback(ctx);
 });
@@ -71,7 +71,7 @@ coreControlCallbacks.callbackQuery("control:reload", async (ctx) => {
             `• Auto-refresh: ${stats.isAutoRefreshing ? "✅ Active" : "❌ Inactive"}`, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
     }
     catch (error) {
@@ -90,7 +90,7 @@ coreControlCallbacks.callbackQuery(["control:restart", "control:restart:system"]
     await helpers.safeEditMessageText(ctx, `⚡ <b>Restart bot and worker</b>\n\n${target}\n\nConfirm restart?`, {
         parse_mode: "HTML",
         reply_markup: new grammy.InlineKeyboard()
-            .text("✅ Yes, Restart", "control:restart:confirm").style("danger")
+            .text("Restart bot and worker", "control:restart:confirm").style("danger")
             .text("Cancel", ctx.callbackQuery.data.endsWith(":system") ? "admin_menu:system" : "settings_menu:control"),
     });
     await helpers.safeAnswerCallback(ctx);

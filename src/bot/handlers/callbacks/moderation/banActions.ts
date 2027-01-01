@@ -64,7 +64,7 @@ moderationBanActions.callbackQuery(/^ban:(\d+)$/, async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("❌ Cancel", `ban_cancel:${userId}`),
+        .text("Cancel", `ban_cancel:${userId}`),
     }
   );
 

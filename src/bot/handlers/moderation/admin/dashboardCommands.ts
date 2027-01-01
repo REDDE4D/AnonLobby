@@ -203,7 +203,7 @@ dashboardCommandsHandler.command("disconnectdashboard", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("Yes, Disconnect", "dashboard_disconnect_confirm")
+          .text("Disconnect", "dashboard_disconnect_confirm")
           .text("Cancel", "dashboard_disconnect_cancel"),
       }
     );

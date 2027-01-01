@@ -125,13 +125,13 @@ function createPollMenuKeyboard(session: PollCreationSession) {
 
   // Question button
   keyboard.text(
-    session.question ? "✏️ Edit Question" : "➕ Set Question",
+    session.question ? "Edit question" : "Set question",
     "poll:set_question"
   ).row();
 
   // Add option button
   if (session.options.length < 12) {
-    keyboard.text("➕ Add Option", "poll:add_option").row();
+    keyboard.text("Add option", "poll:add_option").row();
   }
 
   // Edit/remove options (show only if options exist)
@@ -149,16 +149,16 @@ function createPollMenuKeyboard(session: PollCreationSession) {
 
   // Settings row 1: Voting type
   keyboard.text(
-    session.isAnonymous ? "🔒 Anonymous" : "🔓 Public",
+    session.isAnonymous ? "Anonymous" : "Public",
     "poll:toggle_anonymous"
   ).text(
-    session.allowsMultipleAnswers ? "☑️ Multiple" : "◻️ Single",
+    session.allowsMultipleAnswers ? "Multiple" : "Single",
     "poll:toggle_multiple"
   ).row();
 
   // Settings row 2: Quiz mode
   keyboard.text(
-    session.isQuizMode ? "🎓 Quiz Mode ON" : "📊 Regular Poll",
+    session.isQuizMode ? "Quiz" : "Regular poll",
     "poll:toggle_quiz"
   ).row();
 
@@ -167,11 +167,11 @@ function createPollMenuKeyboard(session: PollCreationSession) {
     keyboard.text(
       session.correctOptionId !== undefined
         ? `✅ Correct: #${session.correctOptionId + 1}`
-        : "⚠️ Set Correct Answer",
+        : "Set answer",
       "poll:set_correct"
     ).row();
     keyboard.text(
-      session.explanation ? "✏️ Edit Explanation" : "➕ Add Explanation",
+      session.explanation ? "Edit explanation" : "Add explanation",
       "poll:set_explanation"
     ).row();
   }
@@ -180,7 +180,7 @@ function createPollMenuKeyboard(session: PollCreationSession) {
   keyboard.text(
     session.deadlineMinutes
       ? `⏰ Deadline: ${session.deadlineMinutes}m`
-      : "⏰ Set Deadline",
+      : "Set deadline",
     "poll:set_deadline"
   ).row();
 
@@ -189,8 +189,8 @@ function createPollMenuKeyboard(session: PollCreationSession) {
     session.autoRepostEnabled && session.repostIntervalMinutes
       ? `🔄 Auto-repost: ${formatRepostInterval(session.repostIntervalMinutes)}`
       : session.autoRepostEnabled
-      ? "🔄 Auto-repost: Set interval"
-      : "🔄 Enable Auto-repost",
+      ? "Set repost interval"
+      : "Auto-repost off",
     "poll:configure_repost"
   ).row();
 
@@ -199,10 +199,10 @@ function createPollMenuKeyboard(session: PollCreationSession) {
                   (!session.isQuizMode || session.correctOptionId !== undefined);
 
   if (canSend) {
-    keyboard.text("✅ Send Poll", "poll:send").row();
+    keyboard.text("Send poll", "poll:send").row();
   }
 
-  keyboard.text("❌ Cancel", "poll:cancel");
+  keyboard.text("Cancel", "poll:cancel");
 
   return keyboard;
 }
@@ -256,8 +256,8 @@ pollCreationMenuCallbacks.callbackQuery("poll:set_question", async (ctx) => {
   await ctx.reply(
     "📝 <b>Enter Poll Question</b>\n\n" +
       "Send the question for your poll (max 300 characters).\n\n" +
-      "Send /cancel to abort.",
-    { parse_mode: "HTML" }
+      "Use Cancel to keep your draft.",
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
   );
 });
 
@@ -290,8 +290,8 @@ pollCreationMenuCallbacks.callbackQuery("poll:add_option", async (ctx) => {
   await ctx.reply(
     `📝 <b>Add Option #${session.options.length + 1}</b>\n\n` +
       "Send the option text (max 100 characters).\n\n" +
-      "Send /cancel to abort.",
-    { parse_mode: "HTML" }
+      "Use Cancel to keep your draft.",
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
   );
 });
 
@@ -330,14 +330,14 @@ pollCreationMenuCallbacks.callbackQuery(/^poll:edit_option:(\d+)$/, async (ctx) 
       parse_mode: "HTML",
       reply_markup: (() => {
         const kb = new InlineKeyboard()
-          .text("✏️ Edit Text", `poll:edit_option_text:${optionIndex}`)
+          .text("Edit text", `poll:edit_option_text:${optionIndex}`)
           .row()
           .text("🗑️ Delete", `poll:delete_option:${optionIndex}`)
           .row();
         if (session.isQuizMode && !isCorrectAnswer) {
           kb.text("✅ Mark Correct", `poll:mark_correct:${optionIndex}`).row();
         }
-        kb.text("« Back", "poll:back_to_menu");
+        kb.text("Back", "poll:back_to_menu");
         return kb;
       })(),
     }
@@ -372,8 +372,8 @@ pollCreationMenuCallbacks.callbackQuery(/^poll:edit_option_text:(\d+)$/, async (
     `📝 <b>Edit Option #${optionIndex + 1}</b>\n\n` +
       `Current: ${escapeHtml(session.options[optionIndex])}\n\n` +
       "Send the new option text (max 100 characters).\n\n" +
-      "Send /cancel to abort.",
-    { parse_mode: "HTML" }
+      "Use Cancel to keep your draft.",
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
   );
 });
 
@@ -450,6 +450,10 @@ pollCreationMenuCallbacks.callbackQuery("poll:back_to_menu", async (ctx) => {
     await safeAnswerCallback(ctx, "❌ Session expired");
     return;
   }
+
+  session.awaitingInput = undefined;
+  session.editingOptionIndex = undefined;
+  setPollCreationSession(user.telegram_id, session);
 
   await safeAnswerCallback(ctx);
   await showPollMenu(ctx, session);
@@ -559,7 +563,7 @@ pollCreationMenuCallbacks.callbackQuery("poll:set_correct", async (ctx) => {
       `poll:mark_correct:${idx}`
     ).row();
   });
-  kb.text("« Back", "poll:back_to_menu");
+  kb.text("Back", "poll:back_to_menu");
 
   await safeEditMessageText(
     ctx,
@@ -596,8 +600,8 @@ pollCreationMenuCallbacks.callbackQuery("poll:set_explanation", async (ctx) => {
   await ctx.reply(
     "📝 <b>Quiz Explanation</b>\n\n" +
       "Send the explanation that will be shown after answering (max 200 characters).\n\n" +
-      "Send /cancel to abort or /clear to remove existing explanation.",
-    { parse_mode: "HTML" }
+      "Use /clear to remove existing explanation.",
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
   );
 });
 
@@ -625,8 +629,8 @@ pollCreationMenuCallbacks.callbackQuery("poll:set_deadline", async (ctx) => {
     "⏰ <b>Poll Deadline</b>\n\n" +
       "Send the number of minutes before the poll auto-closes (1-10080 = 7 days).\n\n" +
       "Examples:\n• 60 = 1 hour\n• 1440 = 1 day\n• 10080 = 7 days\n\n" +
-      "Send /cancel to abort or /clear to remove deadline.",
-    { parse_mode: "HTML" }
+      "Use /clear to remove deadline.",
+    { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
   );
 });
 
@@ -817,7 +821,7 @@ pollCreationMenuCallbacks.callbackQuery("poll:configure_repost", async (ctx) => 
         .row()
         .text("❌ Disable Auto-repost", "poll:repost_interval:disable")
         .row()
-        .text("« Back", "poll:back_to_menu"),
+        .text("Back", "poll:back_to_menu"),
     }
   );
 
@@ -857,8 +861,8 @@ pollCreationMenuCallbacks.callbackQuery(/^poll:repost_interval:(60|180|360|1440|
       "⏱️ <b>Custom Repost Interval</b>\n\n" +
         "Send the interval in minutes (minimum 60 = 1 hour).\n\n" +
         "Examples:\n• 60 = hourly\n• 180 = every 3 hours\n• 720 = every 12 hours\n\n" +
-        "Send /cancel to abort.",
-      { parse_mode: "HTML" }
+        "Use Cancel to keep your draft.",
+      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Cancel", "poll:back_to_menu") }
     );
   } else {
     const minutes = parseInt(choice, 10);
@@ -869,26 +873,6 @@ pollCreationMenuCallbacks.callbackQuery(/^poll:repost_interval:(60|180|360|1440|
     await safeAnswerCallback(ctx, `Auto-repost: Every ${formatRepostInterval(minutes)}`);
     await showPollMenu(ctx, session);
   }
-});
-
-/**
- * Back to main menu
- */
-pollCreationMenuCallbacks.callbackQuery("poll:back_to_menu", async (ctx) => {
-  const user = ctx.dbUser!;
-  if (!hasAdminPermission(user)) {
-    await safeAnswerCallback(ctx, "❌ Admin only");
-    return;
-  }
-
-  const session = getPollCreationSession(user.telegram_id);
-  if (!session) {
-    await safeAnswerCallback(ctx, "❌ Session expired");
-    return;
-  }
-
-  await showPollMenu(ctx, session);
-  await safeAnswerCallback(ctx);
 });
 
 /**

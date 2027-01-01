@@ -47,31 +47,21 @@ async function showVoucherMenu(ctx: BotContext) {
   try {
     const stats = await getVoucherStats();
 
-    let message = "🎟️ <b>Voucher Management</b>\n\n";
-    message += "<b>📊 Statistics:</b>\n";
-    message += `  • Unused: ${stats.unused || 0}\n`;
-    message += `  • Redeemed: ${stats.redeemed || 0}\n`;
-    message += `  • Revoked: ${stats.revoked || 0}\n`;
-    message += `  • Expired: ${stats.expired || 0}\n\n`;
-    message += "━━━━━━━━━━━━━━━━━━━━\n\n";
-    message += "<i>Select an option below:</i>";
-
+    const message = "<b>Vouchers</b>\n\n" +
+      `Unused: ${stats.unused || 0} · Redeemed: ${stats.redeemed || 0}\n` +
+      `Revoked: ${stats.revoked || 0} · Expired: ${stats.expired || 0}`;
     const keyboard = new InlineKeyboard()
-      .text("🎟️ Generate Vouchers", "voucher_menu:generate")
-      .row()
-      .text("📋 List Vouchers", "voucher_menu:list:unused:1")
-      .row()
-      .text("🔍 View Voucher Info", "voucher_menu:info")
-      .text("🚫 Revoke Voucher", "voucher_menu:revoke")
-      .row()
-      .text("📜 Redemption History", "voucher_menu:history")
-      .row()
-      .text("❌ Close", "voucher_menu:close");
+      .text("Create vouchers", "voucher_menu:generate").text("List vouchers", "voucher_menu:list:unused:1").row()
+      .text("Find voucher", "voucher_menu:info").text("Revoke voucher", "voucher_menu:revoke").row()
+      .text("Redemptions", "voucher_menu:history").row()
+      .text("Close", "voucher_menu:close");
 
-    await ctx.reply(message, {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    });
+    const options = { parse_mode: "HTML" as const, reply_markup: keyboard };
+    if (ctx.callbackQuery?.data === "voucher_menu:back") {
+      await ctx.editMessageText(message, options);
+    } else {
+      await ctx.reply(message, options);
+    }
 
     logger.info(`Admin ${user.alias} opened voucher menu`, {
       userId: user.id,
@@ -125,8 +115,7 @@ voucherMenuHandler.callbackQuery("voucher_menu:generate", async (ctx) => {
       .text("50", "voucher_gen:count:50")
       .text("100", "voucher_gen:count:100")
       .row()
-      .text("« Back to Menu", "voucher_menu:back")
-      .text("❌ Cancel", "voucher_menu:close");
+      .text("Cancel", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -141,10 +130,9 @@ voucherMenuHandler.callbackQuery("voucher_menu:generate", async (ctx) => {
 /**
  * Handle voucher count selection
  */
-voucherMenuHandler.callbackQuery(/^voucher_gen:count:(\d+)$/, async (ctx) => {
+voucherMenuHandler.callbackQuery(/^voucher_gen:(?:count:(\d+)|back_expiry)$/, async (ctx) => {
   const user = ctx.dbUser!;
   const userId = ctx.from?.id;
-  const count = parseInt(ctx.match[1], 10);
 
   if (!userId) return;
 
@@ -154,6 +142,8 @@ voucherMenuHandler.callbackQuery(/^voucher_gen:count:(\d+)$/, async (ctx) => {
     const session = voucherGenerationSessions.get(userId);
     if (!session) return;
 
+    const count = ctx.match[1] ? Number(ctx.match[1]) : session.count;
+    if (!count) return;
     session.count = count;
     session.step = 'expiry';
     voucherGenerationSessions.set(userId, session);
@@ -171,8 +161,8 @@ voucherMenuHandler.callbackQuery(/^voucher_gen:count:(\d+)$/, async (ctx) => {
       .text("90 days", "voucher_gen:expiry:90")
       .text("Never expires", "voucher_gen:expiry:never")
       .row()
-      .text("« Back", "voucher_menu:generate")
-      .text("❌ Cancel", "voucher_menu:close");
+      .text("Back", "voucher_menu:generate")
+      .text("Cancel", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -213,10 +203,10 @@ voucherMenuHandler.callbackQuery(/^voucher_gen:expiry:(.+)$/, async (ctx) => {
     message += "<i>💡 You can skip notes or type a description for these vouchers</i>";
 
     const keyboard = new InlineKeyboard()
-      .text("⏭️ Skip Notes", "voucher_gen:notes:skip")
+      .text("Skip notes", "voucher_gen:notes:skip")
       .row()
-      .text("« Back", "voucher_gen:back_expiry")
-      .text("❌ Cancel", "voucher_menu:close");
+      .text("Back", "voucher_gen:back_expiry")
+      .text("Cancel", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -272,7 +262,7 @@ voucherMenuHandler.callbackQuery("voucher_gen:notes:skip", async (ctx) => {
     const keyboard = new InlineKeyboard()
       .text("🎟️ Generate More", "voucher_menu:generate")
       .row()
-      .text("« Back to Menu", "voucher_menu:back");
+      .text("Back", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -303,49 +293,12 @@ voucherMenuHandler.callbackQuery("voucher_gen:notes:skip", async (ctx) => {
  * Handle "Back to Menu" button
  */
 voucherMenuHandler.callbackQuery("voucher_menu:back", async (ctx) => {
-  const user = ctx.dbUser!;
-  const userId = ctx.from?.id;
-
-  if (userId) {
-    voucherGenerationSessions.delete(userId);
-    voucherRevokeSessions.delete(userId);
-    voucherInfoSessions.delete(userId);
-  }
-
-  try {
-    await ctx.answerCallbackQuery();
-
-    const stats = await getVoucherStats();
-
-    let message = "🎟️ <b>Voucher Management</b>\n\n";
-    message += "<b>📊 Statistics:</b>\n";
-    message += `  • Unused: ${stats.unused || 0}\n`;
-    message += `  • Redeemed: ${stats.redeemed || 0}\n`;
-    message += `  • Revoked: ${stats.revoked || 0}\n`;
-    message += `  • Expired: ${stats.expired || 0}\n\n`;
-    message += "━━━━━━━━━━━━━━━━━━━━\n\n";
-    message += "<i>Select an option below:</i>";
-
-    const keyboard = new InlineKeyboard()
-      .text("🎟️ Generate Vouchers", "voucher_menu:generate")
-      .row()
-      .text("📋 List Vouchers", "voucher_menu:list:unused:1")
-      .row()
-      .text("🔍 View Voucher Info", "voucher_menu:info")
-      .text("🚫 Revoke Voucher", "voucher_menu:revoke")
-      .row()
-      .text("📜 Redemption History", "voucher_menu:history")
-      .row()
-      .text("❌ Close", "voucher_menu:close");
-
-    await ctx.editMessageText(message, {
-      parse_mode: "HTML",
-      reply_markup: keyboard,
-    });
-  } catch (error) {
-    logger.error("Error returning to menu", { error, userId: user.id });
-    await ctx.answerCallbackQuery("❌ An error occurred");
-  }
+  const userId = ctx.from.id;
+  voucherGenerationSessions.delete(userId);
+  voucherRevokeSessions.delete(userId);
+  voucherInfoSessions.delete(userId);
+  await ctx.answerCallbackQuery();
+  await showVoucherMenu(ctx);
 });
 
 /**
@@ -384,7 +337,7 @@ voucherMenuHandler.callbackQuery(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) =
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("« Back to Menu", "voucher_menu:back"),
+            .text("Back", "voucher_menu:back"),
         }
       );
       return;
@@ -424,10 +377,10 @@ voucherMenuHandler.callbackQuery(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) =
 
     // Pagination
     if (page > 1) {
-      keyboard.text("« Prev", `voucher_menu:list:${statusFilter}:${page - 1}`);
+      keyboard.text("Previous", `voucher_menu:list:${statusFilter}:${page - 1}`);
     }
     if (hasNextPage) {
-      keyboard.text("Next »", `voucher_menu:list:${statusFilter}:${page + 1}`);
+      keyboard.text("Next", `voucher_menu:list:${statusFilter}:${page + 1}`);
     }
     if (page > 1 || hasNextPage) {
       keyboard.row();
@@ -439,7 +392,7 @@ voucherMenuHandler.callbackQuery(/^voucher_menu:list:(.+):(\d+)$/, async (ctx) =
       .text("Unused", "voucher_menu:list:unused:1")
       .text("Redeemed", "voucher_menu:list:redeemed:1")
       .row()
-      .text("« Back to Menu", "voucher_menu:back");
+      .text("Back", "voucher_menu:back");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -471,9 +424,7 @@ voucherMenuHandler.callbackQuery("voucher_menu:info", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("« Back to Menu", "voucher_menu:back")
-          .row()
-          .text("❌ Cancel", "voucher_menu:close"),
+          .text("Cancel", "voucher_menu:back"),
       }
     );
   } catch (error) {
@@ -501,9 +452,7 @@ voucherMenuHandler.callbackQuery("voucher_menu:revoke", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("« Back to Menu", "voucher_menu:back")
-          .row()
-          .text("❌ Cancel", "voucher_menu:close"),
+          .text("Cancel", "voucher_menu:back"),
       }
     );
   } catch (error) {
@@ -528,7 +477,7 @@ voucherMenuHandler.callbackQuery("voucher_menu:history", async (ctx) => {
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("« Back to Menu", "voucher_menu:back"),
+            .text("Back", "voucher_menu:back"),
         }
       );
       return;
@@ -547,7 +496,7 @@ voucherMenuHandler.callbackQuery("voucher_menu:history", async (ctx) => {
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("« Back to Menu", "voucher_menu:back"),
+        .text("Back", "voucher_menu:back"),
     });
   } catch (error) {
     logger.error("Error viewing redemption history", { error, userId: user.id });

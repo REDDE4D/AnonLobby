@@ -306,8 +306,8 @@ async function showPurgeConfirmation(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Confirm Purge", `purge:confirm:${user.telegram_id}`)
-          .text("❌ Cancel", `purge:cancel:${user.telegram_id}`),
+          .text("Confirm cleanup", `purge:confirm:${user.telegram_id}`)
+          .text("Cancel", `purge:cancel:${user.telegram_id}`),
       }
     );
 

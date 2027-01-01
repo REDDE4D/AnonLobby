@@ -44,7 +44,7 @@ rulesCallbacks.callbackQuery(/^edit_rule:(\d+)$/, async (ctx) => {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
       .text("🎨 Change Icon", `rule_icon:${ruleId}`)
-      .text("✏️ Edit Text", `rule_text:${ruleId}`)
+      .text("Edit text", `rule_text:${ruleId}`)
       .row()
       .text(
         rule.is_active ? "❌ Disable" : "✅ Enable",
@@ -52,7 +52,7 @@ rulesCallbacks.callbackQuery(/^edit_rule:(\d+)$/, async (ctx) => {
       )
       .text("🗑️ Delete", `rule_delete:${ruleId}`)
       .row()
-      .text("⬅️ Back", "back_to_rules"),
+      .text("Back", "back_to_rules"),
   });
 
   await safeAnswerCallback(ctx);
@@ -200,7 +200,7 @@ rulesCallbacks.callbackQuery(/^rule_toggle:(\d+)$/, async (ctx) => {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
         .text("🎨 Change Icon", `rule_icon:${ruleId}`)
-        .text("✏️ Edit Text", `rule_text:${ruleId}`)
+        .text("Edit text", `rule_text:${ruleId}`)
         .row()
         .text(
           rule.is_active ? "❌ Disable" : "✅ Enable",
@@ -208,7 +208,7 @@ rulesCallbacks.callbackQuery(/^rule_toggle:(\d+)$/, async (ctx) => {
         )
         .text("🗑️ Delete", `rule_delete:${ruleId}`)
         .row()
-        .text("⬅️ Back", "back_to_rules"),
+        .text("Back", "back_to_rules"),
     });
 
     await safeAnswerCallback(
@@ -236,10 +236,10 @@ rulesCallbacks.callbackQuery(/^rule_delete:(\d+)$/, async (ctx) => {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
         .text(
-          "✅ Yes, Delete",
+          "Delete",
           `confirm_delete_rule:${ruleId}`
         )
-        .text("❌ Cancel", `edit_rule:${ruleId}`),
+        .text("Cancel", `edit_rule:${ruleId}`),
     }
   );
 
@@ -297,7 +297,7 @@ async function handleBackToRules(ctx: BotContext): Promise<void> {
       .row();
   }
 
-  keyboard.text("➕ Add New Rule", "add_rule");
+  keyboard.text("Add rule", "add_rule");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -337,7 +337,7 @@ async function createIconSelector(
   }
 
   keyboard.text(
-    "⬅️ Back",
+    "Back",
     ruleId ? `edit_rule:${ruleId}` : "back_to_rules"
   );
 

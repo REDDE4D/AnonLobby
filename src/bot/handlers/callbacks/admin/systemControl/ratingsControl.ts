@@ -48,7 +48,7 @@ ratingsControlCallbacks.callbackQuery("control:ratings", async (ctx) => {
             reply_markup: new grammy.InlineKeyboard()
                 .text(`${ratingsEnabled ? "❌ Disable" : "✅ Enable"} Ratings`, "control:toggle_ratings")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx);
     }
@@ -104,7 +104,7 @@ ratingsControlCallbacks.callbackQuery("control:toggle_ratings", async (ctx) => {
             reply_markup: new grammy.InlineKeyboard()
                 .text(`${newValue ? "❌ Disable" : "✅ Enable"} Ratings`, "control:toggle_ratings")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
     }
     catch (error) {

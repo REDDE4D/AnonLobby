@@ -878,8 +878,8 @@ contentManagementHandler.command("purge_user", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Confirm Purge", `purge_user:confirm:${user.telegram_id}`)
-          .text("❌ Cancel", `purge_user:cancel:${user.telegram_id}`),
+          .text("Confirm cleanup", `purge_user:confirm:${user.telegram_id}`)
+          .text("Cancel", `purge_user:cancel:${user.telegram_id}`),
       }
     );
 

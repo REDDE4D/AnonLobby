@@ -76,8 +76,8 @@ warningManagementCallbacks.callbackQuery(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back to Settings", "settings_menu:back")
-            .text("🔒 Close", "settings_menu:close"),
+            .text("Back", "settings_menu:back")
+            .text("Close", "settings_menu:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -106,10 +106,10 @@ warningManagementCallbacks.callbackQuery(
 
     // Pagination buttons
     if (page > 0) {
-      keyboard.text("⬅️ Prev", `warnings:list:${page - 1}`);
+      keyboard.text("Previous", `warnings:list:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      keyboard.text("Next ➡️", `warnings:list:${page + 1}`);
+      keyboard.text("Next", `warnings:list:${page + 1}`);
     }
     if (page > 0 || page < totalPages - 1) {
       keyboard.row();
@@ -117,8 +117,8 @@ warningManagementCallbacks.callbackQuery(
 
     // Back and close buttons
     keyboard
-      .text("⬅️ Back to Settings", "settings_menu:back")
-      .text("🔒 Close", "settings_menu:close");
+      .text("Back", "settings_menu:back")
+      .text("Close", "settings_menu:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -181,10 +181,10 @@ warningManagementCallbacks.callbackQuery(/^warnings:view:(\d+)$/, async (ctx) =>
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
-      .text("🗑️ Clear All Warnings", `warnings:clear:${userId}`)
+      .text("Clear warnings", `warnings:clear:${userId}`)
       .row()
-      .text("« Back to List", "warnings:list")
-      .text("🔒 Close", "settings_menu:close"),
+      .text("Back", "warnings:list")
+      .text("Close", "settings_menu:close"),
   });
 
   await safeAnswerCallback(ctx);
@@ -233,8 +233,8 @@ warningManagementCallbacks.callbackQuery(/^warnings:clear:(\d+)$/, async (ctx) =
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("« Back to List", "warnings:list")
-          .text("🔒 Close", "settings_menu:close"),
+          .text("Back", "warnings:list")
+          .text("Close", "settings_menu:close"),
       }
     );
   } catch (error) {

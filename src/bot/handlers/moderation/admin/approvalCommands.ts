@@ -191,7 +191,7 @@ approvalCommandsHandler.command("incompleteusers", async (ctx) => {
     await ctx.reply(message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🗑️ Remove All Incomplete Users", "remove_all_incomplete"),
+        .text("Remove incomplete members", "remove_all_incomplete"),
     });
 
     logger.info(`Incomplete users list viewed by ${user.alias}`);

@@ -28,9 +28,9 @@ queueControlCallbacks.callbackQuery("control:queuestats", async (ctx) => {
         await helpers.safeEditMessageText(ctx, message, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("🔄 Refresh", "control:queuestats:refresh")
+                .text("Refresh", "control:queuestats:refresh")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx);
     }
@@ -56,9 +56,9 @@ queueControlCallbacks.callbackQuery("control:queuestats:refresh", async (ctx) =>
         await helpers.safeEditMessageText(ctx, message, {
             parse_mode: "HTML",
             reply_markup: new grammy.InlineKeyboard()
-                .text("🔄 Refresh", "control:queuestats:refresh")
+                .text("Refresh", "control:queuestats:refresh")
                 .row()
-                .text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close"),
+                .text("Back", "settings_menu:control").text("Close", "settings_menu:close"),
         });
         await helpers.safeAnswerCallback(ctx, "🔄 Refreshed", false);
     }

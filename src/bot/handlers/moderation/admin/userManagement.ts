@@ -641,7 +641,7 @@ userManagementHandler.command("inactiveusers", async (ctx) => {
     keyboard.text(
       `🗑️ Remove All (${inactiveUsers.length})`,
       `inactive:removeall:${inactiveDays}`
-    ).text("🔄 Refresh", `inactive:refresh:${inactiveDays}`);
+    ).text("Refresh", `inactive:refresh:${inactiveDays}`);
 
     await ctx.reply(message, {
       parse_mode: "HTML",

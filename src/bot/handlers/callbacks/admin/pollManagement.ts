@@ -113,8 +113,8 @@ pollManagementCallbacks.callbackQuery(/^admin:poll:close:(\d+)$/, async (ctx) =>
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Yes, Close Poll", `admin:poll:close:confirm:${pollId}`)
-          .text("❌ Cancel", `admin:poll:view:${pollId}`),
+          .text("Close poll", `admin:poll:close:confirm:${pollId}`)
+          .text("Cancel", `admin:poll:view:${pollId}`),
       }
     );
 
@@ -224,8 +224,8 @@ pollManagementCallbacks.callbackQuery(/^admin:poll:repost:(\d+)$/, async (ctx) =
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Yes, Repost Now", `admin:poll:repost:confirm:${pollId}`)
-          .text("❌ Cancel", `admin:poll:view:${pollId}`),
+          .text("Repost", `admin:poll:repost:confirm:${pollId}`)
+          .text("Cancel", `admin:poll:view:${pollId}`),
       }
     );
 
@@ -355,14 +355,14 @@ async function showPollList(ctx: BotContext, page: number) {
     }
 
     // Create new poll button
-    keyboard.text("➕ Create New Poll", "admin_action:createpoll").row();
+    keyboard.text("New poll", "admin_action:createpoll").row();
 
     // Pagination buttons
     if (page > 0) {
-      keyboard.text("⬅️ Prev", `admin:polls:${page - 1}`);
+      keyboard.text("Previous", `admin:polls:${page - 1}`);
     }
     if (page < totalPages - 1) {
-      keyboard.text("➡️ Next", `admin:polls:${page + 1}`);
+      keyboard.text("Next", `admin:polls:${page + 1}`);
     }
     if (page > 0 || page < totalPages - 1) {
       keyboard.row();
@@ -370,7 +370,7 @@ async function showPollList(ctx: BotContext, page: number) {
 
     keyboard
       .text("Back", "admin_menu:lobby")
-      .text("🔒 Close", "admin_action:close");
+      .text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -465,7 +465,7 @@ async function showPollDetails(ctx: BotContext, pollId: number) {
     const keyboard = new InlineKeyboard();
 
     if (poll.unique_voters > 0) {
-      keyboard.text("📈 View Results", `admin:poll:results:${poll.id}`).row();
+      keyboard.text("Results", `admin:poll:results:${poll.id}`).row();
     }
 
     // Add "Repost Now" button if poll can be reposted
@@ -479,12 +479,12 @@ async function showPollDetails(ctx: BotContext, pollId: number) {
     }
 
     if (!poll.is_closed) {
-      keyboard.text("🔒 Close Poll", `admin:poll:close:${poll.id}`).row();
+      keyboard.text("Close poll", `admin:poll:close:${poll.id}`).row();
     }
 
     keyboard
-      .text("🔙 Back to List", "admin:polls:0")
-      .text("🔒 Close", "admin_action:close");
+      .text("Back", "admin:polls:0")
+      .text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -561,15 +561,15 @@ async function showPollResults(ctx: BotContext, pollId: number) {
 
     const keyboard = new InlineKeyboard();
 
-    keyboard.text("🔄 Refresh", `admin:poll:results:${poll.id}`).row();
+    keyboard.text("Refresh", `admin:poll:results:${poll.id}`).row();
 
     if (!poll.is_closed) {
-      keyboard.text("🔒 Close Poll", `admin:poll:close:${poll.id}`).row();
+      keyboard.text("Close poll", `admin:poll:close:${poll.id}`).row();
     }
 
     keyboard
-      .text("🔙 Back to Details", `admin:poll:view:${poll.id}`)
-      .text("🔒 Close", "admin_action:close");
+      .text("Back", `admin:poll:view:${poll.id}`)
+      .text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",

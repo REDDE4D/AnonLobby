@@ -101,7 +101,7 @@ adminMenuCallbacks.callbackQuery("admin_action:cleanup", async (ctx) => {
         .row()
         .text("🗑️ Clear Queues", "admin_action:clearqueues")
         .row()
-        .text("⬅️ Back", "admin:system").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin:system").text("Close", "admin_action:close"),
     }
   );
 
@@ -163,7 +163,7 @@ adminMenuCallbacks.callbackQuery("admin_action:announce", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:lobby").text("Close", "admin_action:close"),
     }
   );
 
@@ -192,7 +192,7 @@ adminMenuCallbacks.callbackQuery("admin_action:editrules", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:lobby").text("Close", "admin_action:close"),
     }
   );
 
@@ -217,7 +217,7 @@ adminMenuCallbacks.callbackQuery("admin_action:editwelcome", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:lobby").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:lobby").text("Close", "admin_action:close"),
     }
   );
 
@@ -241,7 +241,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearbotlog", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:cleanup").text("Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -256,9 +256,9 @@ adminMenuCallbacks.callbackQuery("admin_action:clearbotlog", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Clear Bot Log", "confirm_clear_botlog")
+        .text("Clear bot log", "confirm_clear_botlog")
         .row()
-        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
+        .text("Back", "admin_action:cleanup").text("Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -282,7 +282,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearapprovals", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:cleanup").text("Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -297,9 +297,9 @@ adminMenuCallbacks.callbackQuery("admin_action:clearapprovals", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Clear Approvals", "confirm_clear_approvals")
+        .text("Clear approvals", "confirm_clear_approvals")
         .row()
-        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
+        .text("Back", "admin_action:cleanup").text("Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -323,7 +323,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearaudit", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:cleanup").text("Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -338,9 +338,9 @@ adminMenuCallbacks.callbackQuery("admin_action:clearaudit", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Clear Audit Log", "confirm_clear_audit")
+        .text("Clear audit log", "confirm_clear_audit")
         .row()
-        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
+        .text("Back", "admin_action:cleanup").text("Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -364,7 +364,7 @@ adminMenuCallbacks.callbackQuery("admin_action:clearflag", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:cleanup").text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:cleanup").text("Close", "admin_action:close"),
       }
     );
     await safeAnswerCallback(ctx);
@@ -379,9 +379,9 @@ adminMenuCallbacks.callbackQuery("admin_action:clearflag", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Clear Flags", "confirm_clear_flag")
+        .text("Clear flags", "confirm_clear_flag")
         .row()
-        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
+        .text("Back", "admin_action:cleanup").text("Cancel", "admin_action:cleanup"),
     }
   );
 
@@ -409,9 +409,9 @@ adminMenuCallbacks.callbackQuery("admin_action:clearqueues", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Clear All Queues", "confirm_clear_queues")
+        .text("Clear relay queues", "confirm_clear_queues")
         .row()
-        .text("⬅️ Back", "admin_action:cleanup").text("❌ Cancel", "admin_action:cleanup"),
+        .text("Back", "admin_action:cleanup").text("Cancel", "admin_action:cleanup"),
     }
   );
 

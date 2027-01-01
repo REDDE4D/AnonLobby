@@ -34,8 +34,8 @@ accountCommands.command("leave", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("✅ Yes, Leave", "confirm_leave")
-        .text("❌ Cancel", "cancel_leave"),
+        .text("Leave lobby", "confirm_leave")
+        .text("Cancel", "cancel_leave"),
     }
   );
 });

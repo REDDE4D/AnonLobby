@@ -41,10 +41,10 @@ function createMainHelpKeyboard(user: NonNullable<BotContext["dbUser"]>) {
   if (isMod || isAdmin) {
     keyboard.row();
     if (isMod) {
-      keyboard.text("🔧 Mod", "help:mod");
+      keyboard.text("Moderator", "help:mod");
     }
     if (isAdmin) {
-      keyboard.text("⚙️ Admin", "help:admin");
+      keyboard.text("Admin", "help:admin");
     }
   }
 
@@ -55,7 +55,7 @@ function createMainHelpKeyboard(user: NonNullable<BotContext["dbUser"]>) {
  * Create back to main menu button
  */
 function createBackButton() {
-  return new InlineKeyboard().text("⬅️ Back to Menu", "help:main");
+  return new InlineKeyboard().text("Back", "help:main");
 }
 
 /**
@@ -63,22 +63,22 @@ function createBackButton() {
  */
 function createAdminSubmenusKeyboard() {
   return new InlineKeyboard()
-    .text("👥 Users", "help:admin:users").text("📋 Content", "help:admin:content")
+    .text("Members", "help:admin:users").text("Content", "help:admin:content")
     .row()
-    .text("📢 Lobby", "help:admin:lobby").text("🔧 System", "help:admin:system")
+    .text("Lobby", "help:admin:lobby").text("System", "help:admin:system")
     .row()
-    .text("📊 Polls", "help:admin:polls").text("🎫 Vouchers", "help:admin:vouchers")
+    .text("Polls", "help:admin:polls").text("Vouchers", "help:admin:vouchers")
     .row()
     .text("📂 Topics", "help:admin:topics")
     .row()
-    .text("⬅️ Back to Menu", "help:main");
+    .text("Back", "help:main");
 }
 
 /**
  * Create admin back button (goes to admin menu)
  */
 function createAdminBackButton() {
-  return new InlineKeyboard().text("⬅️ Back to Admin", "help:admin");
+  return new InlineKeyboard().text("Back", "help:admin");
 }
 
 // ============================================================================

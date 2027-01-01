@@ -248,14 +248,14 @@ voucherCommandsHandler.command("listvouchers", async (ctx) => {
 
     if (page > 1) {
       keyboard.text(
-        "« Prev",
+        "Previous",
         `voucher_list:${status || "all"}:${page - 1}`
       );
       hasKeyboardButtons = true;
     }
     if (hasNextPage) {
       keyboard.text(
-        "Next »",
+        "Next",
         `voucher_list:${status || "all"}:${page + 1}`
       );
       hasKeyboardButtons = true;
@@ -379,7 +379,7 @@ voucherCommandsHandler.command("voucherinfo", async (ctx) => {
     if (voucher.status === "unused") {
       keyboard = new InlineKeyboard()
         .text(
-          "🚫 Revoke Voucher",
+          "Revoke voucher",
           `voucher_revoke:${voucher.id}`
         );
     }
@@ -716,14 +716,14 @@ voucherCommandsHandler.callbackQuery(/^voucher_list:(.+):(\d+)$/, async (ctx) =>
 
     if (page > 1) {
       keyboard.text(
-        "« Prev",
+        "Previous",
         `voucher_list:${statusFilter}:${page - 1}`
       );
       hasPagination = true;
     }
     if (hasNextPage) {
       keyboard.text(
-        "Next »",
+        "Next",
         `voucher_list:${statusFilter}:${page + 1}`
       );
       hasPagination = true;

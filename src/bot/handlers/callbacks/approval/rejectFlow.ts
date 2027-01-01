@@ -124,10 +124,10 @@ rejectFlow.callbackQuery(/^reject:(\d+)$/, async (ctx) => {
 
     // Add custom reason, no reason, and cancel buttons
     keyboard
-      .text("✏️ Custom Reason", `reject_custom:${approvalId}`)
+      .text("Custom reason", `reject_custom:${approvalId}`)
       .row()
-      .text("No Reason", `reject_confirm:${approvalId}:none`).style("danger")
-      .text("❌ Cancel", `reject_cancel:${approvalId}`);
+      .text("No reason", `reject_confirm:${approvalId}:none`).style("danger")
+      .text("Cancel", `reject_cancel:${approvalId}`);
 
     await safeAnswerCallback(ctx);
     const promptMsg = await ctx.reply(
@@ -469,7 +469,7 @@ rejectFlow.callbackQuery(/^reject_custom:(\d+)$/, async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("❌ Cancel", `reject_cancel:${approvalId}`),
+          .text("Cancel", `reject_cancel:${approvalId}`),
       }
     );
 

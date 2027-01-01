@@ -85,8 +85,8 @@ bulkOperations.callbackQuery(/^remove_approval:(\d+)$/, async (ctx) => {
           {
             parse_mode: "HTML",
             reply_markup: new InlineKeyboard()
-              .text("⬅️ Back", "admin_action:pending")
-              .text("❌ Close", "admin_action:close"),
+              .text("Back", "admin_action:pending")
+              .text("Close", "admin_action:close"),
           }
         );
         return;
@@ -118,8 +118,8 @@ bulkOperations.callbackQuery(/^remove_approval:(\d+)$/, async (ctx) => {
         .text("✅ Accept All", "approve_all_approvals")
         .text("🗑️ Remove All", "remove_all_approvals")
         .row()
-        .text("⭅️ Back", "admin_action:pending")
-        .text("❌ Close", "admin_action:close");
+        .text("Back", "admin_action:pending")
+        .text("Close", "admin_action:close");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
@@ -163,8 +163,8 @@ bulkOperations.callbackQuery("remove_all_approvals", async (ctx) => {
       await safeEditMessageText(ctx, "✅ No pending approval requests found.", {
         parse_mode: "HTML",
         reply_markup: new IK1()
-          .text("⬅️ Back", "admin_action:pending")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:pending")
+          .text("Close", "admin_action:close"),
       });
       return;
     }
@@ -195,8 +195,8 @@ bulkOperations.callbackQuery("remove_all_approvals", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new IK2()
-          .text("⬅️ Back", "admin_action:pending")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:pending")
+          .text("Close", "admin_action:close"),
       }
     );
   } catch (error) {
@@ -234,8 +234,8 @@ bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
       await safeEditMessageText(ctx, "✅ No pending approval requests found.", {
         parse_mode: "HTML",
         reply_markup: new IK3()
-          .text("⬅️ Back", "admin_action:pending")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:pending")
+          .text("Close", "admin_action:close"),
       });
       return;
     }
@@ -257,8 +257,8 @@ bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
         {
           parse_mode: "HTML",
           reply_markup: new IK4()
-            .text("⬅️ Back", "admin_action:pending")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:pending")
+            .text("Close", "admin_action:close"),
         }
       );
       return;
@@ -522,8 +522,8 @@ bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new IK5()
-        .text("⬅️ Back", "admin_action:pending")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:pending")
+        .text("Close", "admin_action:close"),
     });
   } catch (error) {
     logger.error("Error in approve all callback", { error });
@@ -538,8 +538,8 @@ bulkOperations.callbackQuery("approve_all_approvals", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new IK6()
-          .text("⬅️ Back", "admin_action:pending")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:pending")
+          .text("Close", "admin_action:close"),
       }
     );
   }

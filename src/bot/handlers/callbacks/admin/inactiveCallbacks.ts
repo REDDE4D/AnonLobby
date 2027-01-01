@@ -157,9 +157,9 @@ inactiveCallbacks.callbackQuery(/^inactive:removeall:(\d+)$/, async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`)
+        .text("Refresh", `inactive:refresh:${inactiveDays}`)
         .row()
-        .text("❌ Close", "admin_action:close"),
+        .text("Close", "admin_action:close"),
     });
   } catch (error) {
     logger.error("Error in bulk removal of inactive users", { error });
@@ -205,9 +205,9 @@ async function refreshInactiveList(ctx: BotContext, inactiveDays: number): Promi
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`)
+            .text("Refresh", `inactive:refresh:${inactiveDays}`)
             .row()
-            .text("❌ Close", "admin_action:close"),
+            .text("Close", "admin_action:close"),
         }
       );
       return;
@@ -258,7 +258,7 @@ async function refreshInactiveList(ctx: BotContext, inactiveDays: number): Promi
         `🗑️ Remove All (${inactiveUsers.length})`,
         `inactive:removeall:${inactiveDays}`
       )
-      .text("🔄 Refresh", `inactive:refresh:${inactiveDays}`);
+      .text("Refresh", `inactive:refresh:${inactiveDays}`);
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",

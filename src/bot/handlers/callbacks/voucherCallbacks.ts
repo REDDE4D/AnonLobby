@@ -48,7 +48,7 @@ voucherCallbacks.callbackQuery("voucher:enter", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("❌ Cancel", "voucher:cancel"),
+          .text("Cancel", "voucher:cancel"),
       }
     );
 
@@ -74,11 +74,7 @@ voucherCallbacks.callbackQuery("voucher:cancel", async (ctx) => {
 
   await safeAnswerCallback(ctx, "Voucher entry cancelled");
 
-  await ctx.reply(
-    "❌ Voucher entry cancelled.\n\n" +
-      "You can use /archive anytime to view archive options.",
-    { parse_mode: "HTML" }
-  );
+  await ctx.editMessageText("Voucher entry cancelled. Open /archive to start again.");
 });
 
 /**
@@ -141,7 +137,7 @@ voucherCallbacks.callbackQuery(/^voucher:select:(\d+)$/, async (ctx) => {
     // Category selection option
     keyboard
       .text(
-        "📁 Select by Category",
+        "Choose category",
         `voucher:category:${voucherId}`
       )
       .row();
@@ -162,7 +158,7 @@ voucherCallbacks.callbackQuery(/^voucher:select:(\d+)$/, async (ctx) => {
       }
     }
 
-    keyboard.text("❌ Cancel", "voucher:cancel");
+    keyboard.text("Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -239,9 +235,9 @@ voucherCallbacks.callbackQuery(/^voucher:category:(\d+)$/, async (ctx) => {
     message += "<i>💡 Select one category to download</i>";
 
     keyboard
-      .text("« Back", `voucher:select:${voucherId}`)
+      .text("Back", `voucher:select:${voucherId}`)
       .row()
-      .text("❌ Cancel", "voucher:cancel");
+      .text("Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",
@@ -323,8 +319,8 @@ voucherCallbacks.callbackQuery(/^voucher:confirm:(\d+):(full|incremental|categor
         `voucher:redeem:${voucherId}:${purchaseType}${category ? `:${category}` : ""}`
       )
       .row()
-      .text("« Back", `voucher:select:${voucherId}`)
-      .text("❌ Cancel", "voucher:cancel");
+      .text("Back", `voucher:select:${voucherId}`)
+      .text("Cancel", "voucher:cancel");
 
     await ctx.editMessageText(message, {
       parse_mode: "HTML",

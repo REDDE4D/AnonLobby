@@ -49,9 +49,9 @@ export async function handleVoucherInfoLookup(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("🔍 Try Again", "voucher_menu:info")
+            .text("Try again", "voucher_menu:info")
             .row()
-            .text("« Back to Menu", "voucher_menu:back"),
+            .text("Back", "voucher_menu:back"),
         }
       );
       voucherInfoSessions.delete(userId);
@@ -107,8 +107,8 @@ export async function handleVoucherInfoLookup(
     }
 
     keyboard
-      .text("🔍 View Another", "voucher_menu:info")
-      .text("« Back to Menu", "voucher_menu:back");
+      .text("Find another", "voucher_menu:info")
+      .text("Back", "voucher_menu:back");
 
     await ctx.reply(message, {
       parse_mode: "HTML",
@@ -160,9 +160,9 @@ export async function handleVoucherRevocation(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("🚫 Try Again", "voucher_menu:revoke")
+            .text("Try again", "voucher_menu:revoke")
             .row()
-            .text("« Back to Menu", "voucher_menu:back"),
+            .text("Back", "voucher_menu:back"),
         }
       );
       voucherRevokeSessions.delete(userId);
@@ -180,7 +180,7 @@ export async function handleVoucherRevocation(
           reply_markup: new InlineKeyboard()
             .text("🚫 Try Another", "voucher_menu:revoke")
             .row()
-            .text("« Back to Menu", "voucher_menu:back"),
+            .text("Back", "voucher_menu:back"),
         }
       );
       voucherRevokeSessions.delete(userId);
@@ -199,10 +199,10 @@ export async function handleVoucherRevocation(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ Yes, Revoke", `voucher_menu:revoke_confirm:${voucher.id}`)
+          .text("Revoke voucher", `voucher_menu:revoke_confirm:${voucher.id}`)
           .row()
-          .text("🚫 Revoke Another", "voucher_menu:revoke")
-          .text("« Back to Menu", "voucher_menu:back"),
+          .text("Revoke another", "voucher_menu:revoke")
+          .text("Back", "voucher_menu:back"),
       }
     );
 
@@ -284,7 +284,7 @@ export async function handleVoucherGenerationNotes(
       reply_markup: new InlineKeyboard()
         .text("🎟️ Generate More", "voucher_menu:generate")
         .row()
-        .text("« Back to Menu", "voucher_menu:back"),
+        .text("Back", "voucher_menu:back"),
     });
 
     logger.info(`Admin ${user.alias} generated ${vouchers.length} vouchers`, {

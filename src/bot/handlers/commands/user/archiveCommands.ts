@@ -158,7 +158,7 @@ archiveCommands.command("archive", async (ctx) => {
     message += `\n<b>Total:</b> ${fullPrice.total} ⭐ Telegram Stars\n\n`;
 
     const archiveKeyboard = new InlineKeyboard()
-      .text(`💎 Buy Full Archive (${fullPrice.total} ⭐)`, `buy_archive:full`);
+      .text(`Full archive (${fullPrice.total} ⭐)`, `buy_archive:full`);
 
     const categoryLabels: Record<string, string> = {
       photo: "📸 Photos",
@@ -196,7 +196,7 @@ archiveCommands.command("archive", async (ctx) => {
         message += `Price: ${incrementalPrice.total} ⭐\n\n`;
 
         archiveKeyboard.row().text(
-          `📥 Buy Incremental (${incrementalPrice.total} ⭐)`,
+          `New files (${incrementalPrice.total} ⭐)`,
           `buy_archive:incremental`
         );
       } else {
@@ -204,7 +204,7 @@ archiveCommands.command("archive", async (ctx) => {
       }
     }
 
-    archiveKeyboard.row().text("🎟️ Have a voucher code?", "voucher:enter");
+    archiveKeyboard.row().text("Enter voucher", "voucher:enter");
 
     message += `\n<i>💡 One-time download. Each purchase requires a new payment.</i>`;
 

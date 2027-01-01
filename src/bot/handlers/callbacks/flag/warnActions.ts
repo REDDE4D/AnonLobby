@@ -98,7 +98,7 @@ flagWarnActions.callbackQuery(/^flag_warn_menu:(\d+):(\d+)$/, async (ctx) => {
         .row()
         .text("✏️ Custom Warn", `flag_warn_custom:${userId}:${flagId}`).style("danger")
         .row()
-        .text("❌ Cancel", `flag_warn_cancel:${flagId}`)
+        .text("Cancel", `flag_warn_cancel:${flagId}`)
     };
 
     if (callbackMessage && "message_thread_id" in callbackMessage) {
@@ -291,7 +291,7 @@ flagWarnActions.callbackQuery(/^flag_warn_custom:(\d+):(\d+)$/, async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)
+        .text("Cancel", `warn_custom_cancel_flag:${moderatorId}`)
     }
   );
 
@@ -547,7 +547,7 @@ flagWarnActions.callbackQuery(/^warn_custom_flag:(\d+):(\d+)$/, async (ctx) => {
   const sendOptions: SendOptions = {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
-      .text("❌ Cancel", `warn_custom_cancel_flag:${moderatorId}`)
+      .text("Cancel", `warn_custom_cancel_flag:${moderatorId}`)
   };
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_thread_id" in callbackMessage) {

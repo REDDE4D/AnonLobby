@@ -183,7 +183,7 @@ export async function handleMaintenanceReasonInput(
             .text("4 hours", `maintenance:start_with_reason:240`)
             .text("Custom...", `maintenance:custom_duration_with_reason`)
             .row()
-            .text("❌ Cancel", "control:maintenance"),
+            .text("Cancel", "control:maintenance"),
         }
       );
     } else if (session.type === "edit_during_maintenance") {
@@ -203,9 +203,9 @@ export async function handleMaintenanceReasonInput(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("🛠️ Back to Maintenance", "control:maintenance")
+            .text("Back", "control:maintenance")
             .row()
-            .text("❌ Close", "settings_menu:close"),
+            .text("Close", "settings_menu:close"),
         }
       );
     }
@@ -301,9 +301,9 @@ export async function handleMaintenanceDurationInput(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("🛠️ Manage Maintenance", "control:maintenance")
+          .text("Maintenance", "control:maintenance")
           .row()
-          .text("❌ Close", "settings_menu:close"),
+          .text("Close", "settings_menu:close"),
       }
     );
   } catch (error) {

@@ -133,10 +133,10 @@ checkBlockedCallbacks.callbackQuery(/^delete_blocked:([^:]+):(.+)$/, async (ctx)
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
       .text(
-        "✅ Yes, Delete",
+        "Delete",
         `delete_blocked_confirm:${scanId}:${category}`
       )
-      .text("❌ Cancel", "delete_blocked_cancel"),
+      .text("Cancel", "delete_blocked_cancel"),
   });
 
   await safeAnswerCallback(ctx);
@@ -274,8 +274,8 @@ checkBlockedCallbacks.callbackQuery(
       await safeEditMessageText(ctx, successMessage, {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       });
 
       await safeAnswerCallback(
@@ -304,8 +304,8 @@ checkBlockedCallbacks.callbackQuery(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:users")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:users")
+            .text("Close", "admin_action:close"),
         }
       );
 
@@ -337,8 +337,8 @@ checkBlockedCallbacks.callbackQuery("delete_blocked_cancel", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:users")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:users")
+        .text("Close", "admin_action:close"),
     }
   );
 
@@ -402,7 +402,7 @@ checkBlockedCallbacks.callbackQuery(/^archive_migration:([^:]+)$/, async (ctx) =
         "✅ Yes, Archive for Migration",
         `archive_migration_confirm:${scanId}`
       )
-      .text("❌ Cancel", "delete_blocked_cancel"),
+      .text("Cancel", "delete_blocked_cancel"),
   });
 
   await safeAnswerCallback(ctx);
@@ -506,8 +506,8 @@ checkBlockedCallbacks.callbackQuery(
       await safeEditMessageText(ctx, successMessage, {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       });
 
       await safeAnswerCallback(
@@ -535,8 +535,8 @@ checkBlockedCallbacks.callbackQuery(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:users")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:users")
+            .text("Close", "admin_action:close"),
         }
       );
 

@@ -99,14 +99,14 @@ rejectionReasonsMenuCallbacks.callbackQuery(
 
       // Add "Add New" button only if under limit
       if (activeCount < 10) {
-        keyboard.text("➕ Add New Reason", "rejection_reasons:add").row();
+        keyboard.text("Add reason", "rejection_reasons:add").row();
       }
 
       // Manage and stats buttons
       if (reasons.length > 0) {
         keyboard
-          .text("✏️ Manage Reasons", "rejection_reasons:manage")
-          .text("📊 View Statistics", "rejection_reasons:stats")
+          .text("Manage reasons", "rejection_reasons:manage")
+          .text("Stats", "rejection_reasons:stats")
           .row();
       }
 
@@ -157,7 +157,7 @@ rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:manage", async (c
       keyboard.text(label, `rejection_reasons:edit:${reason.id}`).row();
     }
 
-    keyboard.text("🔙 Back", "settings_menu:rejection_reasons");
+    keyboard.text("Back", "settings_menu:rejection_reasons");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -204,7 +204,7 @@ rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:add", async (ctx)
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("❌ Cancel", "settings_menu:rejection_reasons"),
+          .text("Cancel", "settings_menu:rejection_reasons"),
       }
     );
     await safeAnswerCallback(ctx, "Type rejection reason");
@@ -249,13 +249,13 @@ rejectionReasonsMenuCallbacks.callbackQuery(
         `What would you like to do?`;
 
       const keyboard = new InlineKeyboard()
-        .text("✏️ Edit Text", `rejection_reasons:edittext:${reasonId}`)
+        .text("Edit text", `rejection_reasons:edittext:${reasonId}`)
         .row()
         .text(toggleLabel, `rejection_reasons:toggle:${reasonId}`)
         .row()
         .text("🗑️ Delete", `rejection_reasons:delete:${reasonId}`)
         .row()
-        .text("🔙 Back", "rejection_reasons:manage");
+        .text("Back", "rejection_reasons:manage");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
@@ -308,7 +308,7 @@ rejectionReasonsMenuCallbacks.callbackQuery(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("❌ Cancel", `rejection_reasons:edit:${reasonId}`),
+            .text("Cancel", `rejection_reasons:edit:${reasonId}`),
         }
       );
       await safeAnswerCallback(ctx, "Type new text");
@@ -360,13 +360,13 @@ rejectionReasonsMenuCallbacks.callbackQuery(
         `What would you like to do?`;
 
       const keyboard = new InlineKeyboard()
-        .text("✏️ Edit Text", `rejection_reasons:edittext:${reasonId}`)
+        .text("Edit text", `rejection_reasons:edittext:${reasonId}`)
         .row()
         .text(toggleLabel, `rejection_reasons:toggle:${reasonId}`)
         .row()
         .text("🗑️ Delete", `rejection_reasons:delete:${reasonId}`)
         .row()
-        .text("🔙 Back", "rejection_reasons:manage");
+        .text("Back", "rejection_reasons:manage");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
@@ -435,7 +435,7 @@ rejectionReasonsMenuCallbacks.callbackQuery(
         keyboard.text(label, `rejection_reasons:edit:${reason.id}`).row();
       }
 
-      keyboard.text("🔙 Back", "settings_menu:rejection_reasons");
+      keyboard.text("Back", "settings_menu:rejection_reasons");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
@@ -498,7 +498,7 @@ rejectionReasonsMenuCallbacks.callbackQuery("rejection_reasons:stats", async (ct
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🔙 Back", "settings_menu:rejection_reasons"),
+        .text("Back", "settings_menu:rejection_reasons"),
     });
     await safeAnswerCallback(ctx);
   } catch (error) {

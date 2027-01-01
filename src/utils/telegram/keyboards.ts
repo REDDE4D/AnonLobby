@@ -41,7 +41,7 @@ export function createUserInfoKeyboard(
 
   // Add back button if requested
   if (showBackButton) {
-    keyboard.row().text("⬅️ Back to Members", `back_to_members:${currentTab}:${backPage || 0}`);
+    keyboard.row().text("Back", `back_to_members:${currentTab}:${backPage || 0}`);
   }
 
   return keyboard;
@@ -99,7 +99,7 @@ export function createMemberListKeyboard(
     }
     keyboard.text(`${page + 1}/${totalPages}`, "noop");
     if (page < totalPages - 1) {
-      keyboard.text("Next ▶️", `members:${currentTab}:${page + 1}`);
+      keyboard.text("Next", `members:${currentTab}:${page + 1}`);
     }
   }
 
@@ -189,7 +189,7 @@ export function createDidYouMeanKeyboard(
   }
 
   // Add cancel button
-  keyboard.text("❌ Cancel", "didyoumean:cancel");
+  keyboard.text("Cancel", "didyoumean:cancel");
 
   return keyboard;
 }

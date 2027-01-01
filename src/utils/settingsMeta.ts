@@ -242,9 +242,34 @@ export function getSubGroupForKey(category: string, key: string): string | null 
   return null;
 }
 
+const settingLabels: Record<string, string> = {
+  approval_enabled: "Require approval",
+  approval_mode: "How members qualify",
+  approval_text_min_length: "Min. introduction length",
+  approval_text_max_length: "Max. introduction length",
+  approval_hybrid_require_both: "Require intro and media",
+  initial_media_requirement: "Required media",
+  initial_media_window_minutes: "Time to send media",
+  invite_only_enabled: "Invite only",
+  registration_open: "Registration open",
+  registration_allowed_ids: "Allowed Telegram IDs",
+  max_lobby_size: "Member limit",
+  weekly_media_requirement: "Weekly media minimum",
+  quota_enforcement_enabled: "Enforce weekly minimum",
+  quota_failure_cooldown_minutes: "Quota retry delay",
+  rejection_cooldown_minutes: "Rejection retry delay",
+  protect_content: "Prevent forwarding and saving",
+  protect_content_exempt_admins: "Exempt admins",
+  protect_content_exempt_mods: "Exempt moderators",
+  protect_content_exempt_whitelisted: "Exempt allowlisted members",
+  perceptual_dedupe_enabled: "Detect similar media",
+  duplicate_detection_window_days: "Duplicate check window",
+  lobby_name: "Lobby name",
+};
+
 /** Get the human-readable label for a setting key (snake_case conversion). */
 export function getSettingLabel(key: string): string {
-  return key
+  return settingLabels[key] ?? key
     .split("_")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(" ");

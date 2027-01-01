@@ -362,8 +362,8 @@ socialCommands.command(["invite", "recommend"], async (ctx) => {
         `<b>Invitation ID:</b> <code>#${invitation.id}</code>`;
 
       const keyboard = new InlineKeyboard()
-        .text("✅ Approve Invite", `invite_approve:${invitation.id}`)
-        .text("❌ Reject Invite", `invite_reject:${invitation.id}`);
+        .text("Approve", `invite_approve:${invitation.id}`)
+        .text("Reject", `invite_reject:${invitation.id}`);
 
       const sentMessage = await ctx.api.sendMessage(
         adminGroupChatId!,

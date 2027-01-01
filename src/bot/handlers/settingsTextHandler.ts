@@ -10,6 +10,7 @@ import {
 } from "./callbacks/adminMenuCallbacks";
 import { updateSetting, getSetting } from "../services/settingsService";
 import { settingsManager } from "../../utils/settingsManager";
+import { getSettingLabel } from "../../utils/settingsMeta";
 import { auditAdminAction } from "../../utils/auditLog";
 
 /**
@@ -250,10 +251,7 @@ settingsTextHandler.on("message:text", async (ctx, next) => {
       `New value: ${parsedValue}`
     );
 
-    const label = session.key
-      .split("_")
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(" ");
+    const label = getSettingLabel(session.key);
 
     // Fetch updated setting to check restart requirement
     const updatedSetting = await getSetting(session.key);

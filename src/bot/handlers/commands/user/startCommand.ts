@@ -46,7 +46,7 @@ startCommand.command("start", async (ctx) => {
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`),
+            .text("Acknowledge", `ack_removal:${unacknowledgedRemoval.id}`),
         }
       );
       return;
@@ -382,7 +382,7 @@ startCommand.command("start", async (ctx) => {
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("✅ I understand", `ack_removal:${unacknowledgedRemoval.id}`),
+          .text("Acknowledge", `ack_removal:${unacknowledgedRemoval.id}`),
       }
     );
     return;

@@ -160,7 +160,7 @@ for (const category of allCategoryIds) {
       for (const sg of catMeta.subGroups) {
         keyboard
           .text(
-            `${sg.icon} ${sg.label} (${sg.keys.length})`,
+            sg.label,
             `settings_sub:${category}:${sg.slug}${origin ? `:${origin}` : ""}`
           )
           .style("primary")
@@ -168,8 +168,8 @@ for (const category of allCategoryIds) {
       }
 
       keyboard
-        .text("⬅️ Back", backCallback)
-        .text("❌ Close", "settings_menu:close").style("danger");
+        .text(category === "topics" ? "⬅️ Back" : "Back", backCallback)
+        .text(category === "topics" ? "❌ Close" : "Close", "settings_menu:close").style("danger");
 
       await safeEditMessageText(
         ctx,
@@ -195,12 +195,12 @@ for (const category of allCategoryIds) {
         const restartFlag = setting.requires_restart ? "⚠️ " : "";
         message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
         message += `<i>${setting.description}</i>\n\n`;
-        keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}${origin === "a" ? ":fa" : ""}`).row();
+        keyboard.text(category === "topics" ? `✏️ Edit ${label}` : label, `edit_setting:${setting.key}${origin === "a" ? ":fa" : ""}`).row();
       }
 
       keyboard
-        .text("⬅️ Back", backCallback)
-        .text("❌ Close", "settings_menu:close").style("danger");
+        .text(category === "topics" ? "⬅️ Back" : "Back", backCallback)
+        .text(category === "topics" ? "❌ Close" : "Close", "settings_menu:close").style("danger");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",
@@ -257,13 +257,13 @@ settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)(?::([jua]))?$
     const restartFlag = setting.requires_restart ? "⚠️ " : "";
     message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
     message += `<i>${setting.description}</i>\n\n`;
-    keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}${origin ? `:s${origin}` : ""}`).row();
+    keyboard.text(label, `edit_setting:${setting.key}${origin ? `:s${origin}` : ""}`).row();
   }
 
   // Back goes to category (sub-group list), not main menu
   keyboard
     .text("Back", origin === "j" ? shortcutParents.j : `settings_menu:${category}${origin ? `:${origin}` : ""}`)
-    .text("❌ Close", "settings_menu:close").style("danger");
+    .text("Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -319,7 +319,7 @@ settingsMenuCallbacks.callbackQuery(/^settings_grouping:(lobby|operator)$/, asyn
   }
   keyboard
     .text("Back", grouping === "operator" ? "admin_menu:system" : "settings_menu:back")
-    .text("❌ Close", "settings_menu:close").style("danger");
+    .text("Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(
     ctx,
@@ -361,7 +361,7 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:([^:]+)(?::(j|l|u|sj|su|sa|fa
     backCallback,
   });
 
-  const label = key === "approval_mode" ? "How members qualify" : getSettingLabel(setting.key);
+  const label = getSettingLabel(setting.key);
   const displayValue = formatSettingValueForDisplay(setting);
 
   let constraints = "";
@@ -382,17 +382,17 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:([^:]+)(?::(j|l|u|sj|su|sa|fa
     ? `<b>${label}</b>\n\nCurrent choice: <b>${currentMode.label}</b>\n\n${currentMode.detail}`
     : `<b>Edit ${label}</b>\n\n` +
     `<b>Current value:</b> ${displayValue}\n` +
-    `<b>Type:</b> ${setting.type}${constraints}\n\n` +
+    `${constraints}\n\n` +
     `<i>${setting.description}</i>\n\n` +
-    `Send the new value as your next message, or use the buttons below:`;
+    (setting.type === "boolean" ? "Choose On or Off, or send a value." : "Send the new value.");
 
   const keyboard = new InlineKeyboard();
 
   // Add special buttons for boolean settings
   if (setting.type === "boolean") {
     keyboard
-      .text("✅ Enable", `set_setting:${key}:true${suffix}`).style("success")
-      .text("❌ Disable", `set_setting:${key}:false${suffix}`).style("danger")
+      .text("On", `set_setting:${key}:true${suffix}`).style("success")
+      .text("Off", `set_setting:${key}:false${suffix}`).style("danger")
       .row();
   }
 
@@ -475,14 +475,14 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):([^:]+)(?::(j|l|u|sj|s
     await safeEditMessageText(
       ctx,
       `✅ <b>Setting Updated</b>\n\n` +
-        `<b>${key}:</b> ${parsedValue}` +
+        `<b>${getSettingLabel(key)}:</b> ${setting ? formatSettingValueForDisplay(setting) : parsedValue}` +
         restartNote +
         `\n\nSetting has been saved successfully.`,
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", backCallback)
-          .text("❌ Close", "settings_menu:close").style("danger"),
+          .text("Back", backCallback)
+          .text("Close", "settings_menu:close").style("danger"),
       }
     );
   } catch (error) {

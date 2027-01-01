@@ -112,10 +112,11 @@ async function openAdmin(command, afterId = 0) {
 }
 
 async function tapMenu(menuMessage, callbackData, title) {
-  await inject({userId:sender, callbackData, menuMessage});
-  return observe(title, records => records.find(({method,payload}) =>
+  const {result: before} = await fetch(root + "/deliveries").then(response => response.json());
+  await inject({userId:menuMessage.chat.id, callbackData, menuMessage});
+  return observe(title, records => records.slice(before.length).find(({method,payload}) =>
     method === "editMessageText" && payload.message_id === menuMessage.message_id &&
-    payload.text.includes(title)));
+    Number(payload.chat_id) === menuMessage.chat.id && payload.text.includes(title)));
 }
 
 (async () => {
@@ -138,6 +139,36 @@ async function tapMenu(menuMessage, callbackData, title) {
   await inject({userId:sender, text:"/cmds"});
   const guide = await observe("command guide", records => sentTo(records, sender, "sendMessage", "commands</b>"));
   assert.ok(buttons(guide.payload).some(button => button.callback_data === "help:admin"));
+  await inject({userId:recipient, text:"/cmds"});
+  const memberGuide = await observe("member command guide", records => sentTo(records, recipient, "sendMessage", "commands</b>"));
+  assert.ok(!buttons(memberGuide.payload).some(button => button.callback_data === "help:admin"));
+  const basics = await tapMenu(memberGuide.result, "help:basic", "Basic Commands");
+  const helpBack = buttons(basics.payload).find(button => button.text === "Back");
+  assert.equal(helpBack?.callback_data, "help:main");
+  await tapMenu(memberGuide.result, helpBack.callback_data, "commands</b>");
+
+  await inject({userId:sender, text:"/voucher"});
+  const voucher = await observe("voucher menu", records => sentTo(records, sender, "sendMessage", "<b>Vouchers</b>"));
+  const voucherMenu = voucher.result;
+  await tapMenu(voucherMenu, "voucher_menu:generate", "Step 1/3");
+  await tapMenu(voucherMenu, "voucher_gen:count:5", "Step 2/3");
+  const notes = await tapMenu(voucherMenu, "voucher_gen:expiry:7", "Step 3/3");
+  const voucherBack = buttons(notes.payload).find(button => button.text === "Back");
+  const expiry = await tapMenu(voucherMenu, voucherBack?.callback_data, "Step 2/3");
+  assert.match(expiry.payload.text, /Quantity:<\/b> 5/);
+  const voucherCancel = buttons(expiry.payload).find(button => button.text === "Cancel");
+  await tapMenu(voucherMenu, voucherCancel?.callback_data, "<b>Vouchers</b>");
+
+  await tapMenu(menuMessage, "admin_action:createpoll", "Poll Builder");
+  await inject({userId:sender, menuMessage, callbackData:"poll:set_question"});
+  const question = await observe("poll question prompt", records =>
+    sentTo(records, sender, "sendMessage", "Enter Poll Question"));
+  const pollCancel = buttons(question.payload).find(button => button.text === "Cancel");
+  assert.equal(pollCancel?.callback_data, "poll:back_to_menu");
+  await tapMenu(question.result, pollCancel.callback_data, "Poll Builder");
+  await inject({userId:sender, menuMessage:question.result, callbackData:"poll:cancel"});
+  await observe("discarded test poll", records => sentTo(records, sender, "sendMessage", "Poll creation cancelled."));
+
   await tapMenu(menuMessage, "admin_action:back", "Admin tools");
   await inject({userId:recipient, text:"/settings"});
   await observe("admin shortcut permission check", records =>

@@ -69,7 +69,7 @@ export async function handleQuickModCustomDuration(
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("❌ Cancel", "admin:quickmod"),
+        .text("Cancel", "admin:quickmod"),
     }
   );
 }

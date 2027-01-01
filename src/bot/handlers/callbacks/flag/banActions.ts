@@ -93,7 +93,7 @@ flagBanActions.callbackQuery(/^flag_ban_menu:(\d+):(\d+)$/, async (ctx) => {
         .row()
         .text("✏️ Custom Ban", `flag_ban_custom:${userId}:${flagId}`).style("danger")
         .row()
-        .text("❌ Cancel", `flag_ban_cancel:${flagId}`)
+        .text("Cancel", `flag_ban_cancel:${flagId}`)
     };
 
     if (callbackMessage && "message_thread_id" in callbackMessage) {
@@ -274,7 +274,7 @@ flagBanActions.callbackQuery(/^flag_ban_custom:(\d+):(\d+)$/, async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)
+        .text("Cancel", `ban_custom_cancel_flag:${moderatorId}`)
     }
   );
 
@@ -376,7 +376,7 @@ flagBanActions.callbackQuery(/^ban_from_flag:(\d+):(\d+)$/, async (ctx) => {
   const sendOptions: SendOptions = {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard()
-      .text("❌ Cancel", `ban_custom_cancel_flag:${moderatorId}`)
+      .text("Cancel", `ban_custom_cancel_flag:${moderatorId}`)
   };
   const callbackMessage = ctx.callbackQuery?.message;
   if (callbackMessage && "message_thread_id" in callbackMessage) {

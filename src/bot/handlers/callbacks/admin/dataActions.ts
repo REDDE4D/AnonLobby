@@ -52,8 +52,8 @@ dataActionsCallbacks.callbackQuery("admin_action:pendingapprovals", async (ctx) 
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:pending")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:pending")
+            .text("Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -77,8 +77,8 @@ dataActionsCallbacks.callbackQuery("admin_action:pendingapprovals", async (ctx) 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:pending")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:pending")
+        .text("Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -126,8 +126,8 @@ dataActionsCallbacks.callbackQuery("admin_action:incompleteusers", async (ctx) =
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:pending")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:pending")
+            .text("Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -180,8 +180,8 @@ dataActionsCallbacks.callbackQuery("admin_action:incompleteusers", async (ctx) =
     }
 
     keyboard
-      .text("⬅️ Back", "admin_action:pending")
-      .text("❌ Close", "admin_action:close");
+      .text("Back", "admin_action:pending")
+      .text("Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
@@ -248,8 +248,8 @@ dataActionsCallbacks.callbackQuery("admin_action:delete_incomplete", async (ctx)
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:pending")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:pending")
+          .text("Close", "admin_action:close"),
       }
     );
   } catch (error) {
@@ -292,8 +292,8 @@ dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_menu:review")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_menu:review")
+            .text("Close", "admin_action:close"),
         }
       );
       await safeAnswerCallback(ctx);
@@ -319,8 +319,8 @@ dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_menu:review")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:review")
+        .text("Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);
@@ -356,10 +356,10 @@ dataActionsCallbacks.callbackQuery("admin_action:queuestats", async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🔄 Refresh", "admin_action:queuestats")
+        .text("Refresh", "admin_action:queuestats")
         .row()
-        .text("⬅️ Back", "admin_menu:system")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:system")
+        .text("Close", "admin_action:close"),
     });
 
     await safeAnswerCallback(ctx);

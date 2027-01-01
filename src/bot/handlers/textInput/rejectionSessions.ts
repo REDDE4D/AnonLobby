@@ -486,17 +486,17 @@ export async function handleRejectionReasonEdit(
     const keyboard = new InlineKeyboard();
 
     if (activeCount < 10) {
-      keyboard.text("➕ Add New Reason", "rejection_reasons:add").row();
+      keyboard.text("Add reason", "rejection_reasons:add").row();
     }
 
     if (reasons.length > 0) {
       keyboard
-        .text("✏️ Manage Reasons", "rejection_reasons:manage")
-        .text("📊 View Statistics", "rejection_reasons:stats")
+        .text("Manage reasons", "rejection_reasons:manage")
+        .text("Stats", "rejection_reasons:stats")
         .row();
     }
 
-    keyboard.text("🔙 Back", "admin_menu");
+    keyboard.text("Back", "admin_menu");
 
     await ctx.reply(message, {
       parse_mode: "HTML",

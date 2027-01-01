@@ -90,13 +90,13 @@ userManagementCallbacks.callbackQuery("admin_action:users", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("👑 Promote User", "usermgmt:promote:pick").text("✅ Whitelist", "usermgmt:whitelist:pick")
+        .text("Change role", "usermgmt:promote:pick").text("✅ Whitelist", "usermgmt:whitelist:pick")
         .row()
         .text("❌ Unwhitelist", "usermgmt:unwhitelist:pick")
         .row()
-        .text("👥 View Members", "admin_action:members").text("🔍 Check Blocked", "admin_action:checkblocked")
+        .text("Members", "admin_action:members").text("Blocked members", "admin_action:checkblocked")
         .row()
-        .text("Back", "admin_menu:members").text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_menu:members").text("Close", "admin_action:close"),
     }
   );
 
@@ -241,12 +241,12 @@ async function showRoleSelector(
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
         .text("👤 User", `usermgmt:promote:role:user:${targetUser.id}`)
-        .text("🛡️ Mod", `usermgmt:promote:role:mod:${targetUser.id}`)
+        .text("Moderator", `usermgmt:promote:role:mod:${targetUser.id}`)
         .row()
-        .text("👑 Admin", `usermgmt:promote:role:admin:${targetUser.id}`)
+        .text("Admin", `usermgmt:promote:role:admin:${targetUser.id}`)
         .row()
-        .text("« Back", "usermgmt:promote:pick")
-        .text("🔒 Cancel", "admin_action:users"),
+        .text("Back", "usermgmt:promote:pick")
+        .text("Cancel", "admin_action:users"),
     }
   );
 }
@@ -311,8 +311,8 @@ userManagementCallbacks.callbackQuery(/^usermgmt:promote:role:(user|mod|admin):(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       }
     );
 
@@ -369,8 +369,8 @@ async function showWhitelistConfirm(
       reply_markup: new InlineKeyboard()
         .text("✅ Confirm", `usermgmt:whitelist:confirm:${targetUser.id}`)
         .row()
-        .text("« Back", "usermgmt:whitelist:pick")
-        .text("🔒 Cancel", "admin_action:users"),
+        .text("Back", "usermgmt:whitelist:pick")
+        .text("Cancel", "admin_action:users"),
     }
   );
 }
@@ -426,8 +426,8 @@ userManagementCallbacks.callbackQuery(/^usermgmt:whitelist:confirm:(\d+)$/, asyn
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       }
     );
 
@@ -458,8 +458,8 @@ async function showUnwhitelistConfirm(
       reply_markup: new InlineKeyboard()
         .text("✅ Confirm", `usermgmt:unwhitelist:confirm:${targetUser.id}`)
         .row()
-        .text("« Back", "usermgmt:unwhitelist:pick")
-        .text("🔒 Cancel", "admin_action:users"),
+        .text("Back", "usermgmt:unwhitelist:pick")
+        .text("Cancel", "admin_action:users"),
     }
   );
 }
@@ -514,8 +514,8 @@ userManagementCallbacks.callbackQuery(/^usermgmt:unwhitelist:confirm:(\d+)$/, as
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       }
     );
 
@@ -563,13 +563,13 @@ async function showUserPicker(
   // Pagination buttons
   if (session.page > 0) {
     keyboard.text(
-      "⬅️ Prev",
+      "Previous",
       `usermgmt:${session.action}:pick:${session.page - 1}`
     );
   }
   if (currentPage < totalPages) {
     keyboard.text(
-      "Next ➡️",
+      "Next",
       `usermgmt:${session.action}:pick:${session.page + 1}`
     );
   }
@@ -577,8 +577,8 @@ async function showUserPicker(
     keyboard.row();
   }
 
-  keyboard.text("« Back", "admin_action:users")
-    .text("🔒 Cancel", "admin_action:close");
+  keyboard.text("Back", "admin_action:users")
+    .text("Cancel", "admin_action:close");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -637,13 +637,13 @@ async function showWhitelistedUsers(
   // Pagination buttons
   if (session.page > 0) {
     keyboard.text(
-      "⬅️ Prev",
+      "Previous",
       `usermgmt:unwhitelist:pick:${session.page - 1}`
     );
   }
   if (currentPage < totalPages) {
     keyboard.text(
-      "Next ➡️",
+      "Next",
       `usermgmt:unwhitelist:pick:${session.page + 1}`
     );
   }
@@ -651,8 +651,8 @@ async function showWhitelistedUsers(
     keyboard.row();
   }
 
-  keyboard.text("« Back", "admin_action:users")
-    .text("🔒 Cancel", "admin_action:close");
+  keyboard.text("Back", "admin_action:users")
+    .text("Cancel", "admin_action:close");
 
   await safeEditMessageText(ctx, message, {
     parse_mode: "HTML",
@@ -694,8 +694,8 @@ userManagementCallbacks.callbackQuery("admin_action:members", async (ctx) => {
     {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:users")
-        .text("❌ Close", "admin_action:close"),
+        .text("Back", "admin_action:users")
+        .text("Close", "admin_action:close"),
     }
   );
 });
@@ -732,8 +732,8 @@ userManagementCallbacks.callbackQuery("admin_action:checkblocked", async (ctx) =
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:users")
-            .text("❌ Close", "admin_action:close"),
+            .text("Back", "admin_action:users")
+            .text("Close", "admin_action:close"),
         }
       );
 
@@ -755,8 +755,8 @@ userManagementCallbacks.callbackQuery("admin_action:checkblocked", async (ctx) =
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("⬅️ Back", "admin_action:users")
-          .text("❌ Close", "admin_action:close"),
+          .text("Back", "admin_action:users")
+          .text("Close", "admin_action:close"),
       }
     );
 

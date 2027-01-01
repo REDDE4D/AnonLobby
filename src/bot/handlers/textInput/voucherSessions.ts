@@ -58,9 +58,9 @@ export async function handleVoucherCodeEntry(
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("🔄 Try Again", "voucher:enter")
+            .text("Try again", "voucher:enter")
             .row()
-            .text("❌ Cancel", "voucher:cancel"),
+            .text("Cancel", "voucher:cancel"),
         }
       );
 
@@ -96,7 +96,7 @@ export async function handleVoucherCodeEntry(
             `voucher:select:${validation.voucher.id}`
           )
           .row()
-          .text("❌ Cancel", "voucher:cancel"),
+          .text("Cancel", "voucher:cancel"),
       }
     );
 
@@ -116,9 +116,9 @@ export async function handleVoucherCodeEntry(
       {
         parse_mode: "HTML",
         reply_markup: new InlineKeyboard()
-          .text("🔄 Try Again", "voucher:enter")
+          .text("Try again", "voucher:enter")
           .row()
-          .text("❌ Cancel", "voucher:cancel"),
+          .text("Cancel", "voucher:cancel"),
       }
     );
 

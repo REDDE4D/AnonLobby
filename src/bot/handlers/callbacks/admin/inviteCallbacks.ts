@@ -203,10 +203,10 @@ export async function buildInvitesListMessage(page: number): Promise<{
 
   if (totalPages > 1) {
     if (safePage > 0) {
-      keyboard.text("⬅ Prev", `invites_page:${safePage - 1}`);
+      keyboard.text("Previous", `invites_page:${safePage - 1}`);
     }
     if (safePage < totalPages - 1) {
-      keyboard.text("Next ➡", `invites_page:${safePage + 1}`);
+      keyboard.text("Next", `invites_page:${safePage + 1}`);
     }
     keyboard.row();
   }

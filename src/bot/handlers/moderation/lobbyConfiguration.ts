@@ -139,7 +139,7 @@ lobbyConfigurationHandler.command("editrules", async (ctx) => {
     ).row();
   }
 
-  rulesKeyboard.text("➕ Add New Rule", "add_rule");
+  rulesKeyboard.text("Add rule", "add_rule");
 
   await ctx.reply(message, {
     parse_mode: "HTML",
@@ -181,7 +181,7 @@ lobbyConfigurationHandler.command("editwelcome", async (ctx) => {
       `edit_welcome:${welcomeMessage.id}`
     );
   } else {
-    welcomeKeyboard.text("➕ Add Welcome Message", "add_welcome");
+    welcomeKeyboard.text("Add welcome", "add_welcome");
   }
 
   await ctx.reply(message, {

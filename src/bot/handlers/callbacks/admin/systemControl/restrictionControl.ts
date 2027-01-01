@@ -80,7 +80,7 @@ async function buildRestrictionsPanel() {
         }
         keyboard.row();
     }
-    keyboard.text("⬅️ Back", "settings_menu:control").text("❌ Close", "settings_menu:close");
+    keyboard.text("Back", "settings_menu:control").text("Close", "settings_menu:close");
     return { message, keyboard };
 }
 /**
