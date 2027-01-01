@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025-2026 REDDE4D and contributors
 // SPDX-License-Identifier: ISC
 
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard } from "grammy";
 import { BotContext } from "../middleware/auth";
 import { logger } from "../../utils/logger";
 import {
@@ -264,9 +264,8 @@ settingsTextHandler.on("message:text", async (ctx, next) => {
     await ctx.reply(
       `✅ <b>Setting Updated Successfully</b>\n\n` +
         `<b>${label}:</b> ${parsedValue}` +
-        restartNote +
-        `\n\nUse /settings to return to the settings menu.`,
-      { parse_mode: "HTML" }
+        restartNote,
+      { parse_mode: "HTML", reply_markup: new InlineKeyboard().text("Back", session.backCallback) }
     );
 
     logger.info(

@@ -129,7 +129,15 @@ async function tapMenu(menuMessage, callbackData, title) {
   const menuMessage = firstMenu.result;
   const join = await tapMenu(menuMessage, "admin_menu:joining", "<b>Joining</b>");
   assert.ok(buttons(join.payload).some(button => button.text === "How members qualify"));
-  await tapMenu(menuMessage, "edit_setting:approval_mode", "How members qualify");
+  const approval = await tapMenu(menuMessage, "edit_setting:approval_mode:j", "How members qualify");
+  assert.equal(buttons(approval.payload).find(button => button.text === "Back")?.callback_data, "admin_menu:joining");
+  const registration = await tapMenu(menuMessage, "settings_sub:approval:registration:j", "Registration");
+  assert.equal(buttons(registration.payload).find(button => button.text === "Back")?.callback_data, "admin_menu:joining");
+  const flags = await tapMenu(menuMessage, "admin_action:flags", "No Active Flags");
+  assert.equal(buttons(flags.payload).find(button => button.text.includes("Back"))?.callback_data, "admin_menu:review");
+  await inject({userId:sender, text:"/cmds"});
+  const guide = await observe("command guide", records => sentTo(records, sender, "sendMessage", "commands</b>"));
+  assert.ok(buttons(guide.payload).some(button => button.callback_data === "help:admin"));
   await tapMenu(menuMessage, "admin_action:back", "Admin tools");
   await inject({userId:recipient, text:"/settings"});
   await observe("admin shortcut permission check", records =>

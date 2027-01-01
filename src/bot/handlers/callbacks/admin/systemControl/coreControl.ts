@@ -45,7 +45,7 @@ coreControlCallbacks.callbackQuery("settings_menu:control", async (ctx) => {
             .row()
             .text("📊 Ratings", "control:ratings").text("📊 Queue Stats", "control:queuestats")
             .row()
-            .text("⬅️ Back to Menu", "settings_menu:back").text("❌ Close", "settings_menu:close"),
+            .text("Back", "admin_menu:system").text("❌ Close", "settings_menu:close"),
     });
     await helpers.safeAnswerCallback(ctx);
 });
@@ -79,7 +79,7 @@ coreControlCallbacks.callbackQuery("control:reload", async (ctx) => {
         await helpers.safeAnswerCallback(ctx, `❌ Reload failed: ${error instanceof Error ? error.message : "Unknown error"}`, true);
     }
 });
-coreControlCallbacks.callbackQuery("control:restart", async (ctx) => {
+coreControlCallbacks.callbackQuery(["control:restart", "control:restart:system"], async (ctx) => {
     if (!helpers.hasAdminPermission(ctx.dbUser)) {
         await helpers.safeAnswerCallback(ctx, "❌ Admin only");
         return;
@@ -91,7 +91,7 @@ coreControlCallbacks.callbackQuery("control:restart", async (ctx) => {
         parse_mode: "HTML",
         reply_markup: new grammy.InlineKeyboard()
             .text("✅ Yes, Restart", "control:restart:confirm").style("danger")
-            .text("❌ Cancel", "settings_menu:control"),
+            .text("Cancel", ctx.callbackQuery.data.endsWith(":system") ? "admin_menu:system" : "settings_menu:control"),
     });
     await helpers.safeAnswerCallback(ctx);
 });

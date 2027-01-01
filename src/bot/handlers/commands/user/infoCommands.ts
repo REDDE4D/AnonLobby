@@ -12,48 +12,16 @@ import {
 import * as dynamicSettings from "../../../../utils/dynamicSettings";
 import { settingsManager } from "../../../../utils/settingsManager";
 import { logger } from "../../../../utils/logger";
-import { hasAnyPermission, hasPermission } from "../../../services/roleService";
+import { commandHelpView } from "../../callbacks/help";
 
 export const infoCommands = new Composer<BotContext>();
 
 /**
  * /help command - Interactive help menu with button navigation
  */
-infoCommands.command("help", async (ctx) => {
-  const user = ctx.dbUser!;
-  const isMod = hasAnyPermission(user, ["warn_users", "kick_users", "ban_users", "mute_users"]);
-  const isAdmin = hasPermission(user, "manage_settings");
-
-  const helpText =
-    `📚 <b>${dynamicSettings.getLobbyName()} Help</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `💬 <b>HOW IT WORKS</b>\n` +
-    `• Messages are relayed anonymously to all members\n` +
-    `• Your alias and rank emoji are shown instead of your name\n` +
-    `• Rank-based quotas and perks reward active members\n\n` +
-    `<i>Select a category below to learn more. Use /version for the official source and credits.</i>`;
-
-  const { InlineKeyboard } = await import("grammy");
-
-  // Build keyboard using fluent builder
-  const keyboard = new InlineKeyboard()
-    .text("⚡ Basic", "help:basic").text("👥 Social", "help:social")
-    .row()
-    .text("🎫 Support", "help:support").text("🏆 Ranks", "help:ranks")
-    .row()
-    .text("📋 Info", "help:info").text("📦 Archive", "help:archive");
-
-  if (isMod) {
-    keyboard.row().text("🛡️ Mod Commands", "help:mod");
-  }
-  if (isAdmin) {
-    keyboard.row().text("⚙️ Admin Commands", "help:admin");
-  }
-
-  await ctx.reply(helpText, {
-    parse_mode: "HTML",
-    reply_markup: keyboard,
-  });
+infoCommands.command(["help", "cmds"], async (ctx) => {
+  const { text, keyboard } = commandHelpView(ctx.dbUser!);
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard });
 });
 
 /**

@@ -110,7 +110,7 @@ rejectionReasonsMenuCallbacks.callbackQuery(
           .row();
       }
 
-      keyboard.text("🔙 Back", "admin_menu");
+      keyboard.text("Back", "admin_menu:joining");
 
       await safeEditMessageText(ctx, message, {
         parse_mode: "HTML",

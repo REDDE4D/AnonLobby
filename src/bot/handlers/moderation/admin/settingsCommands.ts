@@ -16,6 +16,7 @@ export const settingsCommandsHandler = new Composer<BotContext>();
 settingsCommandsHandler.use(adminGroupSetupHandler);
 
 async function showLobbySetup(ctx: BotContext): Promise<void> {
+  if (ctx.from) clearSettingEditSession(ctx.from.id);
   const approval = settingsManager.getApprovalConfiguration();
   const group = getAdminGroupChatId();
   const registrationOpen = settingsManager.getOrDefault("registration_open", true);
@@ -28,7 +29,7 @@ async function showLobbySetup(ctx: BotContext): Promise<void> {
     : "";
   const weeklyQuota = settingsManager.getWeeklyMediaRequirement();
 
-  await ctx.reply(
+  const text =
     `<b>Lobby setup</b>\n\n` +
       `<b>Lobby:</b> ${escapeHtml(getLobbyName())}\n` +
       `<b>Registration:</b> ${registration}\n` +
@@ -37,22 +38,28 @@ async function showLobbySetup(ctx: BotContext): Promise<void> {
       `<b>Weekly quota:</b> ${weeklyQuota} media\n` +
       `<b>Admin group:</b> ${group ? "Configured" : "Not configured"}\n\n` +
       `Use /adminchat with your Telegram group ID to route moderation alerts, or review requests with /pendingapprovals and /appeals in this chat.\n\n` +
-      `Use /editrules and /editwelcome to set onboarding text. Return with /setup after changing a setting.`,
+      `Use /editrules and /editwelcome to set onboarding text.`;
+  const options =
     {
-      parse_mode: "HTML",
+      parse_mode: "HTML" as const,
       reply_markup: new InlineKeyboard()
-        .text("Lobby name", "edit_setting:lobby_name")
-        .text("Approval mode", "edit_setting:approval_mode").row()
-        .text("Require approval", "edit_setting:approval_enabled")
-        .text("Approval options", "settings_menu:approval").row()
-        .text("Initial quota", "edit_setting:initial_media_requirement")
-        .text("Initial window", "edit_setting:initial_media_window_minutes").row()
-        .text("Weekly quota", "edit_setting:weekly_media_requirement").row()
-        .text("Registration", "edit_setting:registration_open")
-        .text("Invite only", "edit_setting:invite_only_enabled").row()
-        .text("Admin group setup", "adminchat:open"),
-    }
-  );
+        .text("Lobby name", "edit_setting:lobby_name:u")
+        .text("Approval mode", "edit_setting:approval_mode:u").row()
+        .text("Require approval", "edit_setting:approval_enabled:u")
+        .text("Approval options", "settings_menu:approval:u").row()
+        .text("Initial quota", "edit_setting:initial_media_requirement:u")
+        .text("Initial window", "edit_setting:initial_media_window_minutes:u").row()
+        .text("Weekly quota", "edit_setting:weekly_media_requirement:u").row()
+        .text("Registration", "edit_setting:registration_open:u")
+        .text("Invite only", "edit_setting:invite_only_enabled:u").row()
+        .text("Admin group setup", "adminchat:open").row()
+        .text("Back", "admin_menu:joining"),
+    };
+  if (ctx.callbackQuery) {
+    await ctx.editMessageText(text, options);
+  } else {
+    await ctx.reply(text, options);
+  }
 }
 
 settingsCommandsHandler.command("setup", async (ctx) => {
@@ -86,7 +93,40 @@ settingsCommandsHandler.command(["admin", "settings"], async (ctx) => {
 /**
  * /ratelimits command - view and manage auto-blocked users (admin/mod only)
  */
-settingsCommandsHandler.command("ratelimits", async (ctx) => {
+settingsCommandsHandler.command("ratelimits", (ctx) => showRateLimits(ctx, false));
+settingsCommandsHandler.callbackQuery(["admin_action:ratelimits", "ratelimit:refresh", "ratelimit:refresh:chat"], async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showRateLimits(ctx, ctx.callbackQuery.data !== "ratelimit:refresh");
+});
+
+settingsCommandsHandler.callbackQuery(/^ratelimit:unblock:(\d+)(:chat)?$/, async (ctx) => {
+  if (!isMod(ctx) && !isAdmin(ctx)) {
+    await ctx.answerCallbackQuery("Moderators and admins only.");
+    return;
+  }
+  const { unblockUser } = await import("../../../services/rateLimit/userRateLimit");
+  const unblocked = unblockUser(Number(ctx.match[1]));
+  await ctx.answerCallbackQuery(unblocked ? "Member unblocked." : "This block has already expired.");
+  await showRateLimits(ctx, Boolean(ctx.match[2]));
+});
+
+async function showRateLimits(ctx: BotContext, fromChatMenu: boolean) {
+  async function show(text: string, keyboard: InlineKeyboard) {
+    const options = { parse_mode: "HTML" as const, reply_markup: keyboard };
+    if (ctx.callbackQuery) {
+      await ctx.editMessageText(text, options);
+    } else {
+      await ctx.reply(text, options);
+    }
+  }
+
+  const suffix = fromChatMenu ? ":chat" : "";
+  function addNavigation(keyboard: InlineKeyboard) {
+    keyboard.text("Refresh", `ratelimit:refresh${suffix}`);
+    if (fromChatMenu) keyboard.text("Back", "admin_menu:chat");
+    return keyboard;
+  }
+
   if (!isMod(ctx) && !isAdmin(ctx)) {
     await ctx.reply(
       "❌ This command is only available to moderators and admins."
@@ -102,11 +142,7 @@ settingsCommandsHandler.command("ratelimits", async (ctx) => {
       const blockedUsers = getAllAutoBlockedUsers();
 
     if (blockedUsers.length === 0) {
-      await ctx.reply(
-        "✅ <b>No Auto-Blocked Users</b>\n\n" +
-          "There are currently no users blocked by the rate limiting system.",
-        { parse_mode: "HTML" }
-      );
+      await show("<b>No temporarily blocked members</b>", addNavigation(new InlineKeyboard()));
       return;
     }
 
@@ -156,21 +192,16 @@ settingsCommandsHandler.command("ratelimits", async (ctx) => {
 
       rateLimitKeyboard.text(
         `🔓 ${label}`,
-        `ratelimit:unblock:${blockedUser.userId}`
+        `ratelimit:unblock:${blockedUser.userId}${suffix}`
       ).row();
     }
 
     // Add refresh button
-    rateLimitKeyboard.text("🔄 Refresh", "ratelimit:refresh");
-
-    await ctx.reply(message, {
-      parse_mode: "HTML",
-      reply_markup: rateLimitKeyboard,
-    });
+    await show(message, addNavigation(rateLimitKeyboard));
 
     logger.info(`Rate limit blocked users viewed by ${user.alias}`);
   } catch (error) {
     logger.error("Error listing rate limit blocked users", { error });
     await ctx.reply("❌ An error occurred while fetching blocked users.");
   }
-});
+}

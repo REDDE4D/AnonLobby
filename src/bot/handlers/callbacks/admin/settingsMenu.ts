@@ -43,6 +43,7 @@ interface SettingEditSession {
   key: string;
   category: SettingCategory;
   currentValue: any;
+  backCallback: string;
 }
 
 const settingEditSessions = new LRUCache<number, SettingEditSession>({
@@ -94,6 +95,22 @@ settingsMenuCallbacks.callbackQuery("settings_menu:close", async (ctx) => {
  */
 const allCategoryIds = TAXONOMY.flatMap((g) => g.categories.map((c) => c.id));
 
+const shortcutParents: Record<string, string> = {
+  j: "admin_menu:joining",
+  l: "admin_menu:lobby",
+  u: "lobby_setup:open",
+};
+
+function settingParent(setting: BotSetting, origin: string | undefined) {
+  const subGroup = getSubGroupForKey(setting.category, setting.key);
+  if (origin && shortcutParents[origin]) return shortcutParents[origin];
+  if (origin === "fa") return `settings_menu:${setting.category}:a`;
+  if (origin === "sj" && subGroup) return `settings_sub:${setting.category}:${subGroup}:j`;
+  return subGroup
+    ? `settings_sub:${setting.category}:${subGroup}${origin === "su" ? ":u" : origin === "sa" ? ":a" : ""}`
+    : `settings_menu:${setting.category}`;
+}
+
 const sectionForCategory: Record<string, string> = {
   approval: "joining",
   appeals: "joining",
@@ -106,7 +123,7 @@ const sectionForCategory: Record<string, string> = {
 };
 
 for (const category of allCategoryIds) {
-  settingsMenuCallbacks.callbackQuery(`settings_menu:${category}`, async (ctx) => {
+  settingsMenuCallbacks.callbackQuery([`settings_menu:${category}`, `settings_menu:${category}:u`, `settings_menu:${category}:a`], async (ctx) => {
     const user = ctx.dbUser!;
 
     if (!hasAdminPermission(user)) {
@@ -126,7 +143,10 @@ for (const category of allCategoryIds) {
     // Determine back button destination (parent grouping)
     const parentGrouping = findCategoryById(category)?.grouping;
     const section = sectionForCategory[category];
-    const backCallback = section ? `admin_menu:${section}`
+    const origin = ctx.callbackQuery.data.split(":")[2];
+    const backCallback = origin === "u" ? shortcutParents.u
+      : origin === "a" ? `settings_grouping:${parentGrouping}`
+      : section ? `admin_menu:${section}`
       : parentGrouping ? `settings_grouping:${parentGrouping}` : "settings_menu:back";
 
     if (catMeta?.hasSubGroups) {
@@ -141,7 +161,7 @@ for (const category of allCategoryIds) {
         keyboard
           .text(
             `${sg.icon} ${sg.label} (${sg.keys.length})`,
-            `settings_sub:${category}:${sg.slug}`
+            `settings_sub:${category}:${sg.slug}${origin ? `:${origin}` : ""}`
           )
           .style("primary")
           .row();
@@ -175,7 +195,7 @@ for (const category of allCategoryIds) {
         const restartFlag = setting.requires_restart ? "⚠️ " : "";
         message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
         message += `<i>${setting.description}</i>\n\n`;
-        keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
+        keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}${origin === "a" ? ":fa" : ""}`).row();
       }
 
       keyboard
@@ -195,7 +215,7 @@ for (const category of allCategoryIds) {
 /**
  * Sub-group view - shows settings within a specific sub-group
  */
-settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx) => {
+settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)(?::([jua]))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -207,6 +227,7 @@ settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx
 
   const category = ctx.match[1];
   const slug = ctx.match[2];
+  const origin = ctx.match[3];
 
   const catDisplay = CATEGORY_DISPLAY[category];
   const subGroup = getSubGroup(category, slug);
@@ -236,12 +257,12 @@ settingsMenuCallbacks.callbackQuery(/^settings_sub:([^:]+):([^:]+)$/, async (ctx
     const restartFlag = setting.requires_restart ? "⚠️ " : "";
     message += `<b>${restartFlag}${label}:</b> ${displayValue}\n`;
     message += `<i>${setting.description}</i>\n\n`;
-    keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}`).row();
+    keyboard.text(`✏️ Edit ${label}`, `edit_setting:${setting.key}${origin ? `:s${origin}` : ""}`).row();
   }
 
   // Back goes to category (sub-group list), not main menu
   keyboard
-    .text(`⬅️ Back to ${catDisplay.label}`, `settings_menu:${category}`)
+    .text("Back", origin === "j" ? shortcutParents.j : `settings_menu:${category}${origin ? `:${origin}` : ""}`)
     .text("❌ Close", "settings_menu:close").style("danger");
 
   await safeEditMessageText(ctx, message, {
@@ -292,8 +313,8 @@ settingsMenuCallbacks.callbackQuery(/^settings_grouping:(lobby|operator)$/, asyn
   for (let i = 0; i < categories.length; i += 2) {
     const a = categories[i];
     const b = categories[i + 1];
-    keyboard.text(`${a.icon} ${a.label}`, `settings_menu:${a.id}`).style("primary");
-    if (b) keyboard.text(`${b.icon} ${b.label}`, `settings_menu:${b.id}`).style("primary");
+    keyboard.text(`${a.icon} ${a.label}`, `settings_menu:${a.id}:a`).style("primary");
+    if (b) keyboard.text(`${b.icon} ${b.label}`, `settings_menu:${b.id}:a`).style("primary");
     keyboard.row();
   }
   keyboard
@@ -312,7 +333,7 @@ settingsMenuCallbacks.callbackQuery(/^settings_grouping:(lobby|operator)$/, asyn
 /**
  * Edit setting - show current value and prompt for new value
  */
-settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
+settingsMenuCallbacks.callbackQuery(/^edit_setting:([^:]+)(?::(j|l|u|sj|su|sa|fa))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -328,11 +349,16 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
     return;
   }
 
+  const origin = ctx.match[2];
+  const backCallback = settingParent(setting, origin);
+  const suffix = origin ? `:${origin}` : "";
+
   // Store session for text input handling
   settingEditSessions.set(user.telegram_id, {
     key: setting.key,
     category: setting.category,
     currentValue: setting.value,
+    backCallback,
   });
 
   const label = key === "approval_mode" ? "How members qualify" : getSettingLabel(setting.key);
@@ -365,8 +391,8 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
   // Add special buttons for boolean settings
   if (setting.type === "boolean") {
     keyboard
-      .text("✅ Enable", `set_setting:${key}:true`).style("success")
-      .text("❌ Disable", `set_setting:${key}:false`).style("danger")
+      .text("✅ Enable", `set_setting:${key}:true${suffix}`).style("success")
+      .text("❌ Disable", `set_setting:${key}:false${suffix}`).style("danger")
       .row();
   }
 
@@ -377,21 +403,16 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
       keyboard
         .text(
           `${isCurrent ? "✓ " : ""}${mode.label}`,
-          `set_setting:${key}:${mode.value}`
+          `set_setting:${key}:${mode.value}${suffix}`
         )
         .row();
     }
   }
 
-  // Add cancel button - navigate back to sub-group if applicable
-  const cancelSubGroup = getSubGroupForKey(setting.category, setting.key);
-  const cancelCallback = key === "approval_mode" ? "admin_menu:joining" : cancelSubGroup
-    ? `settings_sub:${setting.category}:${cancelSubGroup}`
-    : `settings_menu:${setting.category}`;
   if (key === "approval_mode") {
-    keyboard.text("Back", cancelCallback);
+    keyboard.text("Back", backCallback);
   } else {
-    keyboard.text("Cancel", cancelCallback).text("Close", "settings_menu:close");
+    keyboard.text("Cancel", backCallback).text("Close", "settings_menu:close");
   }
 
   await safeEditMessageText(ctx, message, {
@@ -405,7 +426,7 @@ settingsMenuCallbacks.callbackQuery(/^edit_setting:(.+)$/, async (ctx) => {
 /**
  * Set setting value (from button click)
  */
-settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) => {
+settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):([^:]+)(?::(j|l|u|sj|su|sa|fa))?$/, async (ctx) => {
   const user = ctx.dbUser!;
 
   if (!hasAdminPermission(user)) {
@@ -443,13 +464,8 @@ settingsMenuCallbacks.callbackQuery(/^set_setting:([^:]+):(.+)$/, async (ctx) =>
     // Get the setting to find its category for back button
     const setting = await getSetting(key);
 
-    // Navigate back to sub-group if applicable
-    const backSubGroup = setting ? getSubGroupForKey(setting.category, setting.key) : null;
-    const backCallback = key === "approval_mode" ? "admin_menu:joining" : backSubGroup && setting
-      ? `settings_sub:${setting.category}:${backSubGroup}`
-      : setting
-        ? `settings_menu:${setting.category}`
-        : "settings_menu:back";
+    clearSettingEditSession(user.telegram_id);
+    const backCallback = setting ? settingParent(setting, ctx.match[3]) : "settings_menu:back";
 
     const restartNote = setting?.requires_restart
       ? `\n\n⚠️ <b>This change requires a bot restart to take effect.</b>`

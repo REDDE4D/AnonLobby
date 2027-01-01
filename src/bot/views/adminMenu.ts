@@ -23,9 +23,9 @@ const sections = {
   joining: {
     title: "Joining",
     rows: [
-      [["How members qualify", "edit_setting:approval_mode"], ["Require approval", "edit_setting:approval_enabled"]],
-      [["Registration", "settings_sub:approval:registration"], ["Introduction requirements", "settings_sub:approval:textmode"]],
-      [["New-member media", "settings_sub:quotas:onboarding"], ["Invite only", "edit_setting:invite_only_enabled"]],
+      [["How members qualify", "edit_setting:approval_mode:j"], ["Require approval", "edit_setting:approval_enabled:j"]],
+      [["Registration", "settings_sub:approval:registration:j"], ["Introduction requirements", "settings_sub:approval:textmode:j"]],
+      [["New-member media", "settings_sub:quotas:onboarding:j"], ["Invite only", "edit_setting:invite_only_enabled:j"]],
       [["Rejection messages", "settings_menu:rejection_reasons"], ["Guided setup", "lobby_setup:open"]],
       [["Required group", "settings_menu:hub"], ["Appeal settings", "settings_menu:appeals"]],
     ],
@@ -42,7 +42,7 @@ const sections = {
   lobby: {
     title: "Lobby",
     rows: [
-      [["Lobby name", "edit_setting:lobby_name"], ["Send announcement", "admin_action:announce"]],
+      [["Lobby name", "edit_setting:lobby_name:l"], ["Send announcement", "admin_action:announce"]],
       [["Edit rules", "admin_action:editrules"], ["Edit welcome", "admin_action:editwelcome"]],
       [["Polls", "admin:polls:0"], ["Vouchers", "admin_menu:vouchers"]],
     ],
@@ -51,9 +51,9 @@ const sections = {
     title: "System",
     rows: [
       [["Health", "admin_menu:health"], ["Queue stats", "admin_action:queuestats"]],
-      [["Maintenance", "control:maintenance"], ["Admin group setup", "adminchat:open"]],
-      [["Restart bot and worker", "control:restart"], ["Clear logs and queues", "admin_action:cleanup"]],
-      [["System controls", "settings_menu:control"], ["Advanced settings", "settings_grouping:operator"]],
+      [["System controls & maintenance", "settings_menu:control"], ["Admin group setup", "adminchat:open"]],
+      [["Restart bot and worker", "control:restart:system"], ["Clear logs and queues", "admin_action:cleanup"]],
+      [["Advanced settings", "settings_grouping:operator"]],
     ],
   },
 } as const;

@@ -369,7 +369,7 @@ async function showPollList(ctx: BotContext, page: number) {
     }
 
     keyboard
-      .text("🔙 Back to Admin", "admin_action:back")
+      .text("Back", "admin_menu:lobby")
       .text("🔒 Close", "admin_action:close");
 
     await safeEditMessageText(ctx, message, {

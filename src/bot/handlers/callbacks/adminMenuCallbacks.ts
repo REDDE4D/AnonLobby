@@ -132,7 +132,7 @@ adminMenuCallbacks.callbackQuery("admin_action:createpoll", async (ctx) => {
 /**
  * Back to main admin action menu
  */
-adminMenuCallbacks.callbackQuery("admin_action:back", async (ctx) => {
+adminMenuCallbacks.callbackQuery(["admin_action:back", "admin_menu"], async (ctx) => {
   if (!ctx.dbUser || !hasAdminPermission(ctx.dbUser)) {
     await safeAnswerCallback(ctx, "Admins only.");
     return;

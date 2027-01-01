@@ -77,10 +77,10 @@ describe("/setup", () => {
       .flat()
       .map((button: { callback_data: string }) => button.callback_data);
     expect(callbacks).toEqual(expect.arrayContaining([
-      "edit_setting:approval_mode",
-      "edit_setting:approval_enabled",
-      "edit_setting:registration_open",
-      "edit_setting:initial_media_requirement",
+      "edit_setting:approval_mode:u",
+      "edit_setting:approval_enabled:u",
+      "edit_setting:registration_open:u",
+      "edit_setting:initial_media_requirement:u",
     ]));
   });
 

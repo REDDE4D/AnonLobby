@@ -15,6 +15,7 @@ import {
   hasAdminPermission,
 } from "../shared/helpers";
 import * as dynamicSettings from "../../../../utils/dynamicSettings";
+import { escapeHtml } from "../../../../utils/telegram";
 import { settingsManager } from "../../../../utils/settingsManager";
 
 export const helpCallbacks = new Composer<BotContext>();
@@ -26,16 +27,15 @@ export const helpCallbacks = new Composer<BotContext>();
 /**
  * Create main help menu keyboard based on user role
  */
-function createMainHelpKeyboard(role: string) {
-  const isMod = role === "mod" || role === "admin";
-  const isAdmin = role === "admin";
+function createMainHelpKeyboard(user: NonNullable<BotContext["dbUser"]>) {
+  const isMod = hasModerationPermission(user);
+  const isAdmin = hasAdminPermission(user);
 
   const keyboard = new InlineKeyboard()
-    .text("⚡ Basic", "help:basic").text("👥 Social", "help:social")
-    .row()
-    .text("🏆 Ranks", "help:ranks").text("📋 Info", "help:info")
-    .row()
-    .text("📂 Topics", "help:topics").text("📦 Archive", "help:archive");
+    .text("Basics", "help:basic").text("Social", "help:social").row()
+    .text("Support", "help:support").text("Ranks", "help:ranks").row()
+    .text("Lobby info", "help:info").text("Archive", "help:archive").row()
+    .text("Topics", "help:topics");
 
   // Add mod/admin buttons if applicable
   if (isMod || isAdmin) {
@@ -88,30 +88,30 @@ function createAdminBackButton() {
 /**
  * Main help menu - shows intro and category buttons
  */
+export function commandHelpView(user: NonNullable<BotContext["dbUser"]>) {
+  return {
+    text: `<b>${escapeHtml(dynamicSettings.getLobbyName())} commands</b>\n\n` +
+      "Choose a category to see the available commands. Use /version for the official source and credits.",
+    keyboard: createMainHelpKeyboard(user),
+  };
+}
+
 helpCallbacks.callbackQuery("help:main", async (ctx) => {
-  const user = ctx.dbUser!;
-
-  const mainText =
-    `📚 <b>${dynamicSettings.getLobbyName()} Help</b>\n` +
-    `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
-    `💬 <b>HOW IT WORKS</b>\n` +
-    `• Messages are relayed anonymously to all members\n` +
-    `• Your alias and rank emoji are shown instead of your name\n` +
-    `• Rank-based quotas and perks reward active members\n\n` +
-    `<i>Select a category below to learn more:</i>`;
-
-  const keyboard = createMainHelpKeyboard(user.role);
-
-  await safeEditMessageText(ctx, mainText, {
-    parse_mode: "HTML",
-    reply_markup: keyboard,
-  });
+  const { text, keyboard } = commandHelpView(ctx.dbUser!);
+  await safeEditMessageText(ctx, text, { parse_mode: "HTML", reply_markup: keyboard });
   await safeAnswerCallback(ctx);
 });
 
-// ============================================================================
-// User Category Callbacks
-// ============================================================================
+helpCallbacks.callbackQuery("help:support", async (ctx) => {
+  await safeEditMessageText(ctx,
+    "<b>Support commands</b>\n\n" +
+    "/flag [reason] — Reply to a message to report it.\n" +
+    "/appeal &lt;reason&gt; — Appeal a ban.\n" +
+    "/cmds — Open this command guide.",
+    { parse_mode: "HTML", reply_markup: createBackButton() },
+  );
+  await safeAnswerCallback(ctx);
+});
 
 /**
  * Basic commands
@@ -121,11 +121,12 @@ helpCallbacks.callbackQuery("help:basic", async (ctx) => {
     `⚡ <b>Basic Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `/start - Start or restart the bot\n` +
-    `/help - Show this help menu\n` +
+    `/cmds or /help - Open the command guide\n` +
     `/stats - View your statistics and rank\n` +
     `/perks - View all rank tiers and benefits\n` +
     `/leaderboard - View top contributors\n` +
     `/alias - Change your display name\n` +
+    `/intro - Submit an introduction when required\n` +
     `/version - Show bot version\n` +
     `/test - Check bot connection status`;
 
@@ -147,6 +148,7 @@ helpCallbacks.callbackQuery("help:social", async (ctx) => {
     `  <i>Can also reply to a message</i>\n\n` +
     `/flag [reason] - Report content\n` +
     `  <i>Must reply to the message to flag</i>\n\n` +
+    `/invite or /recommend [reason] - Request an invitation when enabled\n\n` +
     `<b>Blocking:</b>\n` +
     `• Blocked users can't see your messages\n` +
     `• You won't see their messages either\n` +
@@ -357,7 +359,7 @@ helpCallbacks.callbackQuery("help:admin:users", async (ctx) => {
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `<b>ROLES:</b>\n` +
     `/promote &lt;alias&gt; &lt;role&gt; - Change role\n` +
-    `  <i>Roles: user, mod, admin</i>\n` +
+    `/setrole &lt;alias&gt; &lt;role&gt; - Assign a named role\n` +
     `/viewadmins - List all admins\n` +
     `/viewmoderators - List all mods\n\n` +
     `<b>WHITELIST:</b>\n` +
@@ -365,7 +367,10 @@ helpCallbacks.callbackQuery("help:admin:users", async (ctx) => {
     `/unwhitelist &lt;alias&gt; - Remove\n` +
     `/viewwhitelist - View all\n\n` +
     `<b>APPROVALS:</b>\n` +
-    `/pendingapprovals - View pending\n` +
+    `/pendingapprovals - Review join requests\n` +
+    `/appeals [page] - Review ban appeals\n` +
+    `/invites - Review invitations\n` +
+    `/createinvite [count] [reason] - Create invite codes\n` +
     `/incompleteusers - View incomplete\n` +
     `/recreateapprovals - Recreate approvals\n\n` +
     `<b>REGISTRATION:</b>\n` +
@@ -373,7 +378,10 @@ helpCallbacks.callbackQuery("help:admin:users", async (ctx) => {
     `/denyregister - Remove from allowlist\n` +
     `/viewallowlist - View allowlist\n\n` +
     `<b>QUOTA:</b>\n` +
-    `/lowquota - Users with low quota`;
+    `/lowquota - Users with low quota\n` +
+    `/inactiveusers - List inactive members\n` +
+    `/reactivate &lt;alias&gt; - Reactivate a member\n` +
+    `/resetstrikes &lt;alias&gt; - Reset a member’s strikes`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
@@ -404,7 +412,10 @@ helpCallbacks.callbackQuery("help:admin:content", async (ctx) => {
     `<b>MEDIA BLOCKING:</b>\n` +
     `/blockmedia &lt;file_id&gt; - Block media\n` +
     `/unblockmedia &lt;file_id&gt; - Unblock\n` +
-    `/listblockedmedia - View blocked`;
+    `/listblockedmedia - View blocked\n\n` +
+    `/purge - Open message cleanup\n` +
+    `/purge_user &lt;alias&gt; &lt;count|all&gt; - Clean up one member’s messages\n` +
+    `/cancel_purge or /cancel_purge_user - Cancel your active cleanup`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
@@ -436,7 +447,8 @@ helpCallbacks.callbackQuery("help:admin:lobby", async (ctx) => {
     `<b>RESTRICTIONS:</b>\n` +
     `/restrict - Configure restrictions\n\n` +
     `<b>MENUS:</b>\n` +
-    `/admin - Admin tools (/settings opens the same menu)`;
+    `/admin or /settings - Open Admin tools\n` +
+    `/setup - Open guided lobby setup`;
 
   await safeEditMessageText(ctx, text, {
     parse_mode: "HTML",
@@ -460,8 +472,12 @@ helpCallbacks.callbackQuery("help:admin:system", async (ctx) => {
     `🔧 <b>System Commands</b>\n` +
     `━━━━━━━━━━━━━━━━━━━━━━\n\n` +
     `<b>RATE LIMITS:</b>\n` +
-    `/ratelimits - View violations\n\n` +
-    `<b>QUEUES:</b>\n` +
+    `/ratelimits - View and unblock temporarily blocked members\n\n` +
+    `<b>BOT AND QUEUES:</b>\n` +
+    `/health - Check Telegram polling and relay workers in private chat\n` +
+    `/adminchat &lt;group ID&gt; - Set up the admin group\n` +
+    `/admintopic - Show admin topic mapping options\n` +
+    `/federationstatus - Check federation status\n` +
     `/queuestats - Queue statistics\n` +
     `/clearqueues - Clear all queues\n\n` +
     `<b>TOPIC CLEANUP:</b>\n` +

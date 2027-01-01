@@ -292,7 +292,7 @@ dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
         {
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:lobby")
+            .text("⬅️ Back", "admin_menu:review")
             .text("❌ Close", "admin_action:close"),
         }
       );
@@ -319,7 +319,7 @@ dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:lobby")
+        .text("⬅️ Back", "admin_menu:review")
         .text("❌ Close", "admin_action:close"),
     });
 
@@ -327,92 +327,6 @@ dataActionsCallbacks.callbackQuery("admin_action:flags", async (ctx) => {
   } catch (error) {
     logger.error("Error fetching flags", { error });
     await safeAnswerCallback(ctx, "❌ Error loading flags");
-  }
-});
-
-/**
- * View rate limited users
- */
-dataActionsCallbacks.callbackQuery("admin_action:ratelimits", async (ctx) => {
-  const user = ctx.dbUser!;
-
-  if (user.role !== "admin" && user.role !== "mod") {
-    await safeAnswerCallback(ctx, "❌ Moderator/Admin only");
-    return;
-  }
-
-  try {
-    const { getUserById } = await import("../../../services/user");
-
-    // TODO: Implement getAllRateLimitStats function in rateLimit service
-    const allStats: any[] = []; // getAllRateLimitStats();
-
-    // Filter only auto-blocked users
-    const blockedUsers = allStats.filter((stat: any) => stat.autoBlocked);
-
-    if (blockedUsers.length === 0) {
-      await safeEditMessageText(
-        ctx,
-        `✅ <b>No Rate Limited Users</b>\n\n` +
-          `No users are currently auto-blocked for rate limiting.`,
-        {
-          parse_mode: "HTML",
-          reply_markup: new InlineKeyboard()
-            .text("⬅️ Back", "admin_action:lobby")
-            .text("❌ Close", "admin_action:close"),
-        }
-      );
-      await safeAnswerCallback(ctx);
-      return;
-    }
-
-    let message = `⏱️ <b>Rate Limited Users</b> (${blockedUsers.length})\n\n`;
-    message += `<i>Users currently auto-blocked for excessive messaging</i>\n\n`;
-
-    // Show progress bar for processing
-    let processed = 0;
-    let lastUpdate = 0;
-    const total = Math.min(blockedUsers.length, 15);
-
-    for (const stat of blockedUsers.slice(0, 15)) {
-      const targetUser = await getUserById(stat.userId);
-      const userDisplay = targetUser?.alias || `User ${stat.userId}`;
-
-      message += `• <b>${escapeHtml(userDisplay)}</b>\n`;
-      message += `  Messages: ${stat.messageCount}/${stat.maxMessages}\n`;
-      message += `  Window: ${stat.windowMs / 1000}s\n\n`;
-
-      processed++;
-
-      // Update progress periodically
-      if (shouldUpdateProgress(processed, total, lastUpdate)) {
-        const progressBar = createProgressBar(processed, total, 15);
-        await safeEditMessageText(
-          ctx,
-          `⏱️ <b>Loading Rate Limited Users...</b>\n\n${progressBar}\n\nProcessing ${processed}/${total} users...`,
-          { parse_mode: "HTML" }
-        );
-        lastUpdate = processed;
-      }
-    }
-
-    if (blockedUsers.length > 15) {
-      message += `\n<i>...and ${blockedUsers.length - 15} more</i>\n`;
-    }
-
-    message += `\nTo unblock a user, use:\n<code>/unblock &lt;alias&gt;</code>`;
-
-    await safeEditMessageText(ctx, message, {
-      parse_mode: "HTML",
-      reply_markup: new InlineKeyboard()
-        .text("⬅️ Back", "admin_action:lobby")
-        .text("❌ Close", "admin_action:close"),
-    });
-
-    await safeAnswerCallback(ctx);
-  } catch (error) {
-    logger.error("Error fetching rate limits", { error });
-    await safeAnswerCallback(ctx, "❌ Error loading rate limits");
   }
 });
 
@@ -442,9 +356,9 @@ dataActionsCallbacks.callbackQuery("admin_action:queuestats", async (ctx) => {
     await safeEditMessageText(ctx, message, {
       parse_mode: "HTML",
       reply_markup: new InlineKeyboard()
-        .text("🔄 Refresh", "control:queuestats:refresh")
+        .text("🔄 Refresh", "admin_action:queuestats")
         .row()
-        .text("⬅️ Back", "admin_action:lobby")
+        .text("⬅️ Back", "admin_menu:system")
         .text("❌ Close", "admin_action:close"),
     });
 
