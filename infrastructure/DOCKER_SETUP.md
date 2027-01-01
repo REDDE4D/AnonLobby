@@ -103,6 +103,10 @@ If you deploy from a source archive, set `ANONLOBBY_REVISION` to that archive's
 full Git commit SHA before building. Update notices need both an installed
 revision and a configured admin group.
 
+Send `/health` in a private chat with the bot as a lobby admin. It shows
+when Telegram polling last succeeded and reports connected workers, backlog,
+and retained failures for the message and album queues.
+
 Dashboard account security, host provisioning, Telegram Desktop account
 uploads, and cross-bot panel controls require the optional dashboard or
 host tooling. They do not have equivalent Telegram commands.

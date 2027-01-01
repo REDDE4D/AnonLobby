@@ -151,3 +151,14 @@ Tests should be run in CI/CD pipelines before deployment:
 - [Jest Documentation](https://jestjs.io/docs/getting-started)
 - [ts-jest Documentation](https://kulshekhar.github.io/ts-jest/)
 - [Testing Best Practices](https://testingjavascript.com/)
+
+## Bot-only relay smoke test
+
+Run `bash tests/relay/bot-only-smoke.sh` from the repository with Docker
+Compose, Node.js, and OpenSSL installed. The test starts an isolated bot,
+worker, PostgreSQL, PgBouncer, Redis, and a simulated Telegram API. It uses
+disposable credentials and volumes, and removes its containers and volumes
+on exit.
+
+The test checks private admin access to `/health`, text and reply delivery,
+single photos, albums, and removal of upload progress messages.

@@ -46,6 +46,7 @@ import { createBot, clearAllQueues } from "./setup";
 import { registerPaymentHandlers } from "./payments";
 import { registerShutdownHandlers } from "./shutdown";
 import { setupScheduledJobs, setJobsBotInstance } from "./jobs";
+import { observeTelegramPolling } from "./services/botHealthService";
 import { setMaintenanceTelegramInstance } from "./services/maintenanceService";
 import { runStartupHealthCheck as runHubHealthCheck } from "./services/hubGroupService";
 
@@ -270,18 +271,18 @@ async function launchBot(bot: ReturnType<typeof createBot>): Promise<void> {
   logger.info(`📋 Configuring allowed updates: ${allowedUpdates.join(", ")}`);
 
   const skipPending = dynamicSettings.getSkipPendingUpdatesOnRestart();
+  observeTelegramPolling(bot.api);
   bot.start({
     drop_pending_updates: skipPending,
     allowed_updates: [...allowedUpdates],
+    onStart: () => {
+      logger.info("✅ Bot started successfully!");
+      logger.info("💳 Payment updates (pre_checkout_query) are now enabled");
+      if (skipPending) {
+        logger.info("⏭️ All pending updates from the previous session were deleted");
+      }
+    },
   });
-
-  logger.info("✅ Bot started successfully!");
-  logger.info("💳 Payment updates (pre_checkout_query) are now enabled");
-  if (skipPending) {
-    logger.info(
-      "⏭️  All pending updates from previous session have been deleted (SKIP_PENDING_UPDATES_ON_RESTART=true)"
-    );
-  }
 }
 
 /**
